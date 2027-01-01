@@ -138,21 +138,25 @@ private func visitorQuote(_ id: String, text: String = "More shade, please.", au
               unavailable: false, pinMissing: pinMissing, pinLocated: false)
     }
 
-    let comment = reviewComment("West Beach")
-    let done = row(comment, done: true).quote(note: "")
-    let earlier = row(comment, earlier: true).quote(note: "")
-    let checking = row(comment).quote(note: "")
-    for quote in [done, earlier, checking] {
-        #expect(quote.place == "West Beach")
-        #expect(quote.prompt.contains("reported place \"West Beach\""))
-        #expect(!quote.prompt.contains("Shared page"))
+    func batch(_ row: OCVisitorReviewRow) -> OCVisitorFeedbackBatch {
+        .init(artifactID: "art_walk", artifactTitle: "A coastal walk", quotes: [row.quote(note: "")])
     }
-    let missing = row(comment, pinMissing: true).quote(note: "")
-    #expect(missing.place == "Shared page")
-    #expect(missing.prompt.contains("reported place \"Shared page\""))
-    let unlabeled = row(reviewComment(nil), done: true).quote(note: "")
-    #expect(unlabeled.place == "Spot on the page")
-    #expect(!unlabeled.prompt.contains("Shared page"))
+
+    let comment = reviewComment("West Beach")
+    let done = row(comment, done: true)
+    let earlier = row(comment, earlier: true)
+    let checking = row(comment)
+    for state in [done, earlier, checking] {
+        #expect(state.quote(note: "").place == "West Beach")
+        #expect(batch(state).prompt.contains("reported place \"West Beach\""))
+        #expect(!batch(state).prompt.contains("Shared page"))
+    }
+    let missing = row(comment, pinMissing: true)
+    #expect(missing.quote(note: "").place == "Shared page")
+    #expect(batch(missing).prompt.contains("reported place \"Shared page\""))
+    let unlabeled = row(reviewComment(nil), done: true)
+    #expect(unlabeled.quote(note: "").place == "Spot on the page")
+    #expect(!batch(unlabeled).prompt.contains("Shared page"))
 }
 
 @Test func visitorQuoteUsesSharedPageWhenAPinnedLocationIsUnavailable() throws {

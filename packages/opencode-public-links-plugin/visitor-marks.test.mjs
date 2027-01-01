@@ -526,3 +526,76 @@ test("a guest tap on the empty page margin matches the owner reader with its own
     } finally { await guest.close() }
   } finally { await browser.close() }
 })
+
+test("a comment on another slide waits for its slide instead of showing unavailable", { skip: !dependency }, async () => {
+  const { chromium } = createRequire(import.meta.url)(dependency)
+  const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {})
+  try {
+    const page = await openPage(browser, { width: 390, height: 400 },
+      "<!doctype html><style>body{margin:0}section.slide{position:fixed;left:0;top:0;width:390px;height:300px;" +
+      "overflow:hidden;visibility:hidden}section.slide[data-unbound-current]{visibility:visible}</style>" +
+      "<section class='slide' data-unbound-current><p>First slide</p></section>" +
+      "<section class='slide'><p id='target'>Second slide</p></section>")
+    try {
+      await loadMarks(page)
+      await markVisitor(page, { selector: "#target" })
+      const before = await state(page)
+      const seenBefore = before.messages.flatMap((m) => m.visitorPlacements ? [m.visitorPlacements.fixture] : [])
+      assert.equal(seenBefore.includes(false), false,
+        "a pin on another slide is not unavailable: " + JSON.stringify(before))
+      assert.equal(before.pins.length, 0, "a pin on another slide is not drawn on the current slide")
+      await page.evaluate(() => {
+        const slides = [...document.querySelectorAll("section.slide")]
+        slides[0].removeAttribute("data-unbound-current")
+        slides[1].setAttribute("data-unbound-current", "")
+      })
+      await page.waitForFunction(() => {
+        const seen = window.messages.filter((m) => m.visitorPlacements).at(-1)?.visitorPlacements?.fixture
+        const pin = document.querySelector("unbound-marks")?.shadowRoot?.querySelector(".visitor")
+        return seen === true && !!pin
+      })
+    } finally { await page.close() }
+  } finally { await browser.close() }
+})
+
+test("a pin on a section that fades in while scrolling is revealed instead of rejected", { skip: !dependency }, async () => {
+  const { chromium } = createRequire(import.meta.url)(dependency)
+  const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {})
+  try {
+    const page = await openPage(browser, { width: 390, height: 400 },
+      "<!doctype html><style>body{margin:0}.fade{opacity:0;transition:opacity 60ms linear}" +
+      ".fade.in{opacity:1}#target{height:60px}</style>" +
+      "<div style='height:1200px'></div><div class='fade' id='wrap'><p id='target'>Scroll fade target</p></div>" +
+      "<script>new IntersectionObserver((entries) => entries.forEach((entry) => " +
+      "entry.target.classList.toggle('in', entry.isIntersecting))).observe(document.getElementById('wrap'));</script>")
+    try {
+      await loadMarks(page)
+      await markVisitor(page, { selector: "#target", chosen: true })
+      await page.waitForFunction(() => {
+        const seen = window.messages.filter((m) => m.visitorPlacements).at(-1)?.visitorPlacements?.fixture
+        const pin = document.querySelector("unbound-marks")?.shadowRoot?.querySelector(".visitor")
+        return scrollY > 500 && seen === true && !!pin
+      })
+    } finally { await page.close() }
+  } finally { await browser.close() }
+})
+
+test("badges stay on the right and bottom of an enlarged deck", { skip: !dependency }, async () => {
+  const { chromium } = createRequire(import.meta.url)(dependency)
+  const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {})
+  try {
+    const page = await openPage(browser, { width: 1600, height: 1000 },
+      "<!doctype html><style>body{margin:0}section.slide{position:fixed;left:0;top:0;width:1280px;height:720px;" +
+      "overflow:hidden;transform-origin:0 0;transform:scale(1.25)}" +
+      "#target{position:absolute;left:1180px;top:640px;width:80px;height:60px;font:16px sans-serif}</style>" +
+      "<section class='slide'><p id='target'>Far corner</p></section>")
+    try {
+      await loadMarks(page)
+      await markVisitor(page, { selector: "#target" })
+      const observed = await state(page)
+      const placed = observed.messages.flatMap((m) => m.visitorPlacements ? [m.visitorPlacements.fixture] : [])
+      assert.equal(placed.at(-1), true, "the target stays located: " + JSON.stringify(observed))
+      assert.equal(observed.pins.length, 1, "the badge must not be clipped by the unscaled slide size: " + JSON.stringify(observed))
+    } finally { await page.close() }
+  } finally { await browser.close() }
+})
