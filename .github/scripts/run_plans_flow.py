@@ -28,7 +28,7 @@ export default { id: "unbound.limits", async setup(ctx) {
       const reset = checkedAt + 60 * 60 * 1000
       const planRow = (provider, name, wallet, usage) => ({ provider, name, group: "example", kind: "plan", state: "ok",
         balance: { left: wallet, currency: "USD" }, plan: { name: "Plan" }, note: null,
-        billingUrl: "https://billing.example.com/credits", checkedAt, ...(usage ? { usage } : {}) })
+        billingUrl: "https://app.openscale.so/credits", checkedAt, ...(usage ? { usage } : {}) })
       const claude = { provider: "claude-agent", name: "Claude", readable: true, usedBy: ["Claude"],
         accounts: [{ id: "claude-1", ordinal: 1, state: "ok", checkedAt, windows: [
           { id: "five-hour", label: "5-hour limit", percent: 34, reached: false, resetAt: reset },
