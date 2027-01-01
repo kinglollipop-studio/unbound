@@ -141,6 +141,8 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_STYLE: Automatic
         SKIP_INSTALL: YES
+        # watchOS 26 still supports arm64_32 watches.
+        "ARCHS[sdk=watchos*]": "arm64 arm64_32"
   UnboundWatchWidget:
     type: app-extension
     platform: watchOS
@@ -165,3 +167,5 @@ targets:
         CURRENT_PROJECT_VERSION: "103"
         CODE_SIGN_STYLE: Automatic
         SKIP_INSTALL: YES
+        # watchOS 26 still supports arm64_32 watches.
+        "ARCHS[sdk=watchos*]": "arm64 arm64_32"
