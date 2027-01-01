@@ -6009,4 +6009,111 @@ extension DirectOpenCodeTests {
         assertAboveKeyboard(secretField, named: "secret field")
         assertAboveKeyboard(app.descendants(matching: .any)["secret.fill"].firstMatch, named: "secret fill")
     }
+
+    /// A real pending shell permission stays visible and answerable after Home or a cold relaunch while history/list reads wait.
+    func testApprovesPendingShellPermissionOnReturn() async throws {
+        continueAfterFailure = false
+        let fixture = ProcessInfo.processInfo.environment
+        let pairKey = "OC_TEST_APPROVAL_RETURN_PAIR"
+        try XCTSkipUnless(fixture[pairKey] != nil, "Use the isolated approval-return fixture.")
+        let link = try XCTUnwrap(fixture[pairKey])
+        let origin = try XCTUnwrap(URLComponents(string: link))
+        let controller = try XCTUnwrap(URLComponents(string: try XCTUnwrap(fixture["OC_TEST_APPROVAL_RETURN_CONTROL"])))
+        let way = try XCTUnwrap(fixture["OC_TEST_APPROVAL_RETURN_WAY"])
+        let absence = try XCTUnwrap(Double(fixture["OC_TEST_APPROVAL_RETURN_ABSENCE"] ?? ""))
+        guard origin.scheme == "http", origin.host == "127.0.0.1", origin.port != nil,
+              origin.user == nil, origin.password == nil, origin.query == nil, origin.fragment == nil,
+              origin.path.hasPrefix("/auth/connect/"),
+              controller.scheme == origin.scheme, controller.host == origin.host, controller.port == origin.port,
+              controller.user == nil, controller.password == nil, controller.query == nil, controller.fragment == nil,
+              controller.path.hasPrefix("/approval-return/"), controller.path.hasSuffix("/"),
+              ["home", "relaunch"].contains(way), absence >= 1.5 else {
+            XCTFail("Expected isolated loopback URLs, a way back and a brief absence for the approval return.")
+            throw Failure.missing
+        }
+        XCUIDevice.shared.orientation = .portrait
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+        func control(_ action: String) async throws {
+            var address = controller
+            address.path += action
+            var request = URLRequest(url: try XCTUnwrap(address.url))
+            request.httpMethod = "POST"
+            request.timeoutInterval = 30
+            let (body, response) = try await URLSession.shared.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 204 else {
+                XCTFail("Approval return \(action): \(String(decoding: body, as: UTF8.self))")
+                throw Failure.missing
+            }
+        }
+        let window = app
+        let card = app.descendants(matching: .any)["opencode.permission"].firstMatch
+        let once = app.descendants(matching: .any)["opencode.permission.once"].firstMatch
+        func hittable(_ element: XCUIElement) -> Bool {
+            guard element.exists, element.isHittable else { return false }
+            let frame = element.frame
+            return !frame.isEmpty && window.frame.contains(CGPoint(x: frame.midX, y: frame.midY))
+        }
+        func waitForCard(_ name: String, timeout: TimeInterval) throws {
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                guard card.exists, once.exists, once.isEnabled, hittable(once) else { return false }
+                let frame = card.frame
+                return !frame.isEmpty && !frame.intersection(window.frame).isEmpty
+            }, object: nil)
+            guard XCTWaiter.wait(for: [ready], timeout: timeout) == .completed else {
+                capture("approval-return-missing-" + name)
+                XCTFail("\(name): the pending shell permission card must be visible and hittable.")
+                throw Failure.missing
+            }
+        }
+
+        let baseline = Date()
+        try launchAndPair(pairKey)
+        try waitForControl(app.buttons["conversation.settings"].firstMatch, named: "paired chat", timeout: 25)
+        if way == "relaunch" {
+            try waitForCard("baseline", timeout: 25)
+            print(String(format: "APPROVAL RETURN baseline: launch+pair->card=%.2fs", Date().timeIntervalSince(baseline)))
+        } else {
+            try waitForControl(app.descendants(matching: .any)["conversation.composer"].firstMatch,
+                               named: "paired composer", timeout: 25)
+            XCTAssertFalse(card.waitForExistence(timeout: 2),
+                           "The warm Home baseline must not show a permission before one is requested.")
+            print(String(format: "APPROVAL RETURN baseline: launch+pair->chat=%.2fs", Date().timeIntervalSince(baseline)))
+        }
+        capture("approval-return-baseline")
+
+        XCUIDevice.shared.press(.home)
+        // Let backgrounding cancel foreground reads before arming the hold, so held requests belong to the return.
+        try await Task.sleep(for: .milliseconds(500))
+        try await control("hold")
+        if way == "home" { try await control("ask") }
+        try await Task.sleep(for: .seconds(absence))
+        let returned = Date()
+        if way == "home" {
+            app.activate()
+        } else {
+            app.terminate()
+            app.launchArguments = []
+            app.launch()
+        }
+        try waitForCard("return-" + way, timeout: 25)
+        let returnSeconds = Date().timeIntervalSince(returned)
+        capture("approval-return-before-answer-" + way)
+
+        // Both unrelated reads must still be waiting at the moment the real card is tapped.
+        try await control("check")
+        XCTAssertTrue(hittable(once), "The permission card must remain tappable while history and list reads wait.")
+        print(String(format: "APPROVAL RETURN way=%@ absence=%.1fs return->card=%.2fs", way, absence, returnSeconds))
+        let tapped = Date()
+        once.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let cleared = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !card.exists && !once.exists },
+                                                object: nil)
+        guard await XCTWaiter.fulfillment(of: [cleared], timeout: 12) == .completed else {
+            capture("approval-return-not-cleared-" + way)
+            XCTFail("Tapping the real permission card did not clear it after the native reply.")
+            throw Failure.missing
+        }
+        print(String(format: "APPROVAL RETURN way=%@ tap->cleared=%.2fs", way, Date().timeIntervalSince(tapped)))
+        capture("approval-return-cleared-" + way)
+        try await control("release")
+    }
 }

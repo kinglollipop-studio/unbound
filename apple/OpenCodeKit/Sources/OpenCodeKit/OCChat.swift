@@ -1856,7 +1856,7 @@ struct OCChat: View {
         let list = messageList(messages: messages, started: started, childLinks: childLinks,
                                placement: placement, hasCaptions: !captions.isEmpty, historyGaps: historyGaps)
         #if os(iOS)
-        let connection = workspace.taskConnectionEpoch
+        let connection = workspace.decisionConnection
         #endif
         return ScrollViewReader { proxy in
             conversation(list, shown: Set(messages.map(\.id)))
@@ -1871,19 +1871,15 @@ struct OCChat: View {
                 #if os(iOS)
                 .modifier(OCRevealNotificationDecision(
                     hint: notificationDecision, cards: decisions.map(\.anchor), client: thread.client,
-                    connection: connection, refresh: OCNotificationDelegate.decisionRefresh,
-                    stillHere: { connection == workspace.taskConnectionEpoch && canRevealNotificationDecision },
-                    refreshCards: { request in
-                        let id = request.sessionID
-                        guard id != thread.id else {
-                            await thread.synchronize()
-                            return
+                    connection: connection, refresh: OCNotificationDelegate.decisionRefresh, timeout: workspace.reconnectTimeout,
+                    stillHere: { connection == workspace.decisionConnection && canRevealNotificationDecision },
+                    decisionRevision: { workspace.decisionEventRevision },
+                    decisionChanged: { workspace.decisionChanged(for: $0, since: $1) },
+                    refreshCards: { request, rows, revision in
+                        let hint = notificationDecision
+                        await workspace.showVerifiedDecision(request, rows: rows, in: thread, revision: revision) {
+                            hint != nil && hint == notificationDecision
                         }
-                        // This owner was just found via its native pending list. Let the board
-                        // re-read it and verify that the worker actually belongs to this chat.
-                        guard workspace.scannedTaskDecisionOwners[id] == nil else { return }
-                        workspace.scannedTaskDecisionOwners[id] = UUID()
-                        workspace.reloadTasks()
                     }, reveal: { anchor in
                         guard canRevealNotificationDecision, decisions.contains(where: { $0.anchor == anchor }) else { return false }
                         let ready = !layout.part.hidesBelow
@@ -1902,7 +1898,7 @@ struct OCChat: View {
     #if os(iOS)
     private var canRevealNotificationDecision: Bool {
         isVisible && phase == .active && !app.coversChat && messagePanel == nil && app.tab == .chat
-            && app.workspace === workspace && workspace.isOnline && thread.connected && workspace.activeID == thread.id
+            && app.workspace === workspace && workspace.activeID == thread.id
     }
 
     private var notificationDecision: OCNotificationDecisionHint? {
@@ -1911,11 +1907,9 @@ struct OCChat: View {
     }
 
     private func refreshChatForRequest() async {
-        // Capture the tap even while disconnected. A refresh for an older tap
-        // must not trigger another check for a different request.
-        let hint = OCNotificationDelegate.decisionHint(api: workspace.api, conversationID: thread.id)
+        // Retry the request before ordinary history and the sidebar.
+        if let hint = notificationDecision { OCNotificationDelegate.refreshDecisionHint(hint) }
         await workspace.synchronize(chat: thread)
-        if !Task.isCancelled, let hint, notificationDecision == hint { OCNotificationDelegate.refreshDecisionHint(hint) }
     }
     #endif
 

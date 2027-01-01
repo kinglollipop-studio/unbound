@@ -1397,6 +1397,152 @@ import Testing
         #expect(!paths.contains { $0.path == "/api/session/ses_worker/form" })
     }
 
+    @Test @MainActor func foregroundFindsOnlyTheVisibleChatsWorkersBeforeTheBoard() async throws {
+        let root = try row("ses_root", channel: true, directory: "/board")
+        let sibling = try row("ses_sibling", channel: true, directory: "/board")
+        let worker = try row("ses_worker", parent: root.id, directory: "/worktree")
+        let foreign = try row("ses_foreign", parent: sibling.id, directory: "/board")
+        let (requests, receipt) = AsyncStream<String>.makeStream()
+        let server = try await OCQueuedTaskRowServer(started: receipt) { request in
+            let url = URLComponents(string: request)
+            let directory = url?.queryItems?.first { $0.name == "location[directory]" }?.value ?? ""
+            switch url?.path {
+            case "/api/session" where url?.queryItems?.contains(where: { $0.name == "parentID" && $0.value == "ses_root" }) == true:
+                return (["data": [worker.raw]], false)
+            case "/api/session/ses_worker": return (["data": worker.raw], false)
+            case "/api/session/ses_worker/permission":
+                return (["data": [["id": "perm_worker", "sessionID": "ses_worker", "action": "shell"]]], false)
+            case "/api/session/ses_foreign": return (["data": foreign.raw], false)
+            case "/api/session/ses_sibling": return (["data": sibling.raw], false)
+            case "/api/debug/location": return ([["directory": "/board"], ["directory": "/worktree"]], false)
+            case "/api/permission/request":
+                let ask: OCValue = directory == "/board"
+                    ? ["id": "perm_foreign", "sessionID": "ses_foreign", "action": "shell"]
+                    : ["id": "perm_worker", "sessionID": "ses_worker", "action": "shell"]
+                return (["location": ["directory": .string(directory)], "data": [ask]], false)
+            default: return (["data": []], false)
+            }
+        }
+        defer { receipt.finish(); server.release() }
+        _ = requests
+        let transport = URLSession(configuration: .ephemeral)
+        defer { transport.retire() }
+        let api = try OCAPI(baseURL: #require(URL(string: "http://127.0.0.1:\(server.port.rawValue)")),
+                            token: "fixture", transport: transport)
+        let workspace = OCWorkspace(api: api, profile: "foreground-worker-\(UUID().uuidString)")
+        defer { workspace.deactivate() }
+        workspace.select(root)
+        workspace.refreshVisibleWorkerDecisions()
+        await workspace.visibleDecisionScan?.value
+        #expect(workspace.taskDirectory == nil && !workspace.isOnline)
+        #expect(workspace.answerableTaskDecisions(under: root).map(\.decision.requestID) == ["perm_worker"])
+        #expect(workspace.answerableTaskDecisions(under: sibling).isEmpty)
+        workspace.acceptEvent(["type": "permission.replied", "data": ["sessionID": "ses_worker", "requestID": "perm_worker"]])
+        #expect(workspace.answerableTaskDecisions(under: root).isEmpty)
+    }
+
+    @Test @MainActor func ordinaryBoardRefreshDropsAnAnsweredEarlyWorkerCardForAnIdleWorker() async throws {
+        let root = try row("ses_root", channel: true, directory: "/board")
+        let worker = try row("ses_worker", parent: root.id, directory: "/board")
+        let idleWorker = try row("ses_worker", parent: root.id, outcome: "succeeded",
+                                  idle: Date(timeIntervalSince1970: 1_800_000_000), directory: "/board")
+        let permission: OCValue = ["id": "perm_worker", "sessionID": "ses_worker",
+                                   "action": "shell", "resources": ["ls"]]
+        let permissionPending = Mutex(true)
+        let workerIdle = Mutex(false)
+        let (requests, receipt) = AsyncStream<String>.makeStream()
+        let server = try await OCQueuedTaskRowServer(started: receipt) { request in
+            let parts = URLComponents(string: request)
+            let path = parts?.path ?? request
+            let currentWorker = workerIdle.withLock { $0 } ? idleWorker : worker
+            switch path {
+            case "/api/session":
+                if parts?.queryItems?.contains(where: { $0.name == "parentID" && $0.value == root.id }) == true {
+                    return (["data": [currentWorker.raw]], false)
+                }
+                return (["data": [root.raw, currentWorker.raw]], false)
+            case "/api/session/active":
+                return (["data": [:]], false)
+            case "/api/debug/location":
+                return ([["directory": "/board"]], false)
+            case "/api/session/ses_worker":
+                return (["data": currentWorker.raw], false)
+            case "/api/session/ses_worker/permission":
+                let rows: [OCValue] = permissionPending.withLock { $0 } ? [permission] : []
+                return (["data": .array(rows)], false)
+            case "/api/form":
+                return (["location": ["directory": .string("/board")], "data": []], false)
+            case "/api/permission/request":
+                let rows: [OCValue] = permissionPending.withLock { $0 } ? [permission] : []
+                return (["location": ["directory": .string("/board")], "data": .array(rows)], false)
+            default:
+                return (["data": []], false)
+            }
+        }
+        defer { receipt.finish(); server.release() }
+        _ = requests
+        let transport = URLSession(configuration: .ephemeral)
+        defer { transport.retire() }
+        let api = try OCAPI(baseURL: #require(URL(string: "http://127.0.0.1:\(server.port.rawValue)")),
+                            token: "fixture", transport: transport)
+        let workspace = OCWorkspace(api: api, profile: "early-card-\(UUID().uuidString)")
+        defer { workspace.deactivate() }
+        workspace.select(root)
+        workspace.refreshVisibleWorkerDecisions()
+        await workspace.visibleDecisionScan?.value
+        #expect(workspace.taskDirectory == nil)
+        #expect(workspace.answerableTaskDecisions(under: root).map(\.decision.requestID) == ["perm_worker"])
+
+        permissionPending.withLock { $0 = false }
+        workerIdle.withLock { $0 = true }
+        workspace.isOnline = true
+        await workspace.refreshBoard()
+        #expect(workspace.taskIssue == nil)
+        #expect(workspace.taskDirectory?.tasks.contains { $0.id == worker.id } == true)
+        #expect(workspace.answerableTaskDecisions(under: root).isEmpty)
+    }
+
+    @Test @MainActor func aVerifiedWorkerApprovalDoesNotWaitForTheTaskPreview() async throws {
+        let root = try row("ses_root", channel: true, directory: "/board")
+        let worker = try row("ses_worker", parent: root.id, directory: "/board")
+        let permission: OCValue = ["id": "perm_worker", "sessionID": "ses_worker", "action": "shell", "resources": ["ls"]]
+        let sessions = [root, worker].map(\.raw)
+        let (requests, receipt) = AsyncStream<String>.makeStream()
+        let server = try await OCQueuedTaskRowServer(started: receipt) { request in
+            let path = URLComponents(string: request)?.path ?? request
+            switch path {
+            case "/api/session": return (["data": .array(sessions)], false)
+            case "/api/session/active": return (["data": ["ses_worker": ["status": "running"]]], false)
+            case "/api/debug/location": return ([["directory": "/board"]], false)
+            case "/api/session/ses_worker/permission": return (["data": [permission]], false)
+            case "/api/session/ses_worker/message": return (["data": []], true)
+            default: return (["data": []], false)
+            }
+        }
+        defer { receipt.finish(); server.release() }
+        let transport = URLSession(configuration: .ephemeral)
+        defer { transport.retire() }
+        let api = try OCAPI(baseURL: #require(URL(string: "http://127.0.0.1:\(server.port.rawValue)")),
+                            token: "fixture", transport: transport)
+        let workspace = OCWorkspace(api: api, profile: "pending-worker-\(UUID().uuidString)")
+        defer { workspace.deactivate() }
+        workspace.isOnline = true
+        let refresh = Task { await workspace.refreshBoard() }
+        defer { refresh.cancel() }
+        _ = try await server.waitForHeld(1, requests: requests, receipt: receipt, label: "task preview",
+                                         connectionLimit: transport.configuration.httpMaximumConnectionsPerHost)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while workspace.answerableTaskDecisions(under: root).isEmpty, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(workspace.answerableTaskDecisions(under: root).map(\.decision.requestID) == ["perm_worker"])
+        workspace.acceptEvent(["type": "permission.replied", "data": ["sessionID": "ses_worker", "requestID": "perm_worker"]])
+        #expect(workspace.answerableTaskDecisions(under: root).isEmpty)
+        server.release()
+        await refresh.value
+        #expect(workspace.answerableTaskDecisions(under: root).isEmpty)
+    }
+
     @Test(arguments: [false, true])
     @MainActor func anOldDecisionReadCannotRestoreAnAnsweredForm(folderScan: Bool) async throws {
         let root = try row("ses_root", channel: true, directory: "/board")

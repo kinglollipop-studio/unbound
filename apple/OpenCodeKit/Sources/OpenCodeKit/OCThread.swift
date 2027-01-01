@@ -33,7 +33,9 @@ final class OCThread: Identifiable {
     private let profile: String
     var session: OCSession {
         didSet {
+            if oldValue.archivedAt == nil, session.archivedAt != nil { clearDecisionLists() }
             if oldValue.directory != session.directory || oldValue.workspaceID != session.workspaceID {
+                clearDecisionLists()
                 voiceCaptions = Self.voiceWriter(client: client, session: session)
                 messageDeletions.onProjectionChanged = nil
                 messageDeletions = .scoped(api: client.api, session: session)
@@ -523,6 +525,10 @@ final class OCThread: Identifiable {
     /// Texts that are complete while their reply goes on. History only marks the reply as a whole.
     private var finishedTexts: [OCWrittenText: String] = [:]
     @ObservationIgnored private var syncTask: Task<Void, Never>?
+    @ObservationIgnored private var replyPromptTask: Task<Void, Never>?
+    @ObservationIgnored private var decisionReads: [OCPushRequest.Kind: (id: UUID, task: Task<Void, Never>)] = [:]
+    @ObservationIgnored private var missedDecisionLists = Set<OCPushRequest.Kind>()
+    var hasMissedDecisionLists: Bool { !missedDecisionLists.isEmpty }
     @ObservationIgnored private var olderTask: Task<Bool, Never>?
     @ObservationIgnored private var olderPages = 0
     @ObservationIgnored private var queued = false
@@ -1240,6 +1246,7 @@ final class OCThread: Identifiable {
         if finishedBackgroundStep != nil { finishedBackgroundStep = nil }
         awaitingCachedActivity = false
         cancelSnapshot()
+        clearDecisionLists()
         if snapshotTimedOut { snapshotTimedOut = false }
         questionRetry?.cancel()
         questionClosureRetry?.cancel()
@@ -1251,8 +1258,6 @@ final class OCThread: Identifiable {
         // Losing the connection doesn't make an admitted owner message unsent.
         let confirmed = inbox.filter { $0["type"] == "user" && OCMessage.sentByOwner($0) }
         if inbox != confirmed { inbox = confirmed }
-        if !permissions.isEmpty { permissions = [] }
-        if !forms.isEmpty { forms = [] }
     }
 
     func deactivate() {
@@ -1327,14 +1332,19 @@ final class OCThread: Identifiable {
         return false
     }
 
-    func refreshChildren(reconcile: Bool = false) {
+    @discardableResult
+    func refreshChildren(reconcile: Bool = false) -> Task<Void, Never>? {
         if reconcile { needsChildrenSnapshot = true }
-        guard !deactivated, childSnapshotRead == nil, needsChildrenSnapshot else { return }
+        guard !deactivated else { return nil }
+        if let childSnapshotRead { return childSnapshotRead }
+        guard needsChildrenSnapshot else { return nil }
         let epoch = connectionEpoch
-        childSnapshotRead = Task { [weak self] in
+        let task = Task { [weak self] in
             guard let self else { return }
             await readChildSnapshot(epoch: epoch)
         }
+        childSnapshotRead = task
+        return task
     }
 
     private func readChildSnapshot(epoch: UInt64) async {
@@ -1491,32 +1501,38 @@ final class OCThread: Identifiable {
     }
 
     private func refreshReplyTaskPrompts() {
+        guard replyPromptTask == nil else { return }
         let epoch = connectionEpoch
-        Task { [weak self] in
+        replyPromptTask = Task { [weak self] in
+            defer { self?.replyPromptTask = nil }
             guard let self, epoch == connectionEpoch, !Task.isCancelled else { return }
             await readReplyTaskPrompts(in: self.rows, epoch: epoch)
         }
     }
 
     /// `afterEvent` reads only the newest messages when the connection has announced everything since the last read.
-    func synchronize(afterEvent: Bool = false, reconcileChildren: Bool = false) async {
+    func synchronize(afterEvent: Bool = false, reconcileChildren: Bool = false, waitForDecisions: Bool = true) async {
         guard !deactivated, !Task.isCancelled else { return }
+        let decisions = refreshDecisionLists()
         if !afterEvent { needsWholePage = true }
         refreshChildren(reconcile: reconcileChildren)
         if let syncTask {
             queued = true
             await syncTask.value
-            return
+        } else {
+            // Cancelling one waiter does not cancel reconciliation needed by the others.
+            let epoch = connectionEpoch
+            let task = Task {
+                defer { if self.connectionEpoch == epoch { self.syncTask = nil } }
+                await self.readSnapshots()
+            }
+            syncTask = task
+            await task.value
         }
-        // Multiple readers can wait for the same snapshot. Cancelling one
-        // waiter does not cancel reconciliation needed by the others.
-        let epoch = connectionEpoch
-        let task = Task {
-            defer { if self.connectionEpoch == epoch { self.syncTask = nil } }
-            await self.readSnapshots()
+        if waitForDecisions {
+            for task in decisions { await task.value }
+            await replyPromptTask?.value
         }
-        syncTask = task
-        await task.value
     }
 
     func shortenHistory() async throws {
@@ -1572,6 +1588,87 @@ final class OCThread: Identifiable {
         return try await client.history(id, limit: Self.historyLimit)
     }
 
+    /// Native decision lists do not depend on history, inbox, activity or other chats.
+    @discardableResult
+    func refreshDecisionLists(onlyMissed: Bool = false) -> [Task<Void, Never>] {
+        let kinds: [OCPushRequest.Kind] = [.permission, .form]
+        return kinds.compactMap { kind in
+            if onlyMissed && !missedDecisionLists.contains(kind) { return nil }
+            return refreshDecisionList(kind)
+        }
+    }
+
+    @discardableResult
+    private func refreshDecisionList(_ kind: OCPushRequest.Kind) -> Task<Void, Never>? {
+        guard !deactivated, !Task.isCancelled, session.archivedAt == nil else { return nil }
+        if let existing = decisionReads[kind] { return existing.task }
+        let read = UUID()
+        let task = Task(priority: .userInitiated) { [weak self] in
+            guard let self else { return }
+            let rows = try? await client.pendingDecisions(id, kind: kind)
+            guard decisionReads[kind]?.id == read else { return }
+            decisionReads[kind] = nil
+            guard !Task.isCancelled, !deactivated, session.archivedAt == nil else { return }
+            if let rows {
+                missedDecisionLists.remove(kind)
+                applyDecisionList(rows, kind: kind)
+            } else {
+                // Recover on the next stream event or heartbeat, without holding up reconnection.
+                missedDecisionLists.insert(kind)
+            }
+        }
+        decisionReads[kind] = (read, task)
+        return task
+    }
+
+    private func applyDecisionList(_ rows: [OCValue], kind: OCPushRequest.Kind) {
+        guard !deactivated, session.archivedAt == nil else { return }
+        let pending = rows.filter { row in
+            OCDecisionTarget(api: client.api, sessionID: id, item: row).isValid
+                && (kind == .permission || OCFormData(raw: row).status == "pending")
+        }
+        switch kind {
+        case .permission:
+            if permissions != pending { permissions = pending }
+        case .form:
+            // Service questions name a folder, not this session. Their own reader owns them.
+            let next = pending + forms.filter { $0["sessionID"].string == OCServiceQuestion.owner }
+            if forms != next { forms = next }
+        }
+    }
+
+    func applyNotificationDecisionList(_ rows: [OCValue], kind: OCPushRequest.Kind) {
+        decisionReads.removeValue(forKey: kind)?.task.cancel()
+        missedDecisionLists.remove(kind)
+        applyDecisionList(rows, kind: kind)
+    }
+
+    func clearDecisionLists() {
+        for read in decisionReads.values { read.task.cancel() }
+        decisionReads.removeAll()
+        missedDecisionLists.removeAll()
+        if !permissions.isEmpty { permissions = [] }
+        if !forms.isEmpty { forms = [] }
+    }
+
+    func nativeDecisionChanged(_ kind: OCPushRequest.Kind, closed request: String?) {
+        // A GET started before a reply must never reinsert the just-closed card.
+        decisionReads.removeValue(forKey: kind)?.task.cancel()
+        if let request {
+            switch kind {
+            case .permission:
+                if permissions.contains(where: { $0["id"].string == request }) {
+                    permissions.removeAll { $0["id"].string == request }
+                }
+            case .form:
+                if forms.contains(where: { $0["id"].string == request }) {
+                    forms.removeAll { $0["id"].string == request }
+                }
+            }
+        }
+        refreshDecisionList(kind)
+    }
+
     private func readSnapshots() async {
         repeat {
             queued = false
@@ -1580,8 +1677,6 @@ final class OCThread: Identifiable {
             do {
                 async let running = activity()
                 async let messages = readMessages()
-                async let decisions = client.permissions(id)
-                async let prompts = client.forms(id)
                 var opened: [OCMessage]?
                 var openingActivity: Set<String>?
                 var openingCleanup: Task<Void, Never>?
@@ -1602,13 +1697,8 @@ final class OCThread: Identifiable {
                     if inbox != queuedInputs { inbox = queuedInputs }
                     openingCleanup = confirmPublishedPrompt(in: queuedInputs, history: history)
                 }
-                let (status, (page, queuedInputs), asks, questions) = try await (running, messages, decisions, prompts)
+                let (status, (page, queuedInputs)) = try await (running, messages)
                 guard epoch == connectionEpoch, !Task.isCancelled else { continue }
-                if opened != nil {
-                    // A question doesn't wait for a long list of tasks.
-                    if permissions != asks { permissions = asks }
-                    if forms.isEmpty, !questions.isEmpty { forms = questions }
-                }
                 let currentActivity: Set<String>
                 if let openingActivity {
                     currentActivity = openingActivity
@@ -1635,9 +1725,6 @@ final class OCThread: Identifiable {
                 let emoji = queuedInputs.filter(OCReactions.isReaction)
                 if unreadReactions != emoji { unreadReactions = emoji }
                 OCRecentReactions.update { $0.learn(from: rows) }
-                if permissions != asks { permissions = asks }
-                let kept = questions + forms.filter { $0["sessionID"].string == OCServiceQuestion.owner }
-                if forms != kept { forms = kept }
                 let questionCleanup = confirmPublishedPrompt(in: queuedInputs, history: freshHistory) ?? openingCleanup
                 if questionCleanup == nil { retryQuestionClosures() }
                 guard epoch == connectionEpoch, !Task.isCancelled else { continue }

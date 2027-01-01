@@ -119,8 +119,11 @@ struct OCRevealNotificationDecision: ViewModifier {
     let client: OCSessionClient
     let connection: UInt64
     let refresh: UInt64
+    let timeout: TimeInterval
     let stillHere: @MainActor () -> Bool
-    let refreshCards: @MainActor (OCPushRequest) async -> Void
+    let decisionRevision: @MainActor () -> UInt64
+    let decisionChanged: @MainActor (String, UInt64) -> Bool
+    let refreshCards: @MainActor (OCPushRequest, [OCValue], UInt64) async -> Void
     let reveal: @MainActor (OCPushRequest.Anchor) -> Bool
     private struct Check: Hashable {
         let tap: UUID
@@ -138,17 +141,28 @@ struct OCRevealNotificationDecision: ViewModifier {
             guard let hint, let check, isCurrent(hint),
                   OCNotificationDelegate.checkDecisionHint(hint, stage: check.stage, connection: check.connection,
                                                            refresh: check.refresh) else { return }
-            let status = await requestStatus(hint.request)
+            let revision = decisionRevision()
+            let rows = await OCAPI.$readTimeout.withValue(timeout) {
+                try? await client.pendingDecisions(hint.request.sessionID, kind: hint.request.kind)
+            }
             // Ignore late results after navigation, another tap, or a change of server.
-            guard isCurrent(hint),
-                  OCNotificationDelegate.checkDecisionHint(hint, stage: check.stage, connection: check.connection,
+            guard isCurrent(hint) else { return }
+            if decisionChanged(hint.request.sessionID, revision) {
+                OCNotificationDelegate.refreshDecisionHint(hint)
+                return
+            }
+            guard OCNotificationDelegate.checkDecisionHint(hint, stage: check.stage, connection: check.connection,
                                                            refresh: check.refresh, recording: true) else { return }
-            switch status {
-            case .unavailable: break
-            case .absent: _ = OCNotificationDelegate.consumeDecisionHint(hint)
-            case .pending:
-                if check.stage == .locate { await refreshCards(hint.request) }
-                else if reveal(hint.request.anchor) { _ = OCNotificationDelegate.consumeDecisionHint(hint) }
+            await OCAPI.$readTimeout.withValue(timeout) {
+                switch hint.request.status(from: rows) {
+                case .unavailable: break
+                case .absent:
+                    if let rows { await refreshCards(hint.request, rows, revision) }
+                    if isCurrent(hint) { _ = OCNotificationDelegate.consumeDecisionHint(hint) }
+                case .pending:
+                    if check.stage == .locate, let rows { await refreshCards(hint.request, rows, revision) }
+                    else if reveal(hint.request.anchor) { _ = OCNotificationDelegate.consumeDecisionHint(hint) }
+                }
             }
         }
     }
@@ -156,15 +170,6 @@ struct OCRevealNotificationDecision: ViewModifier {
     @MainActor private func isCurrent(_ hint: OCNotificationDecisionHint) -> Bool {
         !Task.isCancelled && stillHere() &&
             OCNotificationDelegate.decisionHint(api: client.api, conversationID: hint.request.conversationID) == hint
-    }
-
-    private func requestStatus(_ request: OCPushRequest) async -> OCPushRequest.Status {
-        let pending: [OCValue]?
-        switch request.kind {
-        case .permission: pending = try? await client.permissions(request.sessionID)
-        case .form: pending = try? await client.forms(request.sessionID)
-        }
-        return request.status(from: pending)
     }
 }
 
@@ -413,7 +418,7 @@ private final class OCNotificationState {
         tap = Tap(requestID: requestID, envelope: envelope)
     }
 
-    func openTap(api: OCAPI, _ openSession: @MainActor (String, OCVisitorAlert?) async -> OCNotificationOpenResult) async {
+    func openTap(api: OCAPI, _ openSession: @MainActor (String, OCVisitorAlert?, OCPushRequest?) async -> OCNotificationOpenResult) async {
         guard !Task.isCancelled, let tap, openingTap != tap.id else { return }
         guard tap.isCurrent else {
             self.tap = nil
@@ -433,7 +438,7 @@ private final class OCNotificationState {
             }
         }
         if let sessionID = message.sessionID, !sessionID.isEmpty {
-            let result = await openSession(sessionID, OCVisitorAlert(message))
+            let result = await openSession(sessionID, OCVisitorAlert(message), message.requestTarget)
             guard !Task.isCancelled else { return }
             guard result != .notReady else { return }
             guard result == .opened else {
@@ -651,7 +656,7 @@ private struct OCNotificationLifecycle: ViewModifier {
     let canOpen: Bool
     let makeRoom: @MainActor () -> Void
     let openServer: @MainActor (String) -> Bool
-    let openSession: @MainActor (String, OCVisitorAlert?) async -> OCNotificationOpenResult
+    let openSession: @MainActor (String, OCVisitorAlert?, OCPushRequest?) async -> OCNotificationOpenResult
     @Environment(\.scenePhase) private var phase
     @State private var window = UUID()
     private let state = OCNotificationState.shared
@@ -706,7 +711,7 @@ extension View {
     func ocNotificationLifecycle(
         api: OCAPI, isOnline: Bool, conversationID: String?, canOpen: Bool, makeRoom: @escaping @MainActor () -> Void,
         openServer: @escaping @MainActor (String) -> Bool,
-        openSession: @escaping @MainActor (String, OCVisitorAlert?) async -> OCNotificationOpenResult
+        openSession: @escaping @MainActor (String, OCVisitorAlert?, OCPushRequest?) async -> OCNotificationOpenResult
     ) -> some View {
         modifier(OCNotificationLifecycle(api: api, isOnline: isOnline, conversationID: conversationID,
                                          canOpen: canOpen, makeRoom: makeRoom,
