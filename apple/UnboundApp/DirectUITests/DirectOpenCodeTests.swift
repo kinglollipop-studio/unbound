@@ -2936,18 +2936,41 @@ final class DirectOpenCodeTests: XCTestCase {
         let question = "Which day should the review start?"
 
         let split = hasWideSidebar
-        // The pill under the name opens a quick view. It leaves the task list as it was.
-        let listed = app.buttons["tasks.chat.close"].firstMatch.exists
-        let quickView = app.descendants(matching: .any)["chat.pin.tasks"].firstMatch
+        let card = app.descendants(matching: .any).matching(identifier: "opencode.form")
+            .containing(NSPredicate(format: "label == %@", question)).firstMatch
+        // A child task's pending question is displayed inline in this channel's chat.
+        // The floating pill must give way to that question.
+        try waitForVisibleFrame(card, named: "channel-inline-question", timeout: 18)
+        XCTAssertTrue(app.staticTexts["Asked by Confirm the launch date"].firstMatch.waitForExistence(timeout: 5),
+                      "The channel's chat should name the task that asks.")
         let pill = app.buttons["chat.pin"].firstMatch
+        XCTAssertTrue(pill.waitForNonExistence(timeout: 6),
+                      "An inline question must hide the floating task pill.")
+        // Everything still shows the pill for a question in another project. There,
+        // check that its quick view opens and closes without touching the task list.
+        if !app.buttons["sidebar.everything"].firstMatch.exists { try tap("conversation.sidebar") }
+        try tap("sidebar.everything")
+        let heading = app.buttons["conversation.project"].firstMatch
+        XCTAssertTrue(waitForLabel("Everything", on: heading, timeout: 10))
         try waitForControl(pill, named: "task-pill", timeout: 18)
+        let listed = app.buttons["tasks.chat.close"].firstMatch.exists
         let pillCenter = pill.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         pillCenter.tap()
-        XCTAssertTrue(quickView.waitForExistence(timeout: 6))
+        let needs = app.descendants(matching: .any)["needs.list"].firstMatch
+        let need = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
+                                                    "needs.row.", question)).firstMatch
+        XCTAssertTrue(needs.waitForExistence(timeout: 6))
+        try waitForVisibleFrame(need, named: "everything-needs-question")
         capture("40-quick-view")
         XCTAssertEqual(app.buttons["tasks.chat.close"].firstMatch.exists, listed)
         pillCenter.tap()
-        XCTAssertTrue(quickView.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(needs.waitForNonExistence(timeout: 6))
+        let research = app.buttons["session." + (try XCTUnwrap(environment["OC_TEST_PROJECT"]))].firstMatch
+        if !research.exists { try tap("conversation.sidebar") }
+        XCTAssertTrue(research.waitForExistence(timeout: 8))
+        research.tap()
+        XCTAssertTrue(waitForLabel("Research", on: heading, timeout: 10))
+        try waitForVisibleFrame(card, named: "channel-inline-question-restored", timeout: 18)
         try openTasks()
         if !split {
             try closeTasks()
@@ -2996,15 +3019,10 @@ final class DirectOpenCodeTests: XCTestCase {
         try waitForVisibleFrame(taskTitle, named: "pending-task-chat")
         XCTAssertEqual(taskTitle.label, "Confirm the launch date")
         XCTAssertEqual(taskTitle.value as? String, "Task in Research, Needs input")
-        // The channel's own chat offers the same question and names the task.
-        // It is answered in the conversation, without another window.
-        let card = app.descendants(matching: .any).matching(identifier: "opencode.form")
-            .containing(NSPredicate(format: "label == %@", question)).firstMatch
+        // The task's own chat offers its question inline, without another window.
         try waitForVisibleFrame(card, named: "pending-task-decision")
         XCTAssertTrue(card.buttons["opencode.form.submit"].firstMatch.exists)
         XCTAssertTrue(card.buttons["opencode.form.cancel"].firstMatch.isEnabled)
-        XCTAssertTrue(app.staticTexts["Asked by Confirm the launch date"].firstMatch.waitForExistence(timeout: 5),
-                      "The channel's chat should offer its task's question.")
         app.buttons["chat.parent"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(taskTitle.waitForNonExistence(timeout: 8))
         if !split { try tapVisibleButton("tasks.progress.back") }
@@ -5151,7 +5169,7 @@ final class DirectOpenCodeTests: XCTestCase {
         settingsReviewEvidence("project")
 
         let choices: [(id: String, page: String, marker: String)] = [
-            ("channel.settings.coordinator.agent", "project-agent", "Also changes open chats that follow this setting."),
+            ("channel.settings.coordinator.agent", "project-agent", "Also updates this project’s main conversation."),
             ("channel.settings.coordinator.model", "project-model", "models.fallback.model"),
             ("channel.settings.model", "chat-choices", "channel.settings.chat.agent"),
             ("channel.settings.model.general", "project-general-picker", "models.fallback.model"),
@@ -5225,7 +5243,7 @@ final class DirectOpenCodeTests: XCTestCase {
         let usage = app.buttons["Usage"].firstMatch
         try waitForControl(usage, named: "project-usage-tab")
         usage.tap()
-        try reviewElement("channel.settings.limits", value: "Studio · 28% left")
+        try reviewElement("channel.settings.limits", label: "Plans and limits", value: "No subscriptions")
         settingsReviewEvidence("project-usage")
         try reviewOpen("channel.settings.usage")
         try reviewElement("channel.settings.done", label: "Done")

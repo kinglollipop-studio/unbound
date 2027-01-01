@@ -699,7 +699,13 @@ export async function setupUpdates(ctx, options = {}, check) {
       case "session.inbox.enqueued": {
         const metadata = data.item?.payload?.metadata;
         if (settlement && data.item?.type === "synthetic" && metadata?.source === "subagent"
-            && metadata.state === "completed" && typeof metadata.childID === "string") settlement.note(await get(metadata.childID));
+            && metadata.state === "completed" && typeof metadata.childID === "string") {
+          const childID = metadata.childID;
+          void quietly((async () => {
+            const child = await get(childID);
+            if (child) await settlement.note(child);
+          })());
+        }
         return;
       }
       case "permission.asked": return add(sessionID, "needs_you", data.id, `wants permission for ${data.action} ${data.resources.join(", ")}`);
@@ -712,7 +718,7 @@ export async function setupUpdates(ctx, options = {}, check) {
       case "form.replied":
       case "form.cancelled": {
         await drop(data.requestID ?? data.id);
-        if (settlement) await quietly(settlement.cardAnswered(sessionID));
+        if (settlement) void quietly(settlement.cardAnswered(sessionID));
         return;
       }
       case "session.execution.started":
@@ -747,10 +753,10 @@ export async function setupUpdates(ctx, options = {}, check) {
     const succeeded = type === "session.execution.succeeded";
     const scheduled = succeeded && sessionID.startsWith("ses_aut_");
     if (settlement && succeeded && created === task.time?.idle) {
-      await quietly(settlement.succeeded(task));
-      if (scheduled) {
-        if (await quietly(settlement.checkScheduled(task))) return;
-      } else settlement.note(task);
+      // Clearing must never hold up alerts or the events behind them.
+      void quietly(settlement.succeeded(task));
+      if (scheduled) void quietly(settlement.checkScheduled(task));
+      else void quietly(settlement.note(task));
     }
     if (!task.parentID) {
       if (succeeded) {
@@ -801,6 +807,8 @@ export async function setupUpdates(ctx, options = {}, check) {
       return;
     }
     await handle(event);
+    const ended = ["session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"].includes(event.type);
+    if (ended && settlement) void quietly(settlement.wake(event.data.sessionID));
     if (!event.id) return;
     shared.events.add(event.id);
     if (shared.events.size > MAX_EVENTS) shared.events.delete(shared.events.values().next().value);
@@ -962,6 +970,7 @@ export async function setupUpdates(ctx, options = {}, check) {
     stop() {
       listener.stop();
       for (const timer of timers) clearTimeout(timer);
+      settlement?.stop();
     },
   };
 }

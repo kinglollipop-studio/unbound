@@ -2,7 +2,7 @@
 // from the owner's 1Password vault, texts or mail when it can, otherwise from a private card in Unbound.
 import { createHash } from "node:crypto"
 import { inspect } from "node:util"
-import { ownerChrome, PageError, serverChrome } from "./browsers.mjs"
+import { ownerChrome, PageChangedError, PageError, serverChrome } from "./browsers.mjs"
 import { mail, searchCodes, siteOf, texts } from "./codes.mjs"
 import { hide, isHiding, mapText, redact } from "./hide.mjs"
 import { macWindow, seal } from "./mac.mjs"
@@ -72,6 +72,8 @@ const macCard = {
 
 const { pending } = shared
 const unreachable = (error) => ["ENOENT", "ECONNREFUSED", "EACCES"].includes(error.code)
+// Different project folders can load separate copies of the plugin and answer each other's cards.
+const isPageChanged = (error) => error?.name === "PageChangedError"
 
 const item = object({
   id: text(100), sessionID: text(200), rootID: text(200), kind: { type: "string", enum: Object.keys(asks) },
@@ -131,7 +133,7 @@ export default {
         attention: true,
       })?.catch?.(() => {})
 
-    /** Shows the card and waits. `use` receives the value; if it fails, the card stays so the owner can try again. */
+    /** Shows the card and waits. `use` receives the value; a correctable failure leaves the card open. */
     const ask = async (call, details, use, onShown, alert) => {
       const answer = Promise.withResolvers()
       const request = {
@@ -144,7 +146,7 @@ export default {
       const stop = () => answer.resolve("stopped")
       call.signal.addEventListener("abort", stop)
       if (call.signal.aborted) stop()
-      const entry = { request, use, busy: false, finish: answer.resolve }
+      const entry = { request, use, busy: false, finish: answer.resolve, fail: answer.reject }
       pending.set(request.id, entry)
       try {
         changed(request)
@@ -167,18 +169,20 @@ export default {
     const taken = async (browser) =>
       browser === "server" && Boolean((await chrome.status({}).catch(() => undefined))?.heldUntil)
 
-    const fillFromVault = async (input) => {
+    const fillFromVault = async (input, destination) => {
       if (!passwords || input.ask_owner) return undefined
       const { browser, tab, selectors, kind, account, service } = input
       if (await taken(browser)) throw new Error(takenOver)
       // Other tools can read the page while this is still busy, so checking starts before the value is typed.
       shared.filling++
-      const result = await passwords("fill", { browser, tab, selectors, kind, account, service })
+      // Older services don't bind a fill to this document; don't ask them to try it.
+      const result = await passwords("fillBound", { browser, tab, selectors, kind, account, service, destination })
         .catch((error) => ({ status: "failed", unreachable: unreachable(error) }))
       shared.filling--
       if (!result.unreachable) shared.vaultUsed = true
       shared.clean = new Set()
       const what = kind === "code" ? "code" : "password"
+      if (result.status === "page_changed") throw new PageChangedError()
       if (result.status === "page_error") throw new PageError(result.message)
       if (result.status === "filled") {
         const saved = kind === "new_password" ? ` It is saved in 1Password, in ${result.vault}.` : ""
@@ -194,10 +198,8 @@ export default {
     const takenOver = "The owner has taken over this Chrome. Nothing was filled in. Stop here and wait for them to hand it back; then look at the page again before you act, because it may have changed."
 
     /** Looks for a code in texts and mail, first alone and then beside the card. `use` types it. */
-    const fillFromMessages = async (call, { browser, tab, service }, details, use) => {
-      // The page around an embedded form counts too. For the owner's Chrome, `tab` isn't an address.
-      const around = browser === "server" ? [new URL(tab).origin] : []
-      const watch = searchCodes(sources(call), siteOf([details.site, ...around], service), { since: Date.now() - sent.before, used: shared.usedTexts })
+    const fillFromMessages = async (call, browser, site, details, use, started) => {
+      const watch = searchCodes(sources(call), site, { since: started - sent.before, started, used: shared.usedTexts })
       const answered = new AbortController()
       const enter = async ({ code, at }) => {
         if (await taken(browser)) throw new Error(takenOver)
@@ -205,20 +207,26 @@ export default {
         const half = code.length / 2
         for (const gap of ["", " ", "-"]) hide(code.slice(0, half) + gap + code.slice(half), codeLife)
         await use(code)
-        shared.usedTexts.set(new URL(details.site).hostname, at)
+        shared.usedTexts.set(site.hosts[0], at)
       }
       try {
         const found = await watch.next(AbortSignal.any([call.signal, AbortSignal.timeout(options.codeWaitMs ?? sent.alone)]))
         if (call.signal.aborted) throw new Error("This was stopped before a code was found.")
-        if (found) {
+        if (found?.code) {
           await enter(found)
           return "found"
         }
-        return await ask(call, details, use, async (entry) => {
+        return await ask(call, details, use, found?.ambiguous ? undefined : async (entry) => {
           const late = await watch.next(AbortSignal.any([answered.signal, AbortSignal.timeout(sent.together)]))
-          if (!late || entry.busy) return
+          if (!late?.code || entry.busy) return
           entry.busy = true
-          await enter(late).then(() => entry.finish("found"), () => (entry.busy = false))
+          try {
+            await enter(late)
+            entry.finish("found")
+          } catch (error) {
+            if (isPageChanged(error)) entry.fail(error)
+            else entry.busy = false
+          }
         })
       } finally {
         answered.abort()
@@ -334,12 +342,14 @@ export default {
           from_app: { type: "boolean", description: "The code comes from the owner's authenticator app, so it isn't in their texts or mail" },
         }, ["kind", "service", "reason", "browser", "tab", "selectors"]),
         execute: async (input, call) => {
+          const started = Date.now()
           const { tab, selectors, kind } = input
           if (kind === "new_password" && !input.account) throw new Error("Pass account: the email or username for the new account.")
           const browser = browsers[input.browser]
-          // The site shown on the card comes from the page itself, not from the model.
-          const origin = await browser.inspect({ tab, selectors, kind })
-          const filled = await fillFromVault(input)
+          // The browser identifies the exact document the card and automatic lookups are for.
+          const destination = await browser.inspect({ tab, selectors, kind })
+          const { origin, topOrigin } = destination
+          const filled = await fillFromVault(input, destination)
           if (filled) return filled
           const details = {
             kind,
@@ -349,9 +359,11 @@ export default {
             site: origin,
             browser: browser.name,
           }
-          const use = (value) => browser.fill({ tab, selectors, kind, origin, value })
-          const outcome = kind === "code" && hasMessages && !input.ask_owner && !input.from_app
-            ? await fillFromMessages(call, input, details, use)
+          const use = (value) => browser.fill({ tab, selectors, kind, destination, value })
+          const site = kind === "code" && hasMessages && !input.ask_owner && !input.from_app
+            ? siteOf(origin, input.service, topOrigin) : undefined
+          const outcome = site?.hosts.length
+            ? await fillFromMessages(call, input.browser, site, details, use, started)
             : await ask(call, details, use)
           if (outcome === "found") return { content: `The code sent to the owner is filled in at ${new URL(origin).host}. Press the page's button to continue. If the site refuses it, have it send a new one and call this again.` }
           if (outcome === "declined") return declined
@@ -511,6 +523,11 @@ export default {
             entry.finish("filled")
             return { status: "filled" }
           } catch (error) {
+            if (!entry.mac && isPageChanged(error)) {
+              entry.fail(error)
+              // The app displays a failed answer's message; it ignores the message on "gone".
+              return { status: "failed", message: error.message }
+            }
             entry.busy = false
             // It may come from another project's copy of the class.
             return { status: "failed", message: error?.name === "PageError" ? error.message : "The page couldn't be filled in." }

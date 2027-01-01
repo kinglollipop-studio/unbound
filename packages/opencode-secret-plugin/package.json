@@ -1,6 +1,6 @@
 {
   "name": "@unbound/opencode-secret",
-  "version": "0.1.12",
+  "version": "0.1.14",
   "description": "Lets the owner enter passwords and codes without putting them in a chat message.",
   "type": "module",
   "main": "./index.mjs",
@@ -20,5 +20,9 @@
     "vault/",
     "README.md"
   ],
-  "license": "AGPL-3.0-only"
+  "license": "AGPL-3.0-only",
+  "bundleDependencies": ["tldts"],
+  "dependencies": {
+    "tldts": "7.6.10"
+  }
 }

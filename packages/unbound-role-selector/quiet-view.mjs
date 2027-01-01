@@ -126,36 +126,65 @@ async function localService() {
 }
 
 /** Native activity can change after the parent's pre-idle snapshot, including a descendant started by the app. */
-export async function idleTaskTree(ctx, read, sessionID, { allowRecordedWork = false } = {}) {
+export async function idleTaskTree(ctx, read, sessionID, { allowRecordedWork = false, pass } = {}) {
   const seen = new Set(), waiting = [sessionID];
   while (waiting.length) {
     const id = waiting.pop();
-    if (seen.has(id) || seen.size >= 100) return false;
+    if (seen.has(id)) return false;
     seen.add(id);
-    const page = await ctx.session.list({ parentID: id, limit: 100 });
-    if (!Array.isArray(page?.data) || page.data.length >= 100 || page.data.some((row) => row.parentID !== id)) return false;
-    waiting.push(...page.data.map((row) => row.id));
+    let cursor;
+    const cursors = new Set();
+    for (;;) {
+      const page = await ctx.session.list(cursor ? { cursor, limit: 100 } : { parentID: id, limit: 100 });
+      if (!Array.isArray(page?.data) || page.data.some((row) => row.parentID !== id)) return false;
+      waiting.push(...page.data.map((row) => row.id));
+      const next = page.cursor?.next;
+      if (!next) break;
+      if (cursors.has(next)) return false;
+      cursors.add(next);
+      cursor = next;
+    }
   }
   const query = new URLSearchParams({ sessionID, descendants: "true", status: "running" });
-  const [jobs, active] = await Promise.all([read(`/api/experimental/job?${query}`), read("/api/session/active")]);
+  const activeRead = pass ? (pass.active ??= read("/api/session/active")) : read("/api/session/active");
+  const [jobs, active] = await Promise.all([read(`/api/experimental/job?${query}`), activeRead]);
   if (!Array.isArray(jobs) || !active || typeof active !== "object" || Array.isArray(active) || jobs.some((job) => job.persistent !== true && !(allowRecordedWork && job.kind === "codemode"))) return false;
   if ([...seen].some((id) => Object.hasOwn(active, id))) return false;
-  // A new active descendant can appear after its parent was listed. Inspect the ancestry
-  // of the fresh activity inventory too, rather than assuming every active ID was in the walk.
+  // A new active descendant can appear after its parent was listed. Inspect the fresh
+  // activity inventory too, caching each parent read across the whole inventory and pass.
   const unrelated = new Set();
-  for (const id of Object.keys(active)) {
+  const parents = pass ? (pass.parents ??= new Map()) : new Map();
+  const loadParent = (id) => {
+    if (!parents.has(id)) parents.set(id, (async () => {
+      const row = await ctx.session.get({ sessionID: id });
+      return row?.id === id ? (row.parentID ?? null) : false;
+    })());
+    return parents.get(id);
+  };
+  const check = async (id) => {
     const path = new Set();
     let current = id;
     while (current && !unrelated.has(current)) {
-      if (seen.has(current) || path.has(current) || unrelated.size + path.size >= 100) return false;
+      if (seen.has(current) || path.has(current)) return false;
       path.add(current);
-      const row = await ctx.session.get({ sessionID: current });
-      if (row?.id !== current) return false;
-      current = row.parentID;
+      const parent = await loadParent(current);
+      if (parent === false) return false;
+      current = parent;
     }
     for (const known of path) unrelated.add(known);
-  }
-  return true;
+    return true;
+  };
+  const ids = Object.keys(active);
+  let failed = false, next = 0;
+  const workers = Array.from({ length: Math.min(16, ids.length) }, async () => {
+    while (!failed) {
+      const index = next++;
+      if (index >= ids.length) return;
+      if (!await check(ids[index])) failed = true;
+    }
+  });
+  await Promise.all(workers);
+  return !failed;
 }
 
 export async function setupQuietView(ctx, { quietRoot = true, reviewedTaskReady } = {}) {

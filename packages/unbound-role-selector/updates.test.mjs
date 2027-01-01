@@ -13,7 +13,7 @@ const inService = () => new Map([["failures-since", 0]]);
 const nativeReportID = (at, index = 0) => "msg_" + ((at * 4096 + index) % (2 ** 48)).toString(16).padStart(12, "0") + "FixtureReportA";
 
 /** A coordinator ("root") with workers, driven by the same events and hooks OpenCode sends. */
-async function world({ options = {}, check, copies = 1, store = new Map(), old, sessions = { root: { id: "root" } }, messages = [], children } = {}) {
+async function world({ options = {}, check, copies = 1, store = new Map(), old, sessions = { root: { id: "root" } }, messages = [], children, failGet } = {}) {
   delete globalThis[Symbol.for("unbound.updates")];
   if (old) globalThis[Symbol.for("unbound.updates")] = { queue: Promise.resolve(), running: new Set(), noted: new Map(),
     taskSettlement: { scanning: true, inventory: new Promise(() => {}) } };
@@ -35,7 +35,10 @@ async function world({ options = {}, check, copies = 1, store = new Map(), old, 
     permission: { list: async () => [] },
     session: {
       form: { list: async () => [] },
-      get: async ({ sessionID }) => clone(sessions[sessionID]),
+      get: async ({ sessionID }) => {
+        if (failGet?.(sessionID)) throw new Error("fixture read failed");
+        return clone(sessions[sessionID]);
+      },
       list: async (query) => {
         if (children && (query.parentID === "root" || query.cursor)) return children(query);
         const data = clone(Object.values(sessions).filter((session) => session.parentID === query.parentID));
@@ -1071,6 +1074,42 @@ test("fresh activity cannot miss an active descendant created after its parent w
   assert.equal(await idleTaskTree(ctx, read, "a"), false);
 });
 
+test("idleTaskTree allows more than a hundred running sessions elsewhere and fetches each node once", async () => {
+  const sessions = { task: { id: "task", parentID: "root" }, root: { id: "root", parentID: null } };
+  const active = {};
+  for (let n = 0; n < 180; n++) {
+    sessions["run" + n] = { id: "run" + n, parentID: "root" };
+    active["run" + n] = { type: "running" };
+  }
+  let gets = 0;
+  const ctx = { session: {
+    list: async () => ({ data: [] }),
+    get: async ({ sessionID }) => { gets++; return sessions[sessionID]; },
+  } };
+  const read = async (path) => path.startsWith("/api/session/active") ? active : [];
+  assert.equal(await idleTaskTree(ctx, read, "task"), true);
+  assert.equal(gets, Object.keys(active).length + 1, "only the running sessions and their shared root are fetched");
+  sessions.late = { id: "late", parentID: "task" };
+  active.late = { type: "running" };
+  assert.equal(await idleTaskTree(ctx, read, "task"), false);
+});
+
+test("idleTaskTree walks a descendant tree larger than one page without a fixed ceiling", async () => {
+  const children = Array.from({ length: 140 }, (_, n) => ({ id: "kid" + n, parentID: "root" }));
+  const ctx = { session: {
+    list: async ({ parentID, cursor }) => {
+      if (parentID && parentID !== "root") return { data: [] };
+      const start = Number(cursor ?? 0);
+      const data = children.slice(start, start + 100);
+      const next = start + 100 < children.length ? String(start + 100) : undefined;
+      return { data, ...(next ? { cursor: { next } } : {}) };
+    },
+    get: async () => { throw new Error("no extra sessions"); },
+  } };
+  const read = async (path) => path.startsWith("/api/session/active") ? {} : [];
+  assert.equal(await idleTaskTree(ctx, read, "root"), true);
+});
+
 test("a completed native return can release a worker after its old background job stops", async () => {
   const w = await world({ options: { news: false } });
   try {
@@ -1091,6 +1130,59 @@ test("past receipt IDs do not make ordinary model requests re-read the transcrip
     await w.context(); await w.context();
     assert.equal(w.reads.length, 0);
   } finally { w.stop(); }
+});
+
+test("clearing that throws or hangs never holds up alerts or the events behind them", async (t) => {
+  t.mock.method(console, "error", () => {});
+  t.mock.method(console, "info", () => {});
+  const quiet = { needs_you: 9, failed: 9, result: 9, stalled: 9 };
+
+  // A clearing read throws: the worker's result alert still goes out at once.
+  {
+    let armed = false;
+    const w = await world({
+      options: { news: false, graceSeconds: quiet },
+      failGet: (id) => {
+        if (!armed || id !== "root") return false;
+        armed = false;
+        return true;
+      },
+    });
+    try {
+      await w.worker("alert", "Check the release");
+      w.report("alert", "The check passed.");
+      armed = true;
+      await w.done("alert");
+      const deadline = Date.now() + 200;
+      while (![...w.store.values()].some((item) => item.taskID === "alert" && item.kind === "result") && Date.now() < deadline) await pause(5);
+      assert.ok([...w.store.values()].some((item) => item.taskID === "alert" && item.kind === "result"),
+        "the result alert is saved even though clearing its ending threw");
+    } finally { w.stop(); }
+  }
+
+  // A clearing tree check hangs: the next event's alert still goes out at once.
+  {
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    const w = await world({
+      options: {
+        news: false, graceSeconds: quiet,
+        acknowledgeTask: async (task) => task.id === "pending" ? held : true,
+      },
+    });
+    try {
+      await w.worker("pending", "Finish the audit");
+      w.report("pending", "The audit finished.");
+      await w.done("pending");
+      await w.succeedWithReports("The audit is done.");
+      await w.worker("urgent", "Publish the release");
+      await w.ask("urgent", "per_urgent");
+      const deadline = Date.now() + 200;
+      while (![...w.store.values()].some((item) => item.taskID === "urgent" && item.kind === "needs_you") && Date.now() < deadline) await pause(5);
+      assert.ok([...w.store.values()].some((item) => item.taskID === "urgent" && item.kind === "needs_you"),
+        "an alert behind a hanging clearing check is saved at once");
+    } finally { release(); w.stop(); }
+  }
 });
 
 test("simultaneous owner marks do not get overwritten by automatic completion", async () => {
@@ -1149,7 +1241,7 @@ test("failed and interrupted runs stay open; an explicit owner stop stays stoppe
     await w.emit("session.execution.interrupted", { sessionID: "restart", reason: "shutdown" });
     await w.emit("session.execution.interrupted", { sessionID: "stopped", reason: "user" });
     await w.turn("Task failed: it had no access.");
-    assert.deepEqual(["failed", "restart", "stopped", "helper"].map((id) => resolved(w, id)), [false, false, true, false]);
+    assert.deepEqual(["failed", "restart", "stopped", "helper"].map((id) => resolved(w, id)), [false, false, true, true]);
     assert.equal(w.sessions.stopped.metadata["unbound.resolved"], w.sessions.stopped.time.idle);
     assert.equal(w.sessions.stopped.time.viewed, undefined);
   } finally { w.stop(); }

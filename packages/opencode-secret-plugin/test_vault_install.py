@@ -79,6 +79,15 @@ class VaultInstallTests(unittest.TestCase):
             root = Path(directory)
             package = root / "package"
             shutil.copytree(PACKAGE, package, ignore=shutil.ignore_patterns("node_modules"))
+            # The installer copies the bundled npm dependencies into the release.
+            # Seed small stand-ins so this check does not need a network install.
+            for name, source in (("tldts", "export const getDomain = () => undefined\n"),
+                                 ("tldts-core", "export function getDomain() { return undefined }\n")):
+                dependency = package / "node_modules" / name
+                dependency.mkdir(parents=True)
+                (dependency / "package.json").write_text(
+                    '{"name": "%s", "version": "0.0.0", "type": "module", "exports": "./index.js"}' % name)
+                (dependency / "index.js").write_text(source)
             installer = package / "vault/install.sh"
             # Exercise the installer's actual copy step, but relocate the
             # system paths and stop at the first download. No live services.

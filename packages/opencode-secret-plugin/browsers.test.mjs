@@ -6,12 +6,12 @@ import test from "node:test"
 import { serverChrome } from "./browsers.mjs"
 
 const tab = "http://site.invalid/signup"
-const found = { origin: "http://site.invalid" }
+const origin = "http://site.invalid"
 const answers = {
-  "Page.getFrameTree": { frameTree: { frame: { id: "main" } } },
+  "Page.getFrameTree": { frameTree: { frame: { id: "main", loaderId: "one", url: tab, securityOrigin: origin } } },
   "Page.createIsolatedWorld": { executionContextId: 1 },
   "Runtime.evaluate": { result: { objectId: "it" } },
-  "Runtime.callFunctionOn": { result: { value: found } },
+  "Runtime.callFunctionOn": { result: { value: {} } },
 }
 
 /** The one message in a frame from the client. */
@@ -38,10 +38,12 @@ async function chrome(t, onMessage, accept = true) {
     socket.on("data", (data) => {
       if ((data[0] & 15) !== 1) return
       step++
-      const { id, method } = unmask(data)
-      const text = Buffer.from(JSON.stringify({ id, result: answers[method] }))
-      const reply = Buffer.concat([Buffer.from([0x81, 126, text.length >> 8, text.length & 255]), text])
-      onMessage(step, { reply, socket })
+      const { id, method, params } = unmask(data)
+      const message = (body) => {
+        const text = Buffer.from(JSON.stringify({ id, ...body }))
+        return Buffer.concat([Buffer.from([0x81, 126, text.length >> 8, text.length & 255]), text])
+      }
+      onMessage(step, { method, params, reply: message({ result: answers[method] }), socket, message })
     })
   })
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
@@ -52,8 +54,9 @@ async function chrome(t, onMessage, accept = true) {
   return serverChrome(`http://127.0.0.1:${server.address().port}`, 500)
 }
 const closing = Buffer.from([0x88, 0])
+const input = { tab, selectors: ["#p"], kind: "password" }
 const fill = (browser) => Promise.race([
-  browser.fill({ tab, selectors: ["#p"], kind: "password", origin: found.origin, value: "made-up" }),
+  browser.inspect(input).then((destination) => browser.fill({ ...input, destination, value: "made-up" })),
   new Promise((resolve) => setTimeout(resolve, 5000, "still waiting").unref()),
 ])
 
@@ -78,4 +81,23 @@ test("fails when Chrome stops answering", async (t) => {
 test("fails when Chrome never opens the connection", async (t) => {
   const browser = await chrome(t, () => {}, false)
   await assert.rejects(fill(browser), /didn't answer/)
+})
+
+test("reports a stale document when Chrome discards the pinned entry object", async (t) => {
+  const browser = await chrome(t, (_, { method, params, reply, socket, message }) => {
+    socket.write(method === "Runtime.callFunctionOn" && params.arguments.some(({ value }) => value === "made-up")
+      ? message({ error: { code: -32000, message: "Cannot find object with given id" } })
+      : reply)
+  })
+  await assert.rejects(fill(browser), { name: "PageChangedError", message: "The page changed. Inspect it and call again." })
+})
+
+test("reports a stale document when the checked frame disappears before entry", async (t) => {
+  let worlds = 0
+  const browser = await chrome(t, (_, { method, reply, socket, message }) => {
+    socket.write(method === "Page.createIsolatedWorld" && ++worlds === 3
+      ? message({ error: { code: -32000, message: "No frame for given id found" } })
+      : reply)
+  })
+  await assert.rejects(fill(browser), { name: "PageChangedError", message: "The page changed. Inspect it and call again." })
 })

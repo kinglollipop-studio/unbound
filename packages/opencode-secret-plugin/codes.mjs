@@ -2,47 +2,122 @@
 import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
 import { setTimeout as sleep } from "node:timers/promises"
+import { getDomain } from "tldts"
 
 const chats = 10
 const mails = 10
 
+const isAt = (host, domain) => host === domain || host.endsWith(`.${domain}`)
+// Known brands and aliases are evidence only at their own domains.
+const vendors = {
+  "apple.com": ["Apple"],
+  "godaddy.com": ["GoDaddy", "Go Daddy"],
+  "google.com": ["Google"],
+  "microsoft.com": ["Microsoft"],
+  "microsoftonline.com": ["Microsoft"],
+  "twilio.com": ["Twilio"],
+  "x.com": ["X"],
+}
 const squash = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")
-const isAt = (host, site) => host === site || host.endsWith(`.${site}`)
+const knownNames = Object.values(vendors).flat().map(squash).filter((name) => name.length >= 4)
+const registeredDomain = (host) => getDomain(host, { allowPrivateDomains: true })
 
-/** The part of a host that a company's messages would use: "godaddy" for sso.godaddy.com, "bank" for www.bank.co.uk. */
-const nameOf = (host) => {
-  if (/^[\d.]+$|:/.test(host)) return ""
+const domainsOf = (host) => {
+  if (/^[\d.]+$|:/.test(host)) return [host]
   const labels = host.split(".")
-  const last = labels.at(-1).length === 2 && /^(?:co|com|org|net|gov|ac|edu)$/.test(labels.at(-2) ?? "") ? 3 : 2
-  return squash(labels.at(-last) ?? labels[0])
+  const country = labels.at(-1).length === 2 && /^(?:co|com|org|net|gov|ac|edu)$/.test(labels.at(-2) ?? "")
+  // A parent domain can identify its own subdomain, but a suffix such as com or co.uk can't.
+  return labels.slice(0, Math.max(1, labels.length - (country ? 2 : 1))).map((_, index) => labels.slice(index).join("."))
 }
 
-/**
- * The names a site goes by. `origins` are the form's and that of the page around it. What the conversation calls the
- * service counts only if it is close to the address, as Microsoft is to microsoftonline.com.
- */
-export function siteOf(origins, service = "") {
-  const pages = origins.map((origin) => new URL(origin))
-  // A code never goes over a connection that others can read.
-  if (pages.some(({ protocol, hostname }) => protocol !== "https:" && !["localhost", "127.0.0.1"].includes(hostname))) return { hosts: [], names: [] }
-  const hosts = pages.map(({ hostname }) => hostname)
-  const names = hosts.map(nameOf).filter(Boolean)
-  const called = squash(service)
-  if (called.length >= 4 && names.some((name) => name.length >= 4 && (name.includes(called) || called.includes(name)))) names.push(called)
-  return { hosts, names: [...new Set(names)] }
+const nameOf = (domain, service) => {
+  if (!domain.includes(".") || /^[\d.]+$|:/.test(domain)) return []
+  const [name] = domain.split(".")
+  const words = squash(name ?? "")
+  if (words.length < 2 || plainWords(name) || knownNames.some((known) => words.startsWith(known))) return []
+  // Infer the spelling from the domain, not a possibly longer caller label.
+  return [escape(name), [...words].map(escape).join("[\\p{Zs}\\p{Pd}.,'’&]*"),
+    ...(squash(service) === words ? [escape(service)] : [])]
 }
 
-const mentions = (text, { names }) => {
-  const words = text.toLowerCase().split(/[^\p{L}\p{N}]+/u)
-  return names.some((name) => (name.length < 4 ? words.includes(name) : squash(text).includes(name)))
+const httpsPage = (origin) => {
+  if (typeof origin !== "string" || !/^https:\/\//i.test(origin)) return undefined
+  try {
+    const url = new URL(origin)
+    if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) return undefined
+    return url
+  } catch {
+    return undefined
+  }
 }
 
-// A text such as "Your verification code is 123456" names nobody.
-const plain = new Set(`a account an and anyone app authentication be before by call code codes confirm confirmation do don enter
-  expire expires for from get give hi hello hour hours if in is it login log minute minutes never no not on one only otp
-  our passcode password pin please request requested secure security share sign t text the this time to use valid
-  verification verify we will with within you your`.split(/\s+/))
-const isPlain = (text) => (text.toLowerCase().match(/\p{L}+/gu) ?? []).every((word) => plain.has(word))
+const dnsLabel = "[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
+const dnsName = `${dnsLabel}(?:\\.${dnsLabel})*`
+const boundCode = new RegExp(`^@(${dnsName})(?: @(${dnsName}))? #([a-z0-9-]{4,12})(?: [@%](${dnsName}))?$`, "i")
+const mailbox = new RegExp(`^[^\\s@<>,;:()]+@(${dnsName})$`, "i")
+const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+const afterService = "(?= +is\\b|[!?;]|\\.(?:$|\\s)|[ \\t]*$)"
+const withoutLinks = (text) => text.replace(/(?:https?:\/\/|www\.)\S+/gi, " ")
+
+/** The browser-identified form origin is authoritative, even when it matches the top origin. */
+export function siteOf(origin, service = "", topOrigin) {
+  const page = httpsPage(origin)
+  const sameOrigin = origin === topOrigin
+  if (!page || (page.port && !sameOrigin)) return { hosts: [] }
+  const { hostname: host } = page
+  const top = httpsPage(topOrigin)
+  const vendor = Object.keys(vendors).find((domain) => isAt(host, domain))
+  const domains = domainsOf(host)
+  const registered = registeredDomain(host)
+  const brands = vendor ? vendors[vendor].map(escape) : nameOf(registered ?? domains.at(-1), service)
+  const names = [...domains.map(escape), ...brands].join("|")
+  // Names can sit anywhere in the message, but not inside another word, a different domain or a link.
+  const name = new RegExp(`(?<![\\p{L}\\p{N}._@/-])(?:${names})(?=$|[^\\p{L}\\p{N}._@/-]|\\.(?:\\s|$))`, "iu")
+  // A message that names a hostname doesn't establish a custom port. The time-bound, same-origin
+  // exception instead uses the browser's already checked document, including its actual port.
+  const topHost = top && !top.port ? top.hostname : undefined
+  return { hosts: [host], domains, registered, topHost, topDomains: topHost ? domainsOf(topHost) : [], sameOrigin,
+    named: !page.port, vendor, name }
+}
+
+const senderParts = (sender) => {
+  const from = typeof sender === "string" ? sender.trim() : ""
+  const [, display, address] = /^([^<>\r\n]*)<([^<>]+)>$/.exec(from) ?? []
+  const domain = mailbox.exec(address ?? from)?.[1].toLowerCase()
+  return { domain, display: domain ? display?.trim() : undefined }
+}
+const matchesSender = (sender, { hosts: [host], registered, vendor }) => {
+  if (!host) return false
+  const { domain } = senderParts(sender)
+  return Boolean(domain && (domain === host ||
+    (registered && registered === registeredDomain(domain)) ||
+    (vendor && Object.keys(vendors).some((site) => vendors[site][0] === vendors[vendor][0] && isAt(domain, site)))))
+}
+const mentions = (text, site) => site.name?.test(withoutLinks(text))
+const matchesSite = ({ text, sender, fromMail }, site) => matchesSender(sender, site) || mentions(text, site) ||
+  (fromMail && mentions(senderParts(sender).display ?? "", site))
+
+// Generic phone messages don't identify a recipient site. Any other words could name another service.
+const plain = new Set(`a access account an and anyone app authentication be before by call code codes confirm confirmation continue
+  did didn disregard do don enter expire expires for from get give hello here hi hour hours if ignore in is it login log
+  message minute minutes mistake never no not notice on one only or otp other our passcode password pin please request requested
+  reset s secure security sent share sign signing support t text the this time to use used valid verification verify verifying
+  was we will with within you your`.split(/\s+/))
+const plainWords = (text) => (text.toLowerCase().match(/\p{L}+/gu) ?? []).every((word) => plain.has(word))
+const unnamedText = (text, codes, sender) => {
+  if (sender && !/^[+\d\s()-]+$/.test(sender)) return false
+  // Remove the candidate values before examining surrounding words, including codes containing letters.
+  return plainWords(codes.reduce((message, code) => message.replaceAll(code, ""), text))
+}
+const explicitDomain = new RegExp(`\\b(?:code|passcode|pin|otp) for (?:https?://)?(${dnsLabel}(?:\\.${dnsLabel})+)(?=$|[^\\w.-]|\\.(?:$|\\s))`, "giu")
+const namedSubject = new RegExp(`\\b(?:code|passcode|pin|otp) for ([\\p{L}][\\p{L}\\p{N}. -]{0,70}?)${afterService}`, "gimu")
+const namesAnother = (text, site) => {
+  const labels = text.matchAll(/(?:^|\n)[ \t]*(?:[\w-]+ is )?your ([^\r\n:]+?) (?:codes?|passcode|pin|otp)\b/gimu)
+  const prefix = text.matchAll(/^[ \t]*([\p{L}][\p{L}\p{N}. -]{0,70}):[ \t]+(?=[^\r\n]*\b(?:codes?|passcode|pin|otp)\b)/gimu)
+  const subject = text.matchAll(namedSubject)
+  return [...text.matchAll(explicitDomain)].some(([, domain]) => !site.domains.includes(domain.toLowerCase())) ||
+    [...labels, ...prefix, ...subject].some(([, label]) => !plainWords(label) && !mentions(label, site))
+}
 
 const word = "(?:codes?|passcode|pin|otp|password|token)"
 const digits = "\\d{3}[ -]\\d{3}|\\d{4,8}"
@@ -50,35 +125,57 @@ const mixed = "(?=[A-Z-]*\\d)[A-Z\\d]{4,10}|[A-Z\\d]{3,4}-[A-Z\\d]{3,4}"
 // Not part of a phone number, a price, a date, a time or a longer word.
 const before = "(?<![\\w$€£+#/.,=&%-]|\\d )"
 const after = "(?![\\w/:%]|-\\w| \\d|[.,]\\d)"
+const signInInstruction = new RegExp(`\\b(?:use|enter|type) (?:${digits}|${mixed}) to (?:sign[- ]in|log[- ]in)\\b`, "i")
 const surest = [
   // The prefix of a code such as G-123456 isn't part of what is typed.
   new RegExp(`\\b${word}\\b(?: is|:| is:)?\\s*(?:[A-Z]{1,3}-(?=\\d{4}))?${before.replace("-]", "]")}(${digits}|${mixed})${after}`, "gi"),
   new RegExp(`${before}(?:[A-Z]{1,3}-(?=\\d{4}))?(${digits}|${mixed}) is (?:your|the)\\b`, "gi"),
+  new RegExp(`\\b(?:use|enter|type) (${digits}|${mixed}) to (?:verify|confirm|continue|sign[- ]in|log[- ]in|reset|authenticate)\\b`, "gi"),
   new RegExp(`^[ \\t]*(${digits}|${mixed})[ \\t]*$`, "gim"),
 ]
 const any = new RegExp(`${before}(?:[A-Z]{1,3}-(?=\\d{4}))?(${digits})${after}`, "g")
 
-/** The one code in a message, or undefined if there is none or it isn't clear which part it is. */
-export function codeIn(text) {
-  if (!/\b(?:codes?|passcode|pin|otp|one[- ]time|verification|verify)\b/i.test(text)) return undefined
+const valuesIn = (text) => {
   const clean = text.replace(/https?:\S+/gi, " ")
+  if (!/\b(?:codes?|passcode|pin|otp|one[- ]time|verification|verify)\b/i.test(clean) && !signInInstruction.test(clean)) return []
   const found = (patterns) => new Set(patterns.flatMap((pattern) => [...clean.matchAll(pattern)].map(([, code]) => code))
     // Letters in a code are capitals. Digits alone are typed without the gap that makes them easier to read.
     .filter((code) => code === code.toUpperCase()).map((code) => (/[A-Z]/.test(code) ? code : code.replace(/\D/g, ""))))
   const sure = found(surest)
-  const codes = sure.size ? sure : found([any])
-  return codes.size === 1 ? [...codes][0] : undefined
+  return [...(sure.size ? sure : found([any]))]
+}
+const single = (codes) => codes.length === 1 ? codes[0] : undefined
+
+/** The one code in a message, or undefined if there is none or it isn't clear which part it is. */
+export const codeIn = (text) => single(valuesIn(text))
+
+const valuesFor = (message, site) => {
+  const { text, sender, fromMail, isNew } = message
+  const [host] = site.hosts
+  if (!host) return []
+  const footer = text.trimEnd().split("\n").at(-1).trim()
+  if (footer.startsWith("@")) {
+    // A footer takes precedence over weaker evidence; malformed or mismatched bindings must not fall back to it.
+    if (!site.named) return []
+    const [, first, beforeCode, code, afterCode] = boundCode.exec(footer) ?? []
+    const outer = first?.toLowerCase()
+    const embedded = (beforeCode ?? afterCode)?.toLowerCase()
+    if (embedded) {
+      const appleInICloud = host === "idmsa.apple.com" && ["icloud.com", "www.icloud.com"].includes(site.topHost) &&
+        outer === "apple.com" && embedded === "apple.com"
+      return !fromMail && !(beforeCode && afterCode) &&
+        site.domains.includes(embedded) && (site.topDomains.includes(outer) || appleInICloud) ? [code] : []
+    }
+    return site.domains.includes(outer) ? [code] : []
+  }
+  const codes = valuesIn(text)
+  if (!codes.length || namesAnother(text, site)) return []
+  if (site.named && matchesSite(message, site)) return codes
+  return !fromMail && site.sameOrigin && isNew && unnamedText(text, codes, sender) ? codes : []
 }
 
-/** The code in a message that is about this site. */
-export function codeFor({ text, sender, isNew }, site) {
-  if (site.hosts.length === 0) return undefined
-  // Some messages say which site they are for, on a last line such as "@example.com #123456".
-  const bound = /^@([a-z0-9.-]+)(?: @[a-z0-9.-]+)? #([a-z0-9-]{4,12})(?:\s|$)/im.exec(text.trim().split("\n").at(-1))
-  if (bound) return site.hosts.some((host) => isAt(host, bound[1].toLowerCase())) ? bound[2] : undefined
-  if (!mentions(`${sender ?? ""}\n${text}`, site) && !(isNew && sender === undefined && isPlain(text))) return undefined
-  return codeIn(text)
-}
+/** The code in a single message about this site, if only one can be found. */
+export const codeFor = (message, site) => single(valuesFor(message, site))
 
 /** `command` starts the reading half of Unbound's iMessage server, the same way OpenCode does. */
 export const texts = ({ command }) => () => {
@@ -114,7 +211,7 @@ export const texts = ({ command }) => () => {
       const found = []
       for (const { id } of conversations.filter((chat) => !chat.is_group && Date.parse(chat.last_message_at) > since)) {
         const { messages } = await read("get_conversation", { chat_id: id, limit: 5 })
-        found.push(...messages.filter(({ is_from_me, text }) => !is_from_me && text).map(({ created_at, text }) => ({ at: Date.parse(created_at), text })))
+        found.push(...messages.filter(({ is_from_me, text }) => !is_from_me && text).map(({ created_at, text, sender }) => ({ at: Date.parse(created_at), text, sender })))
       }
       return found
     },
@@ -127,7 +224,10 @@ const toText = (body) => body
   .replace(/&nbsp;|&#160;|\u00a0/g, " ").replace(/&#8203;|&zwnj;|[\u200b-\u200d\u034f\u00ad]/g, "")
 
 /** The start of a mail without its last word or number, which may be only half there. */
-const uncut = (text) => String(text ?? "").replace(/[\d\s-]*\S*$/, "")
+const uncut = (body) => {
+  const text = String(body ?? "")
+  return /[.!?;]\s*$/.test(text) && !/\.\.\.\s*$/.test(text) ? text : text.replace(/[\d\s-]*\S*$/, "")
+}
 
 /** Gmail through Composio. `execute` runs OpenCode's own Composio tool, so OpenCode keeps the sign-in and its rules apply. */
 export const mail = (execute) => () => {
@@ -147,32 +247,34 @@ export const mail = (execute) => () => {
   return {
     pause: 5000,
     look: async (since, site) => {
+      if (!site.named) return []
       const query = `in:anywhere -in:sent -in:drafts after:${Math.floor(since / 1000)}`
       const [list] = await run([{ tool_slug: "GMAIL_FETCH_EMAILS", arguments: { query, max_results: mails, verbose: false, include_payload: false } }])
       if (!list) throw new Error("Mail can't be read.")
       const found = (list.messages ?? []).map((item) => ({
-        id: item.messageId, at: Date.parse(item.messageTimestamp), sender: String(item.sender ?? ""),
+        id: item.messageId, at: Date.parse(item.messageTimestamp), sender: String(item.sender ?? ""), fromMail: true,
         text: toText(`${item.subject ?? ""}\n${uncut(item.preview?.body)}`),
       }))
-      // The list has only the start of each mail. Open the ones about this site whose code comes later.
-      const open = found.filter((item) => item.at > since && !read.has(item.id) && mentions(`${item.sender}\n${item.text}`, site) && !codeFor(item, site))
+      // A preview can contain a code and omit the last line that says which site it is for.
+      const open = found.filter((item) => item.at > since && !read.has(item.id) && (matchesSite(item, site) || codeFor(item, site)))
       if (open.length) {
         // Asked for by its second, because fetching a mail by its id gives a large one shortened.
         // Gmail sometimes finds nothing at first, so a later look asks for more time around it, three times in all.
         const around = (id) => (missed.has(id) ? 30 : 2)
         const full = await run(open.map(({ id, at }) => ({ tool_slug: "GMAIL_FETCH_EMAILS", arguments: {
           query: `in:anywhere after:${Math.floor(at / 1000) - around(id)} before:${Math.floor(at / 1000) + around(id)}`, max_results: missed.has(id) ? mails : 3, verbose: true, include_payload: false,
-        } })))
+        } }))).catch(() => [])
         open.forEach(({ id }, index) => {
           if (!full[index]) return
-          const item = full[index].messages?.find(({ messageId }) => messageId === id)
+          const item = !full[index].shortened && full[index].messages?.find(({ messageId, messageText }) => messageId === id && messageText)
           const tries = missed.get(id) ?? 1
           if (!item && tries < 3) return missed.set(id, tries + 1)
-          const messageText = item?.messageText ?? ""
-          read.set(id, toText(full[index].shortened ? uncut(messageText) : messageText))
+          read.set(id, item ? toText(`${item.subject ?? ""}\n${item.messageText}`) : null)
         })
       }
-      return found.map((item) => ({ ...item, text: read.has(item.id) ? `${item.text}\n${read.get(item.id)}` : item.text }))
+      // If the full body isn't available, a clear, complete code in the preview still counts when
+      // the sender's own address matches. Don't use a preview on a name or display label alone.
+      return found.map((item) => ({ ...item, text: read.get(item.id) ?? (matchesSender(item.sender, site) ? item.text : "") }))
     },
     close: () => stop.abort(),
   }
@@ -180,32 +282,51 @@ export const mail = (execute) => () => {
 
 /** Looks in all `sources` from `since` on. `used` remembers, for each site, when the last message was sent whose code was used. */
 export function searchCodes(sources, site, { since, started = Date.now(), used }) {
-  const open = sources.map((source) => source())
+  const open = sources.map((source) => ({ ...source(), messages: [], nextAt: 0, failed: 0 }))
   const key = site.hosts[0]
-  const watch = async ({ look, pause }, stop) => {
-    let failed = 0
+  const fresh = started - 60_000
+  const read = (source, from) => source.pending ??= Promise.resolve()
+    .then(() => source.look(from, site))
+    .then((messages) => { source.messages = messages; source.failed = 0 }, () => { source.failed++ })
+    .finally(() => { source.nextAt = Date.now() + source.pause; source.pending = undefined })
+  const watch = async (stop) => {
+    const refreshed = new Set()
     while (!stop.aborted) {
       const from = Math.max(since, used.get(key) ?? 0)
-      try {
-        const messages = await look(from, site)
-        failed = 0
-        const found = messages.filter(({ at }) => at > from).sort((a, b) => b.at - a.at)
-          .map((message) => ({ at: message.at, code: codeFor({ ...message, isNew: message.at > started - 60_000 }, site) })).find(({ code }) => code)
-        if (found) return found
-      } catch (error) {
-        if (++failed === 2) throw error
+      const now = Date.now()
+      // Compare the current snapshots before choosing a code. An SMS and a mail should not race
+      // each other just because one source's first read was faster.
+      await Promise.all(open.filter((source) => source.pending || (source.failed < 2 && source.nextAt <= now))
+        .map((source) => read(source, from)))
+      if (stop.aborted) return
+      const found = open.flatMap(({ messages }) => messages).filter(({ at }) => at > from).sort((a, b) => b.at - a.at)
+        .flatMap((message) => valuesFor({ ...message, isNew: message.at >= fresh }, site).map((code) => ({ at: message.at, code })))
+      const recent = found.filter(({ at }) => at >= fresh)
+      if (new Set(recent.map(({ code }) => code)).size > 1) return { ambiguous: true }
+      if (found.length) {
+        // A slower source can leave another snapshot due for its next read before we use the code.
+        const due = open.filter((source) => source.failed < 2 && source.nextAt <= Date.now() && !refreshed.has(source))
+        if (due.length) {
+          due.forEach((source) => refreshed.add(source))
+          continue
+        }
+        // An older named message can still match, but not when that very message has competing codes.
+        return new Set(found.filter(({ at }) => at === found[0].at).map(({ code }) => code)).size === 1
+          ? found[0] : { ambiguous: true }
       }
-      await sleep(pause, undefined, { signal: stop })
+      const nextAt = Math.min(...open.filter(({ failed }) => failed < 2).map((source) => source.nextAt))
+      if (nextAt === Infinity) return
+      await sleep(Math.max(0, nextAt - Date.now()), undefined, { signal: stop })
     }
-    throw new Error("Stopped")
   }
   return {
-    /** The first code found, or undefined when `signal` ends the search or nothing can be read. */
+    /** A code, an ambiguity the owner has to resolve, or undefined when the search ends without a match. */
     next: (signal) => {
       if (site.hosts.length === 0 || signal.aborted) return Promise.resolve(undefined)
+      for (const source of open) if (source.failed >= 2) source.failed = 0
       const stopped = new Promise((resolve) => signal.addEventListener("abort", () => resolve(undefined), { once: true }))
       const done = new AbortController()
-      return Promise.race([Promise.any(open.map((source) => watch(source, AbortSignal.any([signal, done.signal])))).catch(() => undefined), stopped])
+      return Promise.race([watch(AbortSignal.any([signal, done.signal])).catch(() => undefined), stopped])
         .finally(() => done.abort())
     },
     close: () => open.forEach((source) => source.close()),

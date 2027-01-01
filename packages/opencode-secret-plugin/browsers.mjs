@@ -1,10 +1,18 @@
 // Types a value into a page without it passing through a tool call, a file or a command line.
 import { spawn } from "node:child_process"
+import { randomUUID } from "node:crypto"
 
 const patience = 20_000
 
 export class PageError extends Error {
   name = "PageError"
+}
+
+export class PageChangedError extends PageError {
+  name = "PageChangedError"
+  constructor(message = "The page changed. Inspect it and call again.") {
+    super(message)
+  }
 }
 
 // Runs in the page. Only a box made for this kind of value may receive it.
@@ -14,8 +22,6 @@ const inspect = (selectors, kind) => {
     if (!(box instanceof HTMLInputElement) || !types.includes(box.type) || box.disabled || box.readOnly) return "wrong"
     if (!box.checkVisibility({ visibilityProperty: true }) || box.closest("[inert]")) return "hidden"
   }
-  // A page's own address, or that of the page that wrote an embedded form without one. A sandboxed form has none: "null".
-  const origin = self.origin
   // The conversation often can't look inside an embedded form, so a selector that finds nothing gets the ones that would.
   const offers = () => [...document.querySelectorAll("input")].filter((box) => !problem(box)).flatMap((box) => {
     const names = ["id", "name", "autocomplete"].filter((name) => box.getAttribute(name))
@@ -24,19 +30,19 @@ const inspect = (selectors, kind) => {
   }).slice(0, 8)
   for (const selector of selectors) {
     const found = document.querySelectorAll(selector)
-    if (found.length === 0) return { problem: "missing", origin, offers: offers() }
+    if (found.length === 0) return { problem: "missing", offers: offers() }
     if (found.length > 1) return { problem: "several" }
     const wrong = problem(found[0])
     if (wrong) return { problem: wrong }
   }
-  return { origin }
+  return {}
 }
 
 // Runs in the page, in one go: the box that was checked gets the value, or nothing does. Keys sent to the page would go
 // to whatever has the focus by then, such as the email box, where the value can be read.
-const enter = (inspect, selector, kind, origin, value) => {
+const enter = (inspect, selector, kind, value) => {
   const found = inspect([selector], kind)
-  if (found.problem || found.origin !== origin) return found
+  if (found.problem) return found
   const box = document.querySelector(selector)
   if (box.maxLength >= 0 && value.length > box.maxLength) return { problem: "short" }
   box.focus()
@@ -73,8 +79,6 @@ const locate = async (main, frames) => {
   return { found: { problem: "missing", offers: offers.slice(0, 8) } }
 }
 
-const call = (work, ...values) => `(${work})(${values.map((value) => typeof value === "function" ? `(${value})` : JSON.stringify(value)).join(", ")})`
-
 const problems = {
   missing: "A box wasn't found on that page. Look at the page again and pass a CSS selector for each box.",
   forms: "More than one embedded form on that page has such a box. Pass a more exact CSS selector.",
@@ -86,14 +90,35 @@ const problems = {
   refused: "The page didn't take what was typed.",
 }
 const check = (found) => {
+  if (found?.problem === "changed") throw new PageChangedError()
   if (!found || found.problem) {
     const offers = found?.offers?.length
       ? ` Boxes showing now: ${found.offers.map(({ origin, selector }) => `${selector} (${origin})`).join(", ")}.`
       : ""
     throw new PageError((problems[found?.problem] ?? "The page couldn't be read.") + offers)
   }
-  if (!/^https?:/.test(found.origin)) throw new PageError("Only web pages can be filled in.")
-  return found.origin
+  return found
+}
+
+const webOrigin = (address, origin) => {
+  try {
+    const url = new URL(address)
+    if (["https:", "http:"].includes(url.protocol) && url.origin === origin) return origin
+  } catch {}
+}
+const inlineAddress = (address) => /^about:(?:blank|srcdoc)(?:[?#]|$)/.test(address)
+const bindingOf = (top, target) => ({ origin: target?.origin, topOrigin: top.origin, top: top.id, document: target?.id })
+const destinationOf = (top, target) => {
+  if (!target?.origin || !top?.origin || !target.id || !top.id) throw new PageError("Only web pages can be filled in.")
+  return bindingOf(top, target)
+}
+const matchesTop = (expected, top) => expected.top === top.id && expected.topOrigin === top.origin
+const matchesDocument = (expected, form) => expected.document === form?.id && expected.origin === form?.origin
+export const sameDestination = (expected, current) => {
+  if (!expected || expected.origin !== current.origin || expected.topOrigin !== current.topOrigin ||
+      expected.top !== current.top || expected.document !== current.document) {
+    throw new PageChangedError()
+  }
 }
 
 /** What goes into each box: the same password in all, or a character of the code in each. */
@@ -107,40 +132,55 @@ const share = (kind, selectors, value) => {
 
 /** Chrome on this server, through its debugging port on 127.0.0.1. */
 export function serverChrome(endpoint, timeout = patience) {
-  const open = async (tab) => {
+  const open = async (tab, filling = false) => {
     const pages = await fetch(`${endpoint}/json`, { signal: AbortSignal.timeout(timeout) })
       .then((reply) => reply.json())
       .catch(() => { throw new PageError("Chrome on the server isn't running.") })
     const matches = pages.filter((page) => page.type === "page" && page.url === tab)
+    if (filling && !matches.length) throw new PageChangedError()
     if (matches.length !== 1) throw new PageError(matches.length
       ? "Two tabs show that page. Close one of them first."
       : "No tab shows that page. Pass the tab's full current address.")
     return connect(matches[0].webSocketDebuggerUrl, timeout)
   }
-  const find = ({ page, selectors, kind }) => {
+  const find = async ({ page, selectors, kind }, expected) => {
     const form = (frame) => ({
       ...frame,
-      inspect: () => frame.run(inspect, selectors, kind),
+      inspect: async () => ({ ...await frame.run(inspect, selectors, kind), origin: frame.origin }),
     })
-    return page.main().then((main) => locate(form(main), async () => (await page.embedded()).map(form)))
+    const main = await page.main()
+    if (expected && !matchesTop(expected, main)) throw new PageChangedError()
+    let seen
+    const embedded = async () => seen ??= await page.embedded()
+    const selected = await locate(form(main), async () => (await embedded()).frames.map(form))
+    if (expected && selected.found.problem && !matchesDocument(expected, main)) {
+      // A box can disappear without changing the document. Check for that document even if it no longer offers any boxes.
+      const { frames, complete } = await embedded()
+      if (complete && !frames.some((frame) => matchesDocument(expected, frame))) throw new PageChangedError()
+    }
+    if (expected && !selected.found.problem) sameDestination(expected, bindingOf(main, selected.form))
+    return { main, ...selected }
   }
   return {
-    inspect: async ({ tab, selectors, kind }) => {
-      const page = await open(tab)
+    inspect: async ({ tab, selectors, kind, destination }) => {
+      const page = await open(tab, Boolean(destination))
       try {
-        return check((await find({ page, selectors, kind })).found)
+        const { main, form, found } = await find({ page, selectors, kind }, destination)
+        check(found)
+        return destinationOf(main, form)
       } finally {
         page.close()
       }
     },
-    fill: async ({ tab, selectors, kind, origin, value }) => {
+    fill: async ({ tab, selectors, kind, destination, value }) => {
       const values = share(kind, selectors, value)
-      const page = await open(tab)
+      if (!destination) throw new PageChangedError()
+      const page = await open(tab, true)
       try {
-        const { form, found } = await find({ page, selectors, kind })
-        if (check(found) !== origin) throw new PageError("The page changed to another site.")
+        const { form, found } = await find({ page, selectors, kind }, destination)
+        check(found)
         for (const [index, selector] of selectors.entries()) {
-          if (check(await form.run(enter, inspect, selector, kind, origin, values[index])) !== origin) throw new PageError("The page changed to another site.")
+          check(await form.run(enter, inspect, selector, kind, values[index]))
         }
       } finally {
         page.close()
@@ -184,7 +224,14 @@ async function connect(url, timeout) {
         waiting.set(id, { resolve, reject })
         socket.send(JSON.stringify({ id, method, params, sessionId }))
       })
-      if (reply.error) throw new PageError("Chrome refused to fill in the page.")
+      if (reply.error) {
+        const { code, message } = reply.error
+        const stale = (method === "Page.createIsolatedWorld" && message === "No frame for given id found") ||
+          (method.startsWith("Runtime.") && message === "Cannot find context with specified id") ||
+          (method === "Runtime.callFunctionOn" && message === "Cannot find object with given id")
+        if (code === -32000 && stale) throw new PageChangedError()
+        throw new PageError("Chrome refused to fill in the page.")
+      }
       return reply.result
     } finally {
       clearTimeout(timer)
@@ -203,7 +250,11 @@ async function connect(url, timeout) {
       arguments: values,
       returnByValue: true,
     }, session)).value
-  const frame = (session, frameId, parent) => {
+  const frame = (session, info, parent) => {
+    const { id: frameId, loaderId, url, securityOrigin } = info
+    // CDP attests both the effective origin and the direct parent. An inline URL by itself proves neither.
+    const origin = webOrigin(url, securityOrigin) ?? (inlineAddress(url) && parent?.origin &&
+      info.parentId === parent.frameId && securityOrigin === parent.origin ? securityOrigin : undefined)
     const showing = async () => {
       if (!parent) return true
       const { backendNodeId } = await send("DOM.getFrameOwner", { frameId }, parent.session)
@@ -212,7 +263,9 @@ async function connect(url, timeout) {
     }
     return {
       session,
-      id: frameId,
+      frameId,
+      id: `${frameId}:${loaderId}`,
+      origin: loaderId ? origin : undefined,
       showing,
       /** Functions among the values go along as functions. The page's own scripts can't see or change any of it. */
       run: async (work, ...values) => {
@@ -221,14 +274,18 @@ async function connect(url, timeout) {
           ? { objectId: result(await send("Runtime.evaluate", { expression: `(${value})`, contextId }, session)).objectId }
           : { value }))
         const { objectId } = result(await send("Runtime.evaluate", { expression: "globalThis", contextId }, session))
+        // Pin the execution object first, then attest its frame's current loader. Chrome won't run this
+        // function on a replacement document if it navigates between this check and the call.
+        const current = (await tree(session, parent)).find((each) => each.frameId === frameId)
+        if (current?.id !== `${frameId}:${loaderId}` || current.origin !== origin) throw new PageChangedError()
         return callOn(objectId, work, passed, session)
       },
     }
   }
   const tree = async (session, parentOf) => {
     const frames = []
-    const add = ({ frame: { id }, childFrames = [] }, parent) => {
-      const here = frame(session, id, parent)
+    const add = ({ frame: info, childFrames = [] }, parent) => {
+      const here = frame(session, info, parent)
       frames.push(here)
       for (const child of childFrames) add(child, here)
     }
@@ -241,14 +298,31 @@ async function connect(url, timeout) {
     await send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, session)
     const others = attached.filter(({ inside, targetInfo }) => inside === session && targetInfo.type === "iframe")
     const deeper = await Promise.all(others.map(({ sessionId, targetInfo }) =>
-      all(sessionId, frames.find(({ id }) => id === targetInfo.parentFrameId) ?? frames[0]).catch(() => [])))
-    return [...frames, ...deeper.flat()]
+      all(sessionId, frames.find(({ frameId }) => frameId === targetInfo.parentFrameId) ?? frames[0])
+        .catch(() => ({ frames: [], complete: false }))))
+    return { frames: [...frames, ...deeper.flatMap(({ frames }) => frames)], complete: deeper.every(({ complete }) => complete) }
   }
   return {
     close: () => socket.close(),
     main: async () => (await tree())[0],
-    embedded: async () => (await all()).slice(1),
+    embedded: async () => {
+      const { frames, complete } = await all()
+      return { frames: frames.slice(1), complete }
+    },
   }
+}
+
+// Runs only in Browse's isolated world. For an inline document, the effective origin must also match Chrome's
+// direct ancestor origin and the parent we inspected. The document marker lives on the isolated DOM wrapper:
+// the page cannot read or copy it, and its replacement, even at the same URL, doesn't inherit it.
+const ownerDocument = (seed, parentOrigin, inlineAddress) => {
+  const url = location
+  const effective = globalThis.origin
+  const origin = /^(https?):$/.test(url.protocol) && url.origin === effective ? effective
+    : inlineAddress(url.href) && parentOrigin && parentOrigin === effective && url.ancestorOrigins[0] === effective ? effective : null
+  const key = Symbol.for("unbound.secret.document")
+  if (seed && !document[key]) Object.defineProperty(document, key, { value: seed })
+  return { origin, id: document[key] }
 }
 
 /** The owner's own Chrome, through OpenCode Browse. The script goes in on stdin, which other programs can't list. */
@@ -275,32 +349,97 @@ export function ownerChrome({ command, environment }) {
     const output = await run(tab, `const result = await (async () => { ${body} })(); return ${JSON.stringify(mark)} + JSON.stringify(result) + "\\n"`)
     const line = output.split("\n").find((text) => text.includes(mark))
     if (!line) throw new PageError("Chrome didn't answer.")
-    return JSON.parse(line.slice(line.indexOf(mark) + mark.length))
+    try {
+      return JSON.parse(line.slice(line.indexOf(mark) + mark.length))
+    } catch {
+      throw new PageError("Chrome didn't answer.")
+    }
   }
-  // Browse runs one script at a time, so the whole search goes along with it.
-  const find = (selectors, kind) => `
-    const isShowing = ${isShowing}
-    const form = (frame) => ({
-      frame,
-      inspect: () => frame.evaluate(${JSON.stringify(call(inspect, selectors, kind))}),
-      showing: async () => {
-        for (let here = frame; here.parentFrame(); here = here.parentFrame()) {
-          if (!(await (await here.frameElement()).evaluate(isShowing))) return false
-        }
-        return true
-      },
-    })
-    const main = page.mainFrame()
-    let { form: target, found } = await (${locate})(form(main), async () => page.frames().filter((frame) => frame !== main).map(form))`
+  // Use Browse's native frame selector and isolated eval, rather than the Playwright-style page.frames()
+  // adapter, which lists only the main frame. The frame selector is just a way to reach a document, never proof of its identity.
+  const find = (selectors, kind, destination) => `
+    const evaluate = (frame, expression, arg) => browse.eval({ frame, expression, arg, world: "isolated" })
+    const field = ${JSON.stringify({ selectors, kind })}
+    const seed = ${JSON.stringify(randomUUID())}
+    const expected = ${JSON.stringify(destination ?? null)}
+    async function make(frame, visible, path, parentOrigin) {
+      const here = await evaluate(frame, ${JSON.stringify(`(_, { seed, path, field, parentOrigin }) => ({
+        ...(${ownerDocument})(seed + ":" + path, parentOrigin, ${inlineAddress}),
+        ...(${inspect})(field.selectors, field.kind),
+        children: Array.from(document.querySelectorAll("iframe,frame"), ${isShowing}),
+      })`)}, { seed, path, field, parentOrigin })
+      const form = { frame, path, visible, parentOrigin, ...here, inspect: () => here, showing: () => visible }
+      return form
+    }
+    const url = page.url()
+    const main = await make(undefined, true, "")
+    async function embedded(main) {
+      const forms = []
+      let complete = true
+      const walk = async (parent) => {
+        await Promise.all(parent.children.map(async (showing, index) => {
+          const frame = (parent.frame ? parent.frame + " >> internal:control=enter-frame >> " : "") + "css=iframe,frame >> nth=" + index
+          const child = await make(frame, parent.visible && showing, parent.path + "/" + index, parent.origin).catch(() => null)
+          if (!child) { complete = false; return }
+          forms.push(child)
+          await walk(child)
+        }))
+      }
+      await walk(main)
+      return { forms, complete }
+    }
+    let seen
+    const frames = async () => (seen ??= await embedded(main)).forms
+    const { form: target, found } = await (${locate})(main, frames)
+    const result = { found, topMatches: main.origin && (url === main.origin || url.startsWith(main.origin + "/")),
+      main: { id: main.id, origin: main.origin }, target: target && { id: target.id, origin: target.origin } }
+    const sameTop = (form) => (${matchesTop})(expected, form)
+    const sameDocument = (form) => (${matchesDocument})(expected, form)
+    const changed = { ...result, found: { problem: "changed" } }
+    const absent = ({ forms, complete }) => complete && !forms.some(sameDocument)
+    const selection = await (async () => {
+      if (!expected) return result
+      if (!result.topMatches || !sameTop(main)) return changed
+      if (!found.problem) return sameDocument(target) ? result : changed
+      if (!sameDocument(main) && absent(seen ??= await embedded(main))) return changed
+      return result
+    })()
+  `
+  const checked = ({ found, topMatches, main, target }) => {
+    check(found)
+    if (!topMatches && main.origin) throw new PageChangedError()
+    return destinationOf(main, target)
+  }
   return {
-    inspect: async ({ tab, selectors, kind }) => check(await act(tab, `${find(selectors, kind)}; return found`)),
-    fill: async ({ tab, selectors, kind, origin, value }) => {
+    inspect: async ({ tab, selectors, kind, destination }) => checked(await act(tab, `${find(selectors, kind, destination)}; return selection`)),
+    fill: async ({ tab, selectors, kind, destination, value }) => {
       const values = share(kind, selectors, value)
-      const steps = selectors.map((selector, index) => `
-        if (found.problem || found.origin !== ${JSON.stringify(origin)}) return found
-        found = await target.frame.evaluate(${JSON.stringify(call(enter, inspect, selector, kind, origin, values[index]))})`)
-      const found = await act(tab, `${find(selectors, kind)}; ${steps.join("\n")}; return found`)
-      if (check(found) !== origin) throw new PageError("The page changed to another site.")
+      if (!destination) throw new PageChangedError()
+      const step = `(_, { expectedDocument, origin, parentOrigin, selector, kind, value }) => {
+        const current = (${ownerDocument})(undefined, parentOrigin, ${inlineAddress})
+        if (current.id !== expectedDocument || current.origin !== origin) return { problem: "changed" }
+        return (${enter})(${inspect}, selector, kind, value)
+      }`
+      const result = await act(tab, `${find(selectors, kind, destination)}
+        if (selection.found.problem) return selection
+        for (const [index, selector] of field.selectors.entries()) {
+          let at
+          try {
+            at = await evaluate(target.frame, ${JSON.stringify(step)}, {
+              expectedDocument: expected.document, origin: expected.origin, parentOrigin: target.parentOrigin,
+              selector, kind: field.kind, value: ${JSON.stringify(values)}[index],
+            })
+          } catch (error) {
+            // A detached frame may fail before the atomic check can report its old marker as stale.
+            const top = await make(undefined, true, "").catch(() => null)
+            if (top && (!sameTop(top) || (!sameDocument(top) && absent(await embedded(top))))) return changed
+            throw error
+          }
+          if (!at || at.problem) return { ...result, found: at ?? { problem: "changed" } }
+        }
+        return result
+      `)
+      sameDestination(destination, checked(result))
     },
   }
 }

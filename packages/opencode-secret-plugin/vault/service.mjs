@@ -3,7 +3,7 @@ import { chmod, mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs
 import { createServer } from "node:http"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { ownerChrome, PageError, serverChrome } from "../browsers.mjs"
+import { ownerChrome, PageChangedError, PageError, sameDestination, serverChrome } from "../browsers.mjs"
 import { hide, isHiding, redact } from "../hide.mjs"
 import { openVault, VaultError } from "./onepassword.mjs"
 
@@ -50,20 +50,22 @@ export async function startService({ socket, stateDir, browsers: settings, conne
       vault = undefined
       return { connected: false }
     },
-    fill: async ({ browser: name, tab, selectors, kind, account, service }) => {
+    fillBound: async ({ browser: name, tab, selectors, kind, account, service, destination }) => {
       const open = await current()
       if (!open) return { status: "none" }
       const browser = browsers[name]
       if (!browser) return { status: "none" }
-      const origin = await browser.inspect({ tab, selectors, kind })
+      const checked = await browser.inspect({ tab, selectors, kind, destination })
+      sameDestination(destination, checked)
+      const { origin, topOrigin } = checked
       const found = kind === "new_password"
         ? await open.create({ origin, account, service })
-        : await open.find({ origin, account, kind })
+        : await open.find({ origin, topOrigin, account, kind })
       if (!found.value) return found.accounts.length > 1 || (account && found.accounts.length)
         ? { status: "choose", accounts: found.accounts }
         : { status: "none" }
       hide(found.value, kind === "code" ? codeLife : undefined)
-      await browser.fill({ tab, selectors, kind, origin, value: found.value })
+      await browser.fill({ tab, selectors, kind, destination: checked, value: found.value })
       return { status: "filled", account: found.account, site: origin, vault: open.name }
     },
     redact: async ({ texts }) => ({ texts: redact(texts) }),
@@ -92,6 +94,9 @@ export async function startService({ socket, stateDir, browsers: settings, conne
       reply(200, await action(await read(request)))
     } catch (error) {
       // Nothing is logged. Only messages written here are passed on.
+      if (error instanceof PageChangedError) {
+        return reply(200, { status: "page_changed", message: new PageChangedError().message })
+      }
       const page = error instanceof PageError
       const known = page || error instanceof VaultError
       reply(known ? 200 : 500, { status: page ? "page_error" : "failed",

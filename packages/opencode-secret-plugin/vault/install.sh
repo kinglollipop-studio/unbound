@@ -46,6 +46,8 @@ fi
 rm -rf "$release.new"
 mkdir -p "$release.new"
 cp -R index.mjs browsers.mjs hide.mjs mac.mjs owner.mjs shared.mjs codes.mjs vault-client.mjs package.json README.md vault "$release.new/"
+mkdir -p "$release.new/node_modules"
+cp -R node_modules/tldts node_modules/tldts-core "$release.new/node_modules/"
 archive=$(mktemp)
 trap 'rm -f "$archive"' EXIT
 curl -fsSL "https://nodejs.org/dist/$node/node-$node-linux-x64.tar.xz" -o "$archive"
