@@ -34,6 +34,11 @@ jobs:
         run: |
           npm ci --prefix .github/test-dependencies --ignore-scripts --no-audit --no-fund
           npm ci --prefix packages/opencode-public-links-plugin/named --ignore-scripts --no-audit --no-fund
+      - name: Install FFmpeg for media tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffmpeg -version
       - name: Install the locked browsers on the hosted runner
         run: node .github/test-dependencies/node_modules/playwright-core/cli.js install --with-deps chromium webkit
       - name: Run offline Node tests
