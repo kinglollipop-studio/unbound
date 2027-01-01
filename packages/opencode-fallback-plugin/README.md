@@ -1,4 +1,4 @@
-# `@unbound/opencode-fallback` 0.2.15
+# `@unbound/opencode-fallback` 0.2.16
 
 An opt-in plugin for stock OpenCode. When an agent's model fails, the conversation moves to that agent's fallback model and answers the same message. When a plan runs out, the conversation pauses and asks first.
 
@@ -15,7 +15,7 @@ It never moves when the model declined the content, when the conversation is too
 
 ### OpenScale DeepSeek capacity
 
-Set `"waitForOpenScaleCapacity": true` in this plugin's options to keep `openscale-plan/deepseek/…` on the plan when its stream reports `model_at_capacity`. OpenCode keeps the turn open and retries the failed step; the plugin only lengthens the native retry delays. Ten retries span about 15 minutes of waiting, plus time spent on the requests. This error never switches models or marks the model unavailable to other conversations. If the retries run out, OpenCode shows the failure; the plugin does not send a new prompt or reopen a stopped turn. Other errors keep their existing behavior. Remove the option to restore the previous policy.
+Set `"waitForOpenScaleCapacity": true` in this plugin's options to keep any OpenScale Unlimited plan's `deepseek/…` model (provider `openscale-plan`, or any provider whose key starts `sk-openscale-plan-`) on the plan when its stream reports `model_at_capacity`. OpenCode keeps the turn open and retries the failed step; the plugin only lengthens the native retry delays. Ten retries span about 15 minutes of waiting, plus time spent on the requests. This error never switches models or marks the model unavailable to other conversations. If the retries run out, OpenCode shows the failure; the plugin does not send a new prompt or reopen a stopped turn. Other errors keep their existing behavior. Remove the option to restore the previous policy.
 
 Matching context-compaction requests use the same retry policy. OpenCode 2.6.7 and 2.7.0 do not pass the `Retry-After` response header through to this HTTP 200 stream error; if OpenCode supplies a longer delay, the plugin keeps it.
 
