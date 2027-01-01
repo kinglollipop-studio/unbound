@@ -49,26 +49,18 @@ final class MicrophoneSign: OCMicrophoneSign {
     }
 
     func updateDetail(_ detail: String, for id: String) {
-        guard let activity = shown, activity.id == id, activity.activityState == .active else { return }
+        guard let shown, shown.id == id, shown.activityState == .active else { return }
         let previous = detailUpdate
         previous?.cancel()
         detailUpdate = Task { [weak self] in
             await previous?.value
-            guard !Task.isCancelled, let activity = self?.shown, activity.id == id,
-                  activity.activityState == .active else { return }
+            guard !Task.isCancelled, let activity = self?.shown,
+                  activity.id == id, activity.activityState == .active else { return }
             let content = activity.content
             var state = content.state
             state.detail = detail
-            await Self.sendUpdate(id: id, state: state, staleDate: content.staleDate)
+            await MicrophoneAttributes.update(id, with: .init(state: state, staleDate: content.staleDate))
         }
-    }
-
-    /// Activity is not Sendable, so the nonisolated update looks it up by ID.
-    nonisolated private static func sendUpdate(id: String, state: MicrophoneAttributes.ContentState,
-                                              staleDate: Date?) async {
-        guard let activity = Activity<MicrophoneAttributes>.activities.first(where: { $0.id == id }),
-              activity.activityState == .active else { return }
-        await activity.update(.init(state: state, staleDate: staleDate))
     }
 
     func hide(_ id: String, notice: String?) {
