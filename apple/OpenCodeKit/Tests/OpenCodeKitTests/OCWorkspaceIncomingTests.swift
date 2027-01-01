@@ -2011,11 +2011,11 @@ struct OCWorkspaceIncomingTests {
 
         // A pairing link keeps the normal app up while the first read runs.
         app.reviewPairing(try OCPairingReview("https://fixture.invalid/#pair=fixture"))
-        #expect(app.incomingLink != nil && app.learnSetupScreen == .app && !app.coversChat)
+        #expect(app.incomingLink != nil && app.learnSetupScreen == .app)
         app.dismissPanel()
         app.panelClosed(in: workspace.api.scopeID)
         #expect(app.incomingLink == nil)
-        #expect(app.learnSetupScreen == .app)
+        #expect(app.learnSetupScreen == .app && !app.coversChat)
 
         // The empty server's first finished read decides the tutorial once.
         await workspace.synchronize()
