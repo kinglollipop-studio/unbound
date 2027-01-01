@@ -7,9 +7,11 @@ talks to the network.
 import datetime as dt
 import json
 import tempfile
+import sys
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_connection_updates as check
 
 
