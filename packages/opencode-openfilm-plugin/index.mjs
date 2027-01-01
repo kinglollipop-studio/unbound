@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -70,7 +71,29 @@ function runNode(cli, args, cwd, env, timeoutMs, signal) {
   });
 }
 
-export const __test = { runNode };
+const PROJECT_ID = /^[\w-]{6,40}$/;
+
+async function ensureProject(cwd) {
+  const dir = path.join(cwd, ".openfilm");
+  await mkdir(dir, { recursive: true });
+  const idPath = path.join(dir, "id");
+  let id = "";
+  try {
+    id = (await readFile(idPath, "utf8")).trim();
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  if (!PROJECT_ID.test(id)) {
+    await writeFile(idPath, randomBytes(9).toString("base64url") + "\n");
+  }
+  for (const [name, body] of [[".gitignore", "*\n"], ["opened", ""]]) {
+    await writeFile(path.join(dir, name), body, { flag: "wx" }).catch((error) => {
+      if (error.code !== "EEXIST") throw error;
+    });
+  }
+}
+
+export const __test = { runNode, ensureProject };
 
 export default {
   id: PLUGIN_ID,
@@ -145,10 +168,7 @@ export default {
           if (signal?.aborted) throw new Error("OpenFilm was stopped.");
           const env = await environment(dir);
           if (NEEDS_PROJECT.has(args[0]) && !args.includes("--help") && !args.includes("-h")) {
-            await mkdir(path.join(cwd, ".openfilm"), { recursive: true });
-            await writeFile(path.join(cwd, ".openfilm", "opened"), "", { flag: "wx" }).catch((error) => {
-              if (error.code !== "EEXIST") throw error;
-            });
+            await ensureProject(cwd);
           }
           const timeoutMs = Math.min(1800, Math.max(5, Number(input?.timeout_seconds) || 600)) * 1000;
           await call?.progress?.({ status: "Running OpenFilm " + args.slice(0, 2).join(" ") })?.catch?.(() => {});

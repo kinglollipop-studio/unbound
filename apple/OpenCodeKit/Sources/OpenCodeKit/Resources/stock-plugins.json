@@ -448,7 +448,7 @@
     "pin": "0.1.0",
     "publisher": "Unbound",
     "notice": "Adds a Bloodshot skill and tool that writes, checks and renders your own films. The first film takes longer because the app downloads the tool and the compiler it needs first: about 1.1 GB, usually a few minutes. No account is needed. Short previews render here; full-size 3D renders are best on a Mac with Apple Silicon.",
-    "bundleSHA256": "50f9b9f5ba9adcc839ab73cf3cac45b9a86d03bda95a535a9c8479cae3430674",
+    "bundleSHA256": "3d5c7c1f242c9065249d258afb0c094ec16c238d48a4e10f743a25715f4c62b9",
     "category": "Design & media"
   },
   {
@@ -461,7 +461,7 @@
     "pin": "0.1.0",
     "publisher": "Unbound",
     "notice": "Adds an OpenFilm skill and tool that writes, checks and renders your own films and motion graphics. The first film takes longer because the app downloads the tool and the files it needs first: about 600 MB, usually a few minutes. No account is needed. Short previews render here; full-length or high-resolution films are best on a Mac with room.",
-    "bundleSHA256": "8a551f15e4f37c30772a26e0e2c4919f5869e343c58e58a83f96cb3d7b314fa6",
+    "bundleSHA256": "a9a8169fd0fc96495812f57d63b88cee37f5d2f1debc44ec85bb797b65910a17",
     "category": "Design & media"
   },
   {

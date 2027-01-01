@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, writeFile, readFile, utimes, rm, stat } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, utimes, rm, stat, chmod } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { __test as indexHooks } from "./index.mjs";
@@ -113,6 +113,81 @@ test("stopping a command kills its whole process group", async () => {
     assert.ok(await waitGone(childPid), "child process was stopped with the group");
   } finally {
     controller.abort();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("repairs execute bits on cached binaries before reporting ready", async () => {
+  const dir = await tempDir();
+  try {
+    const runtime = path.join(dir, "bloodshot", "0.1.1");
+    const source = path.join(runtime, "source");
+    const files = [
+      path.join(runtime, ".ready"),
+      path.join(runtime, "bin", "bloodshot"),
+      path.join(source, "scripts", "bloodshot"),
+      path.join(source, "pkg", "abi", "package.blood"),
+      path.join(source, ".toolchain", "blood-0.0.23-f3fc22cb0", "bin", "blood"),
+      path.join(source, ".toolchain", "blood-0.0.23-f3fc22cb0", "bin", "std-store", "sysroot.k2"),
+    ];
+    const linuxOnly = [];
+    if (process.platform === "linux") {
+      linuxOnly.push(
+        path.join(runtime, "ffmpeg", "ffmpeg-n8.1.4-54-gc9f829d653-linux64-gpl-shared-8.1", "bin", "ffmpeg"),
+        path.join(runtime, "ffmpeg", "ffmpeg-n8.1.4-54-gc9f829d653-linux64-gpl-shared-8.1", "bin", "ffprobe"),
+        path.join(runtime, "ffmpeg", "ffmpeg-n8.1.4-54-gc9f829d653-linux64-gpl-shared-8.1", "bin", "ffplay"),
+        path.join(source, "sysroot", "usr", "lib", "llvm-19", "bin", "clang"),
+        path.join(source, "unbound-bin", "clang"),
+      );
+      files.push(
+        path.join(source, "sysroot", "usr", "lib", "x86_64-linux-gnu", "libGLU.so.1"),
+        path.join(source, "wgpu", "lib", "libwgpu_native.a"),
+        path.join(runtime, "debs", "usr", "lib", "x86_64-linux-gnu", "libGLU.so.1"),
+        path.join(runtime, "mesa", "usr", "share", "vulkan", "icd.d", "lvp_icd.json"),
+      );
+      await mkdir(path.join(runtime, "ffmpeg", "ffmpeg-n8.1.4-54-gc9f829d653-linux64-gpl-shared-8.1", "lib"), { recursive: true });
+    }
+    for (const file of [...files, ...linuxOnly]) {
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, "placeholder\n");
+    }
+    const executables = [path.join(runtime, "bin", "bloodshot"), path.join(source, ".toolchain", "blood-0.0.23-f3fc22cb0", "bin", "blood"), ...linuxOnly.slice(0, 5)];
+    for (const file of executables) await chmod(file, 0o600);
+    await chmod(path.join(runtime, ".ready"), 0o600);
+
+    assert.equal(await installHooks.ready(runtime), true);
+    for (const file of executables) {
+      assert.equal((await stat(file)).mode & 0o777, 0o700, file + " should be executable");
+    }
+
+    const plain = path.join(dir, "plain");
+    await writeFile(plain, "placeholder\n");
+    await chmod(plain, 0o644);
+    await installHooks.repairExecutables([plain]);
+    assert.equal((await stat(plain)).mode & 0o777, 0o755);
+
+    if (process.platform === "linux") {
+      await rm(path.join(source, "unbound-bin", "clang"));
+      assert.equal(await installHooks.ready(runtime), false, "missing wrapper is not ready");
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("replaces an incomplete cached runtime with the new one", async () => {
+  const dir = await tempDir();
+  try {
+    const runtime = path.join(dir, "0.1.1");
+    const tmp = path.join(dir, "0.1.1.tmp");
+    await mkdir(runtime, { recursive: true });
+    await mkdir(tmp, { recursive: true });
+    await writeFile(path.join(runtime, "old.txt"), "old");
+    await writeFile(path.join(tmp, "new.txt"), "new");
+    await installHooks.placeRuntime(tmp, runtime);
+    assert.equal(await readFile(path.join(runtime, "new.txt"), "utf8"), "new");
+    await assert.rejects(stat(path.join(runtime, "old.txt")), { code: "ENOENT" });
+  } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });

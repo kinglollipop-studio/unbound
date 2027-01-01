@@ -13,7 +13,7 @@ Before making or changing a film, run `openfilm_run` with `["skills"]` to see Op
 
 ## A short film, start to finish
 
-A project is a folder with `film.html` inside it. Use the conversation's project folder itself, or put the film in a subfolder such as `films/launch` and pass `folder: "films/launch"` to every call below.
+A project is a folder with `film.html` inside it; the tool registers a new folder as a project automatically. Use the conversation's project folder itself, or put the film in a subfolder such as `films/launch` and pass `folder: "films/launch"` to every call below.
 
 1. Write `film.html` and its pages (for example `title.html`). Start from the simplest page that draws something at a time `t`, then add to it.
 2. Check the file format without rendering: `["film", "look", "--check"]` in that folder.
@@ -23,7 +23,7 @@ A project is a folder with `film.html` inside it. Use the conversation's project
 
 ## This server, a Mac, and cost
 
-- On a server without a graphics chip, keep previews to a few seconds, modest size and `--workers 1`; use `film look` stills for checking. Stopping the conversation cancels a running look or render and stops OpenFilm's child process.
+- On a server without a graphics chip, keep previews to a few seconds, modest size and `--workers 1`; use `film look` stills for checking. OpenFilm may warn that WebGL is running in software there; that is expected and rendering still works. Stopping the conversation cancels a running look or render and stops OpenFilm's child process.
 - For full-length or high-resolution renders, use a Mac with room when the conversation can run commands there (Node.js 22.2 or newer, npm and ffmpeg installed; if Homebrew tools are not on PATH, prepend `/opt/homebrew/bin:/usr/local/bin` to PATH). Copy the film folder to the Mac. If Unbound runs on that Mac, connect OpenFilm there and use the same `openfilm_run` (same pinned 0.6.1). From a plain shell on the Mac:
   ```sh
   mkdir -p "$HOME/openfilm-run" && cd "$HOME/openfilm-run"
@@ -34,6 +34,17 @@ A project is a folder with `film.html` inside it. Use the conversation's project
     node "$HOME/openfilm-run/node_modules/openfilm/bin/openfilm.mjs" film render 0-5 --workers 4 --fps 30 --out out/full.mp4
   ```
   Copy the finished file back and inspect it here. If the conversation cannot reach a Mac, say so plainly instead of attempting a long render on this server. Keep the OpenFilm files and its headless browser on the Mac's internal disk (under the home folder, as above), not on an external or network volume; macOS asks for permission whenever a browser starts from one.
+
+## Footage and recordings
+
+Phone and screen recordings are often variable frame rate. OpenFilm's `film look` can show them correctly while `film render` draws other moments. Convert a copy to a constant frame rate first, use that copy in the film, and check frames of the rendered MP4:
+
+```sh
+ffmpeg -i in.mov -an -vf fps=30 -c:v libx264 -crf 12 out.mp4
+```
+
+## Rules
+
 - Everything here works without an account. Do not use paid voices, footage, video models or `cloud`/`get` commands unless the person turns them on.
-- Never run `open` (it starts Studio and a browser), `update` (the version is pinned to 0.6.1), `mcp`, `get` or `cloud`. The tool keeps the project headless and creates `.openfilm/opened` so Studio does not start.
+- Never run `open` (it starts Studio and a browser), `update` (the version is pinned to 0.6.1), `mcp`, `get` or `cloud`. The tool keeps the project headless: it gives a new film folder its OpenFilm project id and creates `.openfilm/opened` so Studio does not start.
 - Keep generated files inside the project folder. Do not touch other projects' `.openfilm` folders.

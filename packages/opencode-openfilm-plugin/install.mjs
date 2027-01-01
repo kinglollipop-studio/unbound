@@ -120,7 +120,7 @@ async function acquireLock(lock, waitMs = LOCK_WAIT_MS) {
   }
 }
 
-export const __test = { acquireLock, releaseLock, lockIsStale };
+export const __test = { acquireLock, releaseLock, lockIsStale, ready, browserExecutables, repairExecutables, placeRuntime };
 
 async function releaseLock(lock, token) {
   try {
@@ -161,10 +161,98 @@ async function sha256File(file) {
   return hash.digest("hex");
 }
 
+async function browserExecutables(dir) {
+  const result = { headless: [], ffmpeg: [] };
+  let entries = [];
+  try {
+    entries = await fs.readdir(path.join(dir, "browsers"), { withFileTypes: true });
+  } catch {
+    return result;
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const folder = path.join(dir, "browsers", entry.name);
+    if (entry.name === PLAYWRIGHT_REVISION) {
+      let children = [];
+      try { children = await fs.readdir(folder, { withFileTypes: true }); } catch { continue; }
+      for (const child of children) {
+        if (!child.isDirectory()) continue;
+        const sub = path.join(folder, child.name);
+        let files = [];
+        try { files = await fs.readdir(sub, { withFileTypes: true }); } catch { continue; }
+        for (const file of files) {
+          if (file.isFile() && (file.name === "chrome-headless-shell" || file.name === "chrome-headless-shell.exe")) {
+            result.headless.push(path.join(sub, file.name));
+          }
+        }
+      }
+    } else if (entry.name.startsWith("ffmpeg-")) {
+      let files = [];
+      try { files = await fs.readdir(folder, { withFileTypes: true }); } catch { continue; }
+      for (const file of files) {
+        if (file.isFile() && ["ffmpeg-linux", "ffmpeg-mac", "ffmpeg-win64.exe"].includes(file.name)) {
+          result.ffmpeg.push(path.join(folder, file.name));
+        }
+      }
+    }
+  }
+  return result;
+}
+
+async function repairExecutables(files) {
+  if (process.platform === "win32") return 0;
+  let repaired = 0;
+  for (const file of files) {
+    let info;
+    try { info = await fs.stat(file); } catch (error) { if (error.code === "ENOENT") continue; throw error; }
+    if (!info.isFile()) continue;
+    const mode = info.mode & 0o777;
+    let wanted = mode | ((mode & 0o444) >> 2);
+    if ((wanted & 0o500) !== 0o500) wanted |= 0o500;
+    if (wanted === mode) continue;
+    try {
+      await fs.chmod(file, wanted);
+    } catch (error) {
+      throw new Error("OpenFilm's cached browser file " + file + " is not executable and could not be made executable: " + error.message);
+    }
+    repaired++;
+  }
+  return repaired;
+}
+
 async function ready(dir) {
-  return existsSync(path.join(dir, ".ready")) &&
-    existsSync(path.join(dir, "node_modules", "openfilm", "bin", "openfilm.mjs")) &&
-    existsSync(path.join(dir, "browsers", PLAYWRIGHT_REVISION));
+  if (!existsSync(path.join(dir, ".ready")) ||
+      !existsSync(path.join(dir, "node_modules", "openfilm", "bin", "openfilm.mjs")) ||
+      !existsSync(path.join(dir, "browsers", PLAYWRIGHT_REVISION))) return false;
+  const { headless, ffmpeg } = await browserExecutables(dir);
+  if (!headless.length || !ffmpeg.length) return false;
+  await repairExecutables([...headless, ...ffmpeg]);
+  return true;
+}
+
+async function placeRuntime(tmp, dir) {
+  try {
+    await fs.rename(tmp, dir);
+    return;
+  } catch {}
+  if (await ready(dir)) return;
+  const stale = dir + ".stale-" + process.pid + "-" + Date.now();
+  try {
+    await fs.rename(dir, stale);
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      await fs.rename(tmp, dir);
+      return;
+    }
+    throw error;
+  }
+  try {
+    await fs.rename(tmp, dir);
+  } catch (error) {
+    await fs.rename(stale, dir).catch(() => {});
+    throw error;
+  }
+  await fs.rm(stale, { recursive: true, force: true }).catch(() => {});
 }
 
 function checkNode(output) {
@@ -224,6 +312,11 @@ async function installInto(tmp) {
   if (!existsSync(path.join(tmp, "browsers", PLAYWRIGHT_REVISION))) {
     throw new Error("OpenFilm's headless browser was not staged at the pinned revision " + PLAYWRIGHT_REVISION + ".");
   }
+  const staged = await browserExecutables(tmp);
+  if (!staged.headless.length || !staged.ffmpeg.length) {
+    throw new Error("OpenFilm's headless browser was not staged completely at the pinned revision " + PLAYWRIGHT_REVISION + ".");
+  }
+  await repairExecutables([...staged.headless, ...staged.ffmpeg]);
   for (const name of ["home", "npm-cache", "npmrc"]) {
     await fs.rm(path.join(tmp, name), { recursive: true, force: true });
   }
@@ -254,12 +347,7 @@ async function installIfNeeded() {
       await fs.rm(tmp, { recursive: true, force: true });
       throw error;
     }
-    try {
-      await fs.rename(tmp, dir);
-    } catch (error) {
-      if (await ready(dir)) { await fs.rm(tmp, { recursive: true, force: true }); return dir; }
-      throw error;
-    }
+    await placeRuntime(tmp, dir);
   } finally {
     await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});
     await releaseLock(lock, token);
