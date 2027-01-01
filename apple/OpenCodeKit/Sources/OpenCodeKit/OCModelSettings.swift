@@ -887,7 +887,9 @@ private struct OCModelSettingsForm: View {
             limits.plans.isEmpty ? nil : OCUsageRings.accounts(limits.gauges(accountNames: names, now: now))
         } else { limitsRead ? nil : waiting }
         if usageFacts != nil || limits != nil || rings != nil {
-            let value = usageFacts != nil ? OCSettingsFacts.Usage.label(shared, online: true) : String(localized: "No subscriptions")
+            let value = usageFacts != nil
+                ? OCSettingsFacts.Usage.label(shared, online: true)
+                : OCSettingsFacts.Usage.label(limits)
             OCSettingsGroup {
                 NavigationLink {
                     OCUsagePage(api: api, directory: directory, initialLimits: shared?.limits ?? limits).ocEscapeGoesBack()

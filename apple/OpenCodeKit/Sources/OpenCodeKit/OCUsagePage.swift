@@ -146,9 +146,11 @@ private struct OCUsageForm: View {
     }
 
     @ViewBuilder private func plans(_ limits: OCUsageLimits) -> some View {
+        let flatPlans = limits.flatPlans
+        let credits = limits.credits
         VStack(alignment: .leading, spacing: 19) {
-            if limits.plans.isEmpty {
-                if limits.balances.isEmpty {
+            if limits.plans.isEmpty && flatPlans.isEmpty {
+                if credits.isEmpty {
                     ContentUnavailableView("No subscriptions", systemImage: "chart.bar",
                                            description: Text("Subscriptions you sign in to under Connections appear here. Paid API keys have no limit to show."))
                 }
@@ -158,7 +160,10 @@ private struct OCUsageForm: View {
                     ForEach(limits.plans) {
                         OCPlanUsageCard(plan: $0, accountNames: state?.values, namesKnown: state?.namesKnown ?? false, now: now)
                     }
-                    if let checked = limits.checkedAt {
+                    ForEach(flatPlans) { balance in
+                        OCFlatPlanUsageCard(balance: balance)
+                    }
+                    if !limits.plans.isEmpty, let checked = limits.checkedAt {
                         Text("\(checkedText(checked, now: now)) Unbound also reads usage as replies come in.")
                             .font(.footnote).foregroundStyle(palette.muted)
                             .fixedSize(horizontal: false, vertical: true)
@@ -169,9 +174,9 @@ private struct OCUsageForm: View {
                     }
                 }
             }
-            if !limits.balances.isEmpty {
+            if !credits.isEmpty {
                 OCSettingsGroup(String(localized: "API credits")) {
-                    ForEach(limits.balances) { balance in
+                    ForEach(credits) { balance in
                         OCProviderBalanceRow(balance: balance)
                     }
                 }
@@ -355,7 +360,92 @@ struct OCPlanUsageCard: View {
     }
 }
 
-/// One API-key provider: its credit balance, flat plan, or a note and billing link.
+/// One flat plan: its name, and what this server counted from OpenCode's steps.
+struct OCFlatPlanUsageCard: View {
+    let balance: OCProviderBalance
+    @Environment(\.duetPalette) private var palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    title
+                    Spacer(minLength: 0)
+                    limit
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    title
+                    limit
+                }
+            }
+            if let usage = balance.usage {
+                Divider().overlay(palette.border)
+                VStack(alignment: .leading, spacing: 12) {
+                    period(String(localized: "Today"), usage.today)
+                    period(String(localized: "Last 7 days"), usage.last7Days)
+                }
+                if let wait = usage.wait {
+                    Divider().overlay(palette.border)
+                    VStack(alignment: .leading, spacing: 3) {
+                        row(String(localized: "Wait before an answer starts"), wait.waitText())
+                        Text("Average over the last \(wait.minutes) minutes.")
+                            .font(.footnote).foregroundStyle(palette.muted)
+                    }
+                }
+                Text("Counted on this server; use of the same key elsewhere isn’t included.")
+                    .font(.footnote).foregroundStyle(palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16).padding(.vertical, 14)
+        .duetCard(cornerRadius: 16)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("usage.plan." + balance.id)
+    }
+
+    private var title: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: balance.name).font(.headline).accessibilityAddTraits(.isHeader)
+            if let plan = balance.planText {
+                Text(verbatim: plan).font(.footnote).foregroundStyle(palette.muted)
+            }
+        }
+    }
+
+    private var limit: some View {
+        Text(verbatim: balance.note ?? String(localized: "No usage limit"))
+            .font(.callout).foregroundStyle(palette.muted)
+    }
+
+    private func period(_ title: String, _ totals: OCProviderBalance.Usage.Totals) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: title).font(.footnote.weight(.semibold)).foregroundStyle(palette.muted)
+            row(String(localized: "Answers"), totals.answersText())
+            row(String(localized: "Tokens"), totals.tokensText())
+            if let cost = totals.costText() {
+                row(String(localized: "Cost at API prices"), cost)
+            }
+        }
+    }
+
+    private func row(_ label: String, _ value: String) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(verbatim: label).font(.callout)
+                Spacer(minLength: 0)
+                Text(verbatim: value).font(.callout).monospacedDigit()
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: label).font(.callout).foregroundStyle(palette.muted)
+                Text(verbatim: value).font(.callout).monospacedDigit()
+            }
+        }
+    }
+}
+
+/// One API-key provider: its credit balance, or a note and billing link.
 struct OCProviderBalanceRow: View {
     let balance: OCProviderBalance
     @Environment(\.duetPalette) private var palette
