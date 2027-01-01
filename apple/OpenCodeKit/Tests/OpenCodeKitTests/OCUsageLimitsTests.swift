@@ -848,3 +848,80 @@ private final class UsageLimitsWire: URLProtocol {
     let none = try #require(OCUsageLimits(["providers": [], "balances": []]))
     #expect(OCSettingsFacts.Usage.label(none) == "No subscriptions")
 }
+@Test func flatPlanLiveShowsAgentsAnsweringWaitingPeakAndWhenCountingBegan() throws {
+    let enUS = Locale(identifier: "en_US")
+    let plan = try #require(OCProviderBalance([
+        "provider": "example-plan", "name": "Example Plan", "kind": "plan", "state": "ok",
+        "plan": ["name": "Plan"], "note": .null,
+        "usage": ["counted": "server", "timeZone": "America/New_York",
+                  "today": ["answers": 42, "tokens": 231_000_000],
+                  "last7Days": ["answers": 1_204, "tokens": 9_200_000_000],
+                  "live": ["limit": 16, "answering": 3, "waiting": 2, "peak": 12,
+                           "peakSince": .number(Decimal(1_798_054_190_000))]],
+    ]))
+    let usage = try #require(plan.usage)
+    let live = try #require(usage.live)
+    #expect(live.limit == 16 && live.answering == 3 && live.waiting == 2 && live.peak == 12)
+    #expect(live.answeringText() == "3 of 16")
+    #expect(live.waitingText(locale: enUS) == "2")
+    #expect(live.peakText(locale: enUS) == "12")
+    let since = try #require(live.peakSinceText(timeZone: usage.timeZone, locale: enUS))
+    #expect(since.replacingOccurrences(of: "\u{202F}", with: " ") == "2:29 PM")
+    let utc = try #require(live.peakSinceText(timeZone: "UTC", locale: enUS))
+    #expect(utc.replacingOccurrences(of: "\u{202F}", with: " ") == "7:29 PM")
+}
+
+@Test func flatPlanLiveKeepsZerosAndLeavesOutUnknownPeakStart() throws {
+    let enUS = Locale(identifier: "en_US")
+    let plan = try #require(OCProviderBalance([
+        "provider": "example-plan-2", "name": "Example Plan Two", "kind": "plan", "state": "ok",
+        "plan": ["name": "Plan"], "note": .null,
+        "usage": ["counted": "server",
+                  "today": ["answers": 0, "tokens": 0],
+                  "last7Days": ["answers": 0, "tokens": 0],
+                  "live": ["limit": 16, "answering": 0, "waiting": 0, "peak": 0]],
+    ]))
+    let live = try #require(plan.usage?.live)
+    #expect(live.answeringText() == "0 of 16")
+    #expect(live.waitingText(locale: enUS) == "0")
+    #expect(live.peakText(locale: enUS) == "0")
+    #expect(live.peakSince == nil && live.peakSinceText(locale: enUS) == nil)
+
+    func liveValue(_ live: OCValue) throws -> OCProviderBalance.Usage.Live? {
+        try #require(OCProviderBalance([
+            "provider": "example-plan", "name": "Example Plan", "kind": "plan", "state": "ok",
+            "usage": ["counted": "server",
+                      "today": ["answers": 1, "tokens": 10],
+                      "last7Days": ["answers": 1, "tokens": 10],
+                      "live": live],
+        ])).usage?.live
+    }
+    #expect(try liveValue(["limit": 16, "answering": 1, "waiting": 0]) == nil, "Missing peak is unknown.")
+    #expect(try liveValue(["limit": 0, "answering": 1, "waiting": 0, "peak": 1]) == nil)
+    #expect(try liveValue(["limit": 16, "answering": -1, "waiting": 0, "peak": 1]) == nil)
+    let malformed = try #require(OCProviderBalance([
+        "provider": "example-plan", "name": "Example Plan", "kind": "plan", "state": "ok",
+        "usage": ["counted": "server",
+                  "today": ["answers": 1, "tokens": 10],
+                  "last7Days": ["answers": 1, "tokens": 10],
+                  "live": ["limit": 16, "answering": "bad", "waiting": 0, "peak": 1]],
+    ]))
+    #expect(malformed.usage != nil && malformed.usage?.live == nil, "Bad live counts don't hide counted usage.")
+}
+
+@Test func savedFlatPlanLiveSurvivesTheDisplayCopy() throws {
+    let limits = try #require(OCUsageLimits(["providers": [], "balances": [
+        ["provider": "example-plan", "name": "Example Plan", "kind": "plan", "state": "ok",
+         "balance": .null, "plan": ["name": "Plan"], "note": .null,
+         "usage": ["counted": "server", "timeZone": "America/New_York",
+                   "today": ["answers": 42, "tokens": 231_000_000, "costUsd": .number(Decimal(12.10))],
+                   "last7Days": ["answers": 1_204, "tokens": 9_200_000_000, "costUsd": .number(Decimal(176.30))],
+                   "live": ["limit": 16, "answering": 3, "waiting": 2, "peak": 12,
+                            "peakSince": .number(Decimal(1_798_054_190_000))]],
+         "billingUrl": "https://billing.example.com/credits", "checkedAt": 1_798_054_190_000],
+    ]]))
+    let data = try JSONEncoder().encode(OCUsageDisplayCopy(limits))
+    let restored = try #require(try JSONDecoder().decode(OCUsageDisplayCopy.self, from: data).limits)
+    #expect(restored.flatPlans.first?.usage?.live == limits.flatPlans.first?.usage?.live)
+    #expect(restored.flatPlans.first?.usage?.live?.answeringText() == "3 of 16")
+}

@@ -336,11 +336,72 @@ struct OCProviderBalance: Sendable, Equatable, Identifiable {
             }
         }
 
+        /// Agents answering now, requests waiting for their first word, and the day's peak.
+        /// Older limits plugins send none, which reads as unknown and leaves this part out.
+        struct Live: Sendable, Equatable {
+            let limit: Int
+            let answering: Int
+            let waiting: Int
+            let peak: Int
+            let peakSince: Date?
+
+            init?(_ native: OCValue) {
+                guard case .object = native, let limit = native["limit"].int, limit > 0,
+                      let answering = native["answering"].int, answering >= 0,
+                      let waiting = native["waiting"].int, waiting >= 0,
+                      let peak = native["peak"].int, peak >= 0 else { return nil }
+                self.limit = limit
+                self.answering = answering
+                self.waiting = waiting
+                self.peak = peak
+                if let since = native["peakSince"].decimal {
+                    let value = Double(truncating: since as NSDecimalNumber)
+                    peakSince = value.isFinite ? Date(timeIntervalSince1970: value / 1_000) : nil
+                } else {
+                    peakSince = nil
+                }
+            }
+
+            func answeringText() -> String {
+                String(localized: "\(answering) of \(limit)")
+            }
+
+            func waitingText(locale: Locale = .current) -> String {
+                waiting.formatted(.number.locale(locale))
+            }
+
+            func peakText(locale: Locale = .current) -> String {
+                peak.formatted(.number.locale(locale))
+            }
+
+            /// When today's peak started being counted, if the server only began watching after midnight.
+            func peakSinceText(timeZone: String? = nil, locale: Locale = .current) -> String? {
+                guard let peakSince else { return nil }
+                var calendar = Calendar(identifier: .gregorian)
+                if let timeZone, let zone = TimeZone(identifier: timeZone) { calendar.timeZone = zone }
+                let style = Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+                return peakSince.formatted(style)
+            }
+
+            fileprivate var native: OCValue {
+                var values: OCValue = [
+                    "limit": .number(Decimal(limit)), "answering": .number(Decimal(answering)),
+                    "waiting": .number(Decimal(waiting)), "peak": .number(Decimal(peak)),
+                ]
+                if let peakSince {
+                    // Round to whole milliseconds so an offline copy reads back the same instant.
+                    values["peakSince"] = .number(Decimal(Int64((peakSince.timeIntervalSince1970 * 1_000).rounded())))
+                }
+                return values
+            }
+        }
+
         let counted: String
         let timeZone: String?
         let today: Totals
         let last7Days: Totals
         let wait: Wait?
+        let live: Live?
 
         init?(_ native: OCValue) {
             guard case .object = native, let counted = native["counted"].string, counted == "server",
@@ -351,12 +412,14 @@ struct OCProviderBalance: Sendable, Equatable, Identifiable {
             self.today = today
             last7Days = week
             wait = Wait(native["wait"])
+            live = Live(native["live"])
         }
 
         fileprivate var native: OCValue {
             var values: OCValue = ["counted": .string(counted), "today": today.native, "last7Days": last7Days.native]
             if let timeZone { values["timeZone"] = .string(timeZone) }
             if let wait { values["wait"] = wait.native }
+            if let live { values["live"] = live.native }
             return values
         }
     }

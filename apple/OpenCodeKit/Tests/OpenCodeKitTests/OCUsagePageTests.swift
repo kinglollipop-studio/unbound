@@ -290,7 +290,7 @@ private final class BalanceRefreshWire: URLProtocol {
     var sawFlatPlans = false
     repeat {
         window.contentView?.layoutSubtreeIfNeeded()
-        if BalanceRefreshWire.containsText(window, "9.2B"), BalanceRefreshWire.containsText(window, "OpenScale 2") {
+        if BalanceRefreshWire.containsText(window, "9.2B"), BalanceRefreshWire.containsText(window, "Example Plan Two") {
             sawFlatPlans = true
             break
         }
@@ -298,11 +298,17 @@ private final class BalanceRefreshWire: URLProtocol {
     } while ContinuousClock.now < deadline
 
     #expect(sawFlatPlans, "Opening Plans and limits did not show the newly added flat plans.")
-    #expect(BalanceRefreshWire.containsText(window, "OpenScale Unlimited"))
+    #expect(BalanceRefreshWire.containsText(window, "Example Plan"))
     #expect(BalanceRefreshWire.containsText(window, "No usage limit"))
     #expect(BalanceRefreshWire.containsText(window, "$8.42 left"))
     #expect(!BalanceRefreshWire.containsText(window, "No subscriptions"))
     #expect(BalanceRefreshWire.containsText(window, "Counted on this server"))
+    #expect(BalanceRefreshWire.containsText(window, "Answering now"))
+    #expect(BalanceRefreshWire.containsText(window, "3 of 16"))
+    #expect(BalanceRefreshWire.containsText(window, "Waiting"))
+    #expect(BalanceRefreshWire.containsText(window, "Peak today"))
+    #expect(BalanceRefreshWire.containsText(window, "0 of 16"))
+    #expect(BalanceRefreshWire.containsText(window, "Counting since"))
     let seen = FlatPlanRefreshWire.requests.withLock { $0[hostname] ?? [] }
     #expect(seen.contains(.cached) && seen.contains(.fresh))
 }
@@ -333,9 +339,9 @@ private final class FlatPlanRefreshWire: URLProtocol {
             }
             Self.requests.withLock { _ = $0[host]?.append(fresh ? .fresh : .cached) }
             status = 200
-            let credit = #"{"provider":"openscale","name":"OpenScale","kind":"credit","state":"ok","balance":{"left":8.42,"currency":"USD"},"plan":null,"note":null,"billingUrl":"https://app.openscale.so/credits","checkedAt":1798054190000}"#
-            let busy = #"{"provider":"openscale-plan","name":"OpenScale Unlimited","kind":"plan","state":"ok","balance":null,"plan":{"name":"Plan"},"note":null,"usage":{"counted":"server","timeZone":"America/New_York","today":{"answers":42,"tokens":231000000,"costUsd":12.1},"last7Days":{"answers":1204,"tokens":9200000000,"costUsd":176.3},"wait":{"averageMs":2100,"samples":38,"minutes":15}},"billingUrl":"https://app.openscale.so/credits","checkedAt":1798054190000}"#
-            let unused = #"{"provider":"openscale-plan-2","name":"OpenScale 2","kind":"plan","state":"ok","balance":null,"plan":{"name":"Plan"},"note":null,"usage":{"counted":"server","timeZone":"America/New_York","today":{"answers":0,"tokens":0,"costUsd":0},"last7Days":{"answers":0,"tokens":0,"costUsd":0}},"billingUrl":"https://app.openscale.so/credits","checkedAt":1798054190000}"#
+            let credit = #"{"provider":"example-credit","name":"Example Credit","kind":"credit","state":"ok","balance":{"left":8.42,"currency":"USD"},"plan":null,"note":null,"billingUrl":"https://billing.example.com/credits","checkedAt":1798054190000}"#
+            let busy = #"{"provider":"example-plan","name":"Example Plan","kind":"plan","state":"ok","balance":null,"plan":{"name":"Plan"},"note":null,"usage":{"counted":"server","timeZone":"America/New_York","today":{"answers":42,"tokens":231000000,"costUsd":12.1},"last7Days":{"answers":1204,"tokens":9200000000,"costUsd":176.3},"wait":{"averageMs":2100,"samples":38,"minutes":15},"live":{"limit":16,"answering":3,"waiting":2,"peak":12,"peakSince":1798054190000}},"billingUrl":"https://billing.example.com/credits","checkedAt":1798054190000}"#
+            let unused = #"{"provider":"example-plan-2","name":"Example Plan Two","kind":"plan","state":"ok","balance":null,"plan":{"name":"Plan"},"note":null,"usage":{"counted":"server","timeZone":"America/New_York","today":{"answers":0,"tokens":0,"costUsd":0},"last7Days":{"answers":0,"tokens":0,"costUsd":0},"live":{"limit":16,"answering":0,"waiting":0,"peak":0}},"billingUrl":"https://billing.example.com/credits","checkedAt":1798054190000}"#
             reply = fresh
                 ? #"{"output":{"alerts":true,"providers":[],"balances":["# + credit + "," + busy + "," + unused + "]}}"
                 : #"{"output":{"alerts":true,"providers":[],"balances":["# + credit + "]}}"

@@ -2321,33 +2321,48 @@ final class DirectOpenCodeTests: XCTestCase {
             try tapVisibleButton("conversation.settings", timeout: 18)
             let row = try revealSettingsButton("settings.usage")
             let summary = row.value as? String ?? ""
-            XCTAssertTrue(summary.contains("OpenScale Unlimited") && summary.contains("OpenScale 2"),
+            XCTAssertTrue(summary.contains("Example Plan") && summary.contains("Example Plan Two"),
                           "The settings row must name the flat plans, not say there are no subscriptions: \(summary)")
             row.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
 
-            let busy = app.descendants(matching: .any)["usage.plan.openscale-plan"].firstMatch
-            try waitForVisibleFrame(busy, named: "OpenScale Unlimited", timeout: 12)
-            let unused = app.descendants(matching: .any)["usage.plan.openscale-plan-2"].firstMatch
-            try waitForVisibleFrame(unused, named: "OpenScale 2", timeout: 12)
+            let busy = app.descendants(matching: .any)["usage.plan.example-plan"].firstMatch
+            try waitForVisibleFrame(busy, named: "Example Plan", timeout: 12)
+            let unused = app.descendants(matching: .any)["usage.plan.example-plan-2"].firstMatch
             let credits = app.descendants(matching: .any)["usage.balances"].firstMatch
             XCTAssertTrue(credits.waitForExistence(timeout: 8), "API credits group is missing.")
             XCTAssertLessThan(busy.frame.maxY, unused.frame.minY, "Flat plans keep their server order.")
             XCTAssertLessThan(unused.frame.maxY, credits.frame.minY, "Flat plans must sit above API credits.")
-            XCTAssertFalse(app.descendants(matching: .any)["usage.balance.openscale-plan"].firstMatch.exists)
+            XCTAssertFalse(app.descendants(matching: .any)["usage.balance.example-plan"].firstMatch.exists)
 
             func text(_ element: XCUIElement, _ needle: String) -> Bool {
                 element.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", needle)).firstMatch.exists
             }
-            for needle in ["OpenScale Unlimited", "No usage limit", "Today", "Last 7 days", "42", "231M",
+            func hasValue(_ element: XCUIElement, _ label: String, _ value: String) -> Bool {
+                element.staticTexts.matching(NSPredicate(format: "label == %@ OR (label CONTAINS %@ AND label CONTAINS %@)",
+                                                         value, label, value)).firstMatch.exists
+            }
+            for needle in ["Example Plan", "No usage limit", "Agents", "Answering now", "3 of 16",
+                           "Waiting", "Peak today", "Counting since", "Today", "Last 7 days", "42", "231M",
                            "$12.10", "1,204", "9.2B", "$176.30", "2.1 s",
                            "Average over the last 15 minutes.", "Counted on this server"] {
                 XCTAssertTrue(text(busy, needle), "Busy flat plan is missing \(needle).")
             }
-            for needle in ["OpenScale 2", "No usage limit", "Tokens", "0", "$0.00", "Counted on this server"] {
+            XCTAssertTrue(hasValue(busy, "Waiting", "2"), "Busy flat plan is missing the waiting count.")
+            XCTAssertTrue(hasValue(busy, "Peak today", "12"), "Busy flat plan is missing today’s peak.")
+            capture("plans-and-limits-flat-plans-\(appearance)")
+
+            // The agent counts make each card taller, so the second plan sits below the first screen.
+            if !(unused.exists && app.frame.contains(CGPoint(x: unused.frame.midX, y: unused.frame.midY))) {
+                app.swipeUp()
+            }
+            try waitForVisibleFrame(unused, named: "Example Plan Two", timeout: 12)
+            for needle in ["Example Plan Two", "No usage limit", "Agents", "Answering now", "0 of 16",
+                           "Waiting", "Peak today", "Tokens", "0", "$0.00", "Counted on this server"] {
                 XCTAssertTrue(text(unused, needle), "Unused flat plan is missing \(needle).")
             }
+            XCTAssertFalse(text(unused, "Counting since"), "An unknown peak start is left out.")
             XCTAssertFalse(text(unused, "Wait before an answer starts"), "A plan without recent answers has no wait to show.")
-            capture("plans-and-limits-flat-plans-\(appearance)")
+            capture("plans-and-limits-flat-plans-\(appearance)-second")
         }
 
         try check("light")

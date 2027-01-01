@@ -12,6 +12,10 @@ on:
         description: Also exercise question choice on the unfolded Duo
         type: boolean
         default: false
+      plans:
+        description: Check flat plan usage and live agent counts on iPhone
+        type: boolean
+        default: false
   pull_request:
     types: [labeled]
 
@@ -180,9 +184,9 @@ jobs:
             -destination "platform=iOS Simulator,id=$UDID" \
             -parallel-testing-enabled NO \
             "-only-testing:UnboundUITests/DirectOpenCodeTests/$SMOKE_TEST"
-      - name: Fetch pinned stock OpenCode for the Duo fixtures
+      - name: Fetch pinned stock OpenCode for the fixture checks
         id: stock
-        if: github.event_name == 'workflow_dispatch' && inputs.question_choice && matrix.kind == 'Duo'
+        if: github.event_name == 'workflow_dispatch' && (inputs.plans || (inputs.question_choice && matrix.kind == 'Duo'))
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/opencode-darwin-arm64.zip"
@@ -197,3 +201,17 @@ jobs:
           python3 -IB .github/scripts/run_simulator_flow.py \
             "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$(cat "$RUNNER_TEMP/device-id")" \
             "$RUNNER_TEMP/question-choice"
+      - name: Run flat plan usage and live agent pictures
+        if: github.event_name == 'workflow_dispatch' && inputs.plans && matrix.kind == 'iPhone' && steps.stock.outcome == 'success'
+        run: |
+          python3 -IB .github/scripts/run_plans_flow.py \
+            "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$(cat "$RUNNER_TEMP/device-id")" \
+            "$RUNNER_TEMP/plans-flow"
+      - name: Keep the flat plan pictures
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.plans && matrix.kind == 'iPhone'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plans-flow-iPhone
+          path: ${{ runner.temp }}/plans-flow/screenshots
+          retention-days: 14
+          if-no-files-found: warn

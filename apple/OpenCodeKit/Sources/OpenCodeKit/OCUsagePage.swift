@@ -380,6 +380,21 @@ struct OCFlatPlanUsageCard: View {
             }
             if let usage = balance.usage {
                 Divider().overlay(palette.border)
+                if let live = usage.live {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: String(localized: "Agents"))
+                            .font(.footnote.weight(.semibold)).foregroundStyle(palette.muted)
+                        row(String(localized: "Answering now"), live.answeringText())
+                        row(String(localized: "Waiting"), live.waitingText())
+                        row(String(localized: "Peak today"), live.peakText())
+                        if let since = live.peakSinceText(timeZone: usage.timeZone) {
+                            Text("Counting since \(since).")
+                                .font(.footnote).foregroundStyle(palette.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    Divider().overlay(palette.border)
+                }
                 VStack(alignment: .leading, spacing: 12) {
                     period(String(localized: "Today"), usage.today)
                     period(String(localized: "Last 7 days"), usage.last7Days)
