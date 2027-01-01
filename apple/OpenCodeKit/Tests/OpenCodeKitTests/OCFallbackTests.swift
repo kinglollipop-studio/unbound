@@ -271,7 +271,7 @@ private final class PlacementWire: URLProtocol {
                 client?.urlProtocol(self, didFailWithError: URLError(.cannotParseResponse))
                 return
             }
-            let input = decoded["input"] ?? .null
+            let input = decoded["input"]
             Self.inputs.withLock { $0.append(input) }
             let next: OCValue = url.host == "placement-ignore.invalid" ? settings
                 : ["fallback": .null, "agents": [:], "planLimit": "ask", "placeOpenScaleWorkers": false]
