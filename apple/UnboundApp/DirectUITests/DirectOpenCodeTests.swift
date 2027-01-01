@@ -5,6 +5,12 @@ import XCTest
 final class DirectOpenCodeTests: XCTestCase {
     let app = XCUIApplication()
 
+    private var layoutWindow: XCUIElement {
+        // On the unfolded Duo, the app root can still report portrait while the
+        // live window and its controls already use landscape coordinates.
+        ProcessInfo.processInfo.environment["OC_TEST_DUO_UNFOLDED"] == "1" ? app.windows.firstMatch : app
+    }
+
     private func capture(_ name: String) {
         let item = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
         item.name = name
@@ -46,7 +52,7 @@ final class DirectOpenCodeTests: XCTestCase {
             XCTFail("Missing visible control \(name)")
             throw Failure.missing
         }
-        let window = requireVisibleFrame ? app.frame : nil
+        let window = requireVisibleFrame ? layoutWindow.frame : nil
         let ready = NSPredicate { _, _ in
             guard target.isHittable else { return false }
             guard let window else { return true }
@@ -111,11 +117,10 @@ final class DirectOpenCodeTests: XCTestCase {
     }
 
     private func waitForVisibleFrame(_ target: XCUIElement, named name: String, timeout: TimeInterval = 10) throws {
-        let window = app.frame
         let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             guard target.exists else { return false }
             let frame = target.frame
-            return !frame.isEmpty && window.contains(CGPoint(x: frame.midX, y: frame.midY))
+            return !frame.isEmpty && self.layoutWindow.frame.contains(CGPoint(x: frame.midX, y: frame.midY))
         }, object: target)
         guard XCTWaiter.wait(for: [visible], timeout: timeout) == .completed else {
             capture("offscreen-" + name)
@@ -127,7 +132,7 @@ final class DirectOpenCodeTests: XCTestCase {
     private func tapVisibleButton(_ id: String, timeout: TimeInterval = 10) throws {
         let button = app.buttons[id].firstMatch
         try waitForVisibleFrame(button, named: id, timeout: timeout)
-        guard button.isEnabled, app.frame.contains(button.frame) else {
+        guard button.isEnabled, layoutWindow.frame.contains(button.frame) else {
             capture("offscreen-" + id)
             XCTFail("Couldn’t tap the visible \(id) button.")
             throw Failure.missing
@@ -198,6 +203,7 @@ final class DirectOpenCodeTests: XCTestCase {
         app.launchArguments = ["-unbound.openCode.selected", "isolated-fixture", "-unbound.openCode.origins", "()"] + arguments
         if !showsFirstDay { app.launchArguments += ["-unbound.setupChecklist.profile", "finished"] }
         app.launch()
+        if ProcessInfo.processInfo.environment["OC_TEST_DUO_UNFOLDED"] == "1" { try requireUnfoldedDuo() }
         if reviewingSettingsOnPad {
             try requireSettingsPortrait("before pairing")
             print("Verified the disposable iPad is in portrait before pairing.")
@@ -248,6 +254,48 @@ final class DirectOpenCodeTests: XCTestCase {
     }
 
     enum Failure: Error { case missing }
+
+    func testSimulatorTrialLaunchesApp() throws {
+        try simulatorTrial(unfolded: false)
+    }
+
+    func testSimulatorTrialLaunchesUnfoldedDuo() throws {
+        try simulatorTrial(unfolded: true)
+    }
+
+    private func requireUnfoldedDuo() throws {
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let frame = self.app.windows.firstMatch.frame
+            return abs(min(frame.width, frame.height) - 669) <= 3 && abs(max(frame.width, frame.height) - 951) <= 3
+        }, object: app)
+        guard XCTWaiter.wait(for: [settled], timeout: 8) == .completed else {
+            capture("duo-window-not-unfolded")
+            XCTFail("The unfolded Duo window should be the 951x669 point inner display, got \(app.windows.firstMatch.frame).")
+            throw Failure.missing
+        }
+        print("Unfolded Duo window: \(app.windows.firstMatch.frame)")
+    }
+
+    private func simulatorTrial(unfolded: Bool) throws {
+        continueAfterFailure = false
+        app.launchArguments = ["-unbound.openCode.selected", "isolated-fixture", "-unbound.openCode.origins", "()"]
+        app.launch()
+        if unfolded { try requireUnfoldedDuo() }
+        let link = app.secureTextFields["server.link"].firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 20))
+        XCTAssertTrue(link.isHittable)
+        link.tap()
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 3) { link.tap() }
+        let synthetic = "https://fixture.invalid/auth/connect/pairing_trial"
+        link.typeText(synthetic)
+        XCTAssertEqual((link.value as? String)?.count, synthetic.count)
+        let next = app.buttons["server.confirm"].firstMatch
+        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        next.tap()
+        let review = app.staticTexts["server.review-address"].firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        XCTAssertEqual(review.label, "https://fixture.invalid")
+    }
 
     func testFirstDayPairingFieldStaysAboveTheKeyboard() throws {
         continueAfterFailure = false
@@ -821,6 +869,7 @@ final class DirectOpenCodeTests: XCTestCase {
         let fixture = ProcessInfo.processInfo.environment
         try XCTSkipUnless(fixture["OC_TEST_PREVIEW_MODE"] != nil, "Use the isolated --choice-previews fixture.")
         let mode = try XCTUnwrap(fixture["OC_TEST_PREVIEW_MODE"])
+        let unfolded = fixture["OC_TEST_DUO_UNFOLDED"] == "1"
         continueAfterFailure = false
         try launchAndPair("OC_TEST_DECISION_PAIR")
         try waitForControl(app.buttons["conversation.settings"].firstMatch, named: "paired chat")
@@ -854,7 +903,7 @@ final class DirectOpenCodeTests: XCTestCase {
         let keyboard = app.keyboards.firstMatch
 
         func readingRoom() -> CGRect {
-            let window = app.frame
+            let window = layoutWindow.frame
             let top = header.exists ? header.frame.maxY : window.minY + 54
             let bottom = min(composer.exists ? composer.frame.minY : window.maxY - 24,
                              keyboard.exists ? keyboard.frame.minY : window.maxY)
@@ -874,9 +923,20 @@ final class DirectOpenCodeTests: XCTestCase {
                 let room = readingRoom()
                 guard room.height > 90, !withKeyboard || keyboard.exists else { break }
                 let toLater = !control.exists || control.frame.minY >= room.minY
-                let origin = app.coordinate(withNormalizedOffset: .zero)
-                let x = room.midX - app.frame.minX
-                let top = room.minY + 26 - app.frame.minY, bottom = room.maxY - 26 - app.frame.minY
+                let window = layoutWindow.frame
+                let origin = layoutWindow.coordinate(withNormalizedOffset: .zero)
+                // On a split window its midpoint can land in the sidebar or
+                // along the chat's edge. Drag in the column that owns the row.
+                let pointX: CGFloat
+                if unfolded, control.exists, !control.frame.isEmpty {
+                    pointX = control.frame.midX
+                } else if unfolded, composer.exists, !composer.frame.isEmpty {
+                    pointX = composer.frame.midX
+                } else {
+                    pointX = room.midX
+                }
+                let x = min(room.maxX - 20, max(room.minX + 20, pointX)) - window.minX
+                let top = room.minY + 26 - window.minY, bottom = room.maxY - 26 - window.minY
                 let overflow = toLater ? control.frame.maxY - room.maxY : room.minY - control.frame.minY
                 let distance = control.exists ? min(bottom - top, max(80, overflow + 32)) : (bottom - top) * 0.7
                 let start = origin.withOffset(CGVector(dx: x, dy: toLater ? bottom : top))
@@ -885,7 +945,8 @@ final class DirectOpenCodeTests: XCTestCase {
             }
             if visible() { return }
             capture("obscured-" + name)
-            XCTFail("Could not scroll \(name) clear of chat chrome.")
+            let row = control.exists ? "row frame: \(control.frame), hittable: \(control.isHittable)" : "row is absent"
+            XCTFail("Could not scroll \(name) clear of chat chrome. Reading room: \(readingRoom()); \(row).")
             throw Failure.missing
         }
 
