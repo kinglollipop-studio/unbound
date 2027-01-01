@@ -1436,6 +1436,38 @@ final class DirectOpenCodeTests: XCTestCase {
                 from.press(forDuration: 0.04, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.1)
             }
         }
+        /// Sends the quoted draft and returns the sent bubble.
+        func sendQuoted(_ words: String) async throws -> XCUIElement {
+            try tap("conversation.composer")
+            let field = app.descendants(matching: .any)["conversation.composer"].firstMatch
+            field.typeText(words)
+            try await Task.sleep(for: .milliseconds(350))
+            let send = app.descendants(matching: .any)["conversation.send"].firstMatch
+            try waitForControl(send, named: "conversation.send")
+            for _ in 0..<10 where !send.isEnabled { try await Task.sleep(for: .milliseconds(100)) }
+            XCTAssertTrue(send.isEnabled, "Send is enabled after typing the quoted reply.")
+            send.tap()
+            let sent = app.staticTexts[words].firstMatch
+            if !sent.waitForExistence(timeout: 4) {
+                capture("quoted send retry")
+                if send.exists, send.isHittable { send.tap() }
+            }
+            XCTAssertTrue(sent.waitForExistence(timeout: 6), "The quoted reply is sent.")
+            return sent
+        }
+        func tapQuote(for words: String, named name: String) throws {
+            let labeled = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
+                                                           "message.quote.", String(words.prefix(40)))).firstMatch
+            if labeled.waitForExistence(timeout: 4) {
+                try waitForControl(labeled, named: name)
+                labeled.tap()
+                return
+            }
+            let all = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "message.quote.")).allElementsBoundByIndex
+            let quote = try XCTUnwrap(all.max { $0.frame.maxY < $1.frame.maxY }, "Missing quote button " + name)
+            try waitForControl(quote, named: name)
+            quote.tap()
+        }
         let short = "Review note: the blue route is ready."
         let labels = ["Reply", "Copy text", "Select text", "Share"] + ["👍", "👎", "❤️", "😂"]
             + (UIDevice.current.userInterfaceIdiom == .pad ? [] : ["🎉"]) + ["More emoji"]
@@ -1459,6 +1491,21 @@ final class DirectOpenCodeTests: XCTestCase {
         XCTAssertEqual(selection.value as? String, short)
         try tap("message.selection.copy")
         try await cause("check_selection")
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            try openMenu(of: held, named: "internal Select text preview")
+            try tap("message.select-text")
+            let selecting = app.textViews["message.selection.text"].firstMatch
+            XCTAssertTrue(selecting.waitForExistence(timeout: 5))
+            selecting.press(forDuration: 0.9)
+            capture("select text while selecting")
+            let preview = app.descendants(matching: .any)["message.menu.preview"].firstMatch
+            if preview.waitForExistence(timeout: 1) { capture("select text preview") }
+            XCTAssertFalse(preview.exists, "Selecting text must not show the message menu’s empty preview.")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
+            let done = app.buttons["message.selection.done"].firstMatch
+            if done.exists, done.isHittable { done.tap() }
+            XCTAssertTrue(selecting.waitForNonExistence(timeout: 5), "The selection closes after checking its long-press menu.")
+        }
         try openMenu(of: held, named: "internal Copy text")
         try tap("message.copy")
         try openMenu(of: held, named: "internal reaction")
@@ -1504,6 +1551,65 @@ final class DirectOpenCodeTests: XCTestCase {
         let ordinary = try await cause("long")
         if latest.exists, latest.isHittable { latest.tap() }
         try assertMenu("very long ordinary reply", of: message(ordinary), has: labels)
+
+        // A quote reopens and shows the exact internal update it answers, even after it was folded again.
+        let syntheticText = "Background note: the orchard sensor is dry."
+        let synthetic = try await cause("synthetic_update")
+        let syntheticGroup = app.buttons["message.agent." + synthetic].firstMatch
+        bringToTop(syntheticGroup)
+        try waitForControl(syntheticGroup, named: "synthetic background update disclosure")
+        syntheticGroup.tap()
+        let background = app.staticTexts[syntheticText].firstMatch
+        XCTAssertTrue(background.waitForExistence(timeout: 5), "The synthetic background update opens.")
+        try openMenu(of: background, named: "synthetic background update")
+        try tap("message.reply")
+        XCTAssertTrue(app.descendants(matching: .any)["conversation.quote"].firstMatch.staticTexts
+            .containing(NSPredicate(format: "label CONTAINS %@", String(syntheticText.prefix(40)))).firstMatch
+            .waitForExistence(timeout: 5))
+        bringToTop(syntheticGroup)
+        try waitForControl(syntheticGroup, named: "synthetic disclosure before closing")
+        let openSynthetic = app.staticTexts.matching(NSPredicate(format: "label == %@", syntheticText)).count
+        syntheticGroup.tap()
+        let foldedSynthetic = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            self.app.staticTexts.matching(NSPredicate(format: "label == %@", syntheticText)).count < openSynthetic
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [foldedSynthetic], timeout: 5), .completed,
+                       "The quoted update is folded before tapping its quote.")
+        _ = try await sendQuoted("Checking the update.")
+        try tapQuote(for: syntheticText, named: "quote of the synthetic background update")
+        try waitForVisibleFrame(background, named: "quoted synthetic update", timeout: 8)
+        capture("quoted synthetic update")
+        XCTAssertFalse(app.alerts.firstMatch.exists, "Tapping a folded update’s quote must not report it unavailable.")
+
+        let noteText = "The lantern needs a fresh wick."
+        let noteGroupID = try await cause("coordinator_note")
+        let noteGroup = app.buttons["message.agent." + noteGroupID].firstMatch
+        bringToTop(noteGroup)
+        try waitForControl(noteGroup, named: "coordinator note disclosure")
+        noteGroup.tap()
+        let note = app.staticTexts[noteText].firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 5), "The coordinator note opens.")
+        try openMenu(of: note, named: "coordinator note")
+        try tap("message.reply")
+        XCTAssertTrue(app.descendants(matching: .any)["conversation.quote"].firstMatch.staticTexts
+            .containing(NSPredicate(format: "label CONTAINS %@", String(noteText.prefix(40)))).firstMatch
+            .waitForExistence(timeout: 5))
+        try tap("conversation.quote.remove")
+        bringToTop(noteGroup)
+        try waitForControl(noteGroup, named: "coordinator note disclosure before closing")
+        let openNote = app.staticTexts.matching(NSPredicate(format: "label == %@", noteText)).count
+        noteGroup.tap()
+        let foldedNote = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            self.app.staticTexts.matching(NSPredicate(format: "label == %@", noteText)).count < openNote
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [foldedNote], timeout: 5), .completed,
+                       "The quoted note is folded before tapping its quote.")
+        _ = try await cause("note_quote_reply")
+        if latest.exists, latest.isHittable { latest.tap() }
+        try tapQuote(for: noteText, named: "quote of the coordinator note")
+        try waitForVisibleFrame(note, named: "quoted coordinator note", timeout: 8)
+        capture("quoted coordinator note")
+        XCTAssertFalse(app.alerts.firstMatch.exists, "Tapping a coordinator note’s quote must reveal the note.")
     }
 
     /// Every emoji behind the plus can be reached where there is little room, and one tap is enough while the chat works.

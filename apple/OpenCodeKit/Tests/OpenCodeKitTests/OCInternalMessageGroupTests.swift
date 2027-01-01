@@ -788,6 +788,19 @@ struct OCInternalMessageGroupTests {
         #expect(OCFindInProject.bodyText(reply) == "I’ll check its receipt.\nI couldn't open the receipt.")
     }
 
+    @Test func aQuotedLiveNoteDoesNotLeaveAnEmptyKeptRow() throws {
+        let cause = try handoff("received", from: "ses_worker", text: "Check the sample.", at: 11)
+        let tool: OCValue = ["type": "tool", "name": "read", "id": "read", "state": ["status": "running"]]
+        let live = try row("live", "assistant", at: 12, ["content": [
+            ["type": "text", "text": "Checking the sample."], tool,
+        ]])
+        let part = live.parts[0].id
+        let projection = OCInternalMessages.project(in: [cause, live], shown: [cause.id, live.id],
+                                                    keeping: [live.id], liveStep: live.id, quotedParts: [part])
+        #expect(projection.items.map(\.id) == [cause.id])
+        #expect(projection.items.first?.notes.map(\.id) == [part])
+    }
+
     @Test func pagedOrUnmarkedOriginsAndAnchoredCardsFailOpen() throws {
         let unknown = try row("unknown", "synthetic", at: 10, ["text": "This note is not classified."])
         let cause = try handoff("received", from: "ses_worker", text: "A result.", at: 11)
