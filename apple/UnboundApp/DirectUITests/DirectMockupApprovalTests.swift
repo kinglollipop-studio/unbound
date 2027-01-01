@@ -62,8 +62,8 @@ final class DirectMockupApprovalTests: XCTestCase {
             return pins.count == 2
         }
         capture("01-visitor-review-page")
-        if !tablet { try tap(bar) }
-        try visible(finish, named: "Done in the visitor review header")
+        try tap(bar)
+        try visible(finish, named: "Close in the visitor review header")
         try visible(app.descendants(matching: .any)[inbox + ".status"].firstMatch, named: "Open and Done tabs")
         capture("02-visitor-review-open")
 
@@ -71,13 +71,17 @@ final class DirectMockupApprovalTests: XCTestCase {
         try visible(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", " · Email verified")).firstMatch,
                     named: "verified invited visitor")
         capture("03-visitor-review-named")
+        try tap(button(inbox + ".actions"))
         try tap(button("Mark as done"))
         try tap(button(inbox + ".comment.\(named)"))
-        try visible(button("Reopen"), named: "action for a done comment")
         capture("04-visitor-review-done")
+        try tap(button(inbox + ".actions"))
         try tap(button("Reopen"))
         try tap(button(inbox + ".comment.\(guest)"))
-        try visible(app.staticTexts["Public link · Name unverified"].firstMatch, named: "unverified public visitor")
+        try tap(button(inbox + ".identity"), named: "public visitor’s identity details")
+        try visible(app.staticTexts["Anyone with the public link can enter a name. This name hasn’t been verified."].firstMatch,
+                    named: "unverified public visitor")
+        try tap(button("Close details"))
         if tablet {
             try wait("the public comment’s source label inside the reader", timeout: 8) {
                 let label = self.webText("West Beach")
@@ -88,19 +92,8 @@ final class DirectMockupApprovalTests: XCTestCase {
         }
         capture("05-visitor-review-public")
 
-        if tablet {
-            // In the wide reader, XCTest can find the enabled button but fail
-            // its default hit-point check. Use only its visible native frame.
-            let more = button(inbox + ".select-more")
-            try wait("the enabled Select more action inside the tablet window", timeout: 30) {
-                guard more.exists, more.isEnabled, more.label == "Select more" else { return false }
-                let frame = more.frame
-                return !frame.isEmpty && self.app.frame.contains(CGPoint(x: frame.midX, y: frame.midY))
-            }
-            more.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        } else {
-            try tap(button("Select more"))
-        }
+        try tap(button(inbox + ".actions"))
+        try tap(button(inbox + ".select-more"))
         try tap(button("Select all"))
         let field = app.descendants(matching: .any)[inbox + ".note"].firstMatch
         try tap(field, named: "owner note for the selected comments")

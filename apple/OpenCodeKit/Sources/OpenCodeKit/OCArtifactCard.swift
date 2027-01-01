@@ -729,11 +729,20 @@ struct OCOpenedArtifact: View {
                              pane: pane)
                 .id(item.reviewFromQuestion)
                 .modifier(OCVisitorFeedback(workspace: workspace, item: current, showChat: showChat,
-                                            focus: Bindable(app).visitorFocus, knownScope: app.visitorScope))
+                                            focus: Bindable(app).visitorFocus, knownScope: app.visitorScope, folded: folded,
+                                            sharedSession: app.visitorReviewSession(for: workspace, item: current)))
                 #if os(iOS)
                 .modifier(OCArtifactKeyboardSpace())
                 #endif
         }
+    }
+
+    private var folded: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .phone && pane.expanded == nil
+        #else
+        false
+        #endif
     }
 
     private func showChat() {

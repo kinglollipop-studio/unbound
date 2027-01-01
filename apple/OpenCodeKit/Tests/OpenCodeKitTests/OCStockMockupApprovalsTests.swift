@@ -126,13 +126,13 @@ private let visitorFixtureKey = "OC_DIRECT_VISITOR_FIXTURE"
     let output = FileManager.default.temporaryDirectory.appending(component: "visitor-jump-" + UUID().uuidString)
     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: output) }
-    let cases: [(CGSize, CGFloat, CGFloat, Bool)] = [
-        (CGSize(width: 820, height: 1180), 820.0, 1180.0, false),
-        (CGSize(width: 1180, height: 820), 1180.0, 820.0, true),
-        (CGSize(width: 1180, height: 820), 1180.0, 404.0, true),
-        (CGSize(width: 1180, height: 820), 496.0, 820.0, false)
+    let cases: [(CGSize, CGFloat, CGFloat)] = [
+        (CGSize(width: 820, height: 1180), 820, 1180),
+        (CGSize(width: 1180, height: 820), 673, 820),
+        (CGSize(width: 1180, height: 820), 673, 404),
+        (CGSize(width: 951, height: 669), 406, 669)
     ]
-    for (size, readerWidth, available, sidebar) in cases {
+    for (size, readerWidth, available) in cases {
         let host = try MacMockupHost(dark: false, output: output, size: size)
         defer { host.close() }
         let tallWrapper = available < 500 ? "#arrival {height: 1200px; display: flex; align-items: end}" : ""
@@ -142,22 +142,163 @@ private let visitorFixtureKey = "OC_DIRECT_VISITOR_FIXTURE"
             """.utf8))
         // Compare the same page without comments at each size. The keyboard
         // case supplies the space above the docked keyboard to this Mac host.
-        try host.showReaderProbe(scene, available: available, width: readerWidth, showsReview: false, sidebar: false)
+        try host.showReaderProbe(scene, available: available, width: readerWidth, showsReview: false)
         try await host.until("the ordinary page fills the reader") {
             guard let page = try await host.readerGeometry() else { return false }
             return abs(page[0] - available) < 3 && abs(page[4] - readerWidth) < 3 && page[3] == 0
         }
-        try host.showReaderProbe(scene, available: available, width: readerWidth, showsReview: true, sidebar: sidebar)
+        try host.showReaderProbe(scene, available: available, width: readerWidth, showsReview: true)
         try await host.until("the unselected visitor page fills the reader above its 44 point bar") {
             guard let page = try await host.readerGeometry() else { return false }
-            return abs(page[0] - available + 44) < 3 && abs(page[4] - readerWidth + (sidebar ? 427 : 0)) < 3
+            return abs(page[0] - available + 44) < 3 && abs(page[4] - readerWidth) < 3
                 && page[1] > page[0] && page[3] == 0
         }
         scene.selected = true
-        try await host.until("the chosen source label above the bottom bar", seconds: 4) {
-            guard let page = try await host.readerGeometry() else { return false }
-            return page[1] >= 0 && page[2] <= page[0] && page[3] > 0
+        var observed: [Double]?
+        do {
+            try await host.until("the chosen source label above the bottom bar at \(readerWidth)×\(available)", seconds: 4) {
+                observed = try await host.readerGeometry()
+                guard let page = observed else { return false }
+                return page[1] >= 0 && page[2] <= page[0] && page[3] > 0
+                    && abs(page[4] - readerWidth) < 3 && page[0] <= available - 220
+            }
+        } catch {
+            throw OCError("Selected visitor viewport at \(readerWidth)×\(available): \(String(describing: observed)). \(error.localizedDescription)")
         }
+    }
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["OC_DIRECT_VISITOR_TABLET_HOST"] == "1"), arguments: [false, true])
+@MainActor private func visitorCardKeepsTheHostedFoldedOutReaderAndChatUsable(_ dark: Bool) async throws {
+    let saved = ProcessInfo.processInfo.environment["OC_DIRECT_VISITOR_CARD_CAPTURES"]
+    let output = saved.map { URL(fileURLWithPath: $0) } ?? FileManager.default.temporaryDirectory
+        .appending(component: "visitor-fold-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+    defer { if saved == nil { try? FileManager.default.removeItem(at: output) } }
+    let host = try MacMockupHost(dark: dark, output: output, size: CGSize(width: 951, height: 669))
+    defer { host.close() }
+    let workspace = try visitorDictationHost()
+    defer { workspace.deactivate() }
+    let probe = VisitorFoldProbe()
+    try host.showFoldProbe(probe, workspace: workspace)
+    try await host.until("the reader is next to chat") {
+        guard let page = try await host.readerGeometry() else { return false }
+        return abs(page[4] - 406) < 3 && page[3] == 0 && page[1] > page[0]
+    }
+    try await host.press("artifacts.visitor-comments")
+    try await host.press("artifacts.visitor-comments.comment.1")
+    try await host.until("the selected spot is above its comment, with reader width unchanged") {
+        guard let page = try await host.readerGeometry() else { return false }
+        return abs(page[4] - 406) < 3 && page[3] > 0 && page[1] >= 0 && page[2] <= page[0]
+    }
+    try await host.visitorDockBelowPage()
+    try await host.visitorPinIsVisible()
+    try await host.enter("Don't change the lighthouse.", in: "fixture.chat")
+    if saved != nil {
+        try await host.capture("hosted-unfolded-" + (dark ? "dark" : "light"))
+    }
+    try await host.enter("Say whether it's an out-and-back walk.", in: "artifacts.visitor-comments.note")
+    try await host.press("artifacts.visitor-comments.close")
+    try await host.press("artifacts.visitor-comments")
+    try await host.press("artifacts.visitor-comments.comment.1")
+    #expect(probe.review.note(.comment("fixture")) == "Say whether it's an out-and-back walk.")
+    #expect(probe.chat == "Don't change the lighthouse.")
+    if saved != nil {
+        try host.showFoldProbe(probe, workspace: workspace, fullReader: true)
+        try await host.until("the selected spot is above its comment in the Mac reader") {
+            guard let page = try await host.readerGeometry() else { return false }
+            return abs(page[4] - 951) < 3 && page[3] > 0 && page[1] >= 0 && page[2] <= page[0]
+        }
+        try await host.visitorDockBelowPage()
+        try await host.capture("mac-" + (dark ? "dark" : "light"))
+    }
+}
+
+@MainActor @Observable private final class VisitorFoldProbe {
+    let review = OCVisitorReview()
+    var chat = ""
+    var open = false
+
+    let html = Data("""
+        <!doctype html><html><head><meta name="viewport" content="width=device-width">
+        <style>:root{color-scheme:light dark}body{margin:0;background:#fff9eb;color:#183f3e}
+        @media(prefers-color-scheme:dark){body{background:#132c2e;color:#faf1de}}
+        header{height:1450px;display:flex;align-items:flex-end}
+        header div{height:142px;width:100%;background:linear-gradient(165deg,#ceddba 34%,#89aea6 35%,#2a6557 70%,#bb8756 71%,#2a6557 87%)}
+        article{max-width:600px;margin:auto;padding:22px}h1{font:700 44px Georgia;margin:0}
+        p{font:18px/1.5 Georgia;margin:8px 0}footer{height:700px}</style></head>
+        <body><header aria-label="Illustrated coastline"><div></div></header><article><h1>Lark Bay</h1>
+        <p><span id="arrival">55 min</span></p><hr><h2>From the village</h2>
+        <p>Start at the stone steps by the harbor. Follow the low wall and take the path through the dunes.</p>
+        <footer></footer></article></body></html>
+        """.utf8)
+}
+
+private struct VisitorFoldProbeView: View {
+    @Bindable var scene: VisitorFoldProbe
+    let workspace: OCWorkspace
+    let fullReader: Bool
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.duetPalette) private var palette
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if !fullReader {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Unbound").font(.headline)
+                    Text("Turn my notes on Lark Bay into a short guide for a Sunday walk.")
+                    Text("The walking guide is ready. I put the distance and walking time at the top.").foregroundStyle(palette.muted)
+                    Spacer()
+                    TextField("Message Unbound", text: $scene.chat).accessibilityIdentifier("fixture.chat")
+                }
+                .padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                Divider()
+            }
+            reader.frame(width: fullReader ? 951 : OCSidePane.readerWidth(0, in: 867, sideStatus: true, tablet: false))
+            if !fullReader {
+                Text("9:41").font(.headline).frame(width: 84, alignment: .center)
+                    .frame(maxHeight: .infinity, alignment: .top).padding(.top, 22)
+            }
+        }
+        .background(palette.background)
+    }
+
+    private var reader: some View {
+        let picked = scene.review.detail != nil
+        let anchor = OCVisitorComment.Anchor(x: 0.6, y: 0.7, width: 393, height: 852, label: "55 min",
+                                             path: "1/1/1/0:span", dx: 0.5, dy: 0.5, signature: "f24deb97d24ab7fb")
+        let paint = OCVisitorCardPaint(scheme)
+        let marks = OCPageMarks(picking: false, marks: [], line: Color.ocMark(scheme).ocHex,
+                                ink: Color.ocMarkInk(scheme).ocHex,
+                                visitors: [.init(key: "fixture", path: "index.html", number: 1, name: "Mira",
+                                                 label: "Guest comment 1 from Mira", nearby: "55 min", chosen: picked,
+                                                 anchor: anchor)],
+                                visitorSurface: paint.surface.ocHex, visitorInk: paint.ink.ocHex)
+        let comment = OCVisitorComment(id: "1", publicationID: "art_fixture", version: 2, release: nil, entry: "index.html",
+                                       author: "Mira Lane", text: "Is that 55 minutes one way or round trip?",
+                                       createdAt: "2026-12-31T09:38:00Z",
+                                       anchor: anchor)
+        let row = OCVisitorReviewRow(id: "fixture", number: 1, namespace: .publicLinks, comment: comment, verifiedEmail: nil,
+                                     done: false, earlier: false, canSetState: true, pinLocated: true)
+        return VStack(spacing: 0) {
+            Text("Lark Bay").font(.headline).frame(maxWidth: .infinity, minHeight: 51, alignment: .leading)
+                .padding(.horizontal, 16)
+            Divider()
+            OCArtifactPage(path: "index.html", html: scene.html, read: { _ in Data() }, marks: marks)
+                .modifier(OCVisitorReaderDock {
+                    if scene.open {
+                        OCVisitorReviewPanel(review: scene.review, workspace: workspace, directory: "/fixture",
+                            dictationKey: .init(profile: workspace.profile, artifact: "fixture"), rows: [row],
+                            loading: false, available: true, canLoadMore: false, failed: false, problem: nil, sending: false,
+                            moving: nil, close: { scene.open = false; scene.review.showList() }, retry: {}, loadMore: {},
+                            toggleAll: { scene.review.toggleAll([row.id]) }, open: { scene.review.open($0.id, done: $0.done) },
+                            setDone: { _ in }, send: { _, _ in })
+                    } else {
+                        Button("Visitor comments") { scene.open = true }
+                            .frame(height: 44).accessibilityIdentifier("artifacts.visitor-comments")
+                    }
+                } floating: { scene.open } typing: { false } paper: { scheme == .dark ? 0x132C2E : 0xFFF9EB })
+        }.foregroundStyle(paint.ink)
     }
 }
 
@@ -179,7 +320,6 @@ private let visitorFixtureKey = "OC_DIRECT_VISITOR_FIXTURE"
 private struct VisitorReaderProbeView: View {
     let scene: VisitorReaderProbe
     let showsReview: Bool
-    let sidebar: Bool
 
     var body: some View {
         let visitor = OCPageMarks.Visitor(key: "guest", path: "index.html", number: 1, name: "Guest",
@@ -187,11 +327,20 @@ private struct VisitorReaderProbeView: View {
         let marks = OCPageMarks(picking: false, marks: [], line: "#224466", ink: "#FFFFFF", visitors: [visitor])
         OCArtifactPage(path: "index.html", html: scene.html, read: { _ in Data() },
                        marks: showsReview ? marks : nil)
-            .modifier(OCVisitorReaderInsets {
-                if showsReview { Text("Visitor comments").frame(height: 44) }
-            } panel: {
-                if sidebar { Color.clear.frame(width: 427) }
-            })
+            .modifier(OCVisitorReaderDock {
+                if showsReview { Text("Visitor comments").frame(height: scene.selected ? 220 : 44) }
+            } floating: { scene.selected } typing: { false } paper: { nil })
+    }
+}
+
+private struct VisitorBadgePage: View {
+    let html: Data
+    let visitor: OCPageMarks.Visitor
+
+    var body: some View {
+        let marks = OCPageMarks(picking: false, marks: [], line: "#b4552f", ink: "#FFFFFF",
+                                visitors: [visitor], visitorSurface: "#FFFFFF", visitorInk: "#1A1A18")
+        OCArtifactPage(path: "index.html", html: html, read: { _ in Data() }, marks: marks)
     }
 }
 
@@ -202,6 +351,106 @@ private func visitorDictationHost() throws -> OCWorkspace {
                                     profile: "visitor-layout-\(UUID())")
     workspace.isOnline = true
     return workspace
+}
+
+@Test
+@MainActor func visitorPinBadgeKeepsPageWordsClear() async throws {
+    let style = """
+    <style>html,body{margin:0;padding:0;background:#fff9eb}article{max-width:600px;margin:auto;padding:18px 25px}p{font:18px/1.5 Georgia;margin:8px 0}h1{font:700 40px Georgia;margin:7px 0 10px}</style>
+    """
+    let long = String(repeating: "The walking path follows the low wall and turns through the dunes beside the harbor. ", count: 4)
+    let more = String(repeating: " More words continue along the headland and back down toward the stone steps by the water. ", count: 3)
+    let cases: [(name: String, size: CGSize, html: String, nearby: String, scope: String, heading: String, afterLine: Bool)] = [
+        ("middle of a line", CGSize(width: 406, height: 300),
+         style + #"<article><p id="p">2.4 mi · <span>55 min</span> · Easy</p></article>"#,
+         "55 min", "#p", "", true),
+        ("right edge", CGSize(width: 320, height: 240),
+         style + #"<style>#p{width:280px;margin:60px 0 0;white-space:nowrap}</style><p id="p">Words before <span>right edge target</span> words after</p>"#,
+         "right edge target", "#p", "", false),
+        ("long wrapped paragraph", CGSize(width: 406, height: 620),
+         style + "<article><h1>Coastal guide</h1><p id=\"p\">\(long)<span>the chosen stop</span>\(more)</p><div style=\"height:80px\"></div></article>",
+         "the chosen stop", "#p", "h1", false)
+    ]
+    for item in cases {
+        let output = FileManager.default.temporaryDirectory.appending(component: "badge-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: output) }
+        let host = try MacMockupHost(dark: false, output: output,
+                                     size: NSSize(width: item.size.width, height: item.size.height))
+        defer { host.close() }
+        let visitor = OCPageMarks.Visitor(key: "fixture", path: "index.html", number: 2, name: "Mira",
+                                          label: "Guest comment 2 from Mira", nearby: item.nearby, chosen: true)
+        try host.showBadgePage(html: item.html, visitor: visitor, size: item.size)
+        var parsed: [String: Any]?
+        try await host.until("a clear visitor badge for \(item.name)") {
+            guard let report = try await host.badgeReport(scope: item.scope, heading: item.heading),
+                  let data = report.data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  object["box"] is [String: Any] else { return false }
+            parsed = object
+            return true
+        }
+        let report = try #require(parsed)
+        #expect((report["covered"] as? [Any])?.isEmpty == true,
+                "The badge covered words at \(item.name): \(report)")
+        let box = try #require(report["box"] as? [String: Any])
+        let left = (box["left"] as? NSNumber)?.doubleValue ?? -1
+        let right = (box["right"] as? NSNumber)?.doubleValue ?? -1
+        let top = (box["top"] as? NSNumber)?.doubleValue ?? -1
+        let bottom = (box["bottom"] as? NSNumber)?.doubleValue ?? -1
+        let width = (box["innerWidth"] as? NSNumber)?.doubleValue ?? 0
+        let height = (box["innerHeight"] as? NSNumber)?.doubleValue ?? 0
+        #expect(left >= 0 && right <= width && top >= 0 && bottom <= height,
+                "The badge left the viewport at \(item.name): \(box)")
+        if item.afterLine {
+            let lineRight = (report["lineRight"] as? NSNumber)?.doubleValue ?? .infinity
+            #expect(left >= lineRight, "The badge should sit after the last word at \(item.name): \(report)")
+        }
+    }
+    let output = FileManager.default.temporaryDirectory.appending(component: "badge-offscreen-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: output) }
+    let size = CGSize(width: 406, height: 300)
+    let host = try MacMockupHost(dark: false, output: output, size: NSSize(width: size.width, height: size.height))
+    defer { host.close() }
+    let visitor = OCPageMarks.Visitor(key: "far", path: "index.html", number: 3, name: "Mira",
+                                      label: "Guest comment 3 from Mira", nearby: "Farther down the page", chosen: false)
+    try host.showBadgePage(html: style + "<div style=\"height:1200px\"></div><p id=\"far\">Farther down the page</p>",
+                           visitor: visitor, size: size)
+    var onScreen: Bool?
+    try await host.until("the offscreen legacy pin has drawn") {
+        let value = try await host.visitorBadgeOnScreen()
+        if let value { onScreen = value; return true }
+        return false
+    }
+    #expect(onScreen == false, "An offscreen legacy badge must stay offscreen rather than cover visible content.")
+}
+
+private struct VisitorCoverReader: View {
+    @Environment(\.ocArtifactCommentCovered) private var covered
+
+    var body: some View {
+        Text(covered ? "Owner editor covered" : "Owner editor clear")
+    }
+}
+
+@Test
+@MainActor func visitorPanelCoversTheOwnerCommentEditor() async throws {
+    let output = FileManager.default.temporaryDirectory.appending(component: "visitor-cover-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: output) }
+    let workspace = try visitorDictationHost()
+    defer { workspace.deactivate() }
+    let item = try #require(OCArtifactItem(published: ["id": "art_local", "entry": "index.html", "title": "Page",
+                                                     "sessionID": "ses_verified"], workspace: nil))
+    let session = OCVisitorReviewSession()
+    session.showing = true
+    let host = try MacMockupHost(dark: false, output: output, size: NSSize(width: 390, height: 600))
+    defer { host.close() }
+    try host.showCoverProbe(workspace: workspace, item: item, session: session)
+    try await host.marker("Owner editor covered")
+    session.showing = false
+    try await host.marker("Owner editor clear")
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["OC_DIRECT_VISITOR_TABLET_HOST"] == "1"))
@@ -215,9 +464,9 @@ private func visitorDictationHost() throws -> OCWorkspace {
     let review = OCVisitorReview()
     let comment = OCVisitorComment(id: "2", publicationID: "art_coast", version: nil, release: nil, entry: nil,
                                    author: "Guest", text: "Which entrance should we meet at?", createdAt: "2026-12-29T12:00:00Z",
-                                   anchor: nil)
+                                   anchor: .init(x: 0.5, y: 0.5, width: 390, height: 844, label: "Unmatched path"))
     let row = OCVisitorReviewRow(id: "guest", number: 2, namespace: .publicLinks, comment: comment, verifiedEmail: nil,
-                                 done: false, earlier: false, canSetState: true)
+                                 done: false, earlier: false, canSetState: true, pinMissing: true)
     review.open(row.id, done: false)
     let workspace = try visitorDictationHost()
     try host.showTabletPanel(OCVisitorReviewPanel(
@@ -225,12 +474,16 @@ private func visitorDictationHost() throws -> OCWorkspace {
         dictationKey: .init(profile: workspace.profile, artifact: "visitor-layout"), rows: [row], loading: false, available: true, canLoadMore: false, failed: false, problem: nil,
         sending: false, moving: nil, close: {}, retry: {}, loadMore: {}, toggleAll: {}, open: { _ in },
         setDone: { _ in }, send: { _, _ in }))
-    try await host.marker("Public link · Name unverified")
-    try await host.marker("Select more")
-    try await host.selectMoreAtVisibleCenter()
+    try await host.marker("Pinned on the shared page. Location unavailable.")
+    try await host.press("artifacts.visitor-comments.identity")
+    try await host.marker("This name hasn’t been verified.")
+    try await host.press("Close details")
+    try await host.press("artifacts.visitor-comments.actions")
+    try await host.press("artifacts.visitor-comments.select-more")
     try await host.until("a return to the selected visitor list") {
         review.detail == nil && review.selected == [row.id]
     }
+    try await host.marker("Pin location unavailable")
     try await host.marker("Send to chat")
 }
 
@@ -296,6 +549,7 @@ private func visitorDictationHost() throws -> OCWorkspace {
     let host = try MacMockupHost(dark: false, output: output, size: NSSize(width: 1_180, height: 820))
     defer { host.close() }
     try host.showVisitorReader(item, in: workspace)
+    try await host.press("artifacts.visitor-comments")
     try await host.press("artifacts.visitor-comments.comment.1")
     try #require(review.noteTarget == target)
 
@@ -472,25 +726,29 @@ private struct VisitorFixture: Decodable {
     try await host.visitorPins(at: ["Lighthouse illustration", "West Beach"])
     try await host.visitorBarBelowPage()
     try await host.capture("01-visitor-comments-and-guest-pins")
+    try await host.press("artifacts.visitor-comments")
     let first = "artifacts.visitor-comments.comment.1", second = "artifacts.visitor-comments.comment.2"
     let namedID = namedDate > publicDate ? first : second
     try await host.press(namedID)
     try await host.marker(try #require(named.verifiedEmail) + " · Email verified")
     try await host.capture("02-named-visitor-detail")
+    try await host.press("artifacts.visitor-comments.actions")
     try await host.press("Mark as done")
     try await host.until("verified server Done state") {
         try await invited.list(after: nil)?.comments.first { $0.id == named.id }?.effectiveState == .done
     }
     try await host.capture("03-comment-marked-done")
     try await host.press(namedID)
+    try await host.press("artifacts.visitor-comments.actions")
     try await host.press("Reopen")
     try await host.until("verified server Reopen") {
         try await invited.list(after: nil)?.comments.first { $0.id == named.id }?.effectiveState == .open
     }
     try await host.press(namedDate > publicDate ? second : first)
-    try await host.marker("Public link · Name unverified")
+    try await host.marker("artifacts.visitor-comments.identity")
     try await host.capture("04-public-visitor-detail")
-    try await host.press("Select more")
+    try await host.press("artifacts.visitor-comments.actions")
+    try await host.press("artifacts.visitor-comments.select-more")
     try await host.press("Select all")
     let note = "Please make a shortlist."
     try await host.enter(note, in: "artifacts.visitor-comments.note")
@@ -613,6 +871,124 @@ private struct VisitorFixture: Decodable {
             .frame(width: size.width, height: size.height)))
     }
 
+    func showBadgePage(html: String, visitor: OCPageMarks.Visitor, size: CGSize) throws {
+        try mount(AnyView(VisitorBadgePage(html: Data(html.utf8), visitor: visitor)
+            .frame(width: size.width, height: size.height)))
+    }
+
+    func showCoverProbe(workspace: OCWorkspace, item: OCArtifactItem,
+                        session: OCVisitorReviewSession) throws {
+        let palette = DuetPalette.resolved(for: .light, theme: .unbound)
+        try mount(AnyView(VisitorCoverReader()
+            .modifier(OCVisitorFeedback(workspace: workspace, item: item, showChat: {}, sharedSession: session))
+            .defaultAppStorage(defaults)
+            .environment(\.duetPalette, palette)
+            .environment(\.colorScheme, .light)
+            .environment(\.scenePhase, .active)
+            .frame(width: 390, height: 600)))
+    }
+
+    func visitorBadgeOnScreen() async throws -> Bool? {
+        guard let view = web else { return nil }
+        let value = try await view.callAsyncJavaScript("""
+            const overlay = document.querySelector('unbound-marks');
+            if (!overlay) return null;
+            for (let y = 2; y < innerHeight; y += 4)
+                for (let x = 2; x < innerWidth; x += 4)
+                    if (document.elementFromPoint(x, y) === overlay) return true;
+            return false;
+            """, arguments: [:], in: nil, contentWorld: .page)
+        return value as? Bool
+    }
+
+    func badgeReport(scope: String, heading: String = "") async throws -> String? {
+        guard let view = web else { return nil }
+        return try? await view.callAsyncJavaScript("""
+            const overlay = document.querySelector('unbound-marks');
+            if (!overlay) return null;
+            const hitOverlay = (x, y) => {
+                const hit = document.elementFromPoint(x, y);
+                return hit === overlay || hit?.closest?.('unbound-marks') === overlay;
+            };
+            const linesOf = (selector) => {
+                const scope = document.querySelector(selector);
+                if (!scope) return [];
+                const range = document.createRange();
+                range.selectNodeContents(scope);
+                return [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0);
+            };
+            const lines = [...linesOf(scope), ...(heading ? linesOf(heading) : [])];
+            let box = null;
+            for (let y = 2; y < innerHeight && !box; y += 4) {
+                for (let x = 2; x < innerWidth; x += 4) {
+                    if (!hitOverlay(x, y)) continue;
+                    let left = x, right = x, top = y, bottom = y;
+                    while (left > 0 && hitOverlay(left - 1, y)) left--;
+                    while (right < innerWidth - 1 && hitOverlay(right + 1, y)) right++;
+                    const midX = Math.round((left + right) / 2);
+                    while (top > 0 && hitOverlay(midX, top - 1)) top--;
+                    while (bottom < innerHeight - 1 && hitOverlay(midX, bottom + 1)) bottom++;
+                    box = { left, right: right + 1, top, bottom: bottom + 1, innerWidth, innerHeight };
+                    break;
+                }
+            }
+            if (!box) return null;
+            const covered = [];
+            for (const r of lines) {
+                const ys = [r.top + 2, r.top + r.height / 2, r.bottom - 2];
+                let found = false;
+                for (let x = r.left + 1; x < r.right && !found; x += 2)
+                    for (const y of ys)
+                        if (hitOverlay(x, y)) { covered.push([x, y]); found = true; break; }
+            }
+            const lineRight = lines.length ? Math.max(...lines.map(r => r.right)) : 0;
+            return JSON.stringify({ covered, box, lineRight, lines: lines.length });
+            """, arguments: ["scope": scope, "heading": heading], in: nil, contentWorld: .page) as? String
+    }
+
+    func showFoldProbe(_ probe: VisitorFoldProbe, workspace: OCWorkspace, fullReader: Bool = false) throws {
+        let scheme: ColorScheme = dark ? .dark : .light
+        try mount(AnyView(VisitorFoldProbeView(scene: probe, workspace: workspace, fullReader: fullReader)
+            .environment(\.colorScheme, scheme)
+            .environment(\.duetPalette, DuetPalette.resolved(for: scheme, theme: .unbound))
+            .environment(\.scenePhase, .active)
+            .frame(width: size.width, height: size.height)))
+    }
+
+    func visitorDockBelowPage() async throws {
+        let send = try await resolve("artifacts.visitor-comments.send", actionable: true)
+        let page = try #require(web)
+        let surface = window.convertToScreen(page.convert(page.bounds, to: nil))
+        let frame = try #require(send.frame)
+        #expect(frame.maxY <= surface.minY + 1)
+        #expect(frame.minX >= surface.minX && frame.maxX <= surface.maxX)
+        // The 12 point footer, caption, and caption spacing are below Send.
+        // An unfilled height cap must not leave a second gap below the card.
+        #expect((24...58).contains(frame.minY - window.frame.minY))
+    }
+
+    func visitorPinIsVisible() async throws {
+        let view = try #require(web)
+        var hit: String?
+        do {
+            try await until("the visible selected visitor badge beside its spot", seconds: 4) {
+                hit = try? await view.callAsyncJavaScript("""
+                    const target = document.getElementById('arrival');
+                    const rect = target.getBoundingClientRect();
+                    const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+                    const atSpot = document.elementsFromPoint(x, y).map(el => el.localName);
+                    const onText = document.elementFromPoint(rect.right - 1, y)?.localName;
+                    const besideSpot = document.elementFromPoint(rect.right + 16, y)?.localName;
+                    return JSON.stringify({ x, y, atSpot, onText, besideSpot, innerHeight, scrollY });
+                    """, arguments: [:], in: nil, contentWorld: .page) as? String
+                return hit?.contains("\"onText\":\"span\"") == true &&
+                    hit?.contains("\"besideSpot\":\"unbound-marks\"") == true
+            }
+        } catch {
+            throw OCError("The selected visitor badge did not get the pointer hit beside its spot: \(hit ?? "no page geometry").")
+        }
+    }
+
     func showTabletPanel(_ panel: OCVisitorReviewPanel, available: CGFloat? = nil) throws {
         let palette = DuetPalette.resolved(for: .light, theme: .unbound)
         let content = HStack(spacing: 0) {
@@ -654,8 +1030,8 @@ private struct VisitorFixture: Decodable {
     }
 
     func showReaderProbe(_ scene: VisitorReaderProbe, available: CGFloat, width: CGFloat,
-                         showsReview: Bool, sidebar: Bool) throws {
-        let content = VisitorReaderProbeView(scene: scene, showsReview: showsReview, sidebar: sidebar)
+                         showsReview: Bool) throws {
+        let content = VisitorReaderProbeView(scene: scene, showsReview: showsReview)
             .frame(width: width, height: available, alignment: .top)
             .frame(width: size.width, height: size.height, alignment: .topTrailing)
         try mount(AnyView(content))
@@ -681,14 +1057,6 @@ private struct VisitorFixture: Decodable {
         window.orderBack(nil)
         try isolated()
         refresh()
-    }
-
-    func selectMoreAtVisibleCenter() async throws {
-        let target = try await resolve("artifacts.visitor-comments.select-more", actionable: true)
-        let bounds = try #require(target.frame)
-        try #require(target.label == "Select more" && !bounds.isEmpty)
-        try #require(window.frame.contains(CGPoint(x: bounds.midX, y: bounds.midY)))
-        try #require(target.press())
     }
 
     func returned(to session: String) async throws {
@@ -846,7 +1214,7 @@ private struct VisitorFixture: Decodable {
     }
 
     func enter(_ text: String, in name: String) async throws {
-        _ = try await resolve(name) { $0.role == "AXTextArea" || $0.role == "AXTextField" }
+        let target = try await resolve(name) { $0.role == "AXTextArea" || $0.role == "AXTextField" }
         try isolated()
         func inputs(in view: NSView) -> [NSView] {
             guard !view.isHidden, !(view is WKWebView) else { return [] }
@@ -855,8 +1223,12 @@ private struct VisitorFixture: Decodable {
             return view.subviews.flatMap { inputs(in: $0) }
         }
         let candidates = inputs(in: host)
-        let input = try #require(candidates.count == 1 ? candidates.first : nil,
-                                 "Expected one editable AppKit view in the fixture, found \(candidates.map { type(of: $0) }).")
+        let matches = candidates.filter { input in
+            guard candidates.count > 1, let frame = target.frame else { return candidates.count == 1 }
+            return frame.intersects(window.convertToScreen(input.convert(input.bounds, to: nil)))
+        }
+        let input = try #require(matches.count == 1 ? matches.first : nil,
+                                 "Expected one editable AppKit view at \(name), found \(matches.map { type(of: $0) }).")
         try #require(input.window === window && window.makeFirstResponder(input))
         let editor = try #require(window.firstResponder as? NSTextView, "The hosted field did not open a native text editor.")
         try isolated()

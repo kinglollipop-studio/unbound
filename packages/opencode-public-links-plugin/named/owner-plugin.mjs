@@ -20,7 +20,8 @@ const share = object({ share: object({ ...shareCore, sourceUpdatedAt: number, so
   Object.keys(shareCore)),
   stoppedVersion: text, problem: text }, [])
 const identity = object({ artifactID: text })
-const anchor = object({ x: number, y: number, width: number, height: number, label: text }, ["x", "y", "width", "height"])
+const anchor = object({ x: number, y: number, width: number, height: number, label: text,
+  path: text, dx: number, dy: number, signature: text }, ["x", "y", "width", "height"])
 const commentState = choices("open", "done")
 const comment = object({ id: text, publicationID: text, author: text, verifiedEmail: text, text, createdAt: text,
   release: text, entry: text, anchor, state: commentState, version: number },

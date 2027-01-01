@@ -54,6 +54,7 @@ struct OCArtifactSlides: View {
     var onFailure: (() -> Void)? = nil
     var marks: OCPageMarks?
     var onVisitor: ((String, String) -> Void)?
+    var onPlacements: ((OCPageMark, String) -> Void)?
     @Environment(\.duetPalette) private var palette
     @Environment(OCArtifactComments.self) private var comments: OCArtifactComments?
     @State private var slide = 0
@@ -156,6 +157,7 @@ struct OCArtifactSlides: View {
                            onNavigating: onPage.map { report in { report(nil, $0) } },
                            marks: marks, onMark: { mark, path in
                                if case .openVisitor(let key) = mark { onVisitor?(key, path) }
+                               else if case .visitorPlacements = mark { onPlacements?(mark, path) }
                                else { comments?.take(mark, path: path) }
                            },
                            resume: place.before.map { .init(before: $0, after: String(decoding: html, as: UTF8.self), tint: palette.accentSoft.ocHex) },

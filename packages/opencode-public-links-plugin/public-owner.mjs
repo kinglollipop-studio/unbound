@@ -8,7 +8,8 @@ const object = (properties, required = Object.keys(properties)) => ({ type: "obj
 const pair = { artifactID: text, publicationID: text }
 const state = object({ allowComments: flag })
 const commentState = { enum: ["open", "done"] }
-const anchor = object({ x: number, y: number, width: number, height: number, label: text }, ["x", "y", "width", "height"])
+const anchor = object({ x: number, y: number, width: number, height: number, label: text,
+  path: text, dx: number, dy: number, signature: text }, ["x", "y", "width", "height"])
 const comment = object({ id: text, publicationID: text, author: text, text, createdAt: text, release: text, entry: text, version: number,
   anchor, state: commentState },
   ["id", "publicationID", "author", "text", "createdAt", "release", "entry"])

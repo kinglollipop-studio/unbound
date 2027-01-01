@@ -9,6 +9,10 @@ struct OCVisitorComment: Codable, Equatable, Identifiable, Sendable {
         let width: Double
         let height: Double
         let label: String?
+        var path: String? = nil
+        var dx: Double? = nil
+        var dy: Double? = nil
+        var signature: String? = nil
     }
 
     let id: String

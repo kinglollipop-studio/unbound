@@ -12,15 +12,20 @@ struct OCVisitorFeedbackBatch: Codable, Equatable, Sendable {
         var emailVerified = false
         /// What a newer client says about a comment without a nearby label. Older records leave it nil.
         var reportedPlace: String? = nil
+        /// Keep the resolved place for replay without changing the v1 wording of earlier cards.
+        var pinMissing: Bool? = nil
 
         init(comment: OCVisitorComment, note: String = "", number: Int? = nil,
-             earlierVersion: Bool = false, emailVerified: Bool = false) {
+             earlierVersion: Bool = false, emailVerified: Bool = false, pinMissing: Bool = false) {
             self.comment = comment
             self.note = note
             self.number = number
             self.earlierVersion = earlierVersion
             self.emailVerified = emailVerified
-            if comment.nearbyLabel == nil {
+            if pinMissing, comment.anchor != nil {
+                self.pinMissing = true
+                reportedPlace = String(localized: "Shared page")
+            } else if comment.nearbyLabel == nil {
                 reportedPlace = comment.anchor == nil
                     ? String(localized: "Whole page") : String(localized: "Spot on the page")
             }
@@ -29,7 +34,7 @@ struct OCVisitorFeedbackBatch: Codable, Equatable, Sendable {
         var id: String { comment.id }
         var text: String { comment.text }
         var version: Double? { comment.version }
-        var place: String? { comment.nearbyLabel ?? reportedPlace }
+        var place: String? { pinMissing == true ? reportedPlace : comment.nearbyLabel ?? reportedPlace }
         var versionLabel: String? {
             version.map { value in Int(exactly: value).map { String($0) } ?? String(value) }
         }
@@ -47,7 +52,7 @@ struct OCVisitorFeedbackBatch: Codable, Equatable, Sendable {
                                              author: comment.author.contains("@") && !emailVerified ? "" : comment.author,
                                              text: text, createdAt: comment.createdAt, anchor: comment.anchor)
             var draft = Self(comment: reference, note: note, number: number,
-                             earlierVersion: earlierVersion, emailVerified: emailVerified)
+                             earlierVersion: earlierVersion, emailVerified: emailVerified, pinMissing: pinMissing == true)
             // Keep an older record's exact prompt when it already lacked its remembered place.
             draft.reportedPlace = reportedPlace
             return draft

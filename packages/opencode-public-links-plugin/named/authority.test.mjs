@@ -1102,3 +1102,29 @@ test("stopped, removed and re-invited grants stay refused after a new release", 
   assert.equal(shares.inbox(id).comments.find((row) => row.id === freshCreate.result.commentID).message, "Author text")
   assert.equal(sql("SELECT count(*) AS n FROM named_comment_mutations")[0].n, 0)
 })
+
+test("precise anchors are stored, listed and only accepted as a complete group", async (t) => {
+  const writer = await inviteWriter(t)
+  const { share, scope } = writer
+  const precise = { ...anchor, path: "1/0/2:button", dx: 0.25, dy: 0.5, signature: "6ed0920b13096a27" }
+  const create = createBody(share, scope, { anchor: precise })
+  const created = await writer.shares.commentWrite(share.generation, identity, create)
+  assert.equal(created.status, 200)
+  assert.deepEqual(sharesInbox(writer.shares, id).map((row) => row.anchor), [precise])
+  assert.deepEqual(await writer.shares.commentWrite(share.generation, identity, create), created)
+  const legacyInput = { idempotencyKey: "precise-legacy", release: share.release, scope, text: "Legacy precise", anchor: precise }
+  assert.equal(writer.shares.comment(share.generation, identity, legacyInput), 204)
+  assert.equal(writer.shares.comment(share.generation, identity, legacyInput), 204)
+  assert.deepEqual(sharesInbox(writer.shares, id).map((row) => row.anchor), [precise, precise])
+  const partials = [
+    { x: 0.2, y: 0.3, width: 980, height: 720, path: "1/0/2:button" },
+    { ...precise, dx: undefined }, { ...precise, dy: 1.5 }, { ...precise, path: "bad path" }, { ...precise, signature: "" },
+  ]
+  for (const partial of partials) {
+    const written = await writer.shares.commentWrite(share.generation, identity, createBody(share, scope, { anchor: partial }))
+    assert.equal(written.status, 400)
+    assert.equal(writer.shares.comment(share.generation, identity,
+      { ...legacyInput, idempotencyKey: "precise-bad", anchor: partial }), 400)
+  }
+  assert.equal(sharesInbox(writer.shares, id).length, 2)
+})

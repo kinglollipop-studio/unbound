@@ -404,6 +404,7 @@ struct OCArtifactDetail: View {
     @Environment(\.duetPalette) private var palette
     @Environment(\.ocArtifactToolbarInHeader) private var toolbarInHeader
     @Environment(\.ocArtifactCommentCovered) private var commentCovered
+    @Environment(\.ocVisitorPage) private var visitorComments
     @State private var paths = [String]()
     @State private var localProvider = false
     @State private var publishedSnapshot: OCPublishedSnapshot?
@@ -556,7 +557,7 @@ struct OCArtifactDetail: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.background)
-        .safeAreaInset(edge: .bottom, spacing: 0) { artifactDock }
+        .safeAreaInset(edge: .bottom, spacing: 0) { if !commentCovered { artifactDock } }
         .environment(earlierVersion == nil && (reviewVersion == nil || comments?.picking == true) ? comments : nil)
         .confirmationDialog("Earlier version", isPresented: $confirmEarlierComment, titleVisibility: .visible) {
             if let latest = reviews.latest { Button("Open version \(latest)") { selectReviewVersion(latest) } }
@@ -647,7 +648,7 @@ struct OCArtifactDetail: View {
         .onChange(of: reviews.latest) { _, _ in reviewChoice = nil }
         .task(id: selected) { [path = selected] in if let path { await openFile(path) } }
         .onChange(of: showSource) { _, source in
-            if source { renderedReview = nil }
+            if source { renderedReview = nil; visitorComments?.dismiss() }
             guard earlierVersion == nil, let reading, reading.path == selected, reading.source != source else { return }
             reading.source = source
             reading.changed?()
@@ -1032,6 +1033,7 @@ struct OCArtifactDetail: View {
     }
 
     private func startPickingComments() {
+        visitorComments?.dismiss()
         guard let comments else { return }
         guard let currentReviewTarget else {
             comments.beginPicking(publicationUpdated: original?.snapshot?.updated.int)
@@ -1639,7 +1641,11 @@ private struct OCArtifactFileBody: View {
     @State private var table: OCTable?
     @State private var loaded = false
     @State private var link: URL?
-    @State private var verifiedVisitorDigest: (read: VisitorRead, digest: String)?
+    @State private var verifiedVisitorDigest: (read: VisitorRead, digest: String?)?
+    @State private var visitorReader = UUID()
+    @State private var visitorPath: String?
+    @State private var visitorPlacements: [String: Bool] = [:]
+    @State private var visitorPaper: UInt32?
     /// The page has begun to show. Its view is empty before that, for seconds when the device is busy.
     @State private var started = false
     @Environment(\.openURL) private var openURL
@@ -1682,7 +1688,7 @@ private struct OCArtifactFileBody: View {
         }
         let digest = await withTaskCancellationHandler { await job.value } onCancel: { job.cancel() }
         guard !Task.isCancelled else { return }
-        verifiedVisitorDigest = digest.flatMap { candidate.digests.contains($0) ? (candidate, $0) : nil }
+        verifiedVisitorDigest = (candidate, digest)
     }
 
     private var renderedMarks: OCPageMarks? {
@@ -1691,13 +1697,51 @@ private struct OCArtifactFileBody: View {
         guard !feedback.isEmpty else { return layer }
         if layer == nil { layer = .init(picking: false, marks: [], line: Color.ocMark(scheme).ocHex, ink: Color.ocMarkInk(scheme).ocHex) }
         layer?.visitors = feedback
-        layer?.visitorSurface = palette.surface.ocHex
-        layer?.visitorInk = palette.ink.ocHex
+        layer?.visitorReveal = visitorPage?.reveal
+        let paint = OCVisitorCardPaint(scheme)
+        layer?.visitorSurface = paint.surface.ocHex
+        layer?.visitorInk = paint.ink.ocHex
         return layer
     }
 
+    private struct VisitorEvidence: Equatable {
+        let locations: [String: Bool]
+        let paper: UInt32?
+    }
+
+    private var visitorEvidence: VisitorEvidence? {
+        guard let visitorPage, !showSource, let visitorPath else { return nil }
+        let waiting = visitorRead != nil && verifiedVisitorDigest?.read != visitorRead
+        let verified = Set(verifiedVisitorPins.map(\.key))
+        var locations: [String: Bool] = [:]
+        for pin in visitorPage.pins {
+            if pin.mark.path != visitorPath {
+                locations[pin.mark.key] = false
+            } else if verified.contains(pin.mark.key) {
+                locations[pin.mark.key] = visitorPlacements[pin.mark.key]
+            } else if !waiting {
+                // A different file or unpublished version is not a witness for the visitor's tap.
+                locations[pin.mark.key] = false
+            }
+        }
+        return .init(locations: locations, paper: visitorPaper)
+    }
+
     private func openVisitorPin(_ key: String, on path: String) {
-        if verifiedVisitorPins.contains(where: { $0.key == key && $0.path == path }) { visitorPage?.open(key) }
+        if !showSource, verifiedVisitorPins.contains(where: { $0.key == key && $0.path == path }) { visitorPage?.open(key) }
+    }
+
+    private func noteVisitorPlacements(_ mark: OCPageMark, on path: String) {
+        guard case .visitorPlacements(let locations, let paper) = mark, !showSource, path == visitorPath else { return }
+        visitorPlacements = locations
+        visitorPaper = paper.flatMap { UInt32($0.dropFirst(), radix: 16) }
+    }
+
+    private func setVisitorPath(_ path: String?) {
+        guard visitorPath != path else { return }
+        visitorPlacements = [:]
+        visitorPaper = nil
+        visitorPath = path
     }
 
     private func resume(_ page: Data) -> OCPageResume? {
@@ -1725,12 +1769,16 @@ private struct OCArtifactFileBody: View {
                 if let slides {
                     OCArtifactSlides(path: path, html: page, count: slides, read: read, place: place,
                                      answers: answers, pageState: pageState, bottomInset: bottomInset,
-                                     onPage: onPage, onFailure: onDeckFailure,
-                                     marks: renderedMarks, onVisitor: openVisitorPin)
+                                     onPage: { path, failed in
+                                         setVisitorPath(failed ? nil : path)
+                                         onPage?(path, failed)
+                                     }, onFailure: onDeckFailure,
+                                     marks: renderedMarks, onVisitor: openVisitorPin, onPlacements: noteVisitorPlacements)
                 } else {
                     OCArtifactPage(path: path, html: page, read: read, startAt: place.webPath, onLink: { link = $0 },
                                    onReady: { view in
                                        let linked = view.url.flatMap { OCArtifactSandbox.path($0, entry: path) }
+                                       setVisitorPath(linked ?? path)
                                        onPage?(linked, false)
                                        let next = linked == path ? nil : linked
                                        if place.webPath != next { place.scroll = nil; place.webPath = next }
@@ -1742,14 +1790,19 @@ private struct OCArtifactFileBody: View {
                                        #endif
                                    },
                                    // What is in the file shows in place of a page that can't open.
-                                   onFailure: { self.page = nil; onPage?(nil, true) },
+                                   onFailure: { setVisitorPath(nil); self.page = nil; onPage?(nil, true) },
                                    onStart: { started = true },
-                                   onNavigating: onPage.map { report in { report(nil, $0) } },
+                                   onNavigating: { failed in
+                                       if !failed { setVisitorPath(nil) }
+                                       onPage?(nil, failed)
+                                   },
                                    marks: renderedMarks,
                                    onMark: { mark, file in
                                        if case .scroll(let y) = mark { if file == (place.webPath ?? path) { place.scroll = y } }
                                        else if case .openVisitor(let key) = mark {
                                            openVisitorPin(key, on: file)
+                                       } else if case .visitorPlacements = mark {
+                                           noteVisitorPlacements(mark, on: file)
                                        }
                                        else { comments?.take(mark, path: file) }
                                    },
@@ -1790,6 +1843,12 @@ private struct OCArtifactFileBody: View {
         }
         .accessibilityIdentifier("artifacts.preview")
         .task(id: visitorRead) { [candidate = visitorRead] in await verifyVisitorSource(candidate) }
+        .onChange(of: showSource) { _, source in if source { setVisitorPath(nil) } }
+        .onChange(of: visitorEvidence, initial: true) { _, evidence in
+            if let evidence { visitorPage?.state.show(visitorReader, locations: evidence.locations, paper: evidence.paper) }
+            else { visitorPage?.state.clear(visitorReader) }
+        }
+        .onDisappear { visitorPage?.state.clear(visitorReader) }
         .confirmationDialog("Open this link?", isPresented: Binding { link != nil } set: { if !$0 { link = nil } },
                             titleVisibility: .visible, presenting: link) { link in
             Button("Open") { openURL(link) }

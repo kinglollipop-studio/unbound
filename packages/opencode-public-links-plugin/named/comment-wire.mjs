@@ -1,3 +1,4 @@
+import { preciseGuestAnchor } from "../guest-comment-write.mjs"
 import { isUUID } from "./http-boundary.mjs"
 import { NamedSharingProblem } from "./producer.mjs"
 import { canonicalEmail } from "./seat-ledger.mjs"
@@ -13,7 +14,9 @@ function location(input) {
   if (![x, y].every(n => Number.isFinite(n) && n >= 0 && n <= 1) ||
       ![width, height].every(n => Number.isSafeInteger(n) && n > 0 && n <= 100_000) ||
       (label !== undefined && (typeof label !== "string" || label.length > 160 || !label.isWellFormed()))) throw invalid()
-  return { x, y, width, height, ...(label !== undefined ? { label } : {}) }
+  const precise = preciseGuestAnchor(input)
+  if (!precise) throw invalid()
+  return { x, y, width, height, ...(label !== undefined ? { label } : {}), ...precise }
 }
 
 export function publicComment(row, receipt) {

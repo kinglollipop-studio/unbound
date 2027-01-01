@@ -613,6 +613,45 @@ test("public comment writer enforces receipts, revisions, limits and reader-comp
       assert.deepEqual(await ask("publicationState", two.publicationID), beforeStopState)
       assert.deepEqual(await ask("limitsFor", two.publicationID), beforeStopLimits)
     })
+    await t.test("precise anchors round-trip and partial groups are refused", async () => {
+      const link2 = { ...link, artifactID: "art_precise", publicationID: "art_precise_copy", release: crypto.randomUUID() }
+      const share = (op, extra = {}) => owner(op, { ...link2, ...extra })
+      for (const [op, extra] of [["reserve"], ["seal"], ["activate"], ["set", { allowComments: true }]]) {
+        assert.equal((await share(op, extra)).status, 200, op)
+      }
+      const write = async (input, ipKey = "ip-precise") => {
+        const answer = await ask("commentWrite", link2, input, ipKey)
+        return { status: answer.status, data: answer.value }
+      }
+      const legacy = async (input, ipKey = "ip-precise-legacy") => {
+        const answer = await ask("comment", link2, input, ipKey)
+        return { status: answer.status, data: answer.value }
+      }
+      const precise = { x: 0.2, y: 0.4, width: 32, height: 24, label: "  Heading  ",
+        path: "1/0/2:button", dx: 0.25, dy: 0.5, signature: "37b78bd3d8d8449f" }
+      const canonical = { x: 0.2, y: 0.4, width: 32, height: 24, label: "Heading",
+        path: "1/0/2:button", dx: 0.25, dy: 0.5, signature: "37b78bd3d8d8449f" }
+      const createInput = (overrides = {}) => ({ operation: "create", operationID: crypto.randomUUID(),
+        receipt: newReceipt(), release: link2.release, text: "  First comment  ", anchor: precise, ...overrides })
+      const first = createInput()
+      const created = await write(first)
+      assert.equal(created.status, 200)
+      assert.deepEqual(JSON.parse((await ask("inspect", Number(created.data.commentID))).comment.anchor), canonical)
+      assert.deepEqual(await write(first), created)
+      for (const partial of [
+        { x: 0.2, y: 0.4, width: 32, height: 24, path: "1/0/2:button" },
+        { ...precise, signature: undefined }, { ...precise, dx: 2 },
+        { ...precise, dy: -0.1 }, { ...precise, path: "bad path" }, { ...precise, signature: "" },
+      ]) {
+        const anchor = Object.fromEntries(Object.entries(partial).filter(([, value]) => value !== undefined))
+        assert.equal((await write(createInput({ anchor }))).status, 400)
+      }
+      const legacyInput = { idempotencyKey: crypto.randomUUID(), release: link2.release, text: "Old precise row", anchor: precise }
+      assert.equal((await legacy(legacyInput)).status, 200)
+      assert.equal((await legacy(legacyInput)).status, 200)
+      assert.deepEqual(JSON.parse((await ask("snapshot")).comments.find(row => row.stable_key === legacyInput.idempotencyKey).anchor), canonical)
+      assert.equal((await legacy({ ...legacyInput, anchor: { ...precise, dx: undefined } })).status, 400)
+    })
     await worker.dispose()
   } finally {
     await worker.dispose().catch(() => {})

@@ -29,6 +29,46 @@ export function guestPlacement(surface, report, tapped) {
   function explicitLabel(element) {
     return labelValue(element.getAttribute("aria-label")) || labelValue(element.getAttribute("alt"))
   }
+  function domPath(element) {
+    const way = []
+    for (let at = element; at && at !== root; at = at.parentElement) way.unshift([...at.parentElement.children].indexOf(at))
+    return way.join("/") + ":" + element.localName.toLowerCase()
+  }
+  function sharedText(element) {
+    let text = ""
+    const walk = node => {
+      for (const child of node.childNodes) {
+        if (child.nodeType === 3) text += child.data
+        else if (child.nodeType === 1 && !/^(script|style|template|noscript)$/.test(child.localName.toLowerCase())) walk(child)
+      }
+    }
+    walk(element)
+    return text
+  }
+  function signatureOf(element) {
+    const tag = element.localName.toLowerCase()
+    const clean = value => (value ?? "").replace(/\s+/g, " ").trim()
+    const media = /^(img|picture|video|canvas|svg)$/.test(tag)
+    // Keep in sync with the artifact reader. Shares embed media URLs as data
+    // URIs, so fingerprint media by stable description and markup instead.
+    const label = clean(element.getAttribute("aria-label")) || clean(element.getAttribute("alt")) ||
+      (media ? clean(element.querySelector?.("img")?.getAttribute("alt")) : "")
+    const painting = tag === "svg" && element.classList?.contains("painting")
+    const shape = media ? [
+      clean(element.getAttribute("width")), clean(element.getAttribute("height")),
+      painting ? "" : clean(element.getAttribute("viewBox")),
+      clean(element.getAttribute("title") ?? element.querySelector?.("title")?.textContent)
+    ].join("|") : ""
+    const text = media || /^(script|style|template|noscript)$/.test(tag) ? "" : clean(sharedText(element))
+    // Fingerprint all shared content, not just its prefix. Shares rewrite scripts and styles.
+    const input = JSON.stringify([tag, label, shape, text])
+    let a = 2166136261, b = 0x9e3779b9
+    for (let i = 0; i < input.length; i++) {
+      a = Math.imul(a ^ input.charCodeAt(i), 16777619) >>> 0
+      b = Math.imul(b ^ input.charCodeAt(i), 16777619) >>> 0
+    }
+    return a.toString(16).padStart(8, "0") + b.toString(16).padStart(8, "0")
+  }
   function distanceToBox(box, x, y) {
     const dx = x < box.left ? box.left - x : x > box.right ? x - box.right : 0
     const dy = y < box.top ? box.top - y : y > box.bottom ? y - box.bottom : 0
@@ -110,6 +150,29 @@ export function guestPlacement(surface, report, tapped) {
     return best?.text ?? ""
   }
 
+  function hiddenOrClipped(element, x, y) {
+    const rootStyle = getComputedStyle(root)
+    for (let node = element; node; node = node.parentElement) {
+      const style = getComputedStyle(node), clips = /^(auto|scroll|hidden|clip)$/
+      if (node.hidden || node.getAttribute("aria-hidden") === "true" || style.display === "none" ||
+          style.visibility === "hidden" || style.visibility === "collapse" || Number(style.opacity) === 0) return true
+      if (node !== root && node !== surface) {
+        let across = clips.test(style.overflowX), down = clips.test(style.overflowY)
+        if (node === document.body) {
+          if (rootStyle.overflowX === "visible") across = false
+          if (rootStyle.overflowY === "visible") down = false
+        }
+        if (across || down) {
+          const rect = node.getBoundingClientRect()
+          if (across && (x < rect.left + node.clientLeft || x >= rect.left + node.clientLeft + node.clientWidth)) return true
+          if (down && (y < rect.top + node.clientTop || y >= rect.top + node.clientTop + node.clientHeight)) return true
+        }
+      }
+      if (node === root || node === surface) break
+    }
+    return false
+  }
+
   function paint() {
     scheduled = 0
     const view = within()
@@ -125,10 +188,8 @@ export function guestPlacement(surface, report, tapped) {
       }
       const rect = pin.target.getBoundingClientRect()
       const x = rect.left + rect.width * pin.x, y = rect.top + rect.height * pin.y
-      const hit = rect.width && rect.height && x >= view.left && y >= view.top &&
-        x < view.left + view.width && y < view.top + view.height &&
-        document.elementsFromPoint(x, y).find(element => !element.closest("[data-unbound-guest-pin]"))
-      const visible = !!hit && pin.target.contains(hit)
+      const visible = rect.width && rect.height && x >= view.left && y >= view.top &&
+        x < view.left + view.width && y < view.top + view.height && !hiddenOrClipped(pin.target, x, y)
       const below = y - view.top < 34
       const tip = below ? 10 : 34
       const avoid = pin.target.closest("a,button,input,textarea,select,summary,[role=button],[role=link]")
@@ -220,18 +281,24 @@ export function guestPlacement(surface, report, tapped) {
 
   function place(event) {
     const view = within(), { clientX: x, clientY: y } = event
-    const target = document.elementFromPoint(x, y)
+    let target = document.elementFromPoint(x, y)
     if (!surface.contains(target) || !view.width || !view.height) return
+    const painted = target.closest?.("svg.painting")
+    if (painted) target = painted
     const rect = target.getBoundingClientRect()
     if (!rect.width || !rect.height || x < view.left || y < view.top ||
         x >= view.left + view.width || y >= view.top + view.height) return
     const id = armed
+    const path = domPath(target)
+    const hasPath = path.length <= 1024 && /^(?:\d+(?:\/\d+)*)?:[a-z][a-z0-9-]*$/.test(path)
     const previous = pins.get(replaces)
     replaces = undefined
     armed = start = undefined
     consume = { x, y, until: performance.now() + 450 }
     event.stopImmediatePropagation()
     if (event.cancelable) event.preventDefault()
+    // Don't let a new tap become a label-only pin. The shell can offer a whole-page draft instead.
+    if (!hasPath) { report(id, { unavailable: true }); return }
     const element = document.createElement("button")
     element.type = "button"
     element.dataset.unboundGuestPin = ""
@@ -270,6 +337,9 @@ export function guestPlacement(surface, report, tapped) {
     shape.append(dot)
     element.append(stem, shape)
     const label = labelAt(target, x, y)
+    const dx = Math.round(fraction((x - rect.left) / rect.width) * 1e6) / 1e6
+    const dy = Math.round(fraction((y - rect.top) / rect.height) * 1e6) / 1e6
+    const signature = signatureOf(target)
     // Keep swipes on a pin inside the same native scroll chain as its
     // target, rather than cutting a root-level hole in an inner scroller.
     let container = target.parentElement
@@ -286,7 +356,7 @@ export function guestPlacement(surface, report, tapped) {
     sizes.observe(target)
     paint()
     report(id, { x: fraction((x - view.left) / view.width), y: fraction((y - view.top) / view.height),
-      width: Math.round(view.width), height: Math.round(view.height), ...(label && { label }) })
+      width: Math.round(view.width), height: Math.round(view.height), ...(label && { label }), path, dx, dy, signature })
   }
 
   addEventListener("pointerdown", event => {

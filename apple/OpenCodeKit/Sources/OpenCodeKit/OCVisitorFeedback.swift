@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Review guests' feedback beside the artifact, without touching the owner's own annotations.
+/// Reviews visitors’ feedback in the artifact reader, not over it.
 struct OCVisitorFeedback: ViewModifier {
     let workspace: OCWorkspace
     let item: OCArtifactItem
@@ -8,24 +8,50 @@ struct OCVisitorFeedback: ViewModifier {
     var focus: Binding<OCVisitorFocus?> = .constant(nil)
     /// The verified comment scope a tapped alert already proved for this artifact.
     var knownScope: OCVisitorScope? = nil
-    @State private var inbox = OCVisitorInbox()
-    @State private var namedInbox = OCVisitorInbox()
+    var folded = false
+    var sharedSession: OCVisitorReviewSession? = nil
+    @State private var localSession = OCVisitorReviewSession()
+    @State private var instanceID = UUID()
+    private var session: OCVisitorReviewSession { sharedSession ?? localSession }
+    private var review: OCVisitorReview {
+        get { session.review }
+        nonmutating set { session.review = newValue }
+    }
+    private var showing: Bool {
+        get { session.showing }
+        nonmutating set { session.showing = newValue }
+    }
+    private var noteFocused: Bool {
+        get { session.noteFocused }
+        nonmutating set { session.noteFocused = newValue }
+    }
+    private var inspectorOpen: Bool {
+        get { session.inspectorOpen }
+        nonmutating set { session.inspectorOpen = newValue }
+    }
+    private var dismissInspector: Int {
+        get { session.dismissInspector }
+        nonmutating set { session.dismissInspector = newValue }
+    }
+    private var revealPin: Int {
+        get { session.revealPin }
+        nonmutating set { session.revealPin = newValue }
+    }
+    private var inbox: OCVisitorInbox { session.inbox }
+    private var namedInbox: OCVisitorInbox { session.namedInbox }
     @State private var source = OCVisitorSource()
-    @State private var review = OCVisitorReview()
+    @State private var reviewKey: OCVisitorReview.DictationKey?
     @State private var handoff = OCVisitorVisit()
     @State private var attempt: OCVisitorVisit?
     @State private var selectingAll: OCVisitorVisit?
     @State private var watching: Visit?
     @State private var retry = 0
-    @State private var showing = false
-    @State private var hasOpenedPanel = false
-    @State private var panelWidth: CGFloat = 0
+    @State private var pinState = OCVisitorPinState()
     @State private var problem: String?
     @State private var moving: String?
     @State private var publicSupportsState = false
     @State private var activeReleases: (read: ReleaseRead, values: [Publication: OCVisitorCommentsAPI.ActiveRelease])?
-    @Environment(\.duetPalette) private var palette
-    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.colorScheme) private var scheme
 
     private struct Visit: Equatable {
         let server: UUID
@@ -60,7 +86,6 @@ struct OCVisitorFeedback: ViewModifier {
 
     private var visit: Visit { .init(server: workspace.api.scopeID, artifact: item.source) }
     private var currentClient: OCVisitorCommentsAPI? { watching == visit ? source.client : nil }
-    private var hasSideRoom: Bool { panelWidth > 0 }
     private var loading: Bool { source.working || inbox.working || namedInbox.working }
     private var failed: Bool { source.failed || inbox.failed || namedInbox.failed }
     private var available: Bool { workspace.isOnline && (inbox.available || namedInbox.available) }
@@ -88,88 +113,71 @@ struct OCVisitorFeedback: ViewModifier {
         let pins = pagePins(rows)
         content
             .environment(workspace.visitorChanges)
-            .environment(\.ocArtifactCommentCovered, showing && !hasSideRoom)
-            .environment(\.ocVisitorPage, !hasCommentsEntry ? nil : OCVisitorPageContext(pins: pins) { key in
-                if let row = displayedRows.first(where: { $0.id == key }) { open(row) }
-            })
-            .modifier(OCVisitorReaderInsets {
-                if hasCommentsEntry { bar(rows) }
-            } panel: {
-                if hasSideRoom && showing {
-                    panel(rows)
-                        .frame(width: panelWidth)
-                        .overlay(alignment: .leading) { Divider() }
+            .environment(\.ocArtifactCommentCovered, showing)
+            .overlay {
+                if inspectorOpen {
+                    Color.clear.contentShape(Rectangle()).onTapGesture {
+                        inspectorOpen = false
+                        dismissInspector += 1
+                    }.accessibilityHidden(true)
                 }
-            })
-            .onGeometryChange(for: CGFloat.self) { geometry in
-                geometry.size.width.rounded()
-            } action: { width in
-                let fits = width >= (typeSize.isAccessibilitySize ? 900 : 700)
-                #if os(iOS)
-                let beside = fits && UIDevice.current.userInterfaceIdiom == .pad
-                #else
-                let beside = fits
-                #endif
-                panelWidth = beside ? min(427, max(334, width * 0.39)) : 0
             }
-            .sheet(isPresented: Binding {
-                showing && !hasSideRoom
-            } set: { presented in
-                if !presented && !hasSideRoom { close() }
-            }) {
-                #if os(iOS)
-                panel(displayedRows)
-                    .presentationDetents(review.detail == nil ? [.large] : [.medium, .large])
-                    .presentationDragIndicator(.visible)
-                    .interactiveDismissDisabled(attempt != nil)
-                #else
-                panel(displayedRows).frame(minWidth: 360, idealWidth: 440, minHeight: 380, idealHeight: 520)
-                #endif
-            }
-            .onChange(of: hasSideRoom && !rows.isEmpty, initial: true) { _, wide in
-                if wide && !hasOpenedPanel { showList() }
-            }
+            .environment(\.ocVisitorPage, hasCommentsEntry ? OCVisitorPageContext(
+                pins: pins, state: pinState, reveal: revealPin, dismiss: { if showing { close() } },
+                open: { key in if let row = displayedRows.first(where: { $0.id == key }) { open(row) } }
+            ) : nil)
+            .modifier(OCVisitorReaderDock {
+                if hasCommentsEntry || showing {
+                    if showing {
+                        panel(rows)
+                    } else {
+                        bar(rows)
+                    }
+                }
+            } floating: { !folded && showing } typing: { noteFocused } paper: { pinState.paper } opened: { showing })
             .onChange(of: review.seen) { _, seen in
                 UserDefaults.standard.set(Array(seen.sorted().suffix(2_048)), forKey: seenKey)
             }
             .onChange(of: rows.map(\.id)) { _, _ in pruneSelection() }
             .onChange(of: rows.filter(\.done).map(\.id)) { _, _ in pruneSelection() }
-            .task(id: Read(visit: visit, retry: retry)) { await follow(visit) }
+            .onAppear { session.attach(instanceID) }
+            .task(id: Read(visit: visit, retry: retry)) { session.attach(instanceID); await follow(visit) }
             .task(id: releaseRead) { await readReleases(releaseRead) }
             .task(id: FocusRead(id: focus.wrappedValue?.id, ready: currentClient != nil)) { show(focus.wrappedValue) }
             .onChange(of: visit) { _, next in
                 if watching != next { handoff.end(); close() }
             }
             .onDisappear {
-                handoff.end()
-                attempt?.end()
+                let wasOwner = session.isOwner(instanceID)
+                session.detach(instanceID, key: dictationKey)
+                if wasOwner {
+                    handoff.end()
+                    attempt?.end()
+                }
                 watching = nil
             }
     }
 
     private func bar(_ rows: [OCVisitorReviewRow]) -> some View {
         let openCount = rows.lazy.filter { !$0.done }.count
-        let newCount = rows.lazy.filter { !$0.done && !review.seen.contains($0.id) }.count
-        return Button {
-            if showing { close() } else { showList() }
-        } label: {
-            HStack(spacing: 10) {
-                Label("Visitor comments", systemImage: "bubble.left.and.bubble.right").font(.subheadline.weight(.medium))
+        let paint = OCVisitorCardPaint(scheme)
+        return Button(action: showList) {
+            HStack(spacing: 8) {
+                Label("Visitor comments", systemImage: "bubble.left.and.bubble.right")
+                    .font(.subheadline.weight(.semibold))
                 Spacer(minLength: 4)
-                if newCount > 0 { Text("\(newCount) new").font(.footnote.weight(.semibold)).foregroundStyle(palette.accentInk) }
-                else if !rows.isEmpty {
+                if !rows.isEmpty {
                     Text("\(openCount) open · \(rows.count - openCount) done")
-                        .font(.footnote.weight(.semibold)).foregroundStyle(palette.accentInk)
+                        .font(.caption).foregroundStyle(paint.muted)
                 }
-                Image(systemName: showing ? "xmark" : "chevron.right").font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.muted).accessibilityHidden(true)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                    .foregroundStyle(paint.muted).accessibilityHidden(true)
             }
-            .padding(.horizontal, 16).padding(.vertical, 6).ocTarget()
-            .contentShape(.rect)
+            .padding(.horizontal, 16).ocTarget()
         }
         .buttonStyle(.plain)
-        .foregroundStyle(palette.ink).background(palette.surface)
-        .overlay(alignment: .top) { Divider() }
+        .foregroundStyle(paint.ink).background(paint.surface.ignoresSafeArea(.container, edges: .bottom))
+        .overlay(alignment: .top) { Rectangle().fill(paint.hair).frame(height: 1).allowsHitTesting(false) }
         .accessibilityIdentifier("artifacts.visitor-comments")
     }
 
@@ -189,11 +197,12 @@ struct OCVisitorFeedback: ViewModifier {
                                  if let client = currentClient {
                                      Task { await loadMore(client, publicInbox: inbox, invitedInbox: namedInbox) }
                                  }
-                             }, toggleAll: toggleAll, open: open, setDone: setDone, send: send)
+                             }, toggleAll: toggleAll, open: open, setDone: setDone, send: send,
+                             folded: folded, showPin: { _ in revealPin += 1 }, onNoteFocus: { noteFocused = $0 },
+                             dismissInspector: dismissInspector, onInspector: { inspectorOpen = $0 })
     }
 
     private func showList() {
-        hasOpenedPanel = true
         review.showList()
         showing = true
     }
@@ -202,7 +211,6 @@ struct OCVisitorFeedback: ViewModifier {
         guard let wanted, let client = currentClient?.scoped(to: wanted.scope.namespace),
               client.scope == wanted.scope else { return }
         focus.wrappedValue = nil
-        hasOpenedPanel = true
         showing = true
         guard let comment = wanted.comment else {
             review.showList()
@@ -220,18 +228,22 @@ struct OCVisitorFeedback: ViewModifier {
     }
 
     private func open(_ row: OCVisitorReviewRow) {
-        hasOpenedPanel = true
         review.open(row.id, done: row.done)
         showing = true
     }
 
     private func close() {
         review.leaveNote()
-        review.releaseDictation(dictationKey)
+        if let reviewKey {
+            if review.retainedDrafts { review.retainDictation(reviewKey) }
+            review.releaseDictation(reviewKey)
+        }
         attempt?.end()
         selectingAll?.end()
         selectingAll = nil
         showing = false
+        noteFocused = false
+        inspectorOpen = false
         review.showList()
     }
 
@@ -242,12 +254,27 @@ struct OCVisitorFeedback: ViewModifier {
     }
 
     private func follow(_ next: Visit) async {
+        let visitTag = "\(next.server.uuidString)|\(workspace.profile)|\(item.pinID)"
         if watching != next {
             handoff.end()
-            close()
-            let seen = Set(UserDefaults.standard.stringArray(forKey: seenKey) ?? [])
-            (handoff, inbox, namedInbox, source, watching) = (OCVisitorVisit(), OCVisitorInbox(), OCVisitorInbox(), OCVisitorSource(), next)
-            (review, problem, moving, hasOpenedPanel) = (OCUnsent.value(dictationKey, as: OCVisitorReview.self) ?? OCVisitorReview(seen: seen), nil, nil, false)
+            let sameSession = session.loadedVisit == visitTag
+            if !sameSession {
+                if session.loadedVisit != nil { close() }
+                let seen = Set(UserDefaults.standard.stringArray(forKey: seenKey) ?? [])
+                review = OCUnsent.value(dictationKey, as: OCVisitorReview.self) ?? OCVisitorReview(seen: seen)
+                session.loadedVisit = visitTag
+                problem = nil
+                moving = nil
+            }
+            handoff = OCVisitorVisit()
+            if !sameSession {
+                session.inbox = OCVisitorInbox()
+                session.namedInbox = OCVisitorInbox()
+            }
+            source = OCVisitorSource()
+            watching = next
+            reviewKey = dictationKey
+            pinState.clear()
             publicSupportsState = false
         }
         let result = source, publicInbox = inbox, invitedInbox = namedInbox
@@ -352,6 +379,7 @@ struct OCVisitorFeedback: ViewModifier {
     private var displayedRows: [OCVisitorReviewRow] {
         guard let client = currentClient else { return [] }
         let current = releases
+        let resolvedPublications = activeReleases?.read == releaseRead
         let combined = inbox.listed.map { (key($0, in: .publicLinks), OCVisitorScope.Namespace.publicLinks, $0, $0.date) }
             + namedInbox.listed.map { (key($0, in: .namedLinks), OCVisitorScope.Namespace.namedLinks, $0, $0.date) }
         let ordered = combined.sorted {
@@ -363,15 +391,24 @@ struct OCVisitorFeedback: ViewModifier {
             let (key, namespace, comment, _) = record
             let list = namespace == .namedLinks ? namedInbox : inbox
             let unavailable = list.isUnavailable(client.scoped(to: namespace).scope.identity(for: comment))
+            let status = pinState.locations[key]
+            let release = current[.init(namespace: namespace, id: comment.publicationID)]
+            let earlier = comment.isFromEarlierRelease(than: release?.release)
+            let cannotLocate = comment.releaseID == nil || comment.entry == nil
+                || (resolvedPublications && release?.source == nil)
+                || (comment.anchor?.path == nil && comment.nearbyLabel == nil)
+            let canLocate = !unavailable && !earlier && comment.effectiveState != .done && comment.anchor != nil
             return .init(id: key, number: index + 1, namespace: namespace, comment: comment,
                          verifiedEmail: namespace == .namedLinks ? comment.verifiedEmail : nil,
                          done: comment.effectiveState == .done,
-                         earlier: comment.isFromEarlierRelease(than: current[.init(namespace: namespace, id: comment.publicationID)]?.release),
+                         earlier: earlier,
                          // An alert's comment from a later page can't change status until that page loads.
                          canSetState: !unavailable && comment.releaseID != nil && (namespace == .namedLinks || publicSupportsState)
                              && list.comments.contains {
                                  $0.id == comment.id && $0.publicationID == comment.publicationID && $0.release == comment.release
-                             }, unavailable: unavailable)
+                             }, unavailable: unavailable,
+                         pinMissing: canLocate && (cannotLocate || status == false),
+                         pinLocated: canLocate && !cannotLocate && release != nil && status == true)
         }
     }
 
@@ -387,10 +424,11 @@ struct OCVisitorFeedback: ViewModifier {
             let comment = row.comment
             guard !row.done, !row.unavailable, let release = comment.releaseID,
                   let active = current[.init(namespace: row.namespace, id: comment.publicationID)], release == active.release,
-                  let source = active.source, let path = comment.entry, let label = comment.nearbyLabel else { return nil }
+                  let source = active.source, let path = comment.entry, let anchor = comment.anchor else { return nil }
             return .init(mark: .init(key: row.id, path: path, number: row.number, name: row.pinName,
                                      label: String(localized: "Guest comment \(row.number) from \(row.author)"),
-                                     nearby: label, chosen: showing && row.id == review.detail), source: source)
+                                     nearby: comment.nearbyLabel ?? "", chosen: showing && row.id == review.detail,
+                                     anchor: anchor), source: source)
         }
     }
 
@@ -431,7 +469,8 @@ struct OCVisitorFeedback: ViewModifier {
         let batch = OCVisitorFeedbackBatch(artifactID: client.scope.artifactID, artifactTitle: item.title,
             quotes: rows.map {
                 .init(comment: $0.comment, note: review.notes[$0.id] ?? "", number: $0.number,
-                      earlierVersion: $0.earlier, emailVerified: $0.verifiedEmail != nil)
+                      earlierVersion: $0.earlier, emailVerified: $0.verifiedEmail != nil,
+                      pinMissing: $0.comment.anchor != nil && !$0.pinLocated)
             }, note: group ? review.selectionNote : "")
         (attempt, problem) = (sheetVisit, nil)
         Task {
@@ -466,13 +505,81 @@ struct OCVisitorFeedback: ViewModifier {
     }
 }
 
-struct OCVisitorReaderInsets<Bar: View, Panel: View>: ViewModifier {
-    @ViewBuilder let bar: () -> Bar
-    @ViewBuilder let panel: () -> Panel
+/// The card is part of the reader's layout; WebKit gets only the space above it.
+struct OCVisitorReaderDock<Dock: View>: ViewModifier {
+    @ViewBuilder let dock: () -> Dock
+    let floating: () -> Bool
+    let typing: () -> Bool
+    let paper: () -> UInt32?
+    var opened: () -> Bool = { false }
+    @Environment(\.duetPalette) private var palette
+
+    static func heightLimit(_ available: CGFloat, typing: Bool) -> CGFloat {
+        let fraction = typing ? 0.73 : 0.64
+        // On a low device with the keyboard open, don't squeeze out the composer.
+        return min(available, max(typing ? 157 : 0, available * fraction))
+    }
 
     func body(content: Content) -> some View {
-        content
-            .safeAreaInset(edge: .bottom, spacing: 0, content: bar)
-            .safeAreaInset(edge: .trailing, spacing: 0, content: panel)
+        GeometryReader { reader in
+            let floats = floating(), isOpen = opened(), composing = typing()
+            let limit = floats || isOpen ? Self.heightLimit(reader.size.height, typing: composing) : reader.size.height
+            OCVisitorReaderStack(dockLimit: limit) {
+                content.frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 0) {
+                    if floats {
+                        dock()
+                            .environment(\.ocVisitorComposeRoom,
+                                         CGSize(width: max(0, min(560, reader.size.width - 20)), height: reader.size.height))
+                            .frame(maxWidth: 560)
+                            .padding(.horizontal, 10)
+                            .padding(.top, 3)
+                            .padding(.bottom, composing ? 6 : Self.bottomPadding)
+                            .frame(maxWidth: .infinity)
+                            .background((paper().map { Color(duetHex: $0) } ?? palette.background)
+                                .ignoresSafeArea(.container, edges: .bottom))
+                    } else if isOpen {
+                        dock().environment(\.ocVisitorComposeRoom, reader.size)
+                    } else {
+                        // The closed strip must never take the open card's height.
+                        dock().fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
     }
+
+    private static var bottomPadding: CGFloat {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .pad ? 22 : 12
+        #else
+        12
+        #endif
+    }
+}
+
+
+/// Give unused space in the height cap back to the reader, not to a spacer around the card.
+private struct OCVisitorReaderStack: Layout {
+    let dockLimit: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        let limit = min(bounds.height, dockLimit)
+        let measured = subviews[1].sizeThatFits(.init(width: bounds.width, height: limit))
+        let dockHeight = min(limit, measured.height)
+        subviews[0].place(at: bounds.origin, anchor: .topLeading,
+                          proposal: .init(width: bounds.width, height: bounds.height - dockHeight))
+        subviews[1].place(at: CGPoint(x: bounds.minX, y: bounds.maxY), anchor: .bottomLeading,
+                          proposal: .init(width: bounds.width, height: dockHeight))
+    }
+}
+
+extension EnvironmentValues {
+    /// Use the free space in the reader, not the short intrinsic height of a comment card.
+    @Entry var ocVisitorComposeRoom: CGSize?
 }

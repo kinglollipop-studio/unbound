@@ -21,10 +21,20 @@ export function guestCommentStore(prefix, storage, crypto, now = Date.now) {
     : !/[\uD800-\uDFFF]/.test(value.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, ""))
   const validRelease = (value) => typeof value === "string" && value.length > 0 && value.length <= 128 && wellFormed(value)
   const validText = (value) => typeof value === "string" && !!value.trim() && value.length <= 2000 && wellFormed(value)
-  const validAnchor = (value) => fields(value, ["x", "y", "width", "height"], ["label"]) &&
-    [value.x, value.y].every(n => Number.isFinite(n) && n >= 0 && n <= 1) &&
-    [value.width, value.height].every(n => Number.isSafeInteger(n) && n > 0 && n <= 100_000) &&
-    (!Object.hasOwn(value, "label") || (typeof value.label === "string" && value.label.length <= 160 && wellFormed(value.label)))
+  const anchorPath = /^(?:\d+(?:\/\d+)*)?:[a-z][a-z0-9-]*$/
+  const validAnchor = (value) => {
+    if (!fields(value, ["x", "y", "width", "height"], ["label", "path", "dx", "dy", "signature"]) ||
+        ![value.x, value.y].every(n => Number.isFinite(n) && n >= 0 && n <= 1) ||
+        ![value.width, value.height].every(n => Number.isSafeInteger(n) && n > 0 && n <= 100_000) ||
+        (Object.hasOwn(value, "label") && !(typeof value.label === "string" && value.label.length <= 160 && wellFormed(value.label)))) return false
+    const keys = ["path", "dx", "dy", "signature"]
+    const has = keys.map(key => Object.hasOwn(value, key))
+    if (has.every(present => !present)) return true
+    if (!has.every(Boolean)) return false
+    return typeof value.path === "string" && value.path.length <= 1024 && anchorPath.test(value.path) &&
+      [value.dx, value.dy].every(n => Number.isFinite(n) && n >= 0 && n <= 1) &&
+      typeof value.signature === "string" && /^[0-9a-f]{16}$/.test(value.signature)
+  }
 
   function timestamp(value) {
     if (typeof value !== "string") return NaN
