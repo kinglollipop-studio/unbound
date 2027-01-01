@@ -1246,6 +1246,7 @@ final class OCThread: Identifiable {
         if finishedBackgroundStep != nil { finishedBackgroundStep = nil }
         awaitingCachedActivity = false
         cancelSnapshot()
+        clearDecisionLists()
         if snapshotTimedOut { snapshotTimedOut = false }
         questionRetry?.cancel()
         questionClosureRetry?.cancel()
