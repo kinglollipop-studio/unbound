@@ -124,6 +124,37 @@ private func visitorQuote(_ id: String, text: String = "More shade, please.", au
 }
 
 
+@Test func aPinnedCommentKeepsItsSavedPlaceWhenItsPinIsNotChecked() throws {
+    func reviewComment(_ label: String?) -> OCVisitorComment {
+        .init(id: "1", publicationID: "art_walk", version: 2, release: "release",
+              entry: "walk.html", author: "Rae", text: "More shade, please.",
+              createdAt: "2026-12-28T12:00:00Z",
+              anchor: .init(x: 0.1, y: 0.5, width: 600, height: 400, label: label))
+    }
+    func row(_ comment: OCVisitorComment, done: Bool = false, earlier: Bool = false,
+             pinMissing: Bool = false) -> OCVisitorReviewRow {
+        .init(id: comment.id, number: 1, namespace: .publicLinks, comment: comment,
+              verifiedEmail: nil, done: done, earlier: earlier, canSetState: true,
+              unavailable: false, pinMissing: pinMissing, pinLocated: false)
+    }
+
+    let comment = reviewComment("West Beach")
+    let done = row(comment, done: true).quote(note: "")
+    let earlier = row(comment, earlier: true).quote(note: "")
+    let checking = row(comment).quote(note: "")
+    for quote in [done, earlier, checking] {
+        #expect(quote.place == "West Beach")
+        #expect(quote.prompt.contains("reported place \"West Beach\""))
+        #expect(!quote.prompt.contains("Shared page"))
+    }
+    let missing = row(comment, pinMissing: true).quote(note: "")
+    #expect(missing.place == "Shared page")
+    #expect(missing.prompt.contains("reported place \"Shared page\""))
+    let unlabeled = row(reviewComment(nil), done: true).quote(note: "")
+    #expect(unlabeled.place == "Spot on the page")
+    #expect(!unlabeled.prompt.contains("Shared page"))
+}
+
 @Test func visitorQuoteUsesSharedPageWhenAPinnedLocationIsUnavailable() throws {
     let comment = OCVisitorComment(id: "1", publicationID: "art_walk", version: 2, release: "release",
                                    entry: "walk.html", author: "Guest", text: "Test.",

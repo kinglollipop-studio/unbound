@@ -442,3 +442,87 @@ test("scrolling a page with many precise pins draws and measures only what is on
     assert.ok(counts.pins > 0 && counts.pins < 40, "only on-screen pins should stay drawn: " + JSON.stringify(counts))
   } finally { await browser.close() }
 })
+
+test("a visible aria-hidden target keeps its guest pin and owner location", { skip: !dependency }, async () => {
+  const { chromium } = createRequire(import.meta.url)(dependency)
+  const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {})
+  try {
+    const html = "<!doctype html><body style='margin:0'>" +
+      "<div id='icon' aria-hidden='true' style='display:block;margin:80px;width:160px;height:80px;background:#a33'>" +
+      "Decorative mark</div></body>"
+    const guest = await browser.newPage({ viewport: { width: 390, height: 700 }, hasTouch: true })
+    guest.setDefaultTimeout(3000)
+    try {
+      await guest.setContent(html)
+      await guest.evaluate((install) => {
+        window.points = []
+        const use = (0, eval)("(" + install + ")")
+        window.control = use(document.documentElement, (id, anchor) => { window.points.push(anchor) }, () => {})
+        window.control("arm", "11111111-1111-4111-8111-111111111111")
+      }, guestPlacement.toString())
+      await guest.locator("#icon").tap({ position: { x: 80, y: 40 } })
+      await guest.waitForFunction(() => window.points.length === 1)
+      const point = await guest.evaluate(() => window.points[0])
+      const shown = await guest.evaluate(() => document.querySelector("[data-unbound-guest-pin]")?.style.display)
+      assert.notEqual(shown, "none", "the visitor's pin must stay visible on a visible aria-hidden icon")
+      const owner = await browser.newPage({ viewport: { width: 390, height: 700 } })
+      try {
+        await owner.setContent(html)
+        await loadMarks(owner)
+        await owner.evaluate((anchor) => {
+          unboundMark({ picking: false, marks: [], line: "#b4552f", ink: "#fff", visitors: [{
+            key: "fixture", path: "index.html", number: 2, name: "Mira", label: "Guest comment 2 from Mira",
+            nearby: "", chosen: false, anchor
+          }] })
+        }, point)
+        await owner.waitForTimeout(100)
+        const observed = await state(owner)
+        const placed = observed.messages.flatMap((m) => m.visitorPlacements ? [m.visitorPlacements.fixture] : [])
+        assert.equal(placed.at(-1), true, "the owner reader must place a pin on a visible aria-hidden icon: " + JSON.stringify(observed))
+        assert.equal(observed.pins.length, 1)
+      } finally { await owner.close() }
+    } finally { await guest.close() }
+  } finally { await browser.close() }
+})
+
+test("a guest tap on the empty page margin matches the owner reader with its own styles", { skip: !dependency }, async () => {
+  const { chromium } = createRequire(import.meta.url)(dependency)
+  const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {})
+  try {
+    const html = "<!doctype html><html><head><style>body{margin:0}</style></head>" +
+      "<body style='margin:0;height:160px'><p style='margin:40px'>Short page</p></body></html>"
+    const guest = await browser.newPage({ viewport: { width: 390, height: 700 }, hasTouch: true })
+    guest.setDefaultTimeout(3000)
+    try {
+      await guest.setContent(html)
+      await guest.evaluate((install) => {
+        window.points = []
+        const use = (0, eval)("(" + install + ")")
+        window.control = use(document.documentElement, (id, anchor) => { window.points.push(anchor) }, () => {})
+        window.control("arm", "11111111-1111-4111-8111-111111111111")
+      }, guestPlacement.toString())
+      await guest.touchscreen.tap(380, 680)
+      await guest.waitForFunction(() => window.points.length === 1)
+      const point = await guest.evaluate(() => window.points[0])
+      assert.equal(point.path, ":html")
+      const owner = await browser.newPage({ viewport: { width: 390, height: 700 } })
+      try {
+        const readerStyle = "<style>@layer app{:where(:root){color-scheme:light}" +
+          ":where(body){font:17px/1.55 -apple-system,system-ui,sans-serif;margin:0 auto;padding:24px 20px;overflow-wrap:break-word}}</style>"
+        await owner.setContent("<!doctype html><meta charset='utf-8'>" + readerStyle + html)
+        await loadMarks(owner)
+        await owner.evaluate((anchor) => {
+          unboundMark({ picking: false, marks: [], line: "#b4552f", ink: "#fff", visitors: [{
+            key: "fixture", path: "index.html", number: 2, name: "Mira", label: "Guest comment 2 from Mira",
+            nearby: "", chosen: false, anchor
+          }] })
+        }, point)
+        await owner.waitForTimeout(100)
+        const observed = await state(owner)
+        const placed = observed.messages.flatMap((m) => m.visitorPlacements ? [m.visitorPlacements.fixture] : [])
+        assert.equal(placed.at(-1), true, "the owner reader must match a tap on the page margin: " + JSON.stringify(observed))
+        assert.equal(observed.pins.length, 1)
+      } finally { await owner.close() }
+    } finally { await guest.close() }
+  } finally { await browser.close() }
+})

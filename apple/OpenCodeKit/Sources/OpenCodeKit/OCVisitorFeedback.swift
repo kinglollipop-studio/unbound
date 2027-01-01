@@ -467,11 +467,8 @@ struct OCVisitorFeedback: ViewModifier {
         let artifactVisit = handoff
         let namespaces = Dictionary(uniqueKeysWithValues: rows.map { ($0.number, $0.namespace) })
         let batch = OCVisitorFeedbackBatch(artifactID: client.scope.artifactID, artifactTitle: item.title,
-            quotes: rows.map {
-                .init(comment: $0.comment, note: review.notes[$0.id] ?? "", number: $0.number,
-                      earlierVersion: $0.earlier, emailVerified: $0.verifiedEmail != nil,
-                      pinMissing: $0.comment.anchor != nil && !$0.pinLocated)
-            }, note: group ? review.selectionNote : "")
+            quotes: rows.map { $0.quote(note: review.notes[$0.id] ?? "") },
+            note: group ? review.selectionNote : "")
         (attempt, problem) = (sheetVisit, nil)
         Task {
             defer { if attempt === sheetVisit { attempt = nil } }
@@ -502,6 +499,14 @@ struct OCVisitorFeedback: ViewModifier {
                 if sheetVisit.isCurrent { problem = OCServerSelection.explain(error) }
             }
         }
+    }
+}
+
+extension OCVisitorReviewRow {
+    func quote(note: String) -> OCVisitorFeedbackBatch.Quote {
+        .init(comment: comment, note: note, number: number,
+              earlierVersion: earlier, emailVerified: verifiedEmail != nil,
+              pinMissing: comment.anchor != nil && !pinLocated)
     }
 }
 

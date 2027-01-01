@@ -22,6 +22,22 @@ struct OCVisitorPinsTests {
             #expect(paper == nil)
         } else { Issue.record("An empty placement report must still be accepted") }
     }
+    @Test func aFailedPageLinkKeepsTheShownPagesPinLocations() {
+        var reading = OCVisitorPageEvidence()
+        reading.show("index.html")
+        reading.received(path: "index.html", locations: ["one": true], paper: 0xFFF9EB)
+        reading.navigated(failed: false)
+        #expect(reading.path == "index.html" && reading.locations == ["one": true] && reading.paper == 0xFFF9EB)
+        reading.received(path: "index.html", locations: ["one": true], paper: 0xFFF9EB)
+        #expect(reading.locations == ["one": true])
+        reading.navigated(failed: true)
+        #expect(reading.path == "index.html" && reading.locations == ["one": true])
+        reading.show("map.html")
+        #expect(reading.path == "map.html" && reading.locations.isEmpty && reading.paper == nil)
+        reading.show(nil)
+        #expect(reading.path == nil && reading.locations.isEmpty)
+    }
+
     @Test @MainActor func leavingOneReaderDoesNotClearTheNextReadersPinEvidence() {
         let state = OCVisitorPinState()
         let old = UUID(), new = UUID()
