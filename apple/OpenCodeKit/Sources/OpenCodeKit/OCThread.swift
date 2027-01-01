@@ -856,6 +856,7 @@ final class OCThread: Identifiable {
     func saveDraft() -> Bool { saveDraft(composer) }
 
     func writeVisitorFeedback(_ text: String) throws {
+        dictation.discardQuietTake()
         guard !importing, !dictation.needsDraft else {
             throw OCError("Finish the attachment or dictation in the owning chat first.")
         }
@@ -867,6 +868,7 @@ final class OCThread: Identifiable {
 
     func writeVisitorFeedback(_ batch: OCVisitorFeedbackBatch) throws {
         guard !draftReadFailed else { throw OCError("This device couldn’t open the existing draft in the owning chat.") }
+        dictation.discardQuietTake()
         guard !importing, !dictation.needsDraft else {
             throw OCError("Finish the attachment or dictation in the owning chat first.")
         }
@@ -1999,6 +2001,7 @@ final class OCThread: Identifiable {
     }
 
     func submitDraft(delivery: OCDelivery = .steer) -> (saved: Bool, delivery: Task<Void, Never>?) {
+        dictation.discardQuietTake()
         let result = submit(composer, keeping: composer.withoutMessage, delivery: delivery)
         if result.saved { dictation.draftWasSent() }
         return result

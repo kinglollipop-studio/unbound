@@ -29,7 +29,7 @@ struct OCDictationReloadTests {
             let service = client.dictation(directory: fixture.directory)
             let dictation = OCDictation(control: OCDictationControl(recorder: talker, liveInterval: Talker.second))
             dictation.start(scope: scope, to: .init(text: Binding(get: { draft }, set: { draft = $0 }), save: { true }, send: nil),
-                            resolve: service.resolve, transcribe: service.transcribe)
+                            resolve: service.resolve, transcribe: service.transcribe, probe: service.probe)
             await dictation.control.operation?.value
             try #require(dictation.control.phase == .recording, "Dictation ended: \(dictation.issue ?? "")")
             while !talker.finished {
@@ -68,7 +68,7 @@ struct OCDictationReloadTests {
                                        session: try OCSession(raw: ["id": "ses_a", "title": "Chat A"]))
             let box = UUID()
             dictation.shows(true, in: box)
-            dictation.start(scope: scope, to: destination, resolve: service.resolve, transcribe: service.transcribe)
+            dictation.start(scope: scope, to: destination, resolve: service.resolve, transcribe: service.transcribe, probe: service.probe)
             await dictation.control.operation?.value
             while !talker.finished { try await Task.sleep(for: .milliseconds(5)) }
             dictation.control.stop()
@@ -97,7 +97,7 @@ struct OCDictationReloadTests {
             let service = client.dictation(directory: fixture.directory)
             let dictation = OCDictation(control: OCDictationControl(recorder: talker, liveInterval: .milliseconds(5)))
             dictation.start(scope: scope, to: .init(text: Binding(get: { draft }, set: { draft = $0 }), save: { true }, send: nil),
-                            resolve: service.resolve, transcribe: service.transcribe)
+                            resolve: service.resolve, transcribe: service.transcribe, probe: service.probe)
             await dictation.control.operation?.value
             while !talker.finished { try await Task.sleep(for: .milliseconds(5)) }
             dictation.leave()
@@ -121,7 +121,7 @@ struct OCDictationReloadTests {
         try await fixture.withClient { client in
             let service = client.dictation(directory: fixture.directory)
             let control = OCDictationControl(recorder: recorder)
-            control.start(scope: scope, resolve: service.resolve, transcribe: service.transcribe)
+            control.start(scope: scope, resolve: service.resolve, transcribe: service.transcribe, probe: service.probe)
             await control.operation?.value
             #expect(recorder.starts == 0)
             #expect(control.outcome?.result == .failure(OCTranscriptionError.modelUnavailable.localizedDescription))

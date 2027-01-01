@@ -29,7 +29,7 @@ struct OCQuestionDictationTests {
         #expect(otherCard.startSubmission(.answer, operation: operation, onSuccess: {}) == nil)
         #expect(recorder.stops == 1)
         let complete = try #require(recorder.completion)
-        complete(.success(.init(pcm: Data([1]))))
+        complete(.success(.init(pcm: OCDictationTestAudio.speech())))
         await submission?.value
         #expect(sent == ["Call spoken words"])
     }
@@ -51,7 +51,7 @@ struct OCQuestionDictationTests {
         let submission = draft.startSubmission(.answer, operation: { Issue.record("Sent a partial answer") }, onSuccess: {})
         #expect(recorder.stops == 1)
         let complete = try #require(recorder.completion)
-        complete(.success(.init(pcm: Data([1]))))
+        complete(.success(.init(pcm: OCDictationTestAudio.speech())))
         await submission?.value
         #expect(draft.answers.strings[field.key] == "Call")
         #expect(draft.dictation.control.canRetry)
@@ -86,7 +86,7 @@ struct OCQuestionDictationTests {
         #expect(draft.afterDictation(.next, perform: advance) == nil)
         #expect(advances.isEmpty)
         let complete = try #require(recorder.completion)
-        complete(.success(.init(pcm: Data([1]))))
+        complete(.success(.init(pcm: OCDictationTestAudio.speech())))
         await pending.value
         #expect(advances == ["spoken words"])
         #expect(draft.finishingCommit == nil)
@@ -134,7 +134,7 @@ struct OCQuestionDictationTests {
         draft?.answers.strings[otherField.key] = "Other field"
         draft = nil
         let complete = try #require(recorder.completion)
-        complete(.success(.init(pcm: Data([1]))))
+        complete(.success(.init(pcm: OCDictationTestAudio.speech())))
         await dictation.control.operation?.value
 
         let reopened = try #require(open(raw, api: api))
@@ -162,7 +162,7 @@ struct OCQuestionDictationTests {
         #expect(draft.finishingCommit == nil)
         draft.leave(field.id)
         let complete = try #require(recorder.completion)
-        complete(.success(.init(pcm: Data([1]))))
+        complete(.success(.init(pcm: OCDictationTestAudio.speech())))
         await draft.dictation.control.operation?.value
         await draft.dictation.delivery?.value
 
@@ -196,7 +196,7 @@ struct OCQuestionDictationTests {
 
         draft.leave(field.id)
         let complete = try #require(recorder.completion)
-        complete(.success(.init(pcm: Data([1]))))
+        complete(.success(.init(pcm: OCDictationTestAudio.speech())))
         await draft.dictation.control.operation?.value
         let anotherCard = try #require(open(raw, api: api))
         draft.dictation.dismissIssue() // The alert is not the owner of recovery.
@@ -254,7 +254,7 @@ struct OCQuestionDictationTests {
         let field = try #require(form.fields.first)
         let other = try #require(form.fields.last)
         let recorder = StubDictationRecorder()
-        recorder.audio = Data(count: 32_000)
+        recorder.audio = OCDictationTestAudio.speech(seconds: 1)
         let draft = try #require(open(raw, api: makeAPI(), recorder: recorder))
         defer { draft.finish() }
         if multiple { draft.answers.usingCustom.insert(field.key) }
@@ -283,7 +283,7 @@ struct OCQuestionDictationTests {
         draft.answers.strings[other.key] = "Other answer"
         draft.leave(field.id)
         let complete = try #require(recorder.completion)
-        complete(.success(.init(pcm: Data(count: 64_000))))
+        complete(.success(.init(pcm: OCDictationTestAudio.speech(seconds: 2))))
         await draft.dictation.control.operation?.value
         try #require(draft.dictation.control.canRetry)
 
@@ -328,7 +328,7 @@ struct OCQuestionDictationTests {
         let reachableAgain = OCQuestionControlVisibility(presented: true, covered: false, inViewport: true)
         draft.editorAvailabilityChanged(field.id, editor: editor, available: reachableAgain.reachable)
         let complete = try #require(recorder.completion)
-        complete(.success(.init(pcm: Data([1]))))
+        complete(.success(.init(pcm: OCDictationTestAudio.speech())))
         await draft.dictation.control.operation?.value
 
         #expect(draft.answers.strings[field.key] == "spoken words")
@@ -358,7 +358,7 @@ struct OCQuestionDictationTests {
         #expect(draft.status == .finishing)
         #expect(draft.dictation.control.stopAfterCapture)
         let complete = try #require(recorder.completion)
-        complete(.success(.init(pcm: Data([1]))))
+        complete(.success(.init(pcm: OCDictationTestAudio.speech())))
         try #require(draft.dictation.control.canRetry)
         #expect(draft.status == .retry && draft.blocksCommit)
 
@@ -398,7 +398,7 @@ struct OCQuestionDictationTests {
 
         draft.leave(field.id)
         let complete = try #require(recorder.completion)
-        complete(.success(.init(pcm: Data([1]))))
+        complete(.success(.init(pcm: OCDictationTestAudio.speech())))
         await draft.dictation.control.operation?.value
         #expect(workspace.canDictateEditor(another))
     }

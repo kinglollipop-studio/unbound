@@ -67,7 +67,7 @@ struct OCDictationTrialTests {
         #expect(trial.canToggle(hasChoice: true, saving: false, workspace: workspace))
         #expect(trial.canToggle(hasChoice: false, saving: false, workspace: workspace))
         toggle()
-        recorder.completion?(.success(.init(pcm: Data([1, 2]))))
+        recorder.completion?(.success(.init(pcm: OCDictationTestAudio.speech())))
         let deadline = ContinuousClock.now + .seconds(3)
         while trial.dictation.control.phase != .transcribing, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(2))
@@ -166,7 +166,7 @@ struct OCDictationHostedTests {
                               transcribe: { _, _ in throw OCTranscriptionError.modelUnavailable })
         await draft.recording.control.operation?.value
         draft.recording.leave()
-        recorder.completion?(.success(.init(pcm: Data([1, 2]))))
+        recorder.completion?(.success(.init(pcm: OCDictationTestAudio.speech())))
         await draft.recording.settled()
         draft.recording.dismissIssue()
         #expect(draft.recording.control.canRetry)
@@ -192,7 +192,7 @@ struct OCDictationHostedTests {
                               transcribe: { _, _ in throw OCTranscriptionError.modelUnavailable })
         await draft.recording.control.operation?.value
         draft.recording.leave()
-        recorder.completion?(.success(.init(pcm: Data([1, 2]))))
+        recorder.completion?(.success(.init(pcm: OCDictationTestAudio.speech())))
         await draft.recording.settled()
         draft.recording.dismissIssue()
         #expect(draft.recording.control.canRetry)

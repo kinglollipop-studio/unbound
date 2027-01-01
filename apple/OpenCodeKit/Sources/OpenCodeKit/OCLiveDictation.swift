@@ -32,7 +32,7 @@ struct OCLiveDictation {
 
     private static let bytesPerSecond = 16_000 * 2
     private static let frameBytes = bytesPerSecond / 10
-    private static let shortest = bytesPerSecond * 6 / 10
+    static let liveMinimum = bytesPerSecond * 6 / 10
     // Cohere recommends clips of at least four seconds for language detection.
     private static let settleFrames = 40...150
     private static let passageFrames = 450...600
@@ -56,11 +56,54 @@ struct OCLiveDictation {
 
     var text: String { (finished + settled).map(\.words).filter { !$0.isEmpty }.joined(separator: " ") }
 
+    /// A flat signal or a single isolated sample is not usable speech.
+    static func isSilence(_ pcm: Data) -> Bool {
+        pcm.withUnsafeBytes { bytes in
+            let count = bytes.count / 2
+            guard count >= 2 else { return true }
+            func sample(_ index: Int) -> Int16 {
+                Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: index * 2, as: Int16.self))
+            }
+            let baseline = sample(0) == sample(count - 1) ? sample(0) : sample(count / 2)
+            guard let first = (0..<count).first(where: { sample($0) != baseline }) else { return true }
+            return (first + 1..<count).allSatisfy { sample($0) == baseline }
+        }
+    }
+
+    /// Evidence for keeping an empty transcript retryable, not a filter before transcription.
+    /// Compare each 20 ms frame with this clip's quiet frames, not an absolute microphone level.
+    @concurrent
+    static func risesAboveNoiseFloor(_ pcm: Data) async -> Bool {
+        let frame = bytesPerSecond / 50
+        let powers = pcm.withUnsafeBytes { bytes in
+            (0..<(bytes.count / frame)).map { index in
+                var power: Int64 = 0
+                let start = index * frame
+                for offset in stride(from: start, to: start + frame, by: 2) {
+                    let sample = Int64(Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: offset, as: Int16.self)))
+                    power += sample * sample
+                }
+                return power
+            }
+        }
+        guard powers.count >= 5, !Task.isCancelled else { return false }
+        let floor = max(Int64(frame / 2), powers.sorted()[powers.count / 5])
+        var strong = 0
+        for (index, power) in powers.enumerated() {
+            // Four of the last six frames at least 6 dB above the floor. An isolated click
+            // is not evidence, and brief unvoiced gaps don't erase a sustained rise.
+            if power > floor * 4 { strong += 1 }
+            if index >= 6, powers[index - 6] > floor * 4 { strong -= 1 }
+            if strong >= 4 { return true }
+        }
+        return false
+    }
+
     /// The next clip while recording, from 16 kHz mono 16-bit PCM after `base`.
     /// Leaves out passages, or audio to settle, while one of those is still on its way.
     func next(in audio: Data, passages: Bool = true, settles: Bool = true) -> Clip? {
         if passages, let passage = settledPassage(in: audio) { return passage }
-        guard audio.count - start >= Self.shortest else { return nil }
+        guard audio.count - start >= Self.liveMinimum else { return nil }
         if settles, let cut = Self.pause(in: audio, from: start, frames: Self.settleFrames) {
             return Clip(range: start..<cut.offset, kind: .settled, base: base, endsAtPause: cut.quiet)
         }

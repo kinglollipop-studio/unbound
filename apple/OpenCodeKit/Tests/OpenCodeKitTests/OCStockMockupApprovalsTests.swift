@@ -313,7 +313,7 @@ private func visitorDictationHost() throws -> OCWorkspace {
     #expect(VisitorRPC.dictationRequests(for: client).isEmpty)
     #expect(!FileManager.default.fileExists(atPath: draftPath.path))
     let finished = try #require(recorder.completion)
-    finished(.success(.init(pcm: Data([1]))))
+    finished(.success(.init(pcm: OCDictationTestAudio.speech())))
     await dictation.recording.settled()
 
     let notice = change == "deleted" ? "A visitor deleted this comment. It wasn’t sent."
@@ -377,7 +377,7 @@ private func visitorDictationHost() throws -> OCWorkspace {
     await dictation.control.operation?.value
     dictation.control.stop()
     let complete = try #require(recorder.completion)
-    complete(.success(.init(pcm: Data([1, 2]))))
+    complete(.success(.init(pcm: OCDictationTestAudio.speech())))
     await dictation.settled()
     try #require(dictation.control.canRetry && dictation.issue != nil)
     transcription.available = true

@@ -1366,7 +1366,7 @@ private struct OCTaskComposer: View {
     private var dictating: Bool { state.dictation.busy }
 
     private var canSubmit: Bool {
-        state.ready && !state.submitting && online && !state.dictation.sending
+        state.ready && !state.submitting && online && !state.dictation.sending && !state.dictation.control.stopAfterCapture
             && ((dictating && state.dictation.canSend) || state.draft.pending != nil
                 || !state.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
@@ -1376,6 +1376,7 @@ private struct OCTaskComposer: View {
     }
 
     private func submit() {
+        state.dictation.discardQuietTake()
         guard canSubmit else { return }
         focused = false
         if dictating { return state.dictation.send() }
@@ -1423,8 +1424,8 @@ private struct OCTaskComposer: View {
             } else if state.draft.pending != nil && !state.submitting {
                 Text("Task delivery is unconfirmed. Retry to check the same task.")
                     .font(.footnote).foregroundStyle(palette.warn)
-            } else if state.dictation.isSlow {
-                OCSlowDictation()
+            } else if state.dictation.isSlow || state.dictation.sending {
+                OCSlowDictation(sending: state.dictation.sending)
             } else if focused || !state.text.isEmpty {
                 Text("Add to \(channel)").font(.footnote).foregroundStyle(palette.muted)
             }
@@ -1445,9 +1446,10 @@ private struct OCTaskComposer: View {
                     .id(typeSize)
                 if state.draft.pending == nil {
                     OCDictationButton(api: client.api, directory: directory, dictation: state.dictation, context: parentID,
-                                      enabled: visible && voice?.hasMicrophone != true && state.ready && !state.submitting && (online || dictating),
+                                      enabled: visible && voice?.hasMicrophone != true && state.ready && !state.submitting
+                                      && (online || dictating || state.dictation.control.canRetry),
                                       visible: visible, destination: dictationDestination,
-                                      canStart: { canStartDictation() }, onStart: {
+                                      canStart: { canStartDictation() }, quietStops: true, onStart: {
                                           onDictate(state.dictation, dictationDestination)
                                       })
                         .accessibilityIdentifier("tasks.dictation")

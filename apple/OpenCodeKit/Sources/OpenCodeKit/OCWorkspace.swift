@@ -64,7 +64,12 @@ final class OCWorkspace {
     var boardThread: OCThread? { taskVisit?.origin ?? thread }
     /// The open task has its place beside the conversation it was opened from, which stays in use.
     var showsOrigin = false {
-        didSet { if showsOrigin, !oldValue { changed([.others]) } }
+        didSet {
+            if showsOrigin, !oldValue { changed([.others]) }
+            if !showsOrigin, oldValue, let origin = taskVisit?.origin, origin !== thread {
+                origin.dictation.discardQuietTake()
+            }
+        }
     }
     /// The conversation on the left while a task is open beside it.
     var shownOrigin: OCThread? { showsOrigin ? taskVisit?.origin : nil }
@@ -314,11 +319,11 @@ final class OCWorkspace {
         trackedDictations[ObjectIdentifier(dictation)] = dictation
     }
     private func pruneDictations() {
-        trackedDictations = trackedDictations.filter { $0.value.needsDraft || $0.value.busy }
+        trackedDictations = trackedDictations.filter { $0.value.needsDraft || $0.value.holdsMicrophone }
     }
     private func dictationHoldsMicrophone(except dictation: OCDictation? = nil) -> Bool {
         trackedDictations.values.contains {
-            $0 !== dictation && ($0.listening || $0.control.phase == .finishing)
+            $0 !== dictation && $0.holdsMicrophone
         }
     }
     func leaveAppDictations() {
@@ -332,7 +337,7 @@ final class OCWorkspace {
     var canListen: Bool {
         guard !deactivated, voice?.hasMicrophone != true, editorDictation?.busy != true else { return false }
         guard let dictation = spokenDraft?.dictation else { return !dictationHoldsMicrophone() }
-        return !dictation.listening && dictation.control.phase != .finishing && !dictationHoldsMicrophone(except: dictation)
+        return !dictation.holdsMicrophone && !dictationHoldsMicrophone(except: dictation)
     }
 
     func listen(to message: OCMessage) {
@@ -939,7 +944,7 @@ final class OCWorkspace {
 
     /// Dictation goes on while the owner moves around the app, so it is known here.
     var editorHoldsMicrophone: Bool {
-        editorDictation?.listening == true || editorDictation?.control.phase == .finishing
+        editorDictation?.holdsMicrophone == true
     }
 
     func dictating(_ draft: OCSpokenDraft) {
@@ -1048,9 +1053,18 @@ final class OCWorkspace {
     /// Belongs to this chat, so a dictation can finish and send after another one opens.
     func dictationDestination(in thread: OCThread, origin: String? = nil) -> OCDictation.Destination {
         let visit = taskVisit?.item.id == thread.id ? taskVisit : nil
+        let correction = thread.composer.editing?.correction
+        let reply = thread.composer.replyTo
+        let visitorFeedback = thread.composer.visitorFeedback
         return .init(text: Binding(get: { thread.composer.text }, set: { thread.composer.text = $0 }),
                      save: { thread.saveDraft() }, send: nil,
-                     place: .init(profile: profile, sessionID: thread.id, originID: origin ?? visit?.origin.id)) {
+                     place: .init(profile: profile, sessionID: thread.id, originID: origin ?? visit?.origin.id),
+                     acceptsQuietWords: { [weak self] in
+                         guard let self, !deactivated, thread.session.archivedAt == nil,
+                               self.thread === thread || shownOrigin === thread else { return false }
+                         return thread.composer.editing?.correction == correction
+                             && thread.composer.replyTo == reply && thread.composer.visitorFeedback == visitorFeedback
+                     }) {
             let draft = thread.composer
             return .init(text: draft.text) { text in
                 guard thread.submitDictatedDraft(draft, text: text) else { return false }
@@ -1091,7 +1105,8 @@ final class OCWorkspace {
             let service = OCTranscriptionClient(api: api).dictation(directory: directory,
                                                                     preference: .success(recording.dictation))
             guard dictation.recover(recording, scope: .init(server: api.scopeID, directory: directory, context: session.id),
-                                    to: destination, resolve: service.resolve, transcribe: service.transcribe) else { continue }
+                                    to: destination, resolve: service.resolve, transcribe: service.transcribe,
+                                    probe: service.probe) else { continue }
             if spokenDraft?.state == nil {
                 dictating(.init(dictation: dictation, destination: destination, session: session, visit: visit,
                                 isNewTask: place.isNewTask))
@@ -1197,7 +1212,14 @@ final class OCWorkspace {
     private func select(_ row: OCSession, readMetadata: Bool, keepingVisit: Bool = false) {
         guard !deactivated else { return }
         let row = preservingConfirmedView(row)
-        defer { forgetShownDraft() }
+        let previous = thread
+        let previousOrigin = shownOrigin
+        defer {
+            for chat in [previous, previousOrigin].compactMap({ $0 }) where chat !== thread && chat !== shownOrigin {
+                chat.dictation.discardQuietTake()
+            }
+            forgetShownDraft()
+        }
         if !keepingVisit, let visit = taskVisit {
             taskVisit = nil
             if row.id != visit.origin.id { pruneThread(visit.origin.id) }
@@ -1214,7 +1236,6 @@ final class OCWorkspace {
             return
         }
         selected = row
-        let previous = thread
         previous?.leavesTranscript?()
         previous?.flushDraft()
         thread = retainThread(row)

@@ -1,5 +1,6 @@
 #if os(iOS) || os(macOS)
 import Foundation
+import Synchronization
 import Testing
 @testable import OpenCodeKit
 
@@ -53,14 +54,23 @@ struct OCArtifactDictationTests {
         #expect(comments.notes.first?.text == "Please brighten the picture")
     }
 
-    @Test func failedFinalWordsKeepTheDraftAndTheRecordingWithoutAdding() async throws {
+    @Test(arguments: [false, true])
+    func failedFinalWordsKeepTheDraftAndTheRecordingWithoutAdding(_ retry: Bool) async throws {
         let recorder = StubDictationRecorder()
         let dictation = OCArtifactDraftDictation(recording: OCDictation(control: .init(recorder: recorder)))
         let comments = draft(dictation)
+        var actionWasPendingWhenDictationSettled: Bool?
+        dictation.recording.onSettled = { [weak dictation] in
+            actionWasPendingWhenDictationSettled = dictation?.commit.kind != nil
+        }
         comments.choose(first)
         comments.text = "Please"
-        start(dictation, to: try #require(comments.dictationDestination),
-              transcribe: { _, _ in throw OCTranscriptionError.modelUnavailable })
+        let fail = Mutex(true)
+        start(dictation, to: try #require(comments.dictationDestination), transcribe: { wav, _ in
+            #expect(wav == OCVoiceWAV.file(OCDictationTestAudio.speech()))
+            if fail.withLock({ $0 }) { throw OCTranscriptionError.modelUnavailable }
+            return "brighten the picture"
+        })
         await dictation.recording.control.operation?.value
 
         comments.add()
@@ -69,11 +79,19 @@ struct OCArtifactDictationTests {
         #expect(comments.notes.isEmpty)
         #expect(comments.text == "Please")
         #expect(dictation.recording.control.canRetry)
+        #expect(actionWasPendingWhenDictationSettled == false)
         comments.add()
         #expect(comments.notes.isEmpty)
-        dictation.recording.discardRecording()
+        if retry {
+            fail.withLock { $0 = false }
+            dictation.recording.retry()
+            await dictation.recording.settled()
+            #expect(comments.notes.isEmpty && comments.text == "Please brighten the picture")
+        } else {
+            dictation.recording.discardRecording()
+        }
         comments.add()
-        #expect(comments.notes.map(\.text) == ["Please"])
+        #expect(comments.notes.map(\.text) == (retry ? ["Please brighten the picture"] : ["Please"]))
     }
 
     @Test func cancellingDuringAnAddDoesNotAddOrWriteIntoAReplacement() async throws {
@@ -174,7 +192,7 @@ struct OCArtifactDictationTests {
 
     private func complete(_ recorder: StubDictationRecorder) throws {
         let finished = try #require(recorder.completion)
-        finished(.success(.init(pcm: Data([1]))))
+        finished(.success(.init(pcm: OCDictationTestAudio.speech())))
     }
 }
 #endif
