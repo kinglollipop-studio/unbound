@@ -13,7 +13,7 @@ This inventory covers the exact packages and source in this export and the ready
 <!-- notice: coordinator | 0.1.3 | resolved -->
 [AGPL-3.0-only notice](packages/opencode-coordinator-plugin/LICENSE) and matching [manifest](packages/opencode-coordinator-plugin/package.json) are in the pinned archive. This applies to the included first-party role-selector source. The earlier 0.1.2 artifact's MIT declaration is unchanged in that artifact.
 
-<!-- notice: fallback | 0.2.15 | resolved -->
+<!-- notice: fallback | 0.2.16 | resolved -->
 [MIT notice](packages/opencode-fallback-plugin/LICENSE) and matching [manifest](packages/opencode-fallback-plugin/package.json) are in the pinned archive.
 
 <!-- notice: limits | 0.2.3 | resolved -->
@@ -53,7 +53,7 @@ The prebuilt LiveKitWebRTC xcframework is pinned by `apple/UnboundApp/Package.re
 | `artifacts` | `0.3.10` | AGPL-3.0-only | **resolved** | `packages/opencode-artifacts-plugin/LICENSE` |
 | `chrome` | `0.1.0` | AGPL-3.0-only | **resolved** | `packages/opencode-chrome-plugin/LICENSE` |
 | `coordinator` | `0.1.3` | AGPL-3.0-only | **resolved** | `packages/opencode-coordinator-plugin/LICENSE` |
-| `fallback` | `0.2.15` | MIT | **resolved** | `packages/opencode-fallback-plugin/LICENSE` |
+| `fallback` | `0.2.16` | MIT | **resolved** | `packages/opencode-fallback-plugin/LICENSE` |
 | `limits` | `0.2.3` | MIT | **resolved** | `packages/opencode-limits-plugin/LICENSE` |
 | `nanolize` | `0.1.0` | Apache-2.0 | **resolved** | [Pinned upstream](https://github.com/NVlabs/nanolize/blob/b184db3dbd47c0a0b7ee6bf2fb9164c314239319/LICENSE) |
 | `onscreen` | `0.2.29` | MIT | **resolved** | `packages/opencode-onscreen-plugin/LICENSE` |
