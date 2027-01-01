@@ -1952,12 +1952,17 @@ final class OCWorkspace {
         voice?.enterBackground(requiresStopControl: requiresVoiceStopControl)
         // Keep the existing native stream while live so it can deliver voice
         // results. It stops driving the rest of the workspace in the background.
-        guard voice?.isOngoing == true else { return suspend() }
-        saveSnapshot()
-        let keepsCurrentStream = streamReadReceiptEpoch == connectionEpoch
-        pauseReads()
-        // The same stream still supplies foreground read receipts after the call returns.
-        if keepsCurrentStream { streamReadReceiptEpoch = connectionEpoch }
+        if voice?.isOngoing == true {
+            saveSnapshot()
+            let keepsCurrentStream = streamReadReceiptEpoch == connectionEpoch
+            pauseReads()
+            // The same stream still supplies foreground read receipts after the call returns.
+            if keepsCurrentStream { streamReadReceiptEpoch = connectionEpoch }
+        } else {
+            suspend()
+        }
+        // An approval or question from before background is not live on return.
+        for chat in retainedThreads.values { chat.clearDecisionLists() }
     }
 
     func enterForeground() {
