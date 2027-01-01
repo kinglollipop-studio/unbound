@@ -211,10 +211,150 @@ extension OCWorkspace {
     }
 
     func answerableTaskDecisions(under session: OCSession) -> [(task: OCTaskRecord, decision: OCTaskDecision)] {
-        guard isOnline, session.archivedAt == nil else { return [] }
-        return waitingTasks.filter { $0.parents.contains(session.id) }
-            .flatMap { row in row.decisions.map { (row.task, $0) } }
-            .filter { canAnswerTaskDecision($0.decision) }
+        guard session.archivedAt == nil else { return [] }
+        var result: [(task: OCTaskRecord, decision: OCTaskDecision)] = []
+        if isOnline {
+            result = waitingTasks.filter { $0.parents.contains(session.id) }
+                .flatMap { row in row.decisions.map { (row.task, $0) } }
+                .filter { canAnswerTaskDecision($0.decision) }
+        }
+        for waiting in earlyTaskDecisions.sorted(by: { $0.key < $1.key }).map(\.value) where waiting.parents.contains(session.id) {
+            for decision in waiting.decisions where !result.contains(where: { $0.decision.id == decision.id }) {
+                result.append((waiting.task, decision))
+            }
+        }
+        return result
+    }
+
+    func forgetEarlyTaskDecisions(where remove: (OCWaitingTask) -> Bool) {
+        let removed = earlyTaskDecisions.filter { remove($0.value) }.keys
+        for id in removed { earlyTaskDecisions[id] = nil }
+    }
+
+    func cancelVisibleDecisionScan() {
+        visibleDecisionScan?.cancel()
+        visibleDecisionScan = nil
+        visibleDecisionScanID = nil
+    }
+
+    /// The displayed chat gets its own small decision pass before the server-wide task board.
+    func refreshVisibleWorkerDecisions() {
+        guard visibleDecisionScan == nil, let thread, let folder = thread.session.directory, !folder.isEmpty,
+              thread.session.workspaceID == nil, thread.session.archivedAt == nil,
+              !deactivated, !sceneInBackground else { return }
+        let epoch = taskConnectionEpoch
+        let scanID = UUID()
+        visibleDecisionScanID = scanID
+        visibleDecisionScan = Task(priority: .userInitiated) { [weak self, weak thread] in
+            guard let self else { return }
+            defer {
+                if visibleDecisionScanID == scanID {
+                    visibleDecisionScan = nil
+                    visibleDecisionScanID = nil
+                }
+            }
+            guard let thread else { return }
+            @MainActor func current() -> Bool {
+                !Task.isCancelled && !sceneInBackground && !deactivated && taskConnectionEpoch == epoch &&
+                    self.thread === thread && thread.session.directory == folder && thread.session.archivedAt == nil
+            }
+            let children = thread.refreshChildren()
+            async let loaded = try? api.loadedLocations()
+            await readVisibleWorkerDecisions(in: folder, thread: thread, stillOpening: current)
+            guard current(), let locations = await loaded else { return }
+            let knownLocations = taskDirectory?.decisionLocations(channelID: thread.id) ?? [:]
+            @MainActor func childrenFolders() -> Set<String> {
+                Set(thread.childSessions.lazy.filter { $0.archivedAt == nil }.compactMap(\.directory))
+            }
+            @MainActor func scan(_ candidates: Set<String>) async {
+                for directory in candidates.intersection(locations.local).subtracting([folder]).sorted()
+                    where current() && taskLocationScope?.closed.contains(directory) != true {
+                    await readVisibleWorkerDecisions(in: directory, thread: thread, stillOpening: current)
+                }
+            }
+            let known = childrenFolders().union(knownLocations.keys)
+            await scan(known)
+            await children?.value
+            if current() { await scan(childrenFolders().subtracting(known)) }
+        }
+    }
+
+    private func readVisibleWorkerDecisions(in folder: String, thread: OCThread, stillOpening: @MainActor () -> Bool) async {
+        let revision = decisionEventRevision
+        let locationRevision = taskLocationRevision
+        let api = api
+        let endpoints: [(OCPushRequest.Kind, String)] = [(.permission, "/api/permission/request"), (.form, "/api/form")]
+        await withTaskGroup(of: (OCPushRequest.Kind, [OCValue]).self) { group in
+            for (kind, path) in endpoints {
+                group.addTask {
+                    guard let read = try? await api.inventory(path, query: OCAPI.location(folder)), read.complete,
+                          read.data["location"]["directory"].string == folder,
+                          read.data["location"]["workspaceID"] == .null,
+                          case let .array(rows) = read.data["data"] else { return (kind, []) }
+                    return (kind, rows)
+                }
+            }
+            for await (kind, rows) in group {
+                for row in rows {
+                    guard stillOpening(), taskLocationRevision == locationRevision else { return }
+                    guard let owner = row["sessionID"].string, owner != thread.id, owner != OCServiceQuestion.owner,
+                          let id = row["id"].string else { continue }
+                    let request = OCPushRequest(conversationID: thread.id, sessionID: owner, requestID: id, kind: kind)
+                    await showVerifiedDecision(request, rows: [row], in: thread, revision: revision, directory: folder, stillOpening: stillOpening)
+                }
+            }
+        }
+    }
+
+    func showVerifiedDecision(_ request: OCPushRequest, rows: [OCValue], in thread: OCThread,
+                              revision: UInt64, directory: String? = nil, stillOpening: @MainActor () -> Bool) async {
+        let epoch = taskConnectionEpoch
+        let locationRevision = taskLocationRevision
+        func current() -> Bool {
+            !deactivated && !Task.isCancelled && !sceneInBackground && isOpen(thread.id) &&
+                taskConnectionEpoch == epoch && taskLocationRevision == locationRevision &&
+                !decisionChanged(for: request.sessionID, since: revision) && stillOpening()
+        }
+        guard current(), request.conversationID == thread.id, thread.session.archivedAt == nil else { return }
+        if request.sessionID == thread.id {
+            thread.applyNotificationDecisionList(rows, kind: request.kind)
+            return
+        }
+        guard request.isPending(in: rows) else {
+            forgetEarlyTaskDecisions { waiting in
+                waiting.task.id == request.sessionID && waiting.decisions.contains {
+                    $0.requestID == request.requestID && $0.kind.rawValue == request.kind.rawValue
+                }
+            }
+            return
+        }
+        guard let owner = try? await client.session(request.sessionID), current(),
+              directory.map({ $0 == owner.directory && owner.workspaceID == nil }) ?? true else { return }
+        // Both the notification and folder inventory name an owner, not a
+        // parent chain. Verify only that worker and its ancestors.
+        var parents = Set<String>()
+        var row = owner
+        while row.archivedAt == nil, let parent = row.parentID, parents.insert(parent).inserted {
+            if parent == thread.id {
+                // The original request can settle while its ancestry is being read, even before the stream starts.
+                let started = ContinuousClock.now
+                guard let confirmed = try? await client.pendingDecisions(owner.id, kind: request.kind),
+                      current(), !parents.contains(where: { decisionChanged(for: $0, since: revision) }),
+                      nativeDecisionChecks[owner.id].map({ $0 <= started }) != false,
+                      let raw = confirmed.first(where: {
+                          $0["sessionID"].string == owner.id && $0["id"].string == request.requestID
+                              && (request.kind == .permission || OCFormData(raw: $0).status == "pending")
+                      }),
+                      let decision = OCTaskDecision(sessionID: owner.id, kind: request.kind == .permission ? .permission : .form, raw: raw)
+                else { return }
+                let task = OCTaskRecord(session: owner, channel: thread.session, status: .needsYou, decision: decision)
+                let waiting = OCWaitingTask(task: task, decisions: [decision], parents: parents)
+                if earlyTaskDecisions[decision.id] != waiting { earlyTaskDecisions[decision.id] = waiting }
+                return
+            }
+            guard let next = try? await client.session(parent), current() else { return }
+            row = next
+        }
     }
 
     struct BoardRead {
@@ -296,6 +436,7 @@ extension OCWorkspace {
         guard !Task.isCancelled, isOnline, !sceneInBackground, taskConnectionEpoch == epoch,
               taskLocationRevision == locationRevision else { return nil }
         let observedHints = requestOwners
+        let earlyBeforeInventory = earlyTaskDecisions
         let scannedBefore = scannedTaskDecisionOwners
         let inventory = taskInventory
         let check = decisionCheck
@@ -371,7 +512,16 @@ extension OCWorkspace {
                 sessionSnapshot.complete || sessionSnapshot.named[$0] != nil || checkedDecisionOwners[$0] != check
                     || !verifiedTaskDecisionOwners.contains($0)
             }
-            let candidates = Set(unchecked).union(prior.keys).union(taskDecisionOwners)
+            let earlyBeforeDecisions = earlyTaskDecisions
+            let earlyOwnersBefore = Set(earlyBeforeDecisions.values.map(\.task.id))
+            let noLongerListed = sessionSnapshot.complete && sessionSnapshot.verified
+                ? Set(earlyBeforeInventory.values.map(\.task.id)).subtracting(ids) : []
+            func handOffEarly(_ owners: Set<String>, observed: [String: OCWaitingTask]) {
+                for (id, receipt) in observed where owners.contains(receipt.task.id) && earlyTaskDecisions[id] == receipt {
+                    earlyTaskDecisions[id] = nil
+                }
+            }
+            let candidates = Set(unchecked).union(prior.keys).union(taskDecisionOwners).union(earlyOwnersBefore)
                 .union(pendingDecisionRechecks).union(scanned.keys).union(open).intersection(ids)
             // A cached request from an evicted folder must not reopen it. Keep
             // reading the conversations the owner is actually looking at.
@@ -430,6 +580,32 @@ extension OCWorkspace {
             for (id, items) in folderResults where !items.isEmpty { result.decisions[id] = items }
             result.verified.formUnion(shared)
             for id in shared { result.decisions[id] = requests.decisions[id] }
+
+            // Messages only describe what a worker was doing; they cannot
+            // make its pending decisions any more (or less) authoritative.
+            let verifiedNow = result.verified.filter {
+                !decisionChanged(for: $0, since: decisionReadRevision)
+                    && canReadDecisionLocation(sessionLocations[$0]?.directory, since: locationRevision, epoch: epoch)
+            }
+            var earlyDecisions = prior
+            for id in verifiedNow { earlyDecisions[id] = result.decisions[id] }
+            let earlyOwners = verifiedTaskDecisionOwners.subtracting(candidates).union(verifiedNow)
+            if earlyDecisions != prior || earlyOwners != verifiedTaskDecisionOwners {
+                let projectedAt = decisionEventRevision
+                let early = earlyDecisions == prior ? index : await projectBoard(
+                    base, active: settling, decisions: earlyDecisions, work: { work(running: settling) },
+                    unavailable: index.decisionsUnavailable, key: key
+                )
+                if let early, !Task.isCancelled, isOnline, taskConnectionEpoch == epoch, taskLocationRevision == locationRevision,
+                   decisionEventRevision == projectedAt {
+                    let waiting = taskDirectoryWithWaits(early)
+                    if taskDirectory != waiting { taskDirectory = waiting }
+                    if verifiedTaskDecisionOwners != earlyOwners { verifiedTaskDecisionOwners = earlyOwners }
+                    handOffEarly(verifiedNow, observed: earlyBeforeDecisions)
+                }
+            } else {
+                handOffEarly(verifiedNow, observed: earlyBeforeDecisions)
+            }
             var steps = await readSteps
             try Task.checkCancellation()
             guard isOnline, taskConnectionEpoch == epoch else { return nil }
@@ -507,11 +683,16 @@ extension OCWorkspace {
             // Cached requests from a failed read stay visible without answer controls.
             let verified = verifiedTaskDecisionOwners.subtracting(candidates).union(verifiedReplies)
             if verifiedTaskDecisionOwners != verified { verifiedTaskDecisionOwners = verified }
+            handOffEarly(verifiedReplies.union(nowClosed), observed: earlyBeforeDecisions)
+            handOffEarly(noLongerListed, observed: earlyBeforeInventory)
             checkedDecisionOwners = checkedDecisionOwners.filter { ids.contains($0.key) }
             nativeDecisionChecks = nativeDecisionChecks.filter { ids.contains($0.key) }
             for id in verifiedReplies { checkedDecisionOwners[id] = check }
             recheckDecisions(missing: current.decisionsUnavailable, epoch: epoch)
-            if !changedDuringRead.isEmpty { reloadTasks() }
+            // Give cards published during a board read their own authoritative check.
+            if !changedDuringRead.isEmpty || earlyTaskDecisions.contains(where: { earlyBeforeDecisions[$0.key] != $0.value }) {
+                reloadTasks()
+            }
             // Only folders that could answer a board request were needed for the handoff above.
             // Finish the census in this same coalesced refresh, without probing those folders again.
             let countsAreCurrent: @MainActor @Sendable () -> Bool = { [self] in

@@ -1011,11 +1011,11 @@ public struct UnboundRoot: View {
                             }
                         }
                         return true
-                    }) { sessionID, alert in
+                    }) { sessionID, alert, decision in
                         guard app.workspace === workspace, app.sheet == nil,
                               app.server.api?.scopeID == workspace.api.scopeID,
-                              // A listed conversation opens before the connection is ready.
-                              workspace.isOnline || workspace.sessions.contains(where: { $0.id == sessionID })
+                              // A decision alert needs only its native chat, not the general connection checks.
+                              decision != nil || workspace.isOnline || workspace.sessions.contains(where: { $0.id == sessionID })
                         else { return .notReady }
                         if let alert {
                             // Like a widget's chat request, this keeps a split visit from bouncing to Tasks.
@@ -1023,10 +1023,14 @@ public struct UnboundRoot: View {
                             return await app.openVisitorAlert(alert, in: workspace) ? .opened : .notReady
                         }
                         app.cancelArtifactReturn()
-                        await workspace.open(sessionID)
+                        if decision != nil {
+                            await OCAPI.$readTimeout.withValue(workspace.reconnectTimeout) { await workspace.open(sessionID) }
+                        } else {
+                            await workspace.open(sessionID)
+                        }
                         guard !Task.isCancelled, app.workspace === workspace,
                               app.server.api?.scopeID == workspace.api.scopeID else { return .notReady }
-                        guard workspace.activeID == sessionID else { return .failed }
+                        guard workspace.activeID == sessionID else { return decision != nil && !workspace.isOnline ? .notReady : .failed }
                         // The chat may have been open already, behind a pane.
                         app.widgetChatRequest = .init(focus: nil)
                         app.closeArtifact()

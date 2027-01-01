@@ -241,6 +241,13 @@ struct OCSessionClient: Sendable {
         try await Self.rows(api.get(Self.path(sessionID) + "/form"))
     }
 
+    func pendingDecisions(_ sessionID: String, kind: OCPushRequest.Kind) async throws -> [OCValue] {
+        switch kind {
+        case .permission: try await permissions(sessionID)
+        case .form: try await forms(sessionID)
+        }
+    }
+
     /// Every question that waits in a folder, also those that belong to no conversation.
     func forms(in directory: String) async throws -> [OCValue] {
         try await Self.rows(api.get("/api/form", query: OCAPI.location(directory)))

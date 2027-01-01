@@ -3380,6 +3380,125 @@ struct OCThreadTests {
         #expect(thread.quietTurnClassifications == 3)
     }
 
+    @Test(arguments: [false, true])
+    @MainActor func openDecisionsDoNotWaitForHistory(alreadyLoaded: Bool) async throws {
+        let fixture = try makeFixture()
+        defer { cleanup(fixture) }
+        let thread = fixture.thread
+        let messages = (1...600).map { rawMessage("msg_\($0)", "Message \($0)") }
+        OCThreadProtocol.wire.withLock { $0.messages = messages }
+        if alreadyLoaded { await thread.synchronize() }
+
+        let permission: OCValue = ["id": "perm_fixture", "sessionID": .string(thread.id), "permission": "bash", "patterns": ["ls"]]
+        OCThreadProtocol.wire.withLock {
+            $0.holdNextHistory = true
+            $0.permissions = [permission]
+            $0.forms = [Self.question]
+        }
+        let start = ContinuousClock.now
+        let refresh = Task { await thread.synchronize() }
+        defer { OCThreadProtocol.releaseHistory(); refresh.cancel() }
+        try await waitForDeliveryFixture { OCThreadProtocol.historyGate.withLock { $0 != nil } }
+
+        // Give the lightweight reads plenty of time on a busy CI host, but
+        // keep the native history response blocked until after the assertion.
+        let deadline = start + .seconds(2)
+        while (thread.permissions.isEmpty || thread.forms.isEmpty), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let available = thread.permissions == [permission] && thread.forms == [Self.question]
+        print("decision-first state=\(alreadyLoaded ? "warm" : "cold") available=\(available) elapsed=\(start.duration(to: .now))")
+        #expect(available, "Both confirmed decisions must be answerable before history returns.")
+        OCThreadProtocol.releaseHistory()
+        await refresh.value
+        #expect(thread.permissions == [permission] && thread.forms == [Self.question])
+        #expect(thread.loaded && thread.rows.last?.id == "msg_600")
+    }
+
+    @Test @MainActor func foregroundDoesNotPresentAnApprovalSettledDuringTheAbsence() async throws {
+        let fixture = try makeFixture()
+        defer { cleanup(fixture) }
+        let workspace = OCWorkspace(api: fixture.client.api, profile: fixture.profile)
+        defer { workspace.deactivate() }
+        workspace.select(fixture.session)
+        let thread = try #require(workspace.thread)
+        let permission: OCValue = ["id": "perm_fixture", "sessionID": .string(thread.id),
+                                   "action": "shell", "resources": ["ls"]]
+        OCThreadProtocol.wire.withLock { $0.permissions = [permission] }
+        await thread.synchronize()
+        try #require(thread.permissions == [permission])
+
+        workspace.enterBackground(requiresVoiceStopControl: false)
+        OCThreadProtocol.wire.withLock {
+            $0.holdNextHistory = true
+            $0.permissions = []
+        }
+        workspace.enterForeground()
+        #expect(thread.permissions.isEmpty, "An approval from before suspension is not a live approval.")
+        let refresh = Task { await thread.synchronize() }
+        defer { OCThreadProtocol.releaseHistory(); refresh.cancel() }
+        try await waitForDeliveryFixture { OCThreadProtocol.historyGate.withLock { $0 != nil } }
+        #expect(thread.permissions.isEmpty)
+        OCThreadProtocol.releaseHistory()
+        await refresh.value
+        #expect(thread.permissions.isEmpty)
+    }
+
+    @Test @MainActor func aPermissionAlertDoesNotCancelAnOpenQuestionRead() async throws {
+        let fixture = try makeFixture()
+        defer { cleanup(fixture) }
+        let thread = fixture.thread
+        let permission: OCValue = ["id": "perm_fixture", "sessionID": .string(thread.id), "action": "shell"]
+        OCThreadProtocol.wire.withLock { $0.forms = [Self.question]; $0.holdNextFormList = true }
+        let refresh = Task { await thread.synchronize() }
+        defer { refresh.cancel(); OCThreadProtocol.releaseFormList() }
+        try await waitForDeliveryFixture { OCThreadProtocol.formListGate.withLock { $0 != nil } }
+        thread.applyNotificationDecisionList([permission], kind: .permission)
+        OCThreadProtocol.releaseFormList()
+        await refresh.value
+        #expect(thread.permissions == [permission])
+        #expect(thread.forms == [Self.question], "The permission alert did not replace the question.")
+    }
+
+    @Test @MainActor func theNextEventRecoversAnIdleChatsFailedDecisionRead() async throws {
+        let fixture = try makeFixture()
+        defer { cleanup(fixture) }
+        let workspace = OCWorkspace(api: fixture.client.api, profile: fixture.profile)
+        defer { workspace.deactivate() }
+        workspace.select(fixture.session)
+        await workspace.refresh()
+        let thread = try #require(workspace.thread)
+        OCThreadProtocol.wire.withLock { $0.forms = [Self.question]; $0.failFormLists = true }
+        await thread.synchronize()
+        try #require(workspace.isOnline && thread.connected && thread.forms.isEmpty)
+        OCThreadProtocol.wire.withLock { $0.failFormLists = false }
+        workspace.acceptEvent(["type": "fixture.unrelated"])
+        let deadline = ContinuousClock.now + .seconds(2)
+        while thread.forms.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(thread.forms == [Self.question], "Recover the missed form without refreshing the transcript.")
+    }
+
+    @Test @MainActor func stalledDecisionReadsDoNotExtendTheReconnectBudget() async throws {
+        let fixture = try makeFixture()
+        defer { cleanup(fixture) }
+        let workspace = OCWorkspace(api: fixture.client.api, profile: fixture.profile)
+        defer { workspace.deactivate() }
+        workspace.select(fixture.session)
+        let limit = workspace.reconnectTimeout
+        OCThreadProtocol.wire.withLock { $0.stallReconnectReadsFor = limit }
+        let start = ContinuousClock.now
+        let runner = Task { await workspace.follow() }
+        defer { runner.cancel() }
+        let deadline = start + .seconds(2 * limit + 4)
+        while OCThreadProtocol.wire.withLock({ $0.eventOpenedAt == nil }), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let opened = try #require(OCThreadProtocol.wire.withLock { $0.eventOpenedAt })
+        let elapsed = start.duration(to: opened)
+        print("decision-reconnect budget=\(limit)s elapsed=\(elapsed)")
+        #expect(elapsed < .seconds(limit + 2), "A stalled decision read must not add a second connection timeout.")
+    }
+
     @Test @MainActor func earlierMessagesLoadedDuringAReconnectStay() async throws {
         let fixture = try makeFixture()
         defer { cleanup(fixture) }
@@ -5270,7 +5389,7 @@ struct OCThreadTests {
 private final class OCThreadProtocol: URLProtocol {
     struct Wire: Sendable {
         struct ClosedForm: Equatable, Sendable { let id: String, message: String?, sentBefore: Int }
-        var forms: [OCValue] = [], folderForms: [OCValue] = [], closedForms: [ClosedForm] = []
+        var permissions: [OCValue] = [], forms: [OCValue] = [], folderForms: [OCValue] = [], closedForms: [ClosedForm] = []
         var failFormClosures = false
         /// Questions that wait in a folder other than the conversation's.
         var elsewhere: [String: [OCValue]] = [:], failFolderReads = 0
@@ -5279,6 +5398,9 @@ private final class OCThreadProtocol: URLProtocol {
         var failBeforeAcceptance = false, promptTransportFailure: URLError.Code? = nil
         var rejectOlderOnce = false, holdNextHistory = false, holdNextOlder = false
         var timeoutNextHistory = false
+        var holdNextFormList = false, failFormLists = false
+        var stallReconnectReadsFor: TimeInterval?
+        var eventOpenedAt: ContinuousClock.Instant?
         var historyHeld: AsyncStream<Void>.Continuation?
         var holdNextPrompt = false, stoppedPromptRequests = 0
         var gateNextReceipt = false, gateNextFolderForms = false, holdNextChildren = false
@@ -5351,6 +5473,7 @@ private final class OCThreadProtocol: URLProtocol {
 
     static let receiptGate = Mutex<HeldHistory?>(nil)
     static let folderFormsGate = Mutex<HeldHistory?>(nil)
+    static let formListGate = Mutex<HeldHistory?>(nil)
     static let childrenGate = Mutex<HeldHistory?>(nil)
     static let modelReadGate = Mutex<HeldHistory?>(nil)
 
@@ -5371,6 +5494,11 @@ private final class OCThreadProtocol: URLProtocol {
 
     static func releaseFolderForms() {
         let held = folderFormsGate.withLock { gate in defer { gate = nil }; return gate }
+        held?.release()
+    }
+
+    static func releaseFormList() {
+        let held = formListGate.withLock { gate in defer { gate = nil }; return gate }
         held?.release()
     }
 
@@ -5406,7 +5534,16 @@ private final class OCThreadProtocol: URLProtocol {
             return
         }
         let base = "/api/session/\(Self.sessionID)"
+        if method == "GET", [base + "/permission", base + "/message"].contains(url.path),
+           let seconds = Self.wire.withLock({ $0.stallReconnectReadsFor }) {
+            let stalled = HeldHistory(source: self, url: url, body: .null)
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { stalled.source.fail(.timedOut) }
+            return
+        }
         switch (method, url.path) {
+        case ("GET", "/api/event"):
+            Self.wire.withLock { if $0.eventOpenedAt == nil { $0.eventOpenedAt = .now } }
+            respond(url, status: 503)
         case ("GET", "/api/location"):
             respond(url, status: 200, payload: ["directory": "/fixture"])
         case ("GET", "/api/session/active"):
@@ -5568,7 +5705,7 @@ private final class OCThreadProtocol: URLProtocol {
             }
             if dropResponse { fail(.networkConnectionLost) } else { respond(url, status: 204) }
         case ("GET", "\(base)/permission"):
-            respond(url, status: 200, payload: ["data": []])
+            respond(url, status: 200, payload: ["data": .array(Self.wire.withLock { $0.permissions })])
         case ("GET", "/api/form"):
             let folder = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "location[directory]" }?.value
             let found: [OCValue]? = Self.wire.withLock { wire in
@@ -5583,7 +5720,13 @@ private final class OCThreadProtocol: URLProtocol {
             if gate { Self.folderFormsGate.withLock { $0 = HeldHistory(source: self, url: url, body: body) }; return }
             respond(url, status: found == nil ? 500 : 200, payload: body)
         case ("GET", "\(base)/form"):
-            respond(url, status: 200, payload: ["data": .array(Self.wire.withLock { $0.forms })])
+            let (forms, hold, failed) = Self.wire.withLock { wire in
+                defer { wire.holdNextFormList = false }
+                return (wire.forms, wire.holdNextFormList, wire.failFormLists)
+            }
+            let body: OCValue = ["data": .array(forms)]
+            if hold { Self.formListGate.withLock { $0 = HeldHistory(source: self, url: url, body: body) }; return }
+            respond(url, status: failed ? 503 : 200, payload: body)
         case ("DELETE", let path) where path.hasPrefix("\(base)/form/"):
             let id = String(path.dropFirst("\(base)/form/".count))
             if Self.wire.withLock({ $0.failFormClosures }) { fail(.networkConnectionLost); return }

@@ -347,6 +347,9 @@ final class OCWorkspace {
 
     @ObservationIgnored var microphoneSign: (any OCMicrophoneSign)?
     private(set) var sceneInBackground = false
+    #if os(iOS)
+    @ObservationIgnored private var lastBackgroundedAt: ContinuousClock.Instant?
+    #endif
     private var eventReaderGeneration: UInt64 = 0
     @ObservationIgnored private var recoveringDictations = false
     @ObservationIgnored private var taskDictations: [String: OCDictation] = [:]
@@ -371,7 +374,8 @@ final class OCWorkspace {
     @ObservationIgnored private var taskRetry: Task<Void, Never>?
     /// Goes up when events begin to arrive. A question asked before that was never announced, so a running
     /// conversation counts as checked only once its requests were read after it.
-    @ObservationIgnored private(set) var decisionCheck: UInt64 = 0
+    private(set) var decisionCheck: UInt64 = 0
+    var decisionConnection: UInt64 { connectionEpoch &+ decisionCheck }
     @ObservationIgnored var checkedDecisionOwners: [String: UInt64] = [:]
     /// When the steps of tasks that simply go on may be read again.
     @ObservationIgnored var taskStepsDue: ContinuousClock.Instant?
@@ -403,6 +407,10 @@ final class OCWorkspace {
     /// The tasks in the list that wait for an answer. A conversation reads this instead of the list, which changes
     /// every few seconds while tasks work.
     private(set) var waitingTasks: [OCWaitingTask] = []
+    // Fresh decisions in the visible chat, before the task directory catches up.
+    var earlyTaskDecisions: [String: OCWaitingTask] = [:]
+    @ObservationIgnored var visibleDecisionScan: Task<Void, Never>?
+    @ObservationIgnored var visibleDecisionScanID: UUID?
     /// What still runs on the server, by the chat it belongs to.
     var taskJobs: [String: [OCTaskJob]] = [:]
     var cutOffTasks: Set<String> = []
@@ -679,7 +687,7 @@ final class OCWorkspace {
     #endif
 
     private enum RefreshKind: CaseIterable {
-        case list, selection, activity, thread, catalogs, tasks, background, artifacts, proactive, secrets, takeovers, others, schedules
+        case list, selection, activity, thread, decisions, catalogs, tasks, background, artifacts, proactive, secrets, takeovers, others, schedules
     }
 
     private enum BackgroundVoiceEvent: String {
@@ -1240,6 +1248,8 @@ final class OCWorkspace {
         previous?.leavesTranscript?()
         previous?.flushDraft()
         thread = retainThread(row)
+        cancelVisibleDecisionScan()
+        if isOnline { refreshVisibleWorkerDecisions() }
         if let thread, thread.connected {
             thread.messageDeletions.invalidate()
         }
@@ -1870,16 +1880,19 @@ final class OCWorkspace {
         sessions.removeAll { $0.id == id }
     }
 
-    func synchronize(chat: OCThread? = nil) async {
+    func synchronize(chat: OCThread? = nil, waitForDecisions: Bool = true) async {
         guard !Task.isCancelled, !deactivated else { return }
         if let thread = chat ?? self.thread {
             async let directory: Void = refreshList()
             async let selection: Void = selectionOutsideList ? readSelectedSession() : ()
-            await thread.synchronize(reconcileChildren: true)
+            await thread.synchronize(reconcileChildren: true, waitForDecisions: waitForDecisions)
             _ = await (directory, selection)
         } else {
             await refreshList()
-            if let thread { await thread.synchronize(reconcileChildren: true) }
+            if let thread {
+                refreshVisibleWorkerDecisions()
+                await thread.synchronize(reconcileChildren: true, waitForDecisions: waitForDecisions)
+            }
             else { await refreshActivity() }
         }
     }
@@ -1931,6 +1944,9 @@ final class OCWorkspace {
     }
 
     func enterBackground(requiresVoiceStopControl: Bool) {
+        #if os(iOS)
+        lastBackgroundedAt = .now
+        #endif
         sceneInBackground = true
         leaveAppDictations()
         voice?.enterBackground(requiresStopControl: requiresVoiceStopControl)
@@ -1947,6 +1963,21 @@ final class OCWorkspace {
     func enterForeground() {
         let returning = sceneInBackground
         sceneInBackground = false
+        #if os(iOS)
+        // A connection asleep for an event heartbeat may no longer carry
+        // requests. Don't make the first foreground reads wait for its timeout.
+        if returning, streamOwner == nil, let left = lastBackgroundedAt, left.duration(to: .now) >= .seconds(15) {
+            api.leaveConnection()
+        }
+        lastBackgroundedAt = nil
+        #endif
+        if returning {
+            OCAPI.$readTimeout.withValue(reconnectTimeout) {
+                thread?.refreshDecisionLists()
+                shownOrigin?.refreshDecisionLists()
+                refreshVisibleWorkerDecisions()
+            }
+        }
         returnToAppDictations()
         for chat in retainedThreads.values where chat.draftReadFailed { chat.retryOpeningDraft() }
         voice?.enterForeground()
@@ -2023,6 +2054,8 @@ final class OCWorkspace {
         taskLocationScope = nil
         taskLocationShutdowns.removeAll()
         verifiedTaskDecisionOwners.removeAll()
+        if !earlyTaskDecisions.isEmpty { earlyTaskDecisions.removeAll() }
+        cancelVisibleDecisionScan()
         taskDecisionScan?.task.cancel()
         decisionRecheck?.cancel()
         decisionRecheck = nil
@@ -2075,7 +2108,11 @@ final class OCWorkspace {
                     case .list: await self.refreshList()
                     case .selection: await self.readSelectedSession()
                     case .activity: await self.refreshActivity()
-                    case .thread: await self.thread?.synchronize(afterEvent: true)
+                    case .thread: await self.thread?.synchronize(afterEvent: true, waitForDecisions: false)
+                    case .decisions:
+                        for chat in [self.thread].compactMap({ $0 }) + self.otherThreads {
+                            chat.refreshDecisionLists(onlyMissed: true)
+                        }
                     case .catalogs: self.catalogs.publish()
                     case .tasks, .background: self.taskRevision &+= 1
                     case .schedules: self.reloadTaskSchedules()
@@ -2085,7 +2122,7 @@ final class OCWorkspace {
                     case .takeovers: await self.refreshTakeovers()
                     case .others:
                         // The open conversation is read by its own refresh.
-                        for thread in self.otherThreads { await thread.synchronize(afterEvent: true) }
+                        for thread in self.otherThreads { await thread.synchronize(afterEvent: true, waitForDecisions: false) }
                     }
                     guard self.dirty.contains(kind) else { return }
                 }
@@ -2193,7 +2230,11 @@ final class OCWorkspace {
         if !isOnline || thread?.snapshotTimedOut == true || (thread?.connected == false && thread?.error != nil) {
             recovery.insert(.thread)
         }
-        if otherThreads.contains(where: { $0.snapshotTimedOut || (!$0.connected && (!isOnline || $0.error != nil)) }) {
+        let others = otherThreads
+        if thread?.hasMissedDecisionLists == true || others.contains(where: \.hasMissedDecisionLists) {
+            recovery.insert(.decisions)
+        }
+        if others.contains(where: { $0.snapshotTimedOut || (!$0.connected && (!isOnline || $0.error != nil)) }) {
             recovery.insert(.others)
         }
         changed(due(recovery))
@@ -2245,6 +2286,11 @@ final class OCWorkspace {
         #endif
         let data = event["data"]
         let folder = event["location"]["directory"].string
+        if currentStream, ["session.moved", "session.archived", "session.deleted"].contains(kind),
+           let id = data["sessionID"].string {
+            decisionEventRevision &+= 1
+            decisionOwnerChanges[id] = decisionEventRevision
+        }
         if kind.hasPrefix("permission.") || kind.hasPrefix("form.") {
             decisionEventRevision &+= 1
             let resolved = kind == "permission.replied" || kind == "form.replied" || kind == "form.cancelled"
@@ -2266,6 +2312,20 @@ final class OCWorkspace {
             } else {
                 unnamedDecisionChange = decisionEventRevision
                 if resolved, !verifiedTaskDecisionOwners.isEmpty { verifiedTaskDecisionOwners.removeAll() }
+            }
+            if currentStream, resolved || kind == "form.created" || kind == "permission.asked" {
+                let kind: OCPushRequest.Kind = kind.hasPrefix("permission.") ? .permission : .form
+                for chat in [thread, shownOrigin].compactMap({ $0 }) where owner == nil || owner == chat.id {
+                    chat.nativeDecisionChanged(kind, closed: resolved ? request : nil)
+                }
+                if resolved {
+                    forgetEarlyTaskDecisions { waiting in
+                        (owner == nil || owner == waiting.task.id) &&
+                            (request == nil || waiting.decisions.contains {
+                                $0.requestID == request && $0.kind.rawValue == kind.rawValue
+                            })
+                    }
+                }
             }
         }
         if kind == OCMessageDeletions.changed {
@@ -2310,6 +2370,8 @@ final class OCWorkspace {
             folderDecisionReads.removeAll()
             nativeDecisionChecks.removeAll()
             decisionCheck &+= 1
+            cancelVisibleDecisionScan()
+            OCAPI.$readTimeout.withValue(reconnectTimeout) { refreshVisibleWorkerDecisions() }
             reviewConnection &+= 1
         }
         let status = kind == "session.status" || kind == "session.idle" || kind == "session.busy"
@@ -2319,6 +2381,7 @@ final class OCWorkspace {
         switch kind {
         case "location.shutdown":
             if let folder, !folder.isEmpty {
+                forgetEarlyTaskDecisions { $0.task.session.directory == folder }
                 catalogs.forgetClaudeModels(in: folder)
                 taskLocationRevision &+= 1
                 taskLocationShutdowns[folder] = taskLocationRevision
@@ -2350,9 +2413,15 @@ final class OCWorkspace {
             if let id = data["requestID"].string ?? data["id"].string,
                data["sessionID"] == .null || requestOwners[id]?.sessionID == data["sessionID"].string { requestOwners[id] = nil }
         case "session.moved":
-            if let id = data["sessionID"].string { endVoice(in: id, "Live voice ended because its conversation was moved.") }
+            if let id = data["sessionID"].string {
+                openThread(id)?.clearDecisionLists()
+                forgetEarlyTaskDecisions { $0.task.id == id }
+                endVoice(in: id, "Live voice ended because its conversation was moved.")
+            }
         case "session.archived", "session.deleted":
             if let id = data["sessionID"].string {
+                openThread(id)?.clearDecisionLists()
+                forgetEarlyTaskDecisions { $0.task.id == id || $0.parents.contains(id) }
                 if kind == "session.deleted" {
                     retire(id)
                     break
@@ -2536,6 +2605,12 @@ final class OCWorkspace {
         streamOwner = owner
         streamSentInitialSnapshot = false
         announcedSteps.end()
+        if !sceneInBackground {
+            OCAPI.$readTimeout.withValue(reconnectTimeout) {
+                thread?.refreshDecisionLists()
+                refreshVisibleWorkerDecisions()
+            }
+        }
         defer {
             if streamOwner == owner {
                 streamOwner = nil
@@ -2554,7 +2629,7 @@ final class OCWorkspace {
             if sceneInBackground {
                 guard voice?.isOngoing == true else { return }
             } else {
-                await OCAPI.$readTimeout.withValue(allowed) { await synchronize() }
+                await OCAPI.$readTimeout.withValue(allowed) { await synchronize(waitForDecisions: false) }
             }
             do {
                 try Task.checkCancellation()
