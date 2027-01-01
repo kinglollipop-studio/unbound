@@ -1,0 +1,444 @@
+import assert from "node:assert/strict"
+import { readFile } from "node:fs/promises"
+import { createRequire } from "node:module"
+import test from "node:test"
+import { guestPlacement, guestPlacementHTML } from "./guest-placement.mjs"
+
+const dependency = process.env.GUEST_BROWSER_PLAYWRIGHT
+const marksSwift = await readFile(new URL("../../apple/OpenCodeKit/Sources/OpenCodeKit/OCArtifactMarks.swift", import.meta.url), "utf8")
+const marksScript = marksSwift.split('static let script = #"""')[1].split('"""#')[0]
+const pixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z5ZkAAAAASUVORK5CYII="
+
+async function openPage(browser, viewport, content, route) {
+  const page = await browser.newPage({ viewport, hasTouch: true })
+  page.setDefaultTimeout(4000)
+  if (route) await route(page)
+  await page.setContent(content)
+  return page
+}
+
+async function loadMarks(page) {
+  await page.evaluate((script) => {
+    window.messages = []
+    window.webkit = { messageHandlers: { unboundMarks: { postMessage(message) { window.messages.push(message) } } } }
+    const attach = Element.prototype.attachShadow
+    Element.prototype.attachShadow = function (options) { return attach.call(this, { ...options, mode: "open" }) }
+    eval(script)
+  }, marksScript)
+}
+
+function anchorFor(selector, dx = 0.5, dy = 0.5) {
+  const script = (args) => {
+    const element = document.querySelector(args.selector)
+    const way = []
+    for (let at = element; at && at !== document.documentElement; at = at.parentElement)
+      way.unshift([...at.parentElement.children].indexOf(at))
+    const tag = element.localName.toLowerCase()
+    const clean = (value) => (value || "").replace(/\s+/g, " ").trim()
+    const media = /^(img|picture|svg|video|canvas)$/.test(tag)
+    const label = clean(element.getAttribute("aria-label")) || clean(element.getAttribute("alt")) ||
+      (media ? clean(element.querySelector && element.querySelector("img") && element.querySelector("img").getAttribute("alt")) : "")
+    const shape = media ? [
+      clean(element.getAttribute("width")), clean(element.getAttribute("height")),
+      clean(element.getAttribute("viewBox")), clean(element.getAttribute("title") || (element.querySelector && element.querySelector("title") && element.querySelector("title").textContent))
+    ].join("|") : ""
+    const text = media ? "" : clean(element.textContent)
+    const input = JSON.stringify([tag, label, shape, text])
+    let a = 2166136261, b = 0x9e3779b9
+    for (let i = 0; i < input.length; i++) {
+      a = Math.imul(a ^ input.charCodeAt(i), 16777619) >>> 0
+      b = Math.imul(b ^ input.charCodeAt(i), 16777619) >>> 0
+    }
+    return { path: way.join("/") + ":" + tag, dx: args.dx, dy: args.dy,
+      signature: a.toString(16).padStart(8, "0") + b.toString(16).padStart(8, "0") }
+  }
+  return { script, args: { selector, dx, dy } }
+}
+
+async function markVisitor(page, visitor) {
+  const anchor = await page.evaluate(({ selector, dx, dy }) => {
+    const element = document.querySelector(selector)
+    const way = []
+    for (let at = element; at && at !== document.documentElement; at = at.parentElement)
+      way.unshift([...at.parentElement.children].indexOf(at))
+    const tag = element.localName.toLowerCase()
+    const clean = (value) => (value || "").replace(/\s+/g, " ").trim()
+    const media = /^(img|picture|svg|video|canvas)$/.test(tag)
+    const label = clean(element.getAttribute("aria-label")) || clean(element.getAttribute("alt")) ||
+      (media ? clean(element.querySelector && element.querySelector("img") && element.querySelector("img").getAttribute("alt")) : "")
+    const shape = media ? [
+      clean(element.getAttribute("width")), clean(element.getAttribute("height")),
+      clean(element.getAttribute("viewBox")), clean(element.getAttribute("title") || (element.querySelector && element.querySelector("title") && element.querySelector("title").textContent))
+    ].join("|") : ""
+    const text = media ? "" : clean(element.textContent)
+    const input = JSON.stringify([tag, label, shape, text])
+    let a = 2166136261, b = 0x9e3779b9
+    for (let i = 0; i < input.length; i++) {
+      a = Math.imul(a ^ input.charCodeAt(i), 16777619) >>> 0
+      b = Math.imul(b ^ input.charCodeAt(i), 16777619) >>> 0
+    }
+    return { selector, dx, dy, path: way.join("/") + ":" + tag, signature: a.toString(16).padStart(8, "0") + b.toString(16).padStart(8, "0") }
+  }, { selector: visitor.selector, dx: visitor.dx == null ? 0.5 : visitor.dx, dy: visitor.dy == null ? 0.5 : visitor.dy })
+  await page.evaluate(({ script, anchor, visitor }) => {
+    unboundMark({ picking: false, marks: [], line: "#b4552f", ink: "#fff", visitors: [{
+      key: "fixture", path: "index.html", number: 2, name: "Mira", label: "Guest comment 2 from Mira",
+      nearby: visitor.nearby || "", chosen: visitor.chosen === true, anchor
+    }] })
+  }, { script: marksScript, anchor: { ...anchor, dx: anchor.dx, dy: anchor.dy }, visitor })
+  await page.waitForTimeout(80)
+  return anchor
+}
+
+async function state(page) {
+  return page.evaluate(() => {
+    const shadow = document.querySelector("unbound-marks") && document.querySelector("unbound-marks").shadowRoot
+    const pins = shadow ? [...shadow.querySelectorAll(".visitor")].map((pin) => {
+      const box = pin.getBoundingClientRect()
+      return { left: box.left, top: box.top, right: box.right, bottom: box.bottom }
+    }) : []
+    return { pins, messages: window.messages || [] }
+  })
+}
+
+test("a guest pin hides with its target and ancestor visibility", { skip: !dependency }, async () => {
+  const { chromium } = createRequire(import.meta.url)(dependency)
+  const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {})
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 700 }, hasTouch: true })
+    page.setDefaultTimeout(3000)
+    await page.setContent("<!doctype html><body style='margin:0'><div id='wrapper'><button id='target' " +
+      "style='display:block;margin:80px;width:160px;height:44px'>Point on the page</button></div></body>")
+    await page.evaluate((install) => {
+      const use = (0, eval)("(" + install + ")")
+      window.control = use(document.documentElement, (id, anchor) => { window.saved = anchor }, () => {})
+      window.control("arm", "11111111-1111-4111-8111-111111111111")
+    }, guestPlacement.toString())
+    await page.locator("#target").tap({ position: { x: 80, y: 22 } })
+    await page.waitForSelector("[data-unbound-guest-pin]")
+    await page.evaluate(() => { document.getElementById("wrapper").style.visibility = "hidden" })
+    await page.waitForFunction(() => document.querySelector("[data-unbound-guest-pin]")?.style.display === "none")
+    const hidden = await page.evaluate(() => document.querySelector("[data-unbound-guest-pin]").style.display)
+    assert.equal(hidden, "none", "a guest pin must not float over a hidden target")
+  } finally { await browser.close() }
+})
+
+test("a media anchor matches the owner source after the share embeds the media", { skip: !dependency }, async () => {
+  const { chromium } = createRequire(import.meta.url)(dependency)
+  const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {})
+  try {
+    const guest = await browser.newPage({ viewport: { width: 390, height: 700 }, hasTouch: true })
+    try {
+      await guest.route("https://guest.example/**", (route) => {
+        const url = route.request().url()
+        if (url === "https://guest.example/") return route.fulfill({ contentType: "text/html", body:
+          '<!doctype html><iframe id="artifact" style="border:0;width:390px;height:700px" src="https://guest.example/page"></iframe>' })
+        if (url === "https://guest.example/page") return route.fulfill({ contentType: "text/html", body:
+          "<!doctype html><html><head><meta name='viewport' content='width=device-width'>" + guestPlacementHTML +
+          "</head><body style='margin:0'><img id='photo' alt='Harbor at dawn' width='320' height='200' " +
+          "style='display:block;margin:40px' src='" + pixel + "'></body></html>" })
+        return route.fulfill({ status: 404 })
+      })
+      await guest.goto("https://guest.example/")
+      await guest.evaluate(() => {
+        window.points = []
+        addEventListener("message", (event) => { if (event.data && event.data.channel === "unbound-guest-placement" && event.data.point) window.points.push(event.data.point) })
+      })
+      const frameHandle = await guest.locator("#artifact").elementHandle()
+      const frame = await frameHandle.contentFrame()
+      await frame.waitForSelector("#photo")
+      const image = await frame.locator("#photo").boundingBox()
+      await guest.evaluate(() => {
+        document.getElementById("artifact").contentWindow.postMessage({ channel: "unbound-guest-placement", action: "arm",
+          attempt: "11111111-1111-4111-8111-111111111111" }, "*")
+      })
+      await guest.waitForTimeout(60)
+      await guest.touchscreen.tap(image.x + 80, image.y + 50)
+      await guest.waitForFunction(() => window.points.length === 1)
+      const point = await guest.evaluate(() => window.points[0])
+      assert.equal(point.path, "1/0:img")
+      const owner = await browser.newPage({ viewport: { width: 390, height: 700 } })
+      try {
+        await owner.route("https://owner.example/**", (route) => {
+          if (route.request().url().endsWith("/harbor.png")) return route.fulfill({ contentType: "image/png", body: Buffer.from(pixel.split(",")[1], "base64") })
+          return route.fulfill({ contentType: "text/html", body:
+            "<!doctype html><html><head><meta name='viewport' content='width=device-width'></head><body style='margin:0'>" +
+            "<img id='photo' alt='Harbor at dawn' width='320' height='200' style='display:block;margin:40px' src='media/harbor.png'></body></html>" })
+        })
+        await owner.goto("https://owner.example/page")
+        await loadMarks(owner)
+        await owner.evaluate((anchor) => {
+          unboundMark({ picking: false, marks: [], line: "#b4552f", ink: "#fff", visitors: [{
+            key: "fixture", path: "index.html", number: 2, name: "Mira", label: "Guest comment 2 from Mira",
+            nearby: "", chosen: false, anchor
+          }] })
+        }, point)
+        await owner.waitForTimeout(100)
+        const observed = await state(owner)
+        const placed = observed.messages.flatMap((m) => m.visitorPlacements ? [m.visitorPlacements.fixture] : [])
+        assert.equal(placed.at(-1), true, "the owner reader must resolve the guest media anchor: " + JSON.stringify(observed))
+        assert.equal(observed.pins.length, 1)
+      } finally { await owner.close() }
+    } finally { await guest.close() }
+  } finally { await browser.close() }
+})
+
+test("a container anchor ignores script and style text rewritten by a named share", { skip: !dependency }, async () => {
+  const { chromium } = createRequire(import.meta.url)(dependency)
+  const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {})
+  try {
+    const guest = await browser.newPage({ viewport: { width: 390, height: 700 }, hasTouch: true })
+    try {
+      await guest.route("https://guest.example/**", (route) => {
+        const url = route.request().url()
+        if (url === "https://guest.example/") return route.fulfill({ contentType: "text/html", body:
+          '<!doctype html><iframe id="artifact" style="border:0;width:390px;height:700px" src="https://guest.example/page"></iframe>' })
+        if (url === "https://guest.example/page") return route.fulfill({ contentType: "text/html", body:
+          "<!doctype html><html><head><meta name='viewport' content='width=device-width'>" + guestPlacementHTML +
+          "</head><body style='margin:0'><main id='target' style='display:block;padding:60px;min-height:240px'>" +
+          "Hello<script>const packed = 'inline module code'</script></main></body></html>" })
+        return route.fulfill({ status: 404 })
+      })
+      await guest.goto("https://guest.example/")
+      await guest.evaluate(() => {
+        window.points = []
+        addEventListener("message", (event) => { if (event.data && event.data.channel === "unbound-guest-placement" && event.data.point) window.points.push(event.data.point) })
+      })
+      const frame = await (await guest.locator("#artifact").elementHandle()).contentFrame()
+      await frame.waitForSelector("#target")
+      const image = await frame.locator("#target").boundingBox()
+      await guest.evaluate(() => {
+        document.getElementById("artifact").contentWindow.postMessage({ channel: "unbound-guest-placement", action: "arm",
+          attempt: "11111111-1111-4111-8111-111111111111" }, "*")
+      })
+      await guest.waitForTimeout(60)
+      await guest.touchscreen.tap(image.x + 10, image.y + 10)
+      await guest.waitForFunction(() => window.points.length === 1)
+      const point = await guest.evaluate(() => window.points[0])
+      assert.equal(point.path, "1/0:main")
+      const owner = await browser.newPage({ viewport: { width: 390, height: 700 } })
+      try {
+        await owner.route("https://owner.example/**", (route) => {
+          if (route.request().url().endsWith("/app.js")) return route.fulfill({ contentType: "text/javascript", body: "const original = 'external code'" })
+          return route.fulfill({ contentType: "text/html", body:
+            "<!doctype html><html><head><meta name='viewport' content='width=device-width'></head><body style='margin:0'>" +
+            "<main id='target' style='display:block;padding:60px;min-height:240px'>Hello<script src='app.js'></script></main></body></html>" })
+        })
+        await owner.goto("https://owner.example/page")
+        await loadMarks(owner)
+        await owner.evaluate((anchor) => {
+          unboundMark({ picking: false, marks: [], line: "#b4552f", ink: "#fff", visitors: [{
+            key: "fixture", path: "index.html", number: 2, name: "Mira", label: "Guest comment 2 from Mira",
+            nearby: "", chosen: false, anchor
+          }] })
+        }, point)
+        await owner.waitForTimeout(100)
+        const observed = await state(owner)
+        const placed = observed.messages.flatMap((m) => m.visitorPlacements ? [m.visitorPlacements.fixture] : [])
+        assert.equal(placed.at(-1), true, "script rewriting must not change a container signature: " + JSON.stringify(observed))
+        assert.equal(observed.pins.length, 1)
+      } finally { await owner.close() }
+    } finally { await guest.close() }
+  } finally { await browser.close() }
+})
+
+test("a painting tap uses the shared svg rather than renderer-specific shapes", { skip: !dependency }, async () => {
+  const { chromium } = createRequire(import.meta.url)(dependency)
+  const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {})
+  const style = "<style>svg{width:240px;height:180px;display:block;margin:20px}</style>"
+  try {
+    const guest = await browser.newPage({ viewport: { width: 390, height: 400 }, hasTouch: true })
+    guest.setDefaultTimeout(3000)
+    try {
+      await guest.setContent("<!doctype html><html><head>" + style + "</head><body>" +
+        "<svg class='painting' viewBox='0 0 100 100'><rect id='shape' x='10' y='10' width='80' height='80' fill='#a33'></rect></svg></body></html>")
+      await guest.evaluate((install) => {
+        const use = (0, eval)("(" + install + ")")
+        window.control = use(document.documentElement, (id, saved) => { window.saved = saved }, () => {})
+        window.control("arm", "11111111-1111-4111-8111-111111111111")
+      }, guestPlacement.toString())
+      await guest.locator("#shape").tap()
+      await guest.waitForFunction(() => !!window.saved)
+      const anchor = await guest.evaluate(() => window.saved)
+      assert.ok(anchor.path.endsWith(":svg"), "painting taps must anchor to the shared svg: " + JSON.stringify(anchor))
+      const owner = await browser.newPage({ viewport: { width: 390, height: 400 } })
+      owner.setDefaultTimeout(3000)
+      try {
+        await owner.setContent("<!doctype html><html><head>" + style + "</head><body>" +
+          "<svg class='painting' viewBox='-20 0 140 100'><defs></defs>" +
+          "<rect id='shape' x='10' y='10' width='80' height='80' fill='#a33' style='visibility:hidden'></rect>" +
+          "<g aria-hidden='true'><path d='M0 0'></path></g></svg></body></html>")
+        await loadMarks(owner)
+        await owner.evaluate((point) => {
+          unboundMark({ picking: false, marks: [], line: "#b4552f", ink: "#fff", visitors: [{
+            key: "fixture", path: "index.html", number: 2, name: "Mira", label: "Guest comment 2 from Mira",
+            nearby: "", chosen: false, anchor: point
+          }] })
+        }, anchor)
+        await owner.waitForTimeout(100)
+        const observed = await state(owner)
+        const placed = observed.messages.flatMap((m) => m.visitorPlacements ? [m.visitorPlacements.fixture] : [])
+        assert.equal(placed.at(-1), true, "the owner brush must not hide the painting anchor: " + JSON.stringify(observed))
+        assert.equal(observed.pins.length, 1)
+      } finally { await owner.close() }
+    } finally { await guest.close() }
+  } finally { await browser.close() }
+})
+
+test("visibility follows CSS animation changes when a draw runs", { skip: !dependency }, async () => {
+  const { chromium } = createRequire(import.meta.url)(dependency)
+  const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {})
+  const cases = [
+    { name: "fades in", animation: "show", from: 0, to: 1, expected: true },
+    { name: "fades out", animation: "hide", from: 1, to: 0, expected: false }
+  ]
+  try {
+    for (const item of cases) {
+      const page = await openPage(browser, { width: 390, height: 400 },
+        "<!doctype html><style>@keyframes show{from{opacity:0}to{opacity:1}}" +
+        "@keyframes hide{from{opacity:1}to{opacity:0}}" +
+        "#target{animation:" + item.animation + " 200ms linear forwards}</style><p id='target'>Fading target</p>")
+      try {
+        await loadMarks(page)
+        await markVisitor(page, { selector: "#target" })
+        await page.waitForFunction((expected) => {
+          const seen = window.messages.filter((m) => m.visitorPlacements).at(-1)?.visitorPlacements?.fixture
+          const pin = document.querySelector("unbound-marks")?.shadowRoot?.querySelector(".visitor")
+          return seen === expected && (expected ? !!pin : !pin)
+        }, item.expected)
+      } finally { await page.close() }
+    }
+  } finally { await browser.close() }
+})
+
+test("a found spot stays placed when covered or wrapped, and below a propagated body overflow", { skip: !dependency }, async () => {
+  const { chromium } = createRequire(import.meta.url)(dependency)
+  const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {})
+  const cases = [
+    { name: "fixed header", viewport: { width: 390, height: 500 }, html:
+      "<style>body{margin:0}header{position:fixed;inset:0 0 auto;height:56px;background:#fff9eb;z-index:2}main{padding-top:10px}p{margin:0}</style>" +
+      "<header>Header</header><main><p id='target'>Words behind the header</p></main>" },
+    { name: "wrapped inline link", viewport: { width: 240, height: 400 }, html:
+      "<style>body{margin:20px}p{width:180px;font:18px/1.5 Georgia}</style>" +
+      "<p>Read <a id='target' href='#'>this linked phrase wraps across two lines</a> after.</p>" },
+    { name: "body overflow x hidden", viewport: { width: 390, height: 300 }, scroll: 850, html:
+      "<style>html,body{height:100%;margin:0}body{overflow-x:hidden}p{margin:0}</style>" +
+      "<div style='height:900px'></div><p id='target'>Below the first viewport</p>" }
+  ]
+  const failures = []
+  try {
+    for (const item of cases) {
+      const page = await openPage(browser, item.viewport, item.html)
+      try {
+        await loadMarks(page)
+        await markVisitor(page, { selector: "#target" })
+        if (item.scroll != null) {
+          await page.evaluate((top) => window.scrollTo(0, top), item.scroll)
+          await page.waitForFunction(() => {
+            const root = document.querySelector("unbound-marks") && document.querySelector("unbound-marks").shadowRoot
+            return !!root && !!root.querySelector(".visitor")
+          })
+        }
+        const observed = await state(page)
+        const placed = observed.messages.flatMap((m) => m.visitorPlacements ? [m.visitorPlacements.fixture] : [])
+        if (placed.at(-1) !== true) failures.push(item.name + " must stay found: " + JSON.stringify(observed))
+        if (observed.pins.length !== 1) failures.push(item.name + " must draw its pin: " + JSON.stringify(observed))
+      } finally { await page.close() }
+    }
+    assert.deepEqual(failures, [])
+  } finally { await browser.close() }
+})
+
+test("a sticky visitor target follows scrolling while it stays on screen", { skip: !dependency }, async () => {
+  const { chromium } = createRequire(import.meta.url)(dependency)
+  const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {})
+  try {
+    const page = await openPage(browser, { width: 390, height: 300 },
+      "<!doctype html><style>body{margin:0}p{margin:0;font:18px/40px Georgia}</style>" +
+      "<p id='target' style='position:sticky;top:0;background:#fff9eb;z-index:2'>Sticky target</p><div style='height:1200px'></div>")
+    await loadMarks(page)
+    await markVisitor(page, { selector: "#target" })
+    await page.evaluate(() => window.scrollTo(0, 320))
+    await page.waitForTimeout(120)
+    const follow = await page.evaluate(() => {
+      const shadow = document.querySelector("unbound-marks").shadowRoot
+      const pin = shadow.querySelector(".visitor")
+      const target = document.getElementById("target").getBoundingClientRect()
+      const box = pin && pin.getBoundingClientRect()
+      return { targetTop: target.top, pinTop: box ? box.top : null, pinBottom: box ? box.bottom : null, scrollY }
+    })
+    assert.ok(follow.scrollY > 200)
+    assert.ok(follow.pinTop != null && follow.pinBottom > 0 && follow.pinTop < 300,
+      "a sticky pin must stay beside its on-screen target: " + JSON.stringify(follow))
+  } finally { await browser.close() }
+})
+
+test("scrolling a page with many precise pins draws and measures only what is on screen", { skip: !dependency }, async () => {
+  const { chromium } = createRequire(import.meta.url)(dependency)
+  const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {})
+  try {
+    const page = await browser.newPage({ viewport: { width: 406, height: 500 } })
+    await page.setContent("<!doctype html><style>body{margin:0}p{height:40px;margin:0;font:14px/40px Georgia}</style><body>" +
+      Array.from({ length: 400 }, (_, i) => "<p>Walking stop " + i + "</p>").join("") + "</body>")
+    await loadMarks(page)
+    const anchors = await page.evaluate(() => {
+      const clean = (value) => (value || "").replace(/\s+/g, " ").trim()
+      return [...document.querySelectorAll("p")].map((element) => {
+        const way = []
+        for (let at = element; at && at !== document.documentElement; at = at.parentElement)
+          way.unshift([...at.parentElement.children].indexOf(at))
+        const input = JSON.stringify(["p", "", "", clean(element.textContent)])
+        let a = 2166136261, b = 0x9e3779b9
+        for (let i = 0; i < input.length; i++) {
+          a = Math.imul(a ^ input.charCodeAt(i), 16777619) >>> 0
+          b = Math.imul(b ^ input.charCodeAt(i), 16777619) >>> 0
+        }
+        return { path: way.join("/") + ":p", dx: 0.08, dy: 0.5,
+          signature: a.toString(16).padStart(8, "0") + b.toString(16).padStart(8, "0") }
+      })
+    })
+    const initial = await page.evaluate((anchors) => {
+      const start = performance.now()
+      unboundMark({ picking: false, marks: [], line: "#b4552f", ink: "#fff", visitors: anchors.map((anchor, i) => ({
+        key: String(i), path: "index.html", number: i + 1, name: "Guest", label: "Comment " + i, nearby: "", chosen: false, anchor
+      })) })
+      const duration = performance.now() - start
+      const root = document.querySelector("unbound-marks").shadowRoot
+      return { duration, pins: root.querySelectorAll(".visitor").length }
+    }, anchors)
+    assert.ok(initial.duration < 250, "initial draw should not measure every offscreen pin: " + JSON.stringify(initial))
+    assert.ok(initial.pins > 0 && initial.pins < 40, "only on-screen pins should be drawn initially: " + JSON.stringify(initial))
+    await page.waitForTimeout(100)
+    await page.evaluate(() => {
+      window.drawCount = 0; window.styleCount = 0; window.hitCount = 0; window.maxDraw = 0
+      const raf = window.requestAnimationFrame
+      window.requestAnimationFrame = (callback) => raf((time) => {
+        const start = performance.now()
+        if (callback && callback.name === "draw") window.drawCount++
+        callback(time)
+        if (callback && callback.name === "draw") window.maxDraw = Math.max(window.maxDraw, performance.now() - start)
+      })
+      const styles = window.getComputedStyle
+      window.getComputedStyle = function (...args) { window.styleCount++; return styles.apply(this, args) }
+      const hits = document.elementsFromPoint
+      document.elementsFromPoint = function (...args) { window.hitCount++; return hits.apply(this, args) }
+    })
+    let maxStylesPerStep = 0
+    for (let i = 1; i <= 8; i++) {
+      const before = await page.evaluate(() => window.styleCount)
+      await page.evaluate((y) => window.scrollTo(0, y), i * 600)
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      const after = await page.evaluate(() => window.styleCount)
+      maxStylesPerStep = Math.max(maxStylesPerStep, after - before)
+    }
+    const counts = await page.evaluate(() => {
+      const root = document.querySelector("unbound-marks").shadowRoot
+      return { draws: window.drawCount, styles: window.styleCount, hits: window.hitCount,
+        maxDraw: window.maxDraw, pins: root.querySelectorAll(".visitor").length, y: scrollY }
+    })
+    assert.equal(counts.hits, 0, "visible pins must not hit-test: " + JSON.stringify(counts))
+    assert.ok(counts.styles < 800, "scroll steps must not measure all 400 pins: " + JSON.stringify({ ...counts, maxStylesPerStep }))
+    assert.ok(maxStylesPerStep < 80, "one scroll step measured too many styles: " + JSON.stringify({ ...counts, maxStylesPerStep }))
+    assert.ok(counts.maxDraw < 50, "one scroll draw took too long: " + JSON.stringify(counts))
+    assert.ok(counts.pins > 0 && counts.pins < 40, "only on-screen pins should stay drawn: " + JSON.stringify(counts))
+  } finally { await browser.close() }
+})

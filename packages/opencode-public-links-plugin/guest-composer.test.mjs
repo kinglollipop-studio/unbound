@@ -3890,3 +3890,173 @@ for (const named of [false, true]) {
     } finally { await browser.close() }
   })
 }
+
+test("a pinned comment reports its element path, inner offset and signature", { skip: !dependency }, async () => {
+  const { chromium } = createRequire(import.meta.url)(dependency)
+  const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {})
+  try {
+    const page = await browser.newPage({ viewport: { width: 951, height: 432 }, hasTouch: true })
+    page.setDefaultTimeout(3000)
+    const base = "https://guest.example/precise", doc = base + "/page", release = "one"
+    const saved = []
+    await page.route("https://guest.example/**", route => {
+      const url = route.request().url()
+      if (url === base + "/") return route.fulfill({ contentType: "text/html", body: shellPage("test", doc, release) })
+      if (url.endsWith("/status")) return route.fulfill({ json: { allowComments: true, release, csrf: "csrf" } })
+      if (url.endsWith("/comment")) {
+        saved.push(route.request().postDataJSON())
+        return route.fulfill({ json: {} })
+      }
+      if (url === doc) return route.fulfill({ contentType: "text/html", body:
+        "<!doctype html><html><head><meta name='viewport' content='width=device-width'>" + guestPlacementHTML + "</head>" +
+        "<body style='margin:0'><main><button id='spot' style='display:block;margin:140px 75px;width:120px;height:40px;" +
+        "padding:0;border:0;box-sizing:border-box'>Precise spot</button></main></body></html>" })
+      return route.fulfill({ status: 404 })
+    })
+    try {
+      await page.goto(base + "/")
+      await page.getByRole("button", { name: "Add comment" }).tap()
+      const spot = page.frameLocator("#artifact").locator("#spot")
+      await spot.waitFor()
+      await spot.tap({ position: { x: 30, y: 20 } })
+      await page.getByRole("textbox", { name: "Add comment" }).fill("Precise")
+      await page.getByRole("button", { name: "Post comment" }).tap()
+      await page.getByText("Sent to the sharer", { exact: true }).waitFor()
+      assert.equal(saved.length, 1)
+      const { anchor } = saved[0]
+      assert.equal(anchor.path, "1/0/0:button")
+      assert.ok(Math.abs(anchor.dx - 0.25) < 0.01, "dx was " + anchor.dx)
+      assert.ok(Math.abs(anchor.dy - 0.5) < 0.01, "dy was " + anchor.dy)
+      assert.equal(anchor.signature, "f6eefd0e0d91bd72")
+      assert.equal(anchor.label, "Precise spot")
+    } finally {
+      await page.close()
+    }
+  } finally { await browser.close() }
+})
+
+test("a precise pin on the page root matches the source signature without the helper", { skip: !dependency }, async () => {
+  const { chromium } = createRequire(import.meta.url)(dependency)
+  const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {})
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true })
+    page.setDefaultTimeout(3000)
+    const base = "https://guest.example/root", doc = base + "/page", release = "one"
+    const saved = [], original = "<!doctype html><html><head><meta name='viewport' content='width=device-width'></head>" +
+      "<body style='margin:8px'><main><p>Hello</p></main></body></html>"
+    await page.route("https://guest.example/**", route => {
+      const url = route.request().url()
+      if (url === base + "/") return route.fulfill({ contentType: "text/html", body: shellPage("test", doc, release) })
+      if (url.endsWith("/status")) return route.fulfill({ json: { allowComments: true, release, csrf: "csrf" } })
+      if (url.endsWith("/comment")) {
+        saved.push(route.request().postDataJSON())
+        return route.fulfill({ json: {} })
+      }
+      if (url === doc) return route.fulfill({ contentType: "text/html", body:
+        "<!doctype html><html><head><meta name='viewport' content='width=device-width'>" + guestPlacementHTML +
+        "</head><body style='margin:8px'><main><p>Hello</p></main></body></html>" })
+      return route.fulfill({ status: 404 })
+    })
+    try {
+      await page.goto(base + "/")
+      await page.getByRole("button", { name: "Add comment" }).tap()
+      const frame = page.frameLocator("#artifact")
+      await frame.locator("p").waitFor()
+      const box = await page.locator("#artifact").boundingBox()
+      await page.touchscreen.tap(box.x + 2, box.y + 2)
+      await page.getByRole("textbox", { name: "Add comment" }).fill("Blank margin")
+      await page.getByRole("button", { name: "Post comment" }).tap()
+      await page.getByText("Sent to the sharer", { exact: true }).waitFor()
+      assert.equal(saved.length, 1)
+      const { anchor } = saved[0]
+      assert.equal(anchor.path, ":html")
+      const signature = await page.evaluate(html => {
+        const root = new DOMParser().parseFromString(html, "text/html").documentElement
+        const text = (root.textContent ?? "").replace(/\s+/g, " ").trim()
+        const input = JSON.stringify(["html", "", "", text])
+        let a = 2166136261, b = 0x9e3779b9
+        for (let i = 0; i < input.length; i++) {
+          a = Math.imul(a ^ input.charCodeAt(i), 16777619) >>> 0
+          b = Math.imul(b ^ input.charCodeAt(i), 16777619) >>> 0
+        }
+        return a.toString(16).padStart(8, "0") + b.toString(16).padStart(8, "0")
+      }, original)
+      assert.equal(anchor.signature, signature, "the removed placement helper must not change the root signature")
+    } finally {
+      await page.close()
+    }
+  } finally { await browser.close() }
+})
+
+test("an unsupported target offers only a whole-page draft, never a new legacy pin", { skip: !dependency }, async () => {
+  const { chromium } = createRequire(import.meta.url)(dependency)
+  const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {})
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true })
+    const base = "https://guest.example/unsupported", doc = base + "/page", release = "one"
+    const saved = []
+    await page.route("https://guest.example/**", route => {
+      const url = route.request().url()
+      if (url === base + "/") return route.fulfill({ contentType: "text/html", body: shellPage("test", doc, release) })
+      if (url.endsWith("/status")) return route.fulfill({ json: { allowComments: true, release, csrf: "csrf" } })
+      if (url.endsWith("/comment")) {
+        saved.push(route.request().postDataJSON())
+        return route.fulfill({ json: {} })
+      }
+      if (url === doc) return route.fulfill({ contentType: "text/html", body:
+        `<!doctype html><head>${guestPlacementHTML}</head><body>
+          <span.dot id="unsupported" style="display:block;margin:120px 30px">Not a supported path</span.dot></body>` })
+      return route.fulfill({ status: 404 })
+    })
+    await page.goto(base + "/")
+    await page.getByRole("button", { name: "Add comment" }).tap()
+    const frame = page.frameLocator("#artifact")
+    await frame.locator("#unsupported").tap()
+    await page.getByRole("textbox", { name: "Comment on the whole page" }).waitFor()
+    assert.equal(await page.locator("#instruction").isHidden(), true, "a refused tap ends the placement attempt")
+    await page.getByRole("textbox", { name: "Comment on the whole page" }).fill("This is about the guide")
+    assert.equal(await frame.locator("[data-unbound-guest-pin]").count(), 0)
+    await page.getByRole("button", { name: "Post comment" }).tap()
+    await page.getByText("Sent to the sharer", { exact: true }).waitFor()
+    assert.equal(saved.length, 1)
+    assert.equal(saved[0].anchor, undefined)
+  } finally { await browser.close() }
+})
+
+test("a partial precise anchor is refused while an old anchor still places", { skip: !dependency }, async () => {
+  const { chromium } = createRequire(import.meta.url)(dependency)
+  const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {})
+  try {
+    const page = await browser.newPage({ viewport: { width: 951, height: 432 }, hasTouch: true })
+    page.setDefaultTimeout(3000)
+    const base = "https://guest.example/partial", doc = base + "/page", release = "one"
+    await page.route("https://guest.example/**", route => {
+      const url = route.request().url()
+      if (url === base + "/") return route.fulfill({ contentType: "text/html", body: shellPage("test", doc, release) })
+      if (url.endsWith("/status")) return route.fulfill({ json: { allowComments: true, release, csrf: "csrf" } })
+      if (url === doc) return route.fulfill({ contentType: "text/html", body:
+        "<!doctype html><html><head><script>addEventListener('message', event => {" +
+        "if (event.data?.channel === 'unbound-guest-placement' && event.data.action === 'arm') window.__attempt = event.data.attempt" +
+        "})</script>" + guestPlacementHTML + "</head><body><button>Spot</button></body></html>" })
+      return route.fulfill({ status: 404 })
+    })
+    try {
+      await page.goto(base + "/")
+      await page.getByRole("button", { name: "Add comment" }).tap()
+      const child = await page.locator("#artifact").elementHandle().then(handle => handle.contentFrame())
+      await child.waitForFunction(() => Boolean(window.__attempt))
+      const post = point => child.evaluate(payload => parent.postMessage(
+        { channel: "unbound-guest-placement", attempt: window.__attempt, point: payload }, "*"), point)
+      await page.waitForTimeout(100)
+      await post({ x: 0.5, y: 0.5, width: 951, height: 432, path: "1/0:button" })
+      await page.waitForTimeout(200)
+      assert.equal(await page.getByRole("textbox", { name: "Add comment" }).count(), 0)
+      assert.equal(await page.getByText("Tap a spot to place your comment").isVisible(), true)
+      await post({ x: 0.5, y: 0.5, width: 951, height: 432, label: "Old spot" })
+      await page.getByRole("textbox", { name: "Add comment" }).waitFor()
+      assert.equal(await page.locator("#label").inputValue(), "Old spot")
+    } finally {
+      await page.close()
+    }
+  } finally { await browser.close() }
+})

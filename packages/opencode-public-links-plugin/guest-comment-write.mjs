@@ -3,6 +3,19 @@ const authorReceipt = /^[0-9a-f]{64}$/
 const commentID = /^[1-9][0-9]{0,14}$/
 const common = ["operation", "operationID", "receipt", "release"]
 
+// A precise point is optional on older anchors, but cannot be partially present.
+export function preciseGuestAnchor(input) {
+  const keys = ["path", "dx", "dy", "signature"]
+  const count = keys.filter(key => Object.hasOwn(input, key)).length
+  if (!count) return {}
+  if (count !== keys.length) return null
+  const { path, dx, dy, signature } = input
+  if (typeof path !== "string" || path.length > 1024 || !/^(?:\d+(?:\/\d+)*)?:[a-z][a-z0-9-]*$/.test(path) ||
+      ![dx, dy].every(n => Number.isFinite(n) && n >= 0 && n <= 1) ||
+      typeof signature !== "string" || !/^[0-9a-f]{16}$/.test(signature)) return null
+  return { path, dx, dy, signature }
+}
+
 export function parseGuestCommentWrite(input, { anchorOf, named = false }) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null
   const { operation, operationID, receipt, release, scope } = input

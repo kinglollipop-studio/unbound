@@ -103,16 +103,37 @@ export function guestComposer({ frame, allowed, busy, changed, dismissed, unsupp
   }
   const nearbyLabel = value => typeof value === "string" && value.length <= 160
     ? value.replace(/\s+/g, " ").trim() : ""
+  const pathPattern = /^(?:\d+(?:\/\d+)*)?:[a-z][a-z0-9-]*$/
+  function preciseAnchor(point) {
+    const keys = ["path", "dx", "dy", "signature"]
+    const has = keys.map(key => Object.hasOwn(point, key))
+    if (has.every(present => !present)) return {}
+    if (!has.every(Boolean)) return null
+    const { path, dx, dy, signature } = point
+    if (typeof path !== "string" || path.length > 1024 || !pathPattern.test(path) ||
+        ![dx, dy].every(n => Number.isFinite(n) && n >= 0 && n <= 1) ||
+        typeof signature !== "string" || !/^[0-9a-f]{16}$/.test(signature)) return null
+    return { path, dx, dy, signature }
+  }
   function acceptPlacement(attempt, point) {
     const movingDraft = moving && attempt === moving && canPlaceEmptyDraft() ? current : undefined
-    if (!(movingDraft || ready && armed && attempt === armed) || !allowed() || busy() || !frame.isConnected || frame.hidden ||
-        ![point?.x, point?.y, point?.width, point?.height].every(Number.isFinite) ||
-        point.width <= 0 || point.height <= 0) return
+    if (!(movingDraft || ready && armed && attempt === armed) || !allowed() || busy() || !frame.isConnected || frame.hidden) return
+    if (point?.unavailable === true) {
+      if (movingDraft) { stopMoving(); changed() }
+      else {
+        show(wholeDraft)
+        unsupportedPlacement()
+      }
+      return
+    }
+    if (![point?.x, point?.y, point?.width, point?.height].every(Number.isFinite) || point.width <= 0 || point.height <= 0) return
+    const precise = preciseAnchor(point)
+    if (!precise) return
     const id = attempt
     const position = n => Math.min(1, Math.max(0, n))
     const size = n => Math.min(100000, Math.max(1, Math.round(n)))
     const draft = { id, text: "", label: nearbyLabel(point.label),
-      anchor: { x: position(point.x), y: position(point.y), width: size(point.width), height: size(point.height) } }
+      anchor: { x: position(point.x), y: position(point.y), width: size(point.width), height: size(point.height), ...precise } }
     if (movingDraft) {
       moving = undefined
       if (retained === movingDraft) retained = undefined

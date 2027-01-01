@@ -122,3 +122,20 @@ private func visitorQuote(_ id: String, text: String = "More shade, please.", au
     #expect(OCVisitorFeedbackBatch(artifactID: "art_walk", artifactTitle: "A coastal walk", quotes: [quote(nil)])
         .prompt.contains("reported place \"Whole page\""))
 }
+
+
+@Test func visitorQuoteUsesSharedPageWhenAPinnedLocationIsUnavailable() throws {
+    let comment = OCVisitorComment(id: "1", publicationID: "art_walk", version: 2, release: "release",
+                                   entry: "walk.html", author: "Guest", text: "Test.",
+                                   createdAt: "2026-12-31T16:54:44Z",
+                                   anchor: .init(x: 0.61, y: 0.62, width: 951, height: 432, label: "An ambiguous caption"))
+    let quote = OCVisitorFeedbackBatch.Quote(comment: comment, pinMissing: true)
+    let batch = OCVisitorFeedbackBatch(artifactID: "art_walk", artifactTitle: "A coastal walk", quotes: [quote])
+    let draft = batch.forDraft
+    #expect(draft.quotes.first?.place == "Shared page")
+    #expect(draft.prompt.contains("reported place \"Shared page\""))
+    #expect(!draft.prompt.contains("An ambiguous caption"))
+    #expect(!draft.prompt.contains("Whole page"))
+    #expect(try JSONDecoder().decode(OCVisitorFeedbackBatch.self, from: JSONEncoder().encode(draft)) == draft)
+    #expect(OCVisitorFeedbackBatch.Quote(comment: comment).place == "An ambiguous caption")
+}

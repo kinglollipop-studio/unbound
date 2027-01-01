@@ -416,6 +416,9 @@ struct OCPaneTests {
 
     @Test func theWidthOfAnArtifactLeavesRoomForTheChat() {
         #expect(OCSidePane.width(0, in: 1_180) == 496)
+        #expect(OCSidePane.readerWidth(0, in: 867, sideStatus: true, tablet: false) == 406)
+        #expect(OCSidePane.readerWidth(0, in: 1_180, sideStatus: false, tablet: true) == 673)
+        #expect(OCSidePane.readerWidth(440, in: 867, sideStatus: true, tablet: false) == 440)
         #expect(OCSidePane.width(0, in: 744) == 404)
         #expect(OCSidePane.width(600, in: 1_180) == 600)
         #expect(OCSidePane.width(5_000, in: 1_180) == 840)

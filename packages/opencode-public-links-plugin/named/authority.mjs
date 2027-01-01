@@ -1,4 +1,4 @@
-import { parseGuestCommentWrite, guestCommentProof, sameDigest } from "../guest-comment-write.mjs"
+import { parseGuestCommentWrite, preciseGuestAnchor, guestCommentProof, sameDigest } from "../guest-comment-write.mjs"
 import { isShareKey, isUUID, namedOrigin } from "./http-boundary.mjs"
 import { feedbackCursor, NamedFeedback } from "./feedback.mjs"
 import { canonicalEmail, SeatLedger } from "./seat-ledger.mjs"
@@ -23,7 +23,9 @@ function commentAnchor(input) {
   if (![x, y].every((n) => Number.isFinite(n) && n >= 0 && n <= 1) ||
       ![width, height].every((n) => Number.isInteger(n) && n > 0 && n <= 100_000) ||
       (label !== undefined && (typeof label !== "string" || label.length > 160 || !label.isWellFormed()))) return null
-  return { x, y, width, height, ...(label?.trim() ? { label: label.trim() } : {}) }
+  const precise = preciseGuestAnchor(input)
+  if (!precise) return null
+  return { x, y, width, height, ...(label?.trim() ? { label: label.trim() } : {}), ...precise }
 }
 
 function ownerComment(row) {

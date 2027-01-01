@@ -25,3 +25,15 @@ test("cannot accidentally display an unverified identity or invent a location fr
   const whole = feedback.publicComment({ ...raw, anchor: undefined })
   assert.equal(whole.anchor, undefined)
 })
+
+test("precise anchors survive the public shape and partial groups are refused", () => {
+  const precise = { x: 0.25, y: 0.3, width: 390, height: 844, label: "Intro",
+    path: "1/0/2:button", dx: 0.25, dy: 0.5, signature: "467c63afad7a5783" }
+  assert.deepEqual(feedback.publicComment({ ...raw, anchor: precise }).anchor, precise)
+  const base = { x: 0.25, y: 0.3, width: 390, height: 844 }
+  for (const partial of [
+    { ...base, path: "1/0:button" }, { ...base, dx: 0.25 }, { ...base, dy: 0.5 }, { ...base, signature: "button" },
+    { ...precise, dx: 1.5 }, { ...precise, dy: -0.1 }, { ...precise, path: "bad path" }, { ...precise, signature: "" },
+    { ...precise, signature: "x".repeat(161) },
+  ]) assert.throws(() => feedback.publicComment({ ...raw, anchor: partial }), /verify/i)
+})

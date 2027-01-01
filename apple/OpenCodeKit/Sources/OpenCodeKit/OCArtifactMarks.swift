@@ -19,6 +19,7 @@ struct OCPageMarks: Encodable, Equatable {
         let label: String
         let nearby: String
         let chosen: Bool
+        var anchor: OCVisitorComment.Anchor? = nil
     }
 
     var picking: Bool
@@ -29,6 +30,7 @@ struct OCPageMarks: Encodable, Equatable {
     var visitors: [Visitor] = []
     var visitorSurface: String?
     var visitorInk: String?
+    var visitorReveal: Int?
 
     static let name = "unboundMarks"
 
@@ -61,6 +63,9 @@ struct OCPageMarks: Encodable, Equatable {
         .box.words { border: 0; border-radius: 3px; }
         .box::before { content: ''; position: absolute; inset: 0; background: var(--line); opacity: .12; border-radius: inherit; }
         .box.words::before { opacity: .32; }
+        .spotlit { position: absolute; pointer-events: none; border-radius: 4px;
+          background: color-mix(in srgb, var(--line) 23%, transparent);
+          box-shadow: 0 0 0 3px color-mix(in srgb, var(--line) 23%, transparent); }
         .dot { position: absolute; width: 26px; height: 26px; margin: -13px; border-radius: 50%; }
         button { all: unset; position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; display: grid;
           place-items: center; pointer-events: auto; cursor: pointer; -webkit-tap-highlight-color: transparent; }
@@ -431,7 +436,339 @@ struct OCPageMarks: Encodable, Equatable {
       const chosenVisitor = (layer) => layer.visitors.find((visitor) => visitor.chosen)?.key;
       const visitorLabel = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
       const visitorText = (element) => visitorLabel(element.innerText ?? element.textContent);
-      let revealVisitor;
+      let revealVisitor, resolvedVisitors, lastVisitorPlacement;
+      // Keep in sync with guest-placement.mjs.
+      const sharedText = (element) => {
+        let text = '';
+        const walk = (node) => {
+          for (const child of node.childNodes) {
+            if (child.nodeType === 3) text += child.data;
+            else if (child.nodeType === 1 && !/^(script|style|template|noscript)$/.test(child.localName.toLowerCase())) walk(child);
+          }
+        };
+        walk(element);
+        return text;
+      };
+      const signature = (element) => {
+        const tag = element.localName.toLowerCase();
+        const clean = value => (value ?? '').replace(/\s+/g, ' ').trim();
+        const media = /^(img|picture|video|canvas|svg)$/.test(tag);
+        // Shares rewrite media URLs (data URIs), so fingerprint media by its
+        // stable description and markup instead of its delivery URL.
+        const label = clean(element.getAttribute('aria-label')) || clean(element.getAttribute('alt')) ||
+          (media ? clean(element.querySelector?.('img')?.getAttribute('alt')) : '');
+        const painting = tag === 'svg' && element.classList?.contains('painting');
+        const shape = media ? [
+          clean(element.getAttribute('width')), clean(element.getAttribute('height')),
+          painting ? '' : clean(element.getAttribute('viewBox')),
+          clean(element.getAttribute('title') ?? element.querySelector?.('title')?.textContent)
+        ].join('|') : '';
+        const text = media || /^(script|style|template|noscript)$/.test(tag) ? '' : clean(sharedText(element));
+        const input = JSON.stringify([tag, label, shape, text]);
+        let a = 2166136261, b = 0x9e3779b9;
+        for (let i = 0; i < input.length; i++) {
+          a = Math.imul(a ^ input.charCodeAt(i), 16777619) >>> 0;
+          b = Math.imul(b ^ input.charCodeAt(i), 16777619) >>> 0;
+        }
+        return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0');
+      };
+      const shown = (element, css) => {
+        if (!element?.isConnected) return false;
+        for (let node = element; node; node = node.parentElement) {
+          const style = css(node);
+          if (node.hidden || node.getAttribute('aria-hidden') === 'true' || style.display === 'none' ||
+              style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+        }
+        return true;
+      };
+      let visitorObserver, observedVisitors = new Map(), visitorVisibility = new Map(), visitorShown = new Map();
+      function setupVisitorObserver(resolved) {
+        visitorObserver?.disconnect();
+        visitorObserver = undefined;
+        observedVisitors = new Map();
+        visitorVisibility = new Map();
+        visitorShown = new Map();
+        if (typeof IntersectionObserver !== 'undefined') {
+          visitorObserver = new IntersectionObserver((entries) => {
+            let changed = false;
+            for (const entry of entries) {
+              const record = observedVisitors.get(entry.target);
+              if (!record || record.visible === entry.isIntersecting) continue;
+              record.visible = entry.isIntersecting;
+              changed = true;
+              for (const key of record.keys) visitorVisibility.set(key, record.visible);
+            }
+            if (changed) later();
+          });
+        }
+        for (const [key, target] of resolved) {
+          const element = target.element;
+          let record = observedVisitors.get(element);
+          if (!record) {
+            const box = element.getBoundingClientRect();
+            record = { keys: new Set(), visible: box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth };
+            observedVisitors.set(element, record);
+            visitorObserver?.observe(element);
+          }
+          record.keys.add(key);
+          visitorVisibility.set(key, record.visible);
+        }
+      }
+      function pointInClips(element, x, y, css) {
+        const rootStyle = css(root);
+        for (let node = element.parentElement; node && node !== root; node = node.parentElement) {
+          const style = css(node), clips = /^(auto|scroll|hidden|clip)$/;
+          let across = clips.test(style.overflowX), down = clips.test(style.overflowY);
+          // Body overflow propagates to the viewport when the root doesn't clip.
+          if (node === document.body) {
+            if (rootStyle.overflowX === 'visible') across = false;
+            if (rootStyle.overflowY === 'visible') down = false;
+          }
+          if (!across && !down) continue;
+          const rect = node.getBoundingClientRect();
+          if (across && (x < rect.left + node.clientLeft || x >= rect.left + node.clientLeft + node.clientWidth)) return false;
+          if (down && (y < rect.top + node.clientTop || y >= rect.top + node.clientTop + node.clientHeight)) return false;
+        }
+        return true;
+      }
+      function scrollMovement(element, css, watchers) {
+        let moves = false;
+        for (let node = element; node; node = node.parentElement) {
+          const style = css(node);
+          if (/^(sticky|fixed)$/.test(style.position)) moves = true;
+          if (node !== root && node !== document.body && /(auto|scroll)/.test(style.overflowX + ' ' + style.overflowY)) watchers.add(node);
+        }
+        return moves;
+      }
+      let lineCache = new WeakMap(), scrollWatchers = new WeakSet();
+      function blockOf(element) {
+        for (let node = element; node && node !== root && node !== document.body; node = node.parentElement) {
+          const display = getComputedStyle(node).display;
+          if (!display.startsWith('inline') && display !== 'contents') return node;
+        }
+        return document.body;
+      }
+      const measureLines = (node, box) => {
+        const range = document.createRange(), lines = [];
+        range.selectNodeContents(node);
+        for (const r of range.getClientRects()) if (r.width > 0 && r.height > 0)
+          lines.push({ left: r.left - box.left, top: r.top - box.top, right: r.right - box.left, bottom: r.bottom - box.top });
+        return lines;
+      };
+      function linesFor(element, box) {
+        const cached = lineCache.get(element);
+        if (cached) return cached;
+        const block = blockOf(element);
+        const own = block ? measureLines(block, box) : [];
+        const entry = { block, own, all: own, expanded: false };
+        lineCache.set(element, entry);
+        return entry;
+      }
+      function expandLines(element, box, geometry) {
+        if (geometry.expanded) return;
+        geometry.expanded = true;
+        const block = geometry.block, blocks = [];
+        const parent = block?.parentElement;
+        if (parent && parent !== root && block !== document.body) {
+          const kids = [...parent.children].filter((kid) => kid !== host);
+          if (kids.length <= 64) {
+            for (const kid of kids) if (kid !== block) blocks.push(kid);
+          } else {
+            const at = kids.indexOf(block);
+            if (at > 0) blocks.push(kids[at - 1]);
+            if (at >= 0 && at + 1 < kids.length) blocks.push(kids[at + 1]);
+          }
+        }
+        const extra = [];
+        for (const node of blocks) if (node && node !== host) extra.push(...measureLines(node, box));
+        if (extra.length) geometry.all = [...geometry.own, ...extra];
+      }
+      const visitorHalf = 16, visitorGap = 6;
+      const visitorMetrics = (() => {
+        const canvas = document.createElement('canvas');
+        const context = canvas.getContext ? canvas.getContext('2d') : null;
+        const widths = new Map();
+        return (name) => {
+          const key = String(name ?? '');
+          if (widths.has(key)) return widths.get(key);
+          if (context) context.font = '600 13px system-ui';
+          const text = context ? context.measureText(key).width : [...key].reduce((sum, letter) =>
+            sum + (letter.codePointAt(0) > 127 ? 13 : 7.5), 0);
+          const width = Math.min(148, Math.ceil(44 + Math.min(136, text)) + 1);
+          widths.set(key, width);
+          return width;
+        };
+      })();
+      const visitorFits = (left, y, maxLeft, inViewport = true) =>
+        left >= 0 && left <= maxLeft && (!inViewport || (y >= visitorHalf && y <= innerHeight - visitorHalf));
+      const visitorClear = (left, y, width, geometry, base) => {
+        const top = y - visitorHalf, bottom = y + visitorHalf, right = left + width;
+        for (const r of geometry.all) {
+          if (base.left + r.left < right && base.left + r.right > left &&
+              base.top + r.top < bottom && base.top + r.bottom > top) return false;
+        }
+        return true;
+      };
+      const visitorCrowded = (left, y, width, origin, visitors, taken) => {
+        const x = left - origin.left, top = y - origin.top;
+        return visitors.some(spot => Math.abs(spot.x - x) < width && Math.abs(spot.y - top) < 44)
+          || taken.some(spot => spot.x > x - 44 && spot.x < x + width && Math.abs(spot.y - top) < 44);
+      };
+      function placeVisitor(target, box, targetBox, yPoint, origin, visitors, taken, name, inViewport = true) {
+        const { element, precise } = target;
+        const width = visitorMetrics(name);
+        const base = precise ? box : element.getBoundingClientRect();
+        const geometry = linesFor(element, base);
+        const focusY = precise ? yPoint : box.top + box.height / 2;
+        let picked = null, nearest = Infinity;
+        for (const r of geometry.own) {
+          const top = base.top + r.top, bottom = base.top + r.bottom;
+          const distance = focusY < top ? top - focusY : focusY > bottom ? focusY - bottom : 0;
+          if (distance < nearest) { nearest = distance; picked = r; }
+        }
+        let line = null;
+        if (picked && nearest <= 12) {
+          let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+          for (const r of geometry.own) {
+            if (r.top >= picked.bottom - 2 || r.bottom <= picked.top + 2) continue;
+            left = Math.min(left, base.left + r.left); right = Math.max(right, base.left + r.right);
+            top = Math.min(top, base.top + r.top); bottom = Math.max(bottom, base.top + r.bottom);
+          }
+          if (left < right && top < bottom) line = { left, right, top, bottom };
+        }
+        const maxLeft = Math.max(0, innerWidth - width);
+        const clampX = (left) => Math.max(0, Math.min(maxLeft, left));
+        // Legacy pins live in page coordinates and enter view with their target.
+        // Keep an offscreen target's badge offscreen rather than clamping it onto
+        // unrelated visible content.
+        if (!precise && (base.right <= 0 || base.left >= innerWidth || base.bottom <= 0 || base.top >= innerHeight)) {
+          const beside = base.left + base.width + 8 <= maxLeft;
+          const left = beside ? base.left + base.width + 8 : base.left;
+          let at = beside ? focusY : base.top + base.height + 26;
+          while (visitorCrowded(left, at, width, origin, visitors, taken)) at += 44;
+          return { x: left - origin.left, y: at - origin.top };
+        }
+        const lineLeft = line ? line.left : targetBox.left;
+        const lineRight = line ? line.right : targetBox.left + targetBox.width;
+        const lineTop = line ? line.top : targetBox.top;
+        const lineBottom = line ? line.bottom : targetBox.top + targetBox.height;
+        const lineCenter = line ? (line.top + line.bottom) / 2 : targetBox.top + targetBox.height / 2;
+        const accept = (left, y) => {
+          if (!visitorFits(left, y, maxLeft, inViewport) || !visitorClear(left, y, width, geometry, base)) return null;
+          let at = y, blocked = visitorCrowded(left, at, width, origin, visitors, taken);
+          while (blocked && (!inViewport || at + 44 <= innerHeight - visitorHalf)) {
+            at += 44; blocked = visitorCrowded(left, at, width, origin, visitors, taken);
+          }
+          if (blocked || !visitorClear(left, at, width, geometry, base)) return null;
+          return { x: left - origin.left, y: at - origin.top };
+        };
+        const after = accept(lineRight + 8, lineCenter);
+        if (after) return after;
+        expandLines(element, base, geometry);
+        const centered = clampX(targetBox.left);
+        const candidates = [
+          { left: centered, y: lineTop - visitorGap - visitorHalf },
+          { left: centered, y: lineBottom + visitorGap + visitorHalf },
+          { left: lineLeft - 8 - width, y: lineCenter }
+        ];
+        const extremes = (list) => {
+          let top = Infinity, bottom = -Infinity;
+          for (const r of list) { top = Math.min(top, base.top + r.top); bottom = Math.max(bottom, base.top + r.bottom); }
+          return top < bottom ? { top, bottom } : null;
+        };
+        const blockLines = extremes(geometry.own);
+        if (blockLines) {
+          candidates.push({ left: centered, y: blockLines.top - visitorGap - visitorHalf });
+          candidates.push({ left: centered, y: blockLines.bottom + visitorGap + visitorHalf });
+        }
+        const around = extremes(geometry.all);
+        if (around && (!blockLines || around.top !== blockLines.top || around.bottom !== blockLines.bottom)) {
+          candidates.push({ left: centered, y: around.top - visitorGap - visitorHalf });
+          candidates.push({ left: centered, y: around.bottom + visitorGap + visitorHalf });
+        }
+        for (const candidate of candidates) {
+          const accepted = accept(candidate.left, candidate.y);
+          if (accepted) return accepted;
+        }
+        // No clear patch beside or around the words. Keep the old fallback,
+        // choosing the candidate that covers the least text.
+        const right = targetBox.left + targetBox.width + 8;
+        const beside = right <= maxLeft;
+        const onLeft = precise && !beside && targetBox.left >= 160;
+        const left = beside ? right : onLeft ? targetBox.left - 160 : Math.min(targetBox.left, maxLeft);
+        let at = focusY;
+        if (!beside && !onLeft) {
+          const bottom = targetBox.top + targetBox.height;
+          at = precise ? (!inViewport || bottom + 46 <= innerHeight ? bottom + 24 : targetBox.top - 24) : Math.max(22, bottom + 26);
+        } else if (!precise) at = Math.max(22, at);
+        candidates.push({ left, y: at });
+        let best = null, overlap = Infinity;
+        for (const candidate of candidates) {
+          const testLeft = Math.max(0, Math.min(maxLeft, candidate.left));
+          const testY = inViewport ? Math.max(visitorHalf, Math.min(innerHeight - visitorHalf, candidate.y)) : candidate.y;
+          const top = testY - visitorHalf, bottom = testY + visitorHalf, testRight = testLeft + width;
+          let area = 0;
+          for (const r of geometry.all) {
+            const across = Math.min(testRight, base.left + r.right) - Math.max(testLeft, base.left + r.left);
+            const down = Math.min(bottom, base.top + r.bottom) - Math.max(top, base.top + r.top);
+            if (across > 0 && down > 0) area += across * down;
+          }
+          if (area < overlap) { overlap = area; best = { left: testLeft, y: testY }; }
+        }
+        let x = best.left - origin.left, y = best.y - origin.top;
+        while (visitors.some(spot => Math.abs(spot.x - x) < width && Math.abs(spot.y - y) < 44)
+            || taken.some(spot => spot.x > x - 44 && spot.x < x + width && Math.abs(spot.y - y) < 44)) y += 44;
+        return { x, y };
+      }
+      function resolveVisitors() {
+        const labels = new Map(state.visitors.filter(v => !v.anchor?.path && !v.anchor?.signature)
+          .map(v => [visitorLabel(v.nearby), []]));
+        labels.delete('');
+        const candidates = labels.size ? document.body?.querySelectorAll('*') ?? [] : [];
+        if (candidates.length <= 4000) for (const element of candidates) {
+          if (element.closest('script,style,template,title,noscript')) continue;
+          const explicit = new Set([visitorLabel(element.getAttribute('aria-label')), visitorLabel(element.getAttribute('alt'))]);
+          for (const name of new Set([...explicit, visitorText(element)]))
+            if (labels.has(name)) labels.get(name).push({ element, explicit: explicit.has(name) });
+        }
+        const result = new Map();
+        for (const visitor of state.visitors) {
+          const anchor = visitor.anchor;
+          let element, text;
+          if (anchor?.path || anchor?.signature || anchor?.dx != null || anchor?.dy != null) {
+            const match = typeof anchor.path === 'string' && anchor.path.match(/^((?:\d+(?:\/\d+)*)?):([a-z][a-z0-9-]*)$/);
+            if (!match || !/^[0-9a-f]{16}$/.test(anchor.signature ?? '') ||
+                !Number.isFinite(anchor.dx) || anchor.dx < 0 || anchor.dx > 1 ||
+                !Number.isFinite(anchor.dy) || anchor.dy < 0 || anchor.dy > 1) continue;
+            element = root;
+            for (const index of match[1] ? match[1].split('/') : []) element = element?.children[Number(index)];
+            if (!element || tag(element) !== match[2] || signature(element) !== anchor.signature) continue;
+          } else {
+            const label = visitorLabel(visitor.nearby), occurrences = labels.get(label);
+            const matches = occurrences?.filter(match => match.explicit ||
+              !occurrences.some(other => other !== match && match.element.contains(other.element)));
+            if (matches?.length !== 1) continue;
+            element = matches[0].element;
+            if (visitorText(element) === label) {
+              const range = document.createRange(); range.selectNodeContents(element);
+              const bounds = range.getBoundingClientRect();
+              if (bounds.width && bounds.height) text = range;
+            }
+          }
+          result.set(visitor.key, { element, text, precise: anchor?.path != null, dx: anchor?.dx, dy: anchor?.dy });
+        }
+        return result;
+      }
+      function paperColor() {
+        for (const element of [document.body, root]) {
+          if (!element) continue;
+          const color = getComputedStyle(element).backgroundColor;
+          const m = color.match(/^rgba?\(\s*(\d+)\s*[, ]\s*(\d+)\s*[, ]\s*(\d+)(?:\s*[,/]\s*([\d.]+))?\s*\)$/);
+          if (m && (m[4] === undefined || Number(m[4]) === 1))
+            return '#' + m.slice(1, 4).map(n => Number(n).toString(16).padStart(2, '0')).join('');
+          if (m && Number(m[4]) > 0) return;
+        }
+      }
       const pinKey = (mark) => mark.key || String(mark.number);
       function draw() {
         waiting = false;
@@ -447,6 +784,12 @@ struct OCPageMarks: Encodable, Equatable {
           host.style.setProperty('--ink', state.ink);
         }
         const origin = host.getBoundingClientRect();
+        const styles = new Map(), watchers = new WeakSet();
+        scrollWatchers = watchers;
+        const css = element => {
+          if (!styles.has(element)) styles.set(element, getComputedStyle(element));
+          return styles.get(element);
+        };
         marks.replaceChildren();
         for (const mark of state.marks) {
           const { element, text, fallback, status } = spot(mark);
@@ -464,9 +807,7 @@ struct OCPageMarks: Encodable, Equatable {
                 }
               }
             }
-            for (let node = element; node && !movesOnScroll; node = node.parentElement) {
-              movesOnScroll ||= /^(sticky|fixed)$/.test(getComputedStyle(node).position);
-            }
+            if (scrollMovement(element, css, watchers)) movesOnScroll = true;
             if (mark.number) { addPin(mark, x, y); drawn.add(pinKey(mark)); taken.push({ x, y }); }
             else if (mark.chosen) {
               const dot = document.createElement('div');
@@ -478,6 +819,7 @@ struct OCPageMarks: Encodable, Equatable {
           }
           if (!element) continue;
           movesOnScroll = true;
+          scrollMovement(element, css, watchers);
           const slide = element.closest('section.slide');
           if (slide && getComputedStyle(slide).visibility === 'hidden') continue;
           const boxes = (text ? [...text.getClientRects()] : [element.getBoundingClientRect()]).filter((box) => box.width && box.height);
@@ -499,62 +841,84 @@ struct OCPageMarks: Encodable, Equatable {
           }
         }
         if (!state.picking && state.visitors.length) {
-          // A guest's viewport omits where the document was scrolled, so
-          // only a unique matching label can identify an element here.
           host.style.setProperty('--visitor-surface', state.visitorSurface || 'Canvas');
           host.style.setProperty('--visitor-ink', state.visitorInk || 'CanvasText');
-          const labels = new Map(state.visitors.map(visitor => [visitorLabel(visitor.nearby), []]));
-          const candidates = document.body?.querySelectorAll('*') ?? [];
-          // Unusual, very large documents still have the inbox. Don't run an
-          // unbounded search or claim certainty from only part of a document.
-          if (candidates.length <= 4000) for (const element of candidates) {
-            if (element.closest('script,style,template,title,noscript')) continue;
-            const explicit = new Set([visitorLabel(element.getAttribute('aria-label')), visitorLabel(element.getAttribute('alt'))]);
-            const names = new Set([...explicit, visitorText(element)]);
-            for (const name of names) if (labels.has(name)) labels.get(name).push({ element, explicit: explicit.has(name) });
+          if (!resolvedVisitors) {
+            resolvedVisitors = resolveVisitors();
+            setupVisitorObserver(resolvedVisitors);
           }
-          const visitors = [];
+          const visitorPlacements = {}, visitors = [];
+          // Read the target geometry before updating any badges. Mixing reads
+          // with writes forces a new page layout for each pin during scrolling.
           for (const visitor of state.visitors) {
-            // An inline wrapper and its text are one spot, not two separate
-            // occurrences. Distinct occurrences still make the label ambiguous.
-            const label = visitorLabel(visitor.nearby);
-            const occurrences = labels.get(label);
-            const matches = occurrences?.filter(match => match.explicit ||
-              !occurrences.some(other => other !== match && match.element.contains(other.element)));
-            if (matches?.length !== 1 || !visible(matches[0].element)) continue;
-            const { element } = matches[0];
-            let box = element.getBoundingClientRect();
-            let text;
-            if (visitorText(element) === label) {
-              // A block can span the whole page even when its label is short.
-              const range = document.createRange();
-              range.selectNodeContents(element);
-              const bounds = range.getBoundingClientRect();
-              if (bounds.width && bounds.height) { box = bounds; text = range; }
+            const target = resolvedVisitors.get(visitor.key);
+            const revealing = revealVisitor === visitor.key;
+            const onScreen = !!target && (revealing || visitor.chosen || visitorVisibility.get(visitor.key) === true);
+            let placed;
+            if (onScreen) {
+              placed = shown(target.element, css);
+              visitorShown.set(visitor.key, placed);
+            } else {
+              placed = !!target && (visitorShown.get(visitor.key) ?? true);
             }
-            if (revealVisitor === visitor.key && !view().key.startsWith('slide:')) {
+            visitorPlacements[visitor.key] = placed;
+            if (!placed) continue;
+            const { element, text, precise, dx, dy } = target;
+            if (!onScreen) continue;
+            const box = (text ?? element).getBoundingClientRect();
+            if (!box.width || !box.height) { visitorPlacements[visitor.key] = false; continue; }
+            const xPoint = precise ? box.left + box.width * dx : box.right;
+            const yPoint = precise ? box.top + box.height * dy : box.top + box.height / 2;
+            if (scrollMovement(element, css, watchers)) movesOnScroll = true;
+            const inView = xPoint >= 0 && xPoint < innerWidth && yPoint >= 0 && yPoint < innerHeight;
+            if (revealing) {
               revealVisitor = undefined;
-              visitorTarget = { element, text };
+              visitorTarget = target;
             }
-            for (let node = element; node && !movesOnScroll; node = node.parentElement) {
-              movesOnScroll ||= /^(sticky|fixed)$/.test(getComputedStyle(node).position);
+            // A clipped place is still found; it keeps its page position and
+            // appears when its own scroll container shows it.
+            if (precise && !pointInClips(element, xPoint, yPoint, css)) continue;
+            // A precise badge belongs next to the highlighted spot, not on
+            // top of it. Use the tap itself only for a page-sized target.
+            const targetBox = precise && (box.width > innerWidth * .9 || box.height > innerHeight * .6)
+              ? { left: xPoint - 9, top: yPoint - 9, width: 18, height: 18 } : box;
+            const { x, y } = placeVisitor(target, box, targetBox, yPoint, origin, visitors, taken, visitor.name, !precise || inView);
+            const spot = visitor.chosen ? rect(targetBox, origin) : null;
+            visitors.push({ visitor, x, y, spot });
+          }
+          const paper = paperColor(), summary = JSON.stringify({ visitorPlacements, paper });
+          for (const { visitor, x, y, spot } of visitors) {
+            if (spot) {
+              // A tap in a tall container marks its point, not the whole page.
+              const mark = document.createElement('div');
+              mark.className = 'spotlit';
+              Object.assign(mark.style, { left: spot.x + 'px', top: spot.y + 'px', width: spot.w + 'px', height: spot.h + 'px' });
+              marks.append(mark);
             }
-            const maxLeft = Math.max(0, innerWidth - 152);
-            const beside = box.right + 8 <= maxLeft;
-            const x = Math.max(0, beside ? box.right + 8 : Math.min(box.left, maxLeft)) - origin.left;
-            let y = Math.max(22, (beside ? box.top + box.height / 2 : box.bottom + 26) - origin.top);
-            while (visitors.some(spot => Math.abs(spot.x - x) < 152 && Math.abs(spot.y - y) < 44)
-                || taken.some(spot => spot.x > x - 44 && spot.x < x + 152 && Math.abs(spot.y - y) < 44)) y += 44;
-            visitors.push({ x, y });
             const key = 'visitor:' + visitor.key;
             addVisitorPin(key, visitor, x, y);
             drawn.add(key);
           }
+          revealVisitor = undefined;
+          if (summary !== lastVisitorPlacement) { lastVisitorPlacement = summary; send({ visitorPlacements, ...(paper && { paper }) }); }
+        } else if (lastVisitorPlacement !== undefined) {
+          lastVisitorPlacement = undefined;
+          if (visitorObserver) {
+            visitorObserver.disconnect();
+            visitorObserver = undefined;
+          }
+          observedVisitors = new Map();
+          visitorVisibility = new Map();
+          visitorShown = new Map();
+          send({ visitorPlacements: {} });
         }
         for (const [key, pin] of pinNodes) if (!drawn.has(key)) { pin.remove(); pinNodes.delete(key); }
         if (visitorTarget) {
           showVisitorLabel(visitorTarget);
-          later();
+          // The jump can bring a pin into the viewport for the first time. Draw
+          // that state now; WebKit can suspend animation frames in a hosted view.
+          draw();
+          return;
         }
         const summary = JSON.stringify(placements);
         if (lastPlacement !== summary && (state.hasComments || state.marks.length || lastPlacement !== undefined)) {
@@ -562,25 +926,29 @@ struct OCPageMarks: Encodable, Equatable {
           send({ placements });
         }
       }
-      function showVisitorLabel({ element, text }) {
-        // Let the browser expose the element, including inside nested scrolling
-        // boxes. Then use the text itself: a tall wrapper can have words at its far edge.
-        element.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-        const distance = (top, height) => {
-          const box = (text ?? element).getBoundingClientRect(), gap = Math.min(16, height / 8);
-          if (box.top >= top + gap && box.bottom <= top + height - gap) return 0;
-          return box.height <= height - gap * 2
-            ? box.top - top + (box.height - height) / 2 : box.top - top - gap;
+      function showVisitorLabel({ element, text, precise, dx, dy }) {
+        const point = () => {
+          const rect = (text ?? element).getBoundingClientRect();
+          return precise ? { x: rect.left + rect.width * dx, y: rect.top + rect.height * dy }
+            : { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+        };
+        const offset = (value, start, length) => {
+          const gap = Math.min(26, length / 2);
+          return value < start + gap ? value - start - gap : value > start + length - gap ? value - start - length + gap : 0;
         };
         for (let box = element.parentElement; box && box !== root; box = box.parentElement) {
-          if (box !== document.scrollingElement && box.clientHeight && box.scrollHeight > box.clientHeight &&
-              /^(auto|scroll|hidden)$/.test(getComputedStyle(box).overflowY)) {
-            const top = distance(box.getBoundingClientRect().top + box.clientTop, box.clientHeight);
-            if (top) box.scrollBy({ top, behavior: 'instant' });
-          }
+          const style = getComputedStyle(box), rect = box.getBoundingClientRect(), p = point();
+          const left = /^(auto|scroll|hidden|clip)$/.test(style.overflowX) ? offset(p.x, rect.left + box.clientLeft, box.clientWidth) : 0;
+          const top = /^(auto|scroll|hidden|clip)$/.test(style.overflowY) ? offset(p.y, rect.top + box.clientTop, box.clientHeight) : 0;
+          if (left || top) box.scrollBy({ left, top, behavior: 'instant' });
         }
-        const top = distance(0, innerHeight);
-        if (top) scrollBy({ top, behavior: 'instant' });
+        const p = point(), left = offset(p.x, 0, innerWidth);
+        const b = (text ?? element).getBoundingClientRect();
+        const gap = Math.min(26, innerHeight / 2);
+        // Keep the whole small label in view; on a tall element follow its actual tap.
+        const y = b.height > innerHeight - gap * 2 ? p.y : b.top < gap ? b.top : b.bottom;
+        const top = offset(y, 0, innerHeight);
+        if (left || top) scrollBy({ left, top, behavior: 'instant' });
       }
       function addPin(mark, x, y) {
         const key = pinKey(mark);
@@ -620,24 +988,33 @@ struct OCPageMarks: Encodable, Equatable {
           pinNodes.set(key, pin);
           pins.append(pin);
         }
-        pin.style.left = x + 'px'; pin.style.top = y + 'px';
-        pin.setAttribute('aria-label', visitor.label);
-        pin.setAttribute('aria-current', String(visitor.chosen));
-        pin.firstChild.firstChild.textContent = visitor.number;
-        pin.firstChild.lastChild.textContent = visitor.name;
+        if (pin.style.left !== x + 'px') pin.style.left = x + 'px';
+        if (pin.style.top !== y + 'px') pin.style.top = y + 'px';
+        if (pin.getAttribute('aria-label') !== visitor.label) pin.setAttribute('aria-label', visitor.label);
+        const chosen = String(visitor.chosen), number = String(visitor.number);
+        if (pin.getAttribute('aria-current') !== chosen) pin.setAttribute('aria-current', chosen);
+        if (pin.firstChild.firstChild.textContent !== number) pin.firstChild.firstChild.textContent = number;
+        if (pin.firstChild.lastChild.textContent !== visitor.name) pin.firstChild.lastChild.textContent = visitor.name;
       }
       const later = () => {
         if (!waiting && (state.marks.length || state.visitors.length)) { waiting = true; requestAnimationFrame(draw); }
       };
-      const refresh = () => { current = null; found.clear(); later(); };
+      const refresh = () => { current = null; resolvedVisitors = null; lineCache = new WeakMap(); found.clear(); later(); };
       const changes = new MutationObserver((changes) => {
         if (changes.some((change) => change.target !== host &&
           (change.target !== root || change.type !== 'childList' || [...change.addedNodes, ...change.removedNodes].some((node) => node !== host)))) refresh();
       });
       for (const name of ['change', 'hashchange', 'popstate']) addEventListener(name, refresh);
+      for (const name of ['animationend', 'transitionend', 'animationcancel', 'transitioncancel'])
+        addEventListener(name, refresh, true);
       addEventListener('resize', () => {
         revealVisitor = chosenVisitor(state);
-        refresh();
+        current = null;
+        lineCache = new WeakMap();
+        found.clear();
+        resolvedVisitors = null;
+        if (revealVisitor) draw();
+        else later();
       });
       // The box for a comment and the keyboard make the page shorter. What the comment is about moves above them.
       let tall = innerHeight, settled;
@@ -657,8 +1034,13 @@ struct OCPageMarks: Encodable, Equatable {
             behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
         }, 120);
       });
-      addEventListener('scroll', (event) => { if (movesOnScroll || event.target !== document) later(); }, { capture: true, passive: true });
+      addEventListener('scroll', (event) => {
+        if (event.target === document || event.target === root || event.target === document.body) {
+          if (movesOnScroll) later();
+        } else if (scrollWatchers.has(event.target)) later();
+      }, { capture: true, passive: true });
       new ResizeObserver(later).observe(root);
+      addEventListener('load', refresh, true);
 
       const mine = (event) => state.picking && event.isTrusted && event.target !== host;
       addEventListener('click', (event) => {
@@ -711,7 +1093,11 @@ struct OCPageMarks: Encodable, Equatable {
 
       globalThis.unboundMark = (next) => {
         const chosen = chosenVisitor(next);
-        if (chosen !== chosenVisitor(state)) revealVisitor = chosen;
+        if (chosen !== chosenVisitor(state) || next.visitorReveal !== state.visitorReveal) revealVisitor = chosen;
+        if (next.visitors.length !== state.visitors.length || next.visitors.some((pin, i) => {
+          const old = state.visitors[i];
+          return pin.key !== old.key || pin.nearby !== old.nearby || JSON.stringify(pin.anchor) !== JSON.stringify(old.anchor);
+        })) resolvedVisitors = null;
         if (next.picking !== state.picking) {
           if (next.picking) { document.head.append(picks); document.addEventListener('click', heard, true); }
           else { picks.remove(); document.removeEventListener('click', heard, true); getSelection().removeAllRanges(); }
@@ -721,7 +1107,7 @@ struct OCPageMarks: Encodable, Equatable {
         if (observing !== observe) {
           current = null;
           if (observe) changes.observe(root, { childList: true, characterData: true, subtree: true, attributes: true,
-            attributeFilter: ['hidden', 'class', 'style', 'id', 'src', 'aria-selected', 'aria-current', 'aria-hidden', 'aria-label', 'data-unbound-current'] });
+            attributeFilter: ['hidden', 'class', 'style', 'id', 'src', 'alt', 'aria-selected', 'aria-current', 'aria-hidden', 'aria-label', 'data-unbound-current'] });
           else changes.disconnect();
         }
         state = next;
@@ -736,7 +1122,7 @@ struct OCPageMarks: Encodable, Equatable {
       globalThis.unboundResume = ({ scroll, before, after, tint }) => {
         if (scroll != null) scrollTo({ top: scroll, behavior: 'instant' });
         const chosen = chosenVisitor(state);
-        if (chosen) { revealVisitor = chosen; later(); }
+        if (chosen) { revealVisitor = chosen; draw(); }
         if (before == null) return;
         const read = (html) => [...new DOMParser().parseFromString(html, 'text/html').querySelectorAll(blocks)].map(key);
         const old = new Set(read(before)), all = read(after), fresh = new Set(all.filter((name) => !old.has(name)));
@@ -800,6 +1186,7 @@ enum OCPageMark {
     case openVisitor(String)
     case scroll(Double)
     case placements([String: Placement])
+    case visitorPlacements([String: Bool], paper: String?)
 
     init?(_ body: Any) {
         guard JSONSerialization.isValidJSONObject(body), let data = try? JSONSerialization.data(withJSONObject: body),
@@ -809,6 +1196,10 @@ enum OCPageMark {
         else if let id = value["openPin"].string.flatMap(UUID.init(uuidString:)) { self = .openPin(id) }
         else if let key = value["openVisitor"].string, !key.isEmpty, key.utf8.count <= 1024 { self = .openVisitor(key) }
         else if let scroll = (body as? [String: Any])?["scroll"] as? Double, scroll.isFinite { self = .scroll(max(scroll, 0)) }
+        else if let values = (body as? [String: Any])?["visitorPlacements"] as? [String: Bool] {
+            let paper = (body as? [String: Any])?["paper"] as? String
+            self = .visitorPlacements(values, paper: paper?.range(of: #"^#[0-9a-fA-F]{6}$"#, options: .regularExpression) != nil ? paper : nil)
+        }
         else if value["placements"] != .null {
             self = .placements(value["placements"].object.compactMapValues { $0.string.flatMap(Placement.init(rawValue:)) })
         }

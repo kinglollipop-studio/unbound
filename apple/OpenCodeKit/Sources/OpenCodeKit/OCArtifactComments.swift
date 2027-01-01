@@ -418,7 +418,7 @@ import SwiftUI
         case .placements(let values):
             visiblePath = path
             locations = values
-        case .scroll, .openVisitor: break
+        case .scroll, .openVisitor, .visitorPlacements: break
         }
     }
 
@@ -448,7 +448,30 @@ struct OCVisitorPageContext {
     }
 
     let pins: [Pin]
+    let state: OCVisitorPinState
+    let reveal: Int
+    let dismiss: () -> Void
     let open: (String) -> Void
+}
+
+/// Evidence from the visible reader. A departing reader must not clear its replacement's report.
+@MainActor @Observable final class OCVisitorPinState {
+    private(set) var locations: [String: Bool] = [:]
+    private(set) var paper: UInt32?
+    private var reader: UUID?
+
+    func show(_ reader: UUID, locations: [String: Bool], paper: UInt32? = nil) {
+        self.reader = reader
+        if self.locations != locations { self.locations = locations }
+        if self.paper != paper { self.paper = paper }
+    }
+
+    func clear(_ reader: UUID? = nil) {
+        guard reader == nil || self.reader == reader else { return }
+        self.reader = nil
+        if !locations.isEmpty { locations = [:] }
+        if paper != nil { paper = nil }
+    }
 }
 
 extension EnvironmentValues {

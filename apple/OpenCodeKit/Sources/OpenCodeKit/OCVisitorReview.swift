@@ -26,16 +26,14 @@ import SwiftUI
             let previous = dictations[.selection(oldValue)]
             previous?.leave(cancellingCommit: true)
             let incoming = selectionDrafts[selected]
-            if previous?.recording.needsDraft == true || selectionDrafts[oldValue] != nil || incoming != nil {
-                if !oldValue.isEmpty { selectionDrafts[oldValue] = selectionNote }
-                selectionNote = incoming ?? ""
-            }
+            if !oldValue.isEmpty { selectionDrafts[oldValue] = selectionNote.isEmpty ? nil : selectionNote }
+            selectionNote = incoming ?? ""
         }
     }
     private(set) var seen: Set<String>
     var notes: [String: String] = [:]
     var selectionNote = ""
-    /// Once dictated, a note belongs to the exact selection it describes.
+    /// Each selection has its own note, whether typed or dictated.
     private var selectionDrafts: [Set<String>: String] = [:]
     @ObservationIgnored private var dictated = Set<NoteTarget>()
     @ObservationIgnored private var dictations: [NoteTarget: OCArtifactDraftDictation] = [:]
@@ -48,6 +46,14 @@ import SwiftUI
         dictations[target] = draft
         return draft
     }
+
+    var retainedDrafts: Bool {
+        !selected.isEmpty || notes.values.contains(where: { !$0.isEmpty }) ||
+        !selectionNote.isEmpty || selectionDrafts.values.contains(where: { !$0.isEmpty }) ||
+        dictations.values.contains(where: { $0.recording.needsDraft })
+    }
+
+    func clearSelection() { selected.removeAll() }
 
     func leaveNote() { dictations[noteTarget]?.leave(cancellingCommit: true) }
 
@@ -88,7 +94,7 @@ import SwiftUI
     func retainDictation(_ key: DictationKey) { OCUnsent.keep(self, for: key) }
 
     func releaseDictation(_ key: DictationKey) {
-        if !dictations.values.contains(where: { $0.recording.needsDraft }),
+        if !retainedDrafts,
            !dictated.contains(where: { !note($0).isEmpty }),
            OCUnsent.value(key, as: OCVisitorReview.self) === self {
             OCUnsent.keep(nil as OCVisitorReview?, for: key)
@@ -146,9 +152,14 @@ import SwiftUI
             let target = NoteTarget.selection(selected)
             dictated.remove(target)
             selectionDrafts[selected] = nil
+            selectionNote = ""
             dictations.removeValue(forKey: target)?.cancel()
         }
+        let priorSelectionNote = selectionNote
         selected.subtract(keys)
+        if !isSelection && !selected.isEmpty && selectionNote.isEmpty {
+            selectionNote = priorSelectionNote
+        }
         for key in keys {
             let target = NoteTarget.comment(key)
             dictated.remove(target)
@@ -156,5 +167,44 @@ import SwiftUI
             notes[key] = nil
         }
         if isSelection || selected.isEmpty { selectionNote = "" }
+    }
+}
+
+
+/// Review state kept across the folded and unfolded reader presentations.
+@MainActor @Observable final class OCVisitorReviewSession {
+    var review: OCVisitorReview
+    var showing = false
+    var noteFocused = false
+    var inspectorOpen = false
+    var dismissInspector = 0
+    var revealPin = 0
+    var loadedVisit: String?
+    var inbox = OCVisitorInbox()
+    var namedInbox = OCVisitorInbox()
+    @ObservationIgnored private var owner: UUID?
+    @ObservationIgnored private var leaveTask: Task<Void, Never>?
+
+    init(review: OCVisitorReview = OCVisitorReview()) { self.review = review }
+
+    func attach(_ id: UUID) {
+        owner = id
+        leaveTask?.cancel()
+        leaveTask = nil
+    }
+
+    func isOwner(_ id: UUID) -> Bool { owner == id }
+
+    func detach(_ id: UUID, key: OCVisitorReview.DictationKey) {
+        guard owner == id else { return }
+        owner = nil
+        if review.retainedDrafts { review.retainDictation(key) }
+        leaveTask?.cancel()
+        leaveTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, let self, self.owner == nil else { return }
+            self.review.leaveNote()
+            self.review.releaseDictation(key)
+        }
     }
 }

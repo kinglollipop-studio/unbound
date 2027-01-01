@@ -40,7 +40,7 @@ class OwnerPackageTest(unittest.TestCase):
         self.assertEqual(json.loads(one.stdout)["sourceCommit"], self.revision)
         with tarfile.open(first) as tar:
             names = tar.getnames()
-            for original in ("package-lock.json", "../public-owner.mjs", "../publish-intent.mjs"):
+            for original in ("package-lock.json", "../guest-comment-write.mjs", "../public-owner.mjs", "../publish-intent.mjs"):
                 expected = subprocess.check_output(["git", "-C", str(ROOT), "show",
                     f"{self.revision}:packages/opencode-public-links-plugin/"
                     + (original[3:] if original.startswith("../") else f"named/{original}")])

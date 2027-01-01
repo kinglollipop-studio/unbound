@@ -109,6 +109,25 @@ test("bad anchor dimensions and failed staging writes never release an attempt",
   }
 })
 
+test("precise anchors are stored whole and only as a complete group", () => {
+  const f = fixture()
+  const store = f.store()
+  const precise = { x: 0.25, y: 0.75, width: 400, height: 200, path: "3/1:button", dx: 0.25, dy: 0.5, signature: "0123456789abcdef" }
+  const entry = store.stageCreate({ text: "Precise", anchor: precise, release })
+  const row = store.get(entry.key)
+  assert.deepEqual(row.anchor, precise)
+  assert.deepEqual(store.get(entry.key).anchor, precise)
+  assert.deepEqual(store.stageCreate({ text: "Old", anchor, release }).anchor, anchor)
+  for (const bad of [
+    { ...precise, dx: undefined }, { ...precise, path: undefined }, { ...precise, signature: "" },
+    { ...precise, dx: 1.2 }, { ...precise, dy: -0.1 }, { ...precise, path: "not a path" },
+    { ...precise, signature: "x".repeat(161) }, { ...precise, extra: 1 },
+  ]) {
+    const value = Object.fromEntries(Object.entries(bad).filter(([, item]) => item !== undefined))
+    assert.throws(() => store.stageCreate({ text: "Bad", anchor: value, release }))
+  }
+})
+
 test("a lost edit or failed acknowledgement write leaves the exact edit and original visible text", () => {
   const f = fixture()
   const store = f.store()

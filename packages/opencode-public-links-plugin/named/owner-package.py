@@ -34,7 +34,7 @@ def package_files(root, revision):
             "source tree must be the repository root")
     require(git(root, "cat-file", "-t", revision).strip() == b"commit", "source revision is not a commit")
     named = ["package.json", "package-lock.json", *OWNER_MODULES]
-    parent = ["LICENSE-opencode", "public-owner.mjs", "publish-intent.mjs"]
+    parent = ["LICENSE-opencode", "guest-comment-write.mjs", "public-owner.mjs", "publish-intent.mjs"]
     entries = git(root, "ls-tree", "-rz", revision, "--",
                   *(PLUGIN + p for p in parent + ["named/" + p for p in named]))
     blobs = {}

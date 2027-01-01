@@ -144,7 +144,8 @@ test("reviewed stock-shaped snapshot reaches only the invited Worker session and
     current = (await manage(current, "role", { email: recipient, role: "comment", scope: current.recipients[0].scope })).share
     current = (await manage(current, "comments", { allowComments: true })).share
     const status = await (await view(share.url + "__unbound/status", recipient)).json()
-    const anchor = { x: .25, y: .3, width: 390, height: 844, label: "Intro" }
+    const anchor = { x: .25, y: .3, width: 390, height: 844, label: "Intro",
+      path: "1/0/2:button", dx: .25, dy: .5, signature: "467c63afad7a5783" }
     assert.equal((await runtime.dispatchFetch(share.url + "__unbound/comment", {
       method: "POST", headers: { Origin: visitorOrigin, "Content-Type": "application/json",
         "X-Local-Fixture-Identity": recipient, "X-Unbound-CSRF": status.csrf },

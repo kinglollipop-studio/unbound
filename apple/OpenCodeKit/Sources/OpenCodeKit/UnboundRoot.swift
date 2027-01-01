@@ -83,6 +83,7 @@ public final class OpenCodeApplication {
         didSet { if artifactExpanded != oldValue { checkpointArtifact() } }
     }
     @ObservationIgnored private(set) var artifactReading: OCArtifactReading?
+    @ObservationIgnored private var visitorReviewSessions: [String: OCVisitorReviewSession] = [:]
     @ObservationIgnored private var artifactOpenedIn: String?
     @ObservationIgnored private(set) var artifactOpening: UUID?
     @ObservationIgnored private var pendingArtifact: OCArtifactReturn?
@@ -423,6 +424,15 @@ public final class OpenCodeApplication {
         artifactOpening = nil
         artifactExpanded = false
         workspace?.saveArtifact(nil)
+    }
+
+    /// Keep a visitor review open and its drafts across the folded and unfolded reader trees.
+    func visitorReviewSession(for workspace: OCWorkspace, item: OCArtifactItem) -> OCVisitorReviewSession {
+        let key = "\(workspace.api.scopeID.uuidString)|\(workspace.profile)|\(item.pinID)"
+        if let existing = visitorReviewSessions[key] { return existing }
+        let created = OCVisitorReviewSession()
+        visitorReviewSessions[key] = created
+        return created
     }
 
     func artifactBelongs(to conversationID: String?) -> Bool {
@@ -1332,7 +1342,9 @@ struct OCWorkbench: View {
             let artifactBeside = sideRoom && showsArtifact
             let artifactFills = showsArtifact && (!sideRoom || app.artifactExpanded)
             let paneBeside = openPane != nil || artifactBeside
-            let paneWidth = artifactBeside ? OCSidePane.width(artifactWidth, in: geo.size.width) : OCSidePane.usual(in: geo.size.width)
+            let paneWidth = artifactBeside
+                ? OCSidePane.readerWidth(artifactWidth, in: geo.size.width, sideStatus: sideStatus, tablet: tablet)
+                : OCSidePane.usual(in: geo.size.width)
             // The artifact takes the right half of an open Duo, so the list or the task's chat gets the whole left one.
             let showProgress = sideStatus && wide && app.tab == .tasks && !artifactBeside
             // The upright dock would be under the artifact. The one below the chat takes over.

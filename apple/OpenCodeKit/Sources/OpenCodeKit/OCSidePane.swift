@@ -19,7 +19,19 @@ enum OCSidePane {
 
     /// The width the owner dragged the pane to, as far as this window allows. Zero means they never did.
     static func width(_ chosen: Double, in window: CGFloat) -> CGFloat {
-        max(least, min(chosen > 0 ? CGFloat(chosen) : usual(in: window), window - least))
+        fitted(chosen > 0 ? CGFloat(chosen) : usual(in: window), in: window)
+    }
+
+    /// The default reader proportions exclude the unfolded phone's system rail.
+    static func readerWidth(_ chosen: Double, in window: CGFloat, sideStatus: Bool, tablet: Bool) -> CGFloat {
+        if chosen > 0 { return width(chosen, in: window) }
+        if sideStatus { return fitted((window * 0.468).rounded(), in: window) }
+        if tablet { return fitted((window * 0.57).rounded(), in: window) }
+        return width(0, in: window)
+    }
+
+    private static func fitted(_ preferred: CGFloat, in window: CGFloat) -> CGFloat {
+        max(least, min(preferred, window - least))
     }
 }
 
