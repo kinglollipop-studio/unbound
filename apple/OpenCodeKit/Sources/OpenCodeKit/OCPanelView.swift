@@ -64,6 +64,7 @@ struct OCPanelView: View {
                 .environment(\.ocProjectSettingsPanel, panel == .channel ? app : nil)
             }
         }
+        .environment(\.ocDecisionApp, app)
         #if os(macOS)
         .frame(minWidth: panel == .settings ? 760 : 580, idealWidth: panel == .settings ? 900 : 830,
                minHeight: 520, idealHeight: panel == .settings ? 760 : 685)

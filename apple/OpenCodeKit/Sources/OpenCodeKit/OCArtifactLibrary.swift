@@ -201,6 +201,8 @@ struct OCArtifactItem: Identifiable, Hashable, Codable, Sendable {
 
     /// Nil when the linked file isn't one of the project's artifacts.
     init?(link path: String, directory: String, title: String) {
+        // An ordinary sound file uses the file reader, even when saved under Make's folder.
+        guard !OCFileOriginal.hasAudioExtension(path) else { return nil }
         guard let parts = OCArtifactPath.components(path), parts.count == 2, parts[0] == "Artifacts", !parts[1].hasPrefix(".") else { return nil }
         self.init(location: .init(directory: directory, title: title), file: .init(path: path, isDirectory: false))
     }
