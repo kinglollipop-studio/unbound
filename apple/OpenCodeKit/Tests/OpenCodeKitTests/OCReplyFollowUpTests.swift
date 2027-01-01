@@ -713,6 +713,113 @@ struct OCReplyFollowUpTests {
         }
     }
 
+    @Test(.timeLimit(.minutes(1))) @MainActor
+    func newConnectionReadsReplyTaskPromptWhenOlderReadIsHeld() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [OCTaskOfferTestProtocol.self]
+        let transport = URLSession(configuration: configuration)
+        let url = try #require(URL(string: "https://reply-prompt-epoch.fixture.invalid"))
+        let api = try OCAPI(baseURL: url, token: "fixture", transport: transport)
+        let client = OCSessionClient(api: api)
+        let profile = "reply-prompt-epoch-\(UUID().uuidString)"
+        let root = try OCSession(raw: ["id": "ses_root", "location": ["directory": "/fixture"]])
+        let source = try message("msg_source", content: [["type": "text", "text": """
+            The draft is ready.
+            <quick_action kind="task" label="Review the draft">Review the draft in a separate task.</quick_action>
+            """]])
+        let action = try #require(OCReplyFollowUps.latest(in: [source])?.actions.first)
+        let proposal = try #require(OCProposedTask(reply: action, to: source, in: root))
+        guard case .reply(_, _, let launch) = proposal.source else { throw OCError("Expected a reply task.") }
+        let recovery = OCReplyTaskRecovery(api: api, profile: profile, messageID: source.id, action: action, launch: launch)
+        let edited = OCTaskLaunch(parentID: root.id, text: launch.text, sessionID: launch.sessionID,
+                                  messageID: launch.messageID)
+        try recovery.keep(edited)
+        let childID = launch.sessionID
+        func childRow(updated: Int) throws -> OCSession {
+            try OCSession(raw: ["id": .string(childID), "parentID": "ses_root",
+                                "location": ["directory": "/fixture"],
+                                "metadata": [OCSession.ownerStartKey: .string(childID)],
+                                "time": ["created": 1, "updated": .init(integerLiteral: updated)]])
+        }
+        let firstChild = try childRow(updated: 1)
+        let inboxPath = "GET /api/session/" + childID + "/inbox"
+        let original = firstChild.raw
+        OCTaskOfferTestProtocol.reply.withLock {
+            $0 = { route, _ in
+                switch route {
+                case "GET /api/session": return (200, ["data": [original]])
+                case inboxPath:
+                    return (200, ["data": [["id": .string(launch.messageID), "sessionID": .string(childID),
+                                            "type": "user", "payload": ["text": .string(launch.text)]]]])
+                default: return (404, [:])
+                }
+            }
+        }
+        let thread = OCThread(client: client, session: root, profile: profile)
+        let oldWait = Mutex<CheckedContinuation<Void, Never>?>(nil)
+        let newWait = Mutex<CheckedContinuation<Void, Never>?>(nil)
+        let oldResumed = Mutex(false)
+        let guardCalls = Mutex(0)
+        defer {
+            let old = oldWait.withLock { value in defer { value = nil }; return value }
+            old?.resume()
+            let newer = newWait.withLock { value in defer { value = nil }; return value }
+            newer?.resume()
+            thread.deactivate()
+            transport.retire()
+            OCTaskOfferTestProtocol.reply.withLock { $0 = nil }
+            UserDefaults.standard.removeObject(forKey: OCThread.taskOfferDefaultsKey(profile: profile, sessionID: root.id))
+            try? FileManager.default.removeItem(at: recovery.path)
+        }
+        func waitFor(_ name: String, _ condition: @MainActor () -> Bool) async throws {
+            let clock = ContinuousClock()
+            let deadline = clock.now.advanced(by: .seconds(4))
+            while !condition(), clock.now < deadline {
+                try await clock.sleep(for: .milliseconds(10))
+            }
+            try #require(condition(), "Timed out waiting for \(name).")
+        }
+        thread.loaded = true
+        thread.connected = true
+        thread.rows = [source]
+        thread.replyTaskLocationGuard = { _ in
+            let call = guardCalls.withLock { value in value += 1; return value }
+            if call == 1 {
+                await withCheckedContinuation { continuation in oldWait.withLock { $0 = continuation } }
+                oldResumed.withLock { $0 = true }
+            } else if call == 2 {
+                await withCheckedContinuation { continuation in newWait.withLock { $0 = continuation } }
+            }
+            return { true }
+        }
+        await thread.refreshChildren(reconcile: true)?.value
+        try await waitFor("the first prompt read") { guardCalls.withLock { $0 } == 1 }
+
+        // The app leaves and returns. A read on the new connection must start even
+        // though the old read is still held.
+        thread.cancelSnapshot()
+        thread.cachedChild = { _ in try? childRow(updated: 2) }
+        thread.childChanged(childID)
+        try await waitFor("a prompt read on the new connection") { guardCalls.withLock { $0 } == 2 }
+
+        // Let the old read finish. Its cleanup must not clear the new read's reference.
+        let old = oldWait.withLock { value in defer { value = nil }; return value }
+        old?.resume()
+        try await waitFor("the old prompt read to finish") { oldResumed.withLock { $0 } }
+        thread.cachedChild = { _ in try? childRow(updated: 3) }
+        thread.childChanged(childID)
+        try await waitFor("the child counter update") {
+            thread.childSessions.first?.raw["time"]["updated"].int == 3
+        }
+        #expect(guardCalls.withLock { $0 } == 2)
+
+        // The new read sees the admitted prompt and confirms the saved launch.
+        let newer = newWait.withLock { value in defer { value = nil }; return value }
+        newer?.resume()
+        try await waitFor("the admitted prompt read") { (try? recovery.pending()) == nil }
+        #expect(try recovery.pending() == nil)
+    }
+
     enum PriorStart: String, Sendable, CaseIterable { case none, childOnly, admitted, matchingRace, conflictingRace, interruptedEdit }
 
     @Test(arguments: PriorStart.allCases) @MainActor
