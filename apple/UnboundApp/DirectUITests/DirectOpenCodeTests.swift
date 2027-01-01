@@ -1690,16 +1690,23 @@ final class DirectOpenCodeTests: XCTestCase {
         func check(_ appearance: String) throws {
             let held = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", String(words.prefix(60)))).firstMatch
             XCTAssertTrue(held.waitForExistence(timeout: 20), "\(appearance): the long message shows.")
-            let sidebar = app.buttons["sidebar.everything"].firstMatch
-            if sidebar.exists {
+            if ProcessInfo.processInfo.environment["OC_TEST_DUO_UNFOLDED"] == "1" {
                 // The wide phone gives the chat every column, as the owner reads it.
-                let menu = app.buttons["sidebar.menu"].firstMatch
-                if menu.exists {
-                    menu.tap()
-                    let hide = app.descendants(matching: .any)["sidebar.close"].firstMatch
-                    if hide.waitForExistence(timeout: 4) { hide.tap() }
+                let sidebar = app.buttons["sidebar.everything"].firstMatch
+                if sidebar.exists {
+                    let menu = app.buttons["sidebar.menu"].firstMatch
+                    if menu.exists {
+                        menu.tap()
+                        let hide = app.descendants(matching: .any)["sidebar.close"].firstMatch
+                        if hide.waitForExistence(timeout: 4) { hide.tap() }
+                    }
+                    XCTAssertTrue(sidebar.waitForNonExistence(timeout: 6), "\(appearance): the sidebar hides.")
                 }
-                XCTAssertTrue(sidebar.waitForNonExistence(timeout: 6), "\(appearance): the sidebar hides.")
+                // Both ends of the reply sit off screen, so there is no room above or below its bubble.
+                let start = liveWindow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.40))
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 200)),
+                            withVelocity: .slow, thenHoldForDuration: 0.1)
+                Thread.sleep(forTimeInterval: 0.6)
             }
             try openMenu(of: held, named: "long \(appearance)")
             app.buttons["More emoji"].firstMatch.tap()
