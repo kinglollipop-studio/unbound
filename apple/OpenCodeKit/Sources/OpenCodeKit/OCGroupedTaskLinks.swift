@@ -60,11 +60,11 @@ enum OCGroupedTaskLinks {
         var lines: [Anchor] = []
         var words: [Int: AttributedString] = [:]
 
-        init(_ blocks: [OCTranscriptBlock]) {
+        init(_ blocks: [OCTranscriptBlock], settingsLinks: Bool) {
             var section: Section?
             for (index, block) in blocks.enumerated() {
                 if case .heading(_, let heading) = block {
-                    let rich = OCTranscriptBlock.styled(heading, files: true)
+                    let rich = OCTranscriptBlock.styled(heading, files: true, settingsLinks: settingsLinks)
                     let displayed = String(rich.characters)
                     section = Self.range(displayed, at: 0, in: rich) == nil ? nil : Section(heading: displayed)
                     if let section { headings.append(section) }
@@ -81,7 +81,7 @@ enum OCGroupedTaskLinks {
                 } else {
                     item = false
                 }
-                let rich = OCTranscriptBlock.styled(text, files: true)
+                let rich = OCTranscriptBlock.styled(text, files: true, settingsLinks: settingsLinks)
                 let displayed = String(rich.characters)
                 var offset = 0
                 for (line, slice) in displayed.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
@@ -173,7 +173,7 @@ enum OCGroupedTaskLinks {
             for item in candidates { remember(item.title, for: item.childID) }
             let grouped = parts.compactMap { id, text -> (String, Part)? in
                 guard text.utf8.count <= 2_400, text.filter({ $0.isNewline }).count <= 22 else { return nil }
-                let part = Part(OCTranscriptBlock.parse(text))
+                let part = Part(OCTranscriptBlock.parse(text), settingsLinks: true)
                 return part.headings.isEmpty ? nil : (id, part)
             }
             for (id, _) in grouped { placed[id] = [] }
@@ -208,8 +208,9 @@ enum OCGroupedTaskLinks {
             && row.text?.hasPrefix("<task-updates>\nStill waiting for the owner:\n") == true
     }
 
-    static func styled(_ blocks: [OCTranscriptBlock], links: [OCTranscriptReplyLink]) -> [Int: AttributedString] {
-        let part = Part(blocks)
+    static func styled(_ blocks: [OCTranscriptBlock], links: [OCTranscriptReplyLink],
+                       settingsLinks: Bool = false) -> [Int: AttributedString] {
+        let part = Part(blocks, settingsLinks: settingsLinks)
         var result: [Int: AttributedString] = [:]
         for link in links {
             guard let anchor = link.grouped, let url = link.url,

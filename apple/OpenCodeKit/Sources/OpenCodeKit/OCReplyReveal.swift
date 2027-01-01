@@ -110,23 +110,28 @@ struct OCReplyLayout: Equatable {
     let count: Int
 
     /// Finished replies, so opening a conversation again doesn't format all of it again.
-    @MainActor private static var finished: [String: Self] = [:]
+    private struct CacheKey: Hashable {
+        let text: String
+        let settingsLinks: Bool
+    }
+    @MainActor private static var finished: [CacheKey: Self] = [:]
 
-    @MainActor static func of(_ text: String, taskLinks: [OCTranscriptReplyLink]) -> Self {
-        guard taskLinks.isEmpty else { return Self(text, taskLinks: taskLinks) }
-        if let known = finished[text] { return known }
-        let layout = Self(text)
+    @MainActor static func of(_ text: String, taskLinks: [OCTranscriptReplyLink], settingsLinks: Bool = false) -> Self {
+        guard taskLinks.isEmpty else { return Self(text, taskLinks: taskLinks, settingsLinks: settingsLinks) }
+        let key = CacheKey(text: text, settingsLinks: settingsLinks)
+        if let known = finished[key] { return known }
+        let layout = Self(text, settingsLinks: settingsLinks)
         if finished.count >= 400 { finished.removeAll(keepingCapacity: true) }
-        finished[text] = layout
+        finished[key] = layout
         return layout
     }
 
-    init(_ text: String, taskLinks: [OCTranscriptReplyLink] = [], writing: Bool = false) {
+    init(_ text: String, taskLinks: [OCTranscriptReplyLink] = [], writing: Bool = false, settingsLinks: Bool = false) {
         var blocks = OCTranscriptBlock.parse(text)
         if writing, case .table(let table)? = blocks.last { blocks[blocks.count - 1] = .table(table.closingLastCell()) }
         let linked = taskLinks.contains { $0.grouped != nil }
-            ? OCGroupedTaskLinks.styled(blocks, links: taskLinks)
-            : OCTranscriptBlock.linkedProse(blocks, taskLinks: taskLinks)
+            ? OCGroupedTaskLinks.styled(blocks, links: taskLinks, settingsLinks: settingsLinks)
+            : OCTranscriptBlock.linkedProse(blocks, taskLinks: taskLinks, settingsLinks: settingsLinks)
         var start = 0
         pieces = blocks.enumerated().map { index, block in
             let words: AttributedString?
@@ -134,10 +139,10 @@ struct OCReplyLayout: Equatable {
             switch block {
             case .prose(let prose), .item(_, _, let prose):
                 let source = writing && index == blocks.count - 1 ? Self.closingMarks(prose) : prose
-                let styled = linked[index] ?? OCTranscriptBlock.styled(source, files: true)
+                let styled = linked[index] ?? OCTranscriptBlock.styled(source, files: true, settingsLinks: settingsLinks)
                 (words, count) = (styled, styled.characters.count)
             case .heading(_, let text), .quote(let text):
-                let styled = OCTranscriptBlock.styled(text, files: true)
+                let styled = OCTranscriptBlock.styled(text, files: true, settingsLinks: settingsLinks)
                 (words, count) = (styled, styled.characters.count)
             case .code(_, let code):
                 (words, count) = (nil, code.count)

@@ -156,6 +156,54 @@ struct OCPaneTests {
         #expect(!app.showsTasks && app.pane == nil)
     }
 
+    @Test func openingSettingsFromChatKeepsTheArtifactReader() throws {
+        let thread = try #require(app.workspace?.thread)
+        app.hasSideRoom = true
+        app.open(note)
+        let reader = try #require(app.artifactReading)
+        reader.place.scroll = 240
+
+        let missing = try #require(URL(string: "unbound://settings/no-such-page"))
+        #expect(!app.openChatSettingsLink(missing, from: thread))
+        #expect(app.sheet == nil)
+        #expect(app.artifactReading === reader)
+
+        app.present(.server)
+        #expect(!app.openChatSettingsLink(OCSettingsLink.page(.general).url, from: thread))
+        #expect(app.sheet == .server)
+        #expect(app.artifactReading === reader)
+        app.dismissPanel()
+
+        let unmatched = OCSettingsLink.connection(.service("not-configured"))
+        #expect(app.openChatSettingsLink(unmatched.url, from: thread))
+        #expect(app.sheet == .settings && app.initialSettingsLink == unmatched)
+        #expect(app.artifactReading === reader && reader.place.scroll == 240)
+    }
+
+    @Test func projectOnlySettingsStayClosedFromChildChat() throws {
+        let workspace = try #require(app.workspace)
+        let main = try #require(workspace.thread)
+        let child = try OCSession(raw: ["id": "ses_child", "parentID": .string(main.id),
+                                        "location": ["directory": "/fixture/alpha"]])
+        let task = OCThread(client: workspace.client, session: child, profile: workspace.profile)
+        workspace.thread = task
+
+        for route in [OCProjectRoute.coordinator, .repositories, .configuration, .models, .notifications] {
+            let link = OCSettingsLink.page(.project(route))
+            #expect(!app.openChatSettingsLink(link.url, from: task))
+            #expect(app.sheet == nil)
+        }
+        let goal = OCSettingsLink.page(.project(.goal))
+        #expect(app.openChatSettingsLink(goal.url, from: task))
+        #expect(app.sheet == .settings && app.panelThread === task)
+        app.dismissPanel()
+
+        workspace.thread = main
+        let coordinator = OCSettingsLink.page(.project(.coordinator))
+        #expect(app.openChatSettingsLink(coordinator.url, from: main))
+        #expect(app.sheet == .settings && app.panelThread === main)
+    }
+
     @Test func aPaneWaitsForTheSheetInFrontOfIt() {
         app.present(.connections)
         app.present(.settings)

@@ -190,16 +190,21 @@ struct OCTranscriptRenderingTests {
         #expect(styled.runs.compactMap(\.link?.scheme) == ["https"])
     }
 
-    @Test func settingsLinksStayTappableIncludingUnknownPages() {
-        let styled = OCTranscriptBlock.styled("[General](unbound://settings/general) [Unknown](unbound://settings/no-such-page) [Pair](unbound://pair) [Web](https://example.invalid)")
-        #expect(String(styled.characters) == "General Unknown Pair Web")
-        #expect(styled.runs.compactMap(\.link?.absoluteString) == [
+    @Test @MainActor func settingsLinksAreTappableInChatOnly() throws {
+        let text = "[General](unbound://settings/general) [Unknown](unbound://settings/no-such-page) [Pair](unbound://pair) [Web](https://example.invalid)"
+        let document = OCTranscriptBlock.styled(text)
+        #expect(String(document.characters) == "General Unknown Pair Web")
+        #expect(document.runs.compactMap(\\.link?.absoluteString) == ["https://example.invalid"])
+        let chat = OCReplyLayout.of(text, taskLinks: [], settingsLinks: true)
+        let words = try #require(chat.pieces.first?.words)
+        #expect(words.runs.compactMap(\\.link?.absoluteString) == [
             "unbound://settings/general", "unbound://settings/no-such-page", "https://example.invalid",
         ])
-        #expect(OCSettingsLink(url: "unbound://settings/general") == .page(.general))
-        #expect(OCSettingsLink(url: "unbound://settings/no-such-page") == nil)
-        #expect(OCSettingsLink.isSettingsURL(URL(string: "unbound://settings/no-such-page")!))
-        #expect(!OCSettingsLink.isSettingsURL(URL(string: "unbound://pair")!))
+        let preview = OCReplyLayout.of(text, taskLinks: [])
+        #expect(preview.pieces.first?.words?.runs.compactMap(\\.link?.absoluteString) == ["https://example.invalid"])
+        let table = OCTranscriptTable(header: ["Setting"], sides: [.leading], rows: [[text]])
+        #expect(table.styled().rows[0][0].words.runs.compactMap(\\.link?.absoluteString) == ["https://example.invalid"])
+        #expect(table.styled(settingsLinks: true).rows[0][0].words.runs.compactMap(\\.link?.absoluteString).count == 3)
     }
 
     @Test func plainWebAddressesLinkWithoutChangingCodesOrMarkdownLabels() {

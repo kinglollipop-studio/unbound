@@ -1,6 +1,10 @@
 import Foundation
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var ocOpenChatSettingsLink: ((URL) -> Bool)?
+}
+
 /// In chat and in the cards it contains, a private link uses the paired reader rather than the browser.
 struct OCTranscriptLinks: ViewModifier {
     var taskLinks: [OCTranscriptReplyLink] = []
@@ -9,9 +13,13 @@ struct OCTranscriptLinks: ViewModifier {
     @Environment(\.openURL) private var openURL
     @Environment(\.ocOpenedParts) private var parts
     @Environment(\.ocArtifactDelivery) private var delivery
+    @Environment(\.ocOpenChatSettingsLink) private var openSettingsLink
 
     func body(content: Content) -> some View {
         content.environment(\.openURL, OpenURLAction { url in
+            if OCSettingsLink.isSettingsURL(url) {
+                return openSettingsLink?(url) == true ? .handled : .discarded
+            }
             if parts?.openArtifact?(url, words.flatMap { Self.labels(in: $0)[url] }, delivery) == true { return .handled }
             if url.scheme == OCArtifactViewLink.scheme { return .discarded }
             if let path = OCFileLink.path(of: url) {

@@ -79,12 +79,12 @@ struct OCConnectionsPage: View {
 
 private struct OCConnectionsOverview: View {
     private enum NamedPage: Identifiable {
-        case github(String)
+        case github
         case chrome
 
         var id: String {
             switch self {
-            case .github(let name): "github:" + name
+            case .github: "github"
             case .chrome: "chrome"
             }
         }
@@ -110,7 +110,6 @@ private struct OCConnectionsOverview: View {
     @State private var recapSetup: OCConnections.Setup?
     @State private var namedPage: NamedPage?
     @State private var inventoryLoaded = false
-    @State private var githubChecked = false
     @State private var signingIn = false
     @State private var attempt = 0
     @State private var githubAttempt = 0
@@ -123,10 +122,14 @@ private struct OCConnectionsOverview: View {
     private var inventory: OCConnectionInventory { .init(api: api, directory: directory) }
     private var github: OCGitHub { .init(command: OCServerCommand(api: api, directory: directory)) }
     private var drive: OCGoogleDrive { .init(api: api, directory: directory) }
+    private var overviewGitHubRead: Int? {
+        if case .github? = namedPage { return nil }
+        return githubAttempt
+    }
     /// An open page has its own copy, and this one reads again when it closes.
     private var covered: Bool {
         provider != nil || service != nil || server != nil || drivePage != nil || directoryPage != nil
-            || recapSetup != nil || namedPage != nil || signingIn
+            || recapSetup != nil || namedPage != nil
     }
 
     private var trigger: OCCatalogRead<Int>? {
@@ -164,7 +167,7 @@ private struct OCConnectionsOverview: View {
         }
         .task(id: trigger) { if trigger != nil { await reload() } }
         // Asking GitHub takes a command, so catalog changes only refresh inventory.
-        .task(id: githubAttempt) { await checkGitHub() }
+        .task(id: overviewGitHubRead) { if overviewGitHubRead != nil { await checkGitHub() } }
         .ocPage($provider) { entry in
             OCSignIn(isPage: true, api: api, directory: directory, integrationID: entry.id, provider: entry)
         }
@@ -190,21 +193,18 @@ private struct OCConnectionsOverview: View {
         }
         .ocPage($namedPage) { page in
             switch page {
-            case .github(let name):
-                OCGitHubAccount(github: github, name: name) {
-                    accountReadID = nil
-                    account = .loading
-                    githubAttempt += 1
-                }
+            case .github:
+                githubPage
+                    .task(id: githubAttempt) { await checkGitHub() }
+                    .sheet(isPresented: $signingIn) {
+                        NavigationStack { OCGitHubSignIn(github: github) { signingIn = false; githubAttempt += 1 } }
+                            .modifier(OCRepositorySheetSize())
+                    }
             case .chrome:
                 OCChromePage(workspace: workspace).ocEscapeGoesBack()
             }
         }
         .onChange(of: route, initial: true) { _, _ in applyRoute() }
-        .sheet(isPresented: $signingIn) {
-            NavigationStack { OCGitHubSignIn(github: github) { signingIn = false; githubAttempt += 1 } }
-                .modifier(OCRepositorySheetSize())
-        }
     }
 
     // MARK: Models
@@ -321,16 +321,13 @@ private struct OCConnectionsOverview: View {
     @ViewBuilder private var gitHub: some View {
         let note = String(localized: "Repositories for your projects")
         switch account {
-        case .available(.signedIn(let name)):
-            Button { namedPage = .github(name) } label: {
-                OCSettingsLine(title: "GitHub", note: note, value: String(localized: "Connected"))
+        case .available(.signedIn), .available(.signedOut):
+            let status = account.value == .signedOut ? String(localized: "Not signed in") : String(localized: "Connected")
+            Button { namedPage = .github } label: {
+                OCSettingsLine(title: "GitHub", note: note, value: status)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("connections.github")
-        case .available(.signedOut):
-            Button { signingIn = true } label: { OCSettingsLine(title: "GitHub", note: note, value: String(localized: "Sign in")) }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("connections.github")
         case .available(.unavailable):
             OCSettingsLine(title: "GitHub", note: OCGitHub.missingTool, indicator: nil)
         case .failed, .unavailable:
@@ -339,6 +336,44 @@ private struct OCConnectionsOverview: View {
                 .disabled(accountReadID != nil)
         case .loading:
             OCSettingsLine(title: "GitHub", note: note, indicator: nil)
+        }
+    }
+
+    @ViewBuilder private var githubPage: some View {
+        if case .available(.signedIn(let name)) = account {
+            OCGitHubAccount(github: github, name: name) {
+                accountReadID = nil
+                account = .loading
+                githubAttempt += 1
+            }
+        } else {
+            OCSettingsScroll(title: "GitHub") {
+                switch account {
+                case .available(.signedOut):
+                    OCSettingsGroup(note: String(localized: "Sign in on this server to copy repositories, push branches and open pull requests.")) {
+                        Button { signingIn = true } label: {
+                            OCSettingsLine(title: String(localized: "Sign in"), indicator: nil)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Sign in to GitHub")
+                        .accessibilityIdentifier("connections.github.sign-in")
+                    }
+                case .available(.unavailable):
+                    OCSettingsProblem(text: OCGitHub.missingTool)
+                case .failed, .unavailable:
+                    if directory.isEmpty {
+                        OCSettingsProblem(text: String(localized: "The server folder is not available yet."))
+                    } else {
+                        OCSettingsProblem(text: String(localized: "Couldn’t check GitHub.")) { githubAttempt += 1 }
+                            .disabled(accountReadID != nil)
+                    }
+                case .loading:
+                    ProgressView("Checking GitHub…").frame(maxWidth: .infinity).padding(.vertical, 24)
+                case .available(.signedIn):
+                    EmptyView()
+                }
+            }
+            .ocEscapeGoesBack()
         }
     }
 
@@ -405,8 +440,7 @@ private struct OCConnectionsOverview: View {
 
     private func checkGitHub() async {
         guard !directory.isEmpty else {
-            githubChecked = true
-            applyRoute()
+            account = .failed
             return
         }
         let ticket = UUID()
@@ -416,8 +450,6 @@ private struct OCConnectionsOverview: View {
         let found = await OCConnectionsPage.readGitHub(previous: account) { try await github.account() }
         if !Task.isCancelled, accountReadID == ticket {
             account = found
-            githubChecked = true
-            applyRoute()
         }
     }
 
@@ -455,21 +487,14 @@ private struct OCConnectionsOverview: View {
             self.route = nil
             if let driveStatus { drivePage = driveStatus }
         case .github:
-            guard githubChecked else { return }
             self.route = nil
-            if case .available(let account) = account {
-                switch account {
-                case .signedIn(let name): namedPage = .github(name)
-                case .signedOut: signingIn = true
-                case .unavailable: break
-                }
-            }
-        case .provider(let id):
+            namedPage = .github
+        case .provider, .service:
             guard inventoryLoaded else { return }
             self.route = nil
-            guard let entry = providerEntry(matching: id) else { return }
+            guard let entry = route.typedEntry(in: providers.value ?? []) else { return }
             if entry.isModelAccount { provider = entry } else { service = entry }
-        case .service(let id), .named(let id):
+        case .named(let id):
             guard inventoryLoaded else { return }
             self.route = nil
             if let entry = providerEntry(matching: id) {

@@ -41,15 +41,15 @@ import Foundation
 ///   unbound://settings/connections/developer       Directory: Developer
 ///   unbound://settings/connections/productivity    Directory: Productivity
 ///   unbound://settings/connections/search          Directory: Search & research
-///   unbound://settings/connections/github          GitHub page or sign-in
+///   unbound://settings/connections/github          GitHub connection page
 ///   unbound://settings/connections/google-drive    Google Drive page
 ///   unbound://settings/connections/chrome          Chrome page
 ///   unbound://settings/connections/x               Named service when available
 ///   unbound://settings/connections/composio        Named service when available
 ///   unbound://settings/connections/recap           Named service when available
 ///   unbound://settings/connections/device-router   Named service when available
-///   unbound://settings/connections/provider/<id>   Model provider sign-in
-///   unbound://settings/connections/service/<id>    App/service sign-in
+///   unbound://settings/connections/provider/<id>   Model provider details (exact ID)
+///   unbound://settings/connections/service/<id>    App/service details (exact ID)
 ///   unbound://settings/connections/server/<name>   MCP/server details
 ///
 /// Any other single `<name>` under `connections/` opens Connections and opens
@@ -210,6 +210,14 @@ enum OCConnectionRoute: Hashable, Sendable {
         }
     }
 
+    func typedEntry(in entries: [OCProviderEntry]) -> OCProviderEntry? {
+        switch self {
+        case .provider(let id): entries.first { $0.id == id && $0.isModelAccount }
+        case .service(let id): entries.first { $0.id == id && !$0.isModelAccount }
+        default: nil
+        }
+    }
+
     var pathSegments: [String] {
         switch self {
         case .category(let category): [Self.slug(category)]
@@ -270,10 +278,4 @@ struct OCSettingsNavigation: Equatable {
             connectionRoute = route
         }
     }
-}
-
-/// A link received while the Settings sheet is already open.
-struct OCSettingsLinkRequest: Equatable, Sendable {
-    let id = UUID()
-    let link: OCSettingsLink
 }

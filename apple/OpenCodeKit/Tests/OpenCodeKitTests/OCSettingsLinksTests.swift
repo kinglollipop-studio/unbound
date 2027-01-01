@@ -109,6 +109,20 @@ struct OCSettingsLinksTests {
         }
     }
 
+    @Test func typedAccountsRequireTheExactIDAndAccountType() {
+        let model = OCProviderEntry(id: "example", name: "Example Model", integration: nil, available: true)
+        let app = OCProviderEntry(id: "device-router", name: "Device Router", integration: nil, available: true)
+        let entries = [model, app]
+        #expect(OCConnectionRoute.provider("example").typedEntry(in: entries)?.id == "example")
+        #expect(OCConnectionRoute.service("device-router").typedEntry(in: entries)?.id == "device-router")
+        #expect(OCConnectionRoute.provider("device-router").typedEntry(in: entries) == nil)
+        #expect(OCConnectionRoute.service("example").typedEntry(in: entries) == nil)
+        #expect(OCConnectionRoute.service("Device Router").typedEntry(in: entries) == nil)
+        #expect(OCConnectionRoute.provider("Example Model").typedEntry(in: entries) == nil)
+        #expect(OCConnectionRoute.provider("EXAMPLE").typedEntry(in: entries) == nil)
+        #expect(OCConnectionRoute.service("missing").typedEntry(in: entries) == nil)
+    }
+
     @Test func navigationLandsInCompactStackAndSplitSelection() {
         var navigation = OCSettingsNavigation()
         #expect(navigation.selection == .models)
