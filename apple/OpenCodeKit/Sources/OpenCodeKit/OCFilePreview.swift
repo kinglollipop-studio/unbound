@@ -1,0 +1,354 @@
+import Foundation
+import ImageIO
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct OCFileOriginal: Sendable {
+    let file: OCMediaFile
+    let byteCount: Int
+    let kind: UTType
+
+    var filename: String { file.url.lastPathComponent }
+    var exportKind: UTType { OCPath.fileExtension(of: filename).isEmpty ? .data : kind }
+
+    static func download(api: OCAPI, directory: String, path: String) async throws -> Self {
+        guard let route = OCPath.readRoute(for: path), let clean = OCPath.relative(path) else {
+            throw OCError("Invalid file path.")
+        }
+        var request = try api.request(route, query: OCAPI.location(directory))
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        let (temporary, response) = try await api.transport.download(for: request)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        guard let response = response as? HTTPURLResponse, response.statusCode == 200 else {
+            let status = (response as? HTTPURLResponse)?.statusCode
+            switch status {
+            case 401: throw OCError("Pair with OpenCode again to read this file.", status: status)
+            case 403: throw OCError("OpenCode denied access to this file.", status: status)
+            case 404: throw OCError("OpenCode couldn’t find this file in the selected workspace.", status: status)
+            default: throw OCError("OpenCode did not return a complete file.", status: status)
+            }
+        }
+        guard let length = try temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              response.expectedContentLength < 0 || response.expectedContentLength == Int64(length) else {
+            throw OCError("OpenCode did not return a complete file.")
+        }
+        let name = OCPath.name(of: clean)
+        let file = try OCMediaFile(filename: name, downloaded: temporary)
+        let kind = UTType(filenameExtension: OCPath.fileExtension(of: name))
+            ?? response.mimeType.flatMap { UTType(mimeType: $0) } ?? .data
+        return Self(file: file, byteCount: length, kind: kind)
+    }
+
+    enum Preview: Sendable {
+        case image(CGImage, CGSize)
+        case pdf
+        case text(String, lines: Int, truncated: Bool)
+        case binary
+
+        var findTitle: String? {
+            guard case .text(let text, _, let truncated) = self, !text.isEmpty else { return nil }
+            return truncated ? String(localized: "Find in preview") : String(localized: "Find in file")
+        }
+    }
+
+    static let textLimit = 512 * 1_024
+
+    func preview() throws -> Preview {
+        if kind.conforms(to: .pdf) { return .pdf }
+        // ImageIO identifies extensionless images and decodes only a screen-sized preview.
+        if kind != .svg, let source = CGImageSourceCreateWithURL(file.url as CFURL, nil),
+           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let width = properties[kCGImagePropertyPixelWidth] as? CGFloat,
+           let height = properties[kCGImagePropertyPixelHeight] as? CGFloat,
+           let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+               kCGImageSourceCreateThumbnailFromImageAlways: true,
+               kCGImageSourceCreateThumbnailWithTransform: true,
+               kCGImageSourceThumbnailMaxPixelSize: 2_600
+           ] as CFDictionary) {
+            // Match the thumbnail dimensions after ImageIO applies EXIF rotation.
+            let orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+            let size = (5...8).contains(orientation) ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+            return .image(image, size)
+        }
+        if let (text, truncated) = try OCUTF8Preview.read(file.url, limit: Self.textLimit),
+           !text.utf8.prefix(8_192).contains(0) {
+            let lines = text.isEmpty ? 0 : text.utf8.count(where: { $0 == 0x0A }) + (text.utf8.last == 0x0A ? 0 : 1)
+            return .text(text, lines: lines, truncated: truncated)
+        }
+        return .binary
+    }
+}
+
+struct OCFileDocument: FileDocument {
+    static let readableContentTypes: [UTType] = [.data]
+    let file: OCMediaFile
+
+    init(_ file: OCMediaFile) { self.file = file }
+
+    init(configuration: ReadConfiguration) throws {
+        file = try OCMediaFile(filename: "File", bytes: configuration.file.regularFileContents ?? Data())
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        try FileWrapper(url: file.url, options: [])
+    }
+}
+
+/// The copy of a file that the system reads after a share. The downloaded one goes away with its owner before that.
+enum OCSharedCopy {
+    private static let prefix = "unbound-share-"
+
+    static func make(of file: URL, named name: String, in place: URL = FileManager.default.temporaryDirectory,
+                     lasting: Duration = .seconds(600)) throws -> URL {
+        clear(place, before: .now.addingTimeInterval(-3_600))
+        let folder = place.appending(path: prefix + UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        // Nothing says when the system is done with it.
+        Task.detached {
+            try? await Task.sleep(for: lasting)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let copy = folder.appending(component: name)
+        try FileManager.default.copyItem(at: file, to: copy)
+        return copy
+    }
+
+    /// Copies from a time when the app closed before it could remove them.
+    static func clear(_ place: URL, before date: Date) {
+        let found = (try? FileManager.default.contentsOfDirectory(at: place, includingPropertiesForKeys: [.creationDateKey])) ?? []
+        for folder in found where folder.lastPathComponent.hasPrefix(prefix) {
+            guard let made = try? folder.resourceValues(forKeys: [.creationDateKey]).creationDate, made < date else { continue }
+            try? FileManager.default.removeItem(at: folder)
+        }
+    }
+}
+
+/// A file in the list, read from OpenCode only once a place to send it is chosen.
+struct OCFileShare: Transferable {
+    let api: OCAPI
+    let directory: String
+    let path: String
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .data) { share in
+            let original = try await OCFileOriginal.download(api: share.api, directory: share.directory,
+                                                             path: share.path)
+            return SentTransferredFile(try OCSharedCopy.make(of: original.file.url, named: original.filename))
+        }
+    }
+}
+
+struct OCFilePreview: View {
+    let api: OCAPI
+    let directory: String
+    let filePath: String
+
+    @Environment(\.duetPalette) private var palette
+    @AppStorage("duet.code.fontSize") private var fontSize: Double = 12.5
+    @AppStorage("duet.code.fontFamily") private var fontFamily = "SF Mono"
+    @AppStorage("duet.code.wrapLines") private var wrapLines = false
+    @State private var state: LoadState = .loading
+    @State private var reloadToken = 0
+    @State private var showSource = false
+    @State private var finder = OCFileTextFinder()
+    @State private var exporting = false
+    @State private var exportOriginal: OCFileOriginal?
+    @State private var exportError: String?
+
+    private enum LoadState {
+        case loading
+        case failed(String)
+        case ready(OCFileOriginal, OCFileOriginal.Preview, markdown: OCMarkdownLayout?)
+    }
+
+    private struct PreviewKey: Equatable {
+        let scopeID: UUID
+        let directory: String
+        let filePath: String
+        let revision: Int
+    }
+
+    private var fileName: String { OCPath.name(of: filePath) }
+    private var folder: String? {
+        let parent = (filePath as NSString).deletingLastPathComponent
+        return parent.isEmpty ? nil : parent
+    }
+    private var formatted: Bool { OCMarkdownPage.covers(fileName) && !showSource }
+    private var key: PreviewKey {
+        .init(scopeID: api.scopeID, directory: directory, filePath: filePath, revision: reloadToken)
+    }
+
+    var body: some View {
+        Group {
+            switch state {
+            case .loading:
+                ProgressView("Loading file")
+            case .failed(let message):
+                ContentUnavailableView {
+                    Label("Couldn’t load file", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(message)
+                } actions: {
+                    Button("Try again") { reloadToken += 1 }
+                        .buttonStyle(.bordered)
+                }
+            case .ready(let original, let preview, let markdown):
+                VStack(spacing: 0) {
+                    details(original, preview)
+                    Divider()
+                    reader(original, preview, markdown: markdown)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(palette.background)
+        .navigationTitle(fileName)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            if case .ready(let original, let preview, _) = state {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    if !formatted, let title = preview.findTitle {
+                        Button(title, systemImage: "magnifyingglass") { finder.show() }
+                            .accessibilityIdentifier("files.preview.find")
+                            .help(title)
+                    }
+                    Menu {
+                        Button("Save original…", systemImage: "square.and.arrow.down") {
+                            exportOriginal = original
+                            exporting = true
+                        }
+                        .accessibilityIdentifier("files.preview.save")
+                        ShareLink(item: original.file.url,
+                                  preview: SharePreview(original.filename, image: Image(systemName: "doc"))) {
+                            Label("Share original", systemImage: "square.and.arrow.up")
+                        }
+                        .accessibilityIdentifier("files.preview.share")
+                        if case .text = preview, !formatted {
+                            Toggle("Wrap lines", isOn: $wrapLines)
+                                .accessibilityIdentifier("files.preview.wrap")
+                        }
+                        Button("Refresh", systemImage: "arrow.clockwise") { reloadToken += 1 }
+                            .accessibilityIdentifier("files.preview.refresh")
+                    } label: {
+                        Label("File options", systemImage: "ellipsis.circle")
+                    }
+                    .accessibilityIdentifier("files.preview.options")
+                }
+            }
+        }
+        .task(id: key) { await load() }
+        .fileExporter(isPresented: $exporting, document: exportOriginal.map { OCFileDocument($0.file) },
+                      contentTypes: [exportOriginal?.exportKind ?? .data],
+                      defaultFilename: exportOriginal?.filename) { result in
+            if case .failure(let error) = result { exportError = error.localizedDescription }
+            exportOriginal = nil
+        } onCancellation: {
+            exportOriginal = nil
+        }
+        .alert("Couldn’t save the original", isPresented: Binding(
+            get: { exportError != nil },
+            set: { if !$0 { exportError = nil } }
+        )) {
+            Button("OK") { exportError = nil }
+        } message: { Text(exportError ?? "") }
+        .ocHiddenInAppSwitcher()
+        .accessibilityIdentifier("files.preview")
+    }
+
+    private func details(_ original: OCFileOriginal, _ preview: OCFileOriginal.Preview) -> some View {
+        let summary = switch preview {
+        case .image(_, let size): "\(Int(size.width)) × \(Int(size.height))"
+        case .text(_, _, true): "Showing first 512 KiB"
+        case .text(_, let lines, false): lines == 1 ? "1 line" : "\(lines) lines"
+        case .pdf, .binary: original.kind.localizedDescription ?? "File"
+        }
+        let readable = if case .text(let text, _, _) = preview { !text.isEmpty } else { false }
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                if let folder {
+                    Text(verbatim: folder).foregroundStyle(palette.ink)
+                        .lineLimit(1).truncationMode(.middle)
+                }
+                Text(verbatim: Int64(original.byteCount).formatted(.byteCount(style: .file)) + " · " + summary)
+                    .foregroundStyle(palette.muted)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("files.preview.details")
+            if readable, OCMarkdownPage.covers(fileName) {
+                Spacer(minLength: 0)
+                Picker("View", selection: $showSource) {
+                    Text("Preview").tag(false)
+                    Text("Source").tag(true)
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                .accessibilityIdentifier("files.preview.source")
+            }
+        }
+        .font(.caption)
+        .frame(maxWidth: 940, alignment: .leading)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 9)
+    }
+
+    @ViewBuilder
+    private func reader(_ original: OCFileOriginal, _ preview: OCFileOriginal.Preview, markdown: OCMarkdownLayout?) -> some View {
+        switch preview {
+        case .image(let image, let size):
+            OCWholePicture(image: image, size: size,
+                           label: "\(original.filename), image, \(Int(size.width)) by \(Int(size.height))")
+            .background(palette.subtle)
+            .accessibilityIdentifier("files.preview.image")
+        case .text(let content, _, _):
+            if content.isEmpty {
+                ContentUnavailableView("Empty file", systemImage: "doc", description: Text("This file has no content."))
+            } else if formatted {
+                GeometryReader { space in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            OCMarkdownPage(text: content, title: (fileName as NSString).deletingPathExtension,
+                                           prepared: markdown, width: OCMarkdownPage.readingWidth(space.size.width))
+                        }
+                        .frame(maxWidth: 660, alignment: .leading)
+                        .padding(24)
+                        .frame(maxWidth: .infinity)
+                    }
+                }
+                .accessibilityIdentifier("files.preview.markdown")
+            } else {
+                OCFileTextView(text: content, finder: finder, typeface: CodeTypeface.resolve(fontFamily),
+                               size: min(22, max(9.5, fontSize.isFinite ? fontSize : 12.5)), wraps: wrapLines)
+                    .id(original.file.url)
+            }
+        case .pdf:
+            OCPDFPages(url: original.file.url)
+        case .binary:
+            ContentUnavailableView("Preview unavailable", systemImage: "doc",
+                                   description: Text("Use File options to save or share the original."))
+                .accessibilityIdentifier("files.preview.binary")
+        }
+    }
+
+    private func load() async {
+        state = .loading
+        do {
+            let original = try await OCFileOriginal.download(api: api, directory: directory, path: filePath)
+            let formatted = OCMarkdownPage.covers(fileName)
+            let loaded = try await Task.detached(priority: .userInitiated) { () -> (OCFileOriginal.Preview, OCMarkdownLayout?) in
+                let preview = try original.preview()
+                if formatted, case .text(let text, _, _) = preview {
+                    return (preview, OCMarkdownLayout(text))
+                }
+                return (preview, nil)
+            }.value
+            try Task.checkCancellation()
+            state = .ready(original, loaded.0, markdown: loaded.1)
+        } catch {
+            if !Task.isCancelled { state = .failed(OCServerSelection.explain(error)) }
+        }
+    }
+}

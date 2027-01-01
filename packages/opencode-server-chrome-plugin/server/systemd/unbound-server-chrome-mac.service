@@ -1,0 +1,19 @@
+[Unit]
+Description=Server Chrome: the user's Mac for paired apps
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=/var/lib/unbound/opencode
+StartLimitIntervalSec=0
+
+[Service]
+User=unbound
+Group=unbound
+Environment=HOME=/var/lib/unbound/opencode/home SERVER_CHROME_STATE=/var/lib/unbound/opencode/server-chrome
+ExecStart=/opt/unbound/server-chrome/server/server-chrome.sh mac
+Restart=always
+RestartSec=15
+UMask=0077
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

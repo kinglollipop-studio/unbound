@@ -1,0 +1,18 @@
+{
+  "name": "@unbound/opencode-named-links",
+  "version": "0.1.6",
+  "private": true,
+  "description": "Named, recipient-scoped artifact sharing extension for the Unbound public-links plugin.",
+  "type": "module",
+  "exports": {
+    ".": "./owner-plugin.mjs",
+    "./server": "./owner-plugin.mjs"
+  },
+  "dependencies": {
+    "acorn": "8.19.2",
+    "css-tree": "3.2.1",
+    "esbuild": "0.28.2",
+    "parse5": "8.1.1"
+  },
+  "license": "AGPL-3.0-only"
+}

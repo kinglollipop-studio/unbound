@@ -1,0 +1,1 @@
+This iOS build includes Unbound’s widgets and Apple Watch companion.

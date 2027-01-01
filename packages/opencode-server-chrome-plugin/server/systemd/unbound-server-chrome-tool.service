@@ -1,0 +1,18 @@
+[Unit]
+Description=Server Chrome: browser tools for conversations
+After=unbound-server-chrome-chrome.service
+BindsTo=unbound-server-chrome-chrome.service
+PartOf=unbound-server-chrome-chrome.service
+
+[Service]
+User=unbound
+Group=unbound
+Environment=HOME=/var/lib/unbound/opencode/home SERVER_CHROME_STATE=/var/lib/unbound/opencode/server-chrome
+ExecStart=/opt/unbound/server-chrome/server/server-chrome.sh tool
+Restart=always
+RestartSec=3
+UMask=0077
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target

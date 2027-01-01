@@ -1,0 +1,45 @@
+# Keep exceptions specific to synthetic fixture values or exact upstream minified code.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Exact generic-rule fixture or vendored symbol"
+condition = "AND"
+regexTarget = "secret"
+paths = ["^apple/OpenCodeKit/Sources/OpenCodeKit/Terminal/xterm\\.js$"]
+regexes = ["^t\\.Sequencer=t\\.Throttler=void$", "^t\\.TwoKeyMap=void$"]
+
+[[allowlists]]
+description = "Exact generic-rule fixture or vendored symbol"
+condition = "AND"
+regexTarget = "secret"
+paths = ["^apple/OpenCodeKit/Tests/OpenCodeKitTests/OCPushClientTests\\.swift$"]
+regexes = ["^BHzyexiNA09\\+ilI4AwS1GsPAiWnid/IbNaYLSPxHZpl4B3dVENuO0EApPZrGn3Qw27p9reY86YIpngS3nSJ4c9E=$"]
+
+[[allowlists]]
+description = "Exact generic-rule fixture or vendored symbol"
+condition = "AND"
+regexTarget = "secret"
+paths = ["^apple/OpenCodeKit/Tests/OpenCodeKitTests/OCScreenWireTests\\.swift$"]
+regexes = ["^0123456789abcdef0123456789abcdef$"]
+
+[[allowlists]]
+description = "Exact generic-rule fixture or vendored symbol"
+condition = "AND"
+regexTarget = "secret"
+paths = ["^apple/OpenCodeKit/Tests/OpenCodeKitTests/OCServerChromeTests\\.swift$"]
+regexes = ["^0123456789abcdef0123456789abcdef$"]
+
+[[allowlists]]
+description = "Exact generic-rule fixture or vendored symbol"
+condition = "AND"
+regexTarget = "secret"
+paths = ["^apple/OpenCodeKit/Tests/OpenCodeKitTests/OCWatchTabHostedTests\\.swift$"]
+regexes = ["^0123456789abcdef0123456789abcdef$"]
+
+[[allowlists]]
+description = "Exact generic-rule fixture or vendored symbol"
+condition = "AND"
+regexTarget = "secret"
+paths = ["^apple/OpenCodeKit/Tests/OpenCodeKitTests/OCWatchTakeoverHostedTests\\.swift$"]
+regexes = ["^0123456789abcdef0123456789abcdef$"]

@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Download Unbound {{VERSION}} for Mac</title>
+<meta name="description" content="Download Unbound {{VERSION}} ({{BUILD}}) for Mac. Signed with Developer ID, notarized by Apple, and updated through Sparkle.">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #fff8eb;
+    --surface: #ffffff;
+    --ink: #311d1e;
+    --muted: #6f5d5e;
+    --accent: #ad1557;
+    --accent-ink: #ffffff;
+    --line: #eadfd2;
+    --code: #f5ede2;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1d1415;
+      --surface: #281c1e;
+      --ink: #fff8eb;
+      --muted: #d8c7c4;
+      --accent: #ef4f98;
+      --accent-ink: #2b101a;
+      --line: #443235;
+      --code: #332529;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 32px 18px;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
+  }
+  main {
+    width: min(100%, 680px);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 24px;
+    padding: clamp(24px, 5vw, 44px);
+    box-shadow: 0 18px 50px rgb(49 29 30 / 0.10);
+  }
+  .eyebrow {
+    margin: 0 0 8px;
+    font-size: 0.82rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  h1 { margin: 0 0 12px; font-size: clamp(2rem, 6vw, 2.75rem); line-height: 1.08; letter-spacing: -0.03em; }
+  h2 { margin: 32px 0 8px; font-size: 1.05rem; }
+  p { margin: 0 0 14px; }
+  .lead { color: var(--muted); font-size: 1.05rem; }
+  .button {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: center;
+    min-height: 54px;
+    margin: 24px 0 10px;
+    padding: 12px 20px;
+    border-radius: 14px;
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-weight: 700;
+    font-size: 1.02rem;
+    text-align: center;
+    text-decoration: none;
+  }
+  .button:hover { filter: brightness(1.06); }
+  .button:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+  .meta { margin: 0 0 18px; color: var(--muted); font-size: 0.93rem; }
+  .checksum {
+    padding: 14px 16px;
+    border-radius: 12px;
+    background: var(--code);
+    overflow-wrap: anywhere;
+    font: 0.86rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  .checksum strong { display: block; margin-bottom: 4px; font-family: inherit; }
+  .note { color: var(--muted); font-size: 0.93rem; }
+  .notes p { margin-bottom: 10px; }
+  code { font: inherit; }
+  footer { margin-top: 30px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.9rem; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <p class="eyebrow">Unbound for Mac</p>
+  <h1>Download Unbound {{VERSION}}</h1>
+  <p class="lead">A native Mac client for <a href="https://opencode.ai/">OpenCode</a>. This build includes stock OpenCode {{OPENCODE_VERSION}} for <strong>Get started</strong>, the bundled Mac tools, and automatic update checks.</p>
+  <a class="button" href="{{DOWNLOAD_URL}}">Download for Mac ({{ARCH_LABEL}})</a>
+  <p class="meta">Unbound {{VERSION}} (build {{BUILD}}) · {{ARCH_LABEL}} · Requires macOS {{MINIMUM_MACOS}} or later · {{SIZE}}</p>
+  <p class="note">Signed with a Developer ID certificate and notarized by Apple. Keep Gatekeeper enabled, open the download, and move Unbound to Applications before launching it.</p>
+
+  <h2>Verify the download</h2>
+  <p class="note">Check that the SHA-256 of <strong>{{DOWNLOAD_FILENAME}}</strong> matches this value before opening it:</p>
+  <div class="checksum"><strong>SHA-256</strong>{{SHA256}}</div>
+  <p class="note" style="margin-top:10px"><code>shasum -a 256 ~/Downloads/{{DOWNLOAD_FILENAME}}</code></p>
+
+  <h2>What’s new</h2>
+  <div class="notes">{{RELEASE_NOTES}}</div>
+
+  <h2>Updates</h2>
+  <p class="note">Unbound checks for signed updates automatically from <a href="{{APPCAST_URL}}">{{APPCAST_URL}}</a>. Updates are verified with Sparkle before they are offered, and installing one is your choice. Older builds that do not contain the updater need this download once by hand; your workspace is kept.</p>
+
+  <footer>
+    Unbound is an independent client and is not affiliated with OpenCode, Apple, or the listed service providers. OpenCode and other bundled software keep their own licenses; the app includes their license files. Push alerts are an iPhone and iPad feature that needs your own relay; the Mac app is quiet outside its window. Threat model and setup notes are in the project’s documentation.
+  </footer>
+</main>
+</body>
+</html>

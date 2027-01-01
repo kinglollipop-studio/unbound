@@ -1,0 +1,480 @@
+<!doctype html>
+<html lang="en" data-look="own">
+<head>
+<link rel="stylesheet" href="unbound.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Unbound · Setup guide</title>
+<meta name="description" content="Set up your own Unbound server on a Linux computer or rented server, then pair your iPhone or Mac.">
+<link rel="canonical" href="https://kinglollipop.com/unbound/start/">
+<meta property="og:url" content="https://kinglollipop.com/unbound/start/">
+<style>
+:root{color-scheme:light dark;--paper:#fcf2df;--text:#1c1916;--body:#524d44;--pine:#003c39;--pineink:#fffdf6;--rust:#a43e1f;--rule:#e0d5c2;--surface:#fffdf8;--slate:#525e68;--mint:#196a4d;--coral:#f5653e;--glass:#fffaf0;--appbg:#f9f9f7;--app:#fff;--appline:#e5e3dc;--apptxt:#1f1e1c;--appmut:#5f5d57;--appsoft:#f0efeb;--appbtn:#1a1918;--btnfg:#fff;--status:#e7f3e9;--roof:#fbf4df;--sky:#ffdfa8;--midmount:#99b9a0;--mount:#4b8d7d;--water:#accbb4;--far:#ecd5a8;--forest:#286b60;--near:#003c39;--shade:rgba(54,35,14,.08);--font:"DM Sans",-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
+@media(prefers-color-scheme:dark){:root{--paper:#111e20;--text:#fcf4e5;--body:#d0d4cc;--pine:#a6e5cd;--pineink:#0b2f28;--rust:#ffab87;--rule:#415150;--surface:#1d2b2c;--slate:#c4cdd7;--mint:#8fdfb8;--glass:#1c2929;--appbg:#0c0c0c;--app:#212121;--appline:#414141;--apptxt:#f4f3f1;--appmut:#c3c1be;--appsoft:#282828;--appbtn:#f4f3f1;--btnfg:#151515;--status:#1b392b;--sky:#625149;--midmount:#365b60;--mount:#2a494c;--water:#365a5d;--far:#5a6764;--forest:#143c40;--near:#061719;--shade:#0003}}
+*{box-sizing:border-box}
+body{margin:0;position:relative;isolation:isolate;min-height:100svh;background:var(--paper);color:var(--text);font:1rem/1.5 var(--font);letter-spacing:-.013em;-webkit-font-smoothing:antialiased}
+h1,h2,p,figure,dl,dd{margin:0}
+button,summary{font:inherit;letter-spacing:inherit;color:inherit;text-align:left;cursor:pointer;min-height:44px;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+button{background:none;border:none;padding:0}
+button:focus-visible,summary:focus-visible{outline:3px solid var(--rust);outline-offset:4px}
+h1:focus{outline:none}
+svg{display:block;flex-shrink:0}
+[hidden]{display:none!important}
+.wrap{width:min(1112px,90%);margin:auto}
+header,.brand,.link,.status,.advance,.next,.progress,.brandline,.fakeRow,.inrow,.inbtn,.pills,.seg,.metatop,summary{display:flex;align-items:center}
+header{justify-content:space-between;gap:12px;min-height:105px;border-bottom:1px solid var(--rule)}
+.brand{font-size:1.33rem;font-weight:750;letter-spacing:-.055em;gap:9px}
+.brand svg{width:45px;height:44px}
+.brandline{gap:20px}
+.brandline>span{font-size:.96rem;font-weight:570;letter-spacing:-.02em;color:var(--body);border-left:1px solid var(--rule);padding-left:20px}
+.link,summary{font-size:.96rem;font-weight:660;gap:9px;color:var(--pine)}
+.link svg,summary svg,.next svg,.inrow svg,.inbtn svg,.fakeRow svg{width:20px;height:20px}
+#home{white-space:nowrap}
+main{padding:clamp(62px,9vh,128px) 0 clamp(180px,24vh,360px)}
+.grid{display:grid;grid-template-columns:.92fr 1.1fr;gap:clamp(36px,6vw,100px);align-items:start}
+.intro{padding-top:clamp(12px,3.1vw,48px)}
+h1{font-size:clamp(2.75rem,4.5vw,3.85rem);line-height:1.05;font-weight:790;letter-spacing:-.055em;text-wrap:balance}
+.lead{font-size:1.14rem;color:var(--body);line-height:1.54;margin-top:21px;max-width:37ch;letter-spacing:-.015em}
+.compare{display:inline-flex;margin-top:23px;text-decoration:underline;text-underline-offset:5px;text-decoration-thickness:1px}
+.choices{display:grid;gap:14px}
+.choice{width:100%;display:grid;grid-template-columns:86px 1fr 22px;align-items:center;gap:20px;min-height:142px;padding:22px 23px 22px 21px;border-radius:24px;border:1px solid var(--rule);background:var(--surface);box-shadow:0 2px 3px #37290c04,0 10px 22px -16px var(--shade);transition:border-color .16s,transform .16s,box-shadow .16s}
+.device{width:100%;height:auto}
+.status{gap:7px;color:var(--rust);font-weight:690;font-size:.82rem;line-height:1.3;letter-spacing:.002em}
+.status:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.status.m{color:var(--mint)}.status.p{color:var(--slate)}.status.p:before{border:1.5px solid;box-sizing:border-box;background:none}
+.choice strong{display:block;font-size:clamp(1.1rem,1.56vw,1.29rem);font-weight:720;letter-spacing:-.035em;line-height:1.23;margin:5px 0}
+.desc{display:block;font-size:.958rem;color:var(--body);line-height:1.42;text-wrap:pretty}
+.choice>svg:last-child{width:22px;height:22px;color:var(--pine)}
+.scene{position:absolute;z-index:-1;bottom:0;left:0;width:100%;height:clamp(230px,32vh,430px);overflow:hidden;pointer-events:none}
+.scene svg{width:100%;height:100%}
+.step{padding-top:clamp(38px,6vh,75px);padding-bottom:145px}
+.step .grid{grid-template-columns:1fr 1fr;gap:clamp(48px,8vw,116px);align-items:center}
+.step h1,.comparison h1{font-size:clamp(2.25rem,3.65vw,3.23rem);line-height:1.09}
+.step .lead{font-size:1.09rem;max-width:43ch;margin-top:15px}
+.step strong{color:var(--text);font-weight:690}
+.metatop{justify-content:space-between;gap:10px;font-size:.88rem;font-weight:650;margin-bottom:11px;flex-wrap:wrap;color:var(--pine)}
+.metatop span:last-child{color:var(--body);font-variant-numeric:tabular-nums}
+.progress{gap:5px;margin-bottom:33px}
+.progress i{flex:1;height:4px;background:var(--rule);border-radius:5px}
+.progress .done{background:var(--pine)}
+.progress .here{background:var(--coral)}
+.advance{margin-top:24px;gap:20px;justify-content:space-between}
+.next{font-weight:670;font-size:1rem;border-radius:50px;background:var(--pine);color:var(--pineink);padding:14px 23px;gap:13px;justify-content:center;margin-left:auto}
+.next:only-child{margin:0}
+.hint{color:var(--body);font-size:.958rem;margin-top:15px;line-height:1.5}
+details{border-top:1px solid var(--rule);margin-top:20px}
+details+details{margin-top:0}
+summary{justify-content:space-between;list-style:none;gap:16px;min-height:52px;padding:8px 0}
+summary::-webkit-details-marker{display:none}
+details[open] summary svg{transform:rotate(45deg)}
+details p{font-size:.96rem;line-height:1.55;padding:0 0 16px;color:var(--body)}
+.pills{gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.preview{color:var(--rust);font-size:.85rem;font-weight:700}
+.plate{position:relative;width:100%;min-width:0;display:grid;justify-items:center;gap:14px}
+.mock{width:100%;max-width:466px;background:var(--appbg);color:var(--apptxt);border-radius:23px;box-shadow:0 16px 34px -10px var(--shade),0 3px 12px var(--shade);border:1px solid var(--appline);padding:18px 22px 26px;text-align:left;font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;font-size:15px;line-height:1.4}
+.mock strong{color:var(--apptxt)}
+.mock.phone{max-width:365px;border-radius:32px;padding:24px 19px}
+.chrome{display:flex;gap:5px}
+.chrome i{height:10px;width:10px;border-radius:50%;background:#fc6059}
+.chrome i+i{background:#ffbf2f}.chrome i+i+i{background:#26c940}
+.inlogo{margin:0 auto;width:61px}
+.inhead{text-align:center;font-size:1.52em;font-weight:690;line-height:1.15;letter-spacing:-.04em}
+.inmut{font-size:.93em;color:var(--appmut);margin:.55em 0 1.15em}
+.center{text-align:center}
+.inbtn{width:fit-content;margin:12px 0 0;padding:11px 19px;justify-content:center;border-radius:35px;font-weight:620;background:var(--appbtn);color:var(--btnfg);gap:8px}
+.inbtn.center{margin:17px auto 13px;width:78%}
+.mutedSmall{font-size:.81em;color:var(--appmut)}
+.linkText{font-size:.92em;font-weight:570;margin:14px 0 0}
+.inbox{border:1px solid var(--appline);background:var(--app);border-radius:20px;padding:17px;margin-top:17px;overflow-wrap:anywhere}
+.inrow{gap:10px;font-size:1.05em;font-weight:665;line-height:1.3}
+.field{padding:10px 13px;background:var(--appsoft);border-radius:11px;color:var(--appmut);font-size:.92em}
+.addr{font: .9em/1.5 ui-monospace,monospace;overflow-wrap:anywhere;margin:14px 0}
+figcaption{color:var(--body);font-size:.84rem;text-align:center;font-weight:540}
+.seg{width:100%;margin-top:20px;background:color-mix(in srgb,var(--rule) 55%,transparent);border-radius:14px;padding:4px;gap:4px}
+.seg button{flex:1;text-align:center;font-size:.97rem;font-weight:620;border-radius:11px;line-height:1.3}
+.seg [aria-pressed=true]{background:var(--surface);box-shadow:0 2px 5px var(--shade);color:var(--pine)}
+.codeclip{background:#142b2b;color:#faf6ea;padding:20px;font:clamp(.9rem,1.3vw,1.05rem)/1.7 ui-monospace,monospace;overflow-wrap:anywhere;border-radius:20px;box-shadow:0 10px 18px var(--shade);width:100%}
+.codeclip .chrome{margin-bottom:28px}.codeclip .ex{margin-top:20px;color:#ffc8a8;font:600 .89rem/1.45 var(--font)}
+.comparison h1{margin:0 0 10px}.comparison{padding-top:44px}
+.comparison>.lead{max-width:65ch;margin-top:10px}
+.opts{margin:32px 0 16px;display:grid;gap:16px;grid-template-columns:repeat(3,minmax(0,1fr))}
+.option{padding:24px;border-radius:22px;border:1px solid var(--rule);background:var(--surface);display:flex;flex-direction:column}
+.option h2{font-size:1.26rem;line-height:1.23;letter-spacing:-.035em;margin:7px 0 18px;min-height:2.5em}
+dl{flex:1}dl>div{padding:12px 0;border-top:1px solid var(--rule);line-height:1.4;display:grid;grid-template-columns:82px 1fr;gap:8px;font-size:.92rem}
+dt{font-weight:650}dd{color:var(--body)}
+.option .next{width:100%;margin-top:18px;padding:12px 14px}
+.comparison .hint{max-width:78ch}
+.fakeRow{gap:10px;width:100%;padding:13px;border-top:1px solid var(--appline)}
+.fakeRow:first-child{border:0}.fakeRow .logo{display:grid;place-items:center;border-radius:11px;background:var(--appsoft);width:35px;height:35px;flex:none}
+.fakeRow small{background:var(--status);color:var(--mint);font-weight:680;border-radius:20px;padding:4px 7px;font-size:.78em;margin-left:auto}
+.fakeRow .inmut{font-size:.84em;margin:2px 0 0}
+.mock .zero{padding:0}
+.check .inhead{text-align:left;font-size:1.85em;margin:4px 0}
+.check .inbox{margin-top:8px}
+.check .inbtn{margin:0 13px 13px;width:auto}
+.check .sub{font-size:.89em;font-weight:640;display:flex;justify-content:space-between;gap:6px;margin-top:21px}
+.check .sub span{color:var(--appmut);font-weight:470}
+.check .orange{font-size:.9em;color:var(--rust);font-weight:650}
+.schematic{width:95%;max-width:405px;margin:auto}
+.method{margin-top:15px;font-size:1.04rem;line-height:1.52;color:var(--body)}
+@media(hover:hover){.choice:hover{transform:translateY(-2px);border-color:var(--pine);box-shadow:0 12px 22px var(--shade)}.link:hover,summary:hover{text-decoration:underline;text-underline-offset:4px}.next:hover{filter:brightness(1.2)}}
+@media(max-width:1060px){.grid{grid-template-columns:.8fr 1.1fr;gap:35px}.choice{grid-template-columns:70px 1fr 19px;gap:14px;padding:20px 16px}.step .grid{gap:40px}.option{padding:17px}dl>div{grid-template-columns:70px 1fr}}
+@media(max-width:830px){
+.wrap{width:min(540px,100% - 40px)}
+header{min-height:76px}
+.brandline{gap:14px}.brandline>span{font-size:.88rem;padding-left:14px}
+.brand{font-size:1.2rem;gap:7px}.brand svg{width:37px}
+main,.step,.comparison{padding:34px 0 145px}
+.grid,.step .grid{display:flex;flex-direction:column;align-items:stretch;gap:0}
+.intro{padding:0;display:contents}
+h1,.step h1,.comparison h1{font-size:clamp(2.15rem,9.2vw,2.8rem);line-height:1.08;letter-spacing:-.05em}
+.lead,.step .lead{margin-top:12px;font-size:1.03rem;line-height:1.45;max-width:100%}
+.choices{margin-top:24px;gap:11px}
+.choice{grid-template-columns:65px 1fr 16px;gap:12px;padding:17px 14px 17px 11px;min-height:116px;border-radius:21px}
+.choice strong{font-size:1.08rem;line-height:1.2;margin:4px 0}
+.choice>svg:last-child{width:18px}
+.desc{font-size:.91rem;line-height:1.36}
+.status{font-size:.78rem}
+.compare{order:5;align-self:center;margin-top:13px}
+.scene{height:168px}
+.step .copy{display:contents}
+.step .plate{order:2;margin-top:21px}
+.step .actions{order:3}
+.step .next{flex:1;max-width:320px}
+.step .next:only-child{margin:auto;max-width:100%}
+.step h1{font-size:clamp(1.9rem,7.7vw,2.35rem);text-wrap:pretty}
+.step{padding-top:24px}
+.progress{margin-bottom:24px}.metatop{font-size:.83rem}
+.mock,.mock.phone{font-size:14px;max-width:400px;padding:16px}
+.mock .inhead{font-size:1.45em}
+.inlogo{width:46px}
+.inbox{margin-top:12px;padding:15px}
+.mock .inmut{margin-bottom:11px}
+.mock .fakeRow .inmut{margin:2px 0 0}
+.schematic{max-width:300px}
+.opts{grid-template-columns:1fr;gap:14px;margin:22px 0 12px}
+.option{padding:19px}.option h2{min-height:0;margin-bottom:13px;font-size:1.12rem}
+dl>div{grid-template-columns:78px 1fr;padding:9px 0}
+.option .next{margin-top:10px}
+#home{font-size:.92rem}
+@media(max-width:450px){.inner .brandline>span{display:none}}
+}
+@media(max-width:369px){.wrap{width:calc(100% - 32px)}.choice{grid-template-columns:49px 1fr 14px;gap:9px;padding:16px 12px}.choice strong{font-size:1.025rem}.desc{font-size:.875rem}.advance{gap:12px}.next{padding:13px 14px}.fakeRow{padding:11px 9px}.fakeRow small{font-size:.72em}.brandline{gap:10px}.brandline>span{padding-left:10px}.metatop{font-size:.79rem}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+.choice strong,.option h2{text-wrap:balance}
+summary{padding-right:6px}
+@media(min-width:831px){
+.inner .scene{height:clamp(195px,24vh,280px)}
+.inner main{padding-bottom:clamp(195px,24vh,280px)}
+.opts{column-gap:16px;row-gap:0}
+.option{display:grid;grid-row:span 7;grid-template-rows:subgrid}
+.option dl{display:grid;grid-row:span 4;grid-template-rows:subgrid}
+.option h2{min-height:0}
+.option .next{align-self:end}
+dl>div{grid-template-columns:84px 1fr}
+}
+@media(max-width:830px){
+dl>div{grid-template-columns:85px 1fr}
+.step .plate{gap:10px}
+.step .copy .pills{margin-bottom:10px}
+.progress{margin-bottom:17px}
+.step .seg{margin-top:16px}
+.step .method,.step .hint{margin-top:12px}
+}
+@media(max-width:359px){.choice{padding-left:9px}.inbtn{padding-inline:13px}.seg button{font-size:.9rem}}
+.opts{grid-template-columns:repeat(2,minmax(0,1fr))}
+body:not(.inner) main{padding-top:clamp(62px,13vh,165px)}
+.intro{padding-top:12px}
+.choice{min-height:164px}
+.status.m:before{background:transparent;border:1.6px solid currentColor}
+.codeclip{margin-top:20px;padding:16px 18px 21px}
+.commandhead{display:flex;justify-content:space-between;align-items:center;gap:15px;font:600 .91rem/1.25 var(--font);color:#c5dbd4;margin-bottom:10px}
+.copycmd{border:1px solid #527774;border-radius:15px;background:#244844;padding:0 16px;color:white;min-width:75px;text-align:center}
+.codeclip code{font-size:1em;line-height:1.6;user-select:all;-webkit-user-select:all}
+#response:not(:empty){color:#ffe1bf;font:600 .89rem/1.42 var(--font);margin-top:12px}
+code{font-family:ui-monospace,"SF Mono",monospace;font-size:.93em;overflow-wrap:anywhere}
+details code{color:var(--text);background:color-mix(in srgb,var(--surface) 74%,transparent);padding:.1em .22em;border-radius:4px}
+.paperpanel{width:100%;background:var(--surface);border:1px solid var(--rule);border-radius:24px;padding:24px 26px;box-shadow:0 10px 26px -12px var(--shade)}
+.paperpanel h2{font-size:1.34rem;letter-spacing:-.038em;line-height:1.21}
+.row{margin-top:16px;padding-top:16px;border-top:1px solid var(--rule)}
+.row>strong{font-size:1.025rem;line-height:1.32;display:block}
+.row p{color:var(--body);font-size:.97rem;line-height:1.48;margin-top:6px;text-wrap:pretty}
+.paperpanel .hint{line-height:1.42}
+.step .plate{min-width:0}
+.step .grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(45px,6vw,94px)}
+.step .lead,.step .method,.step .hint,.preview{text-wrap:pretty}
+.preview{line-height:1.45}
+.fold p{padding-bottom:14px}
+.step:has(.good[open]) .grid,.step:has(.paperpanel) .grid{align-items:start}
+.step:has(.paperpanel) .plate{margin-top:6px}
+.mock .fakeRow{justify-content:space-between}
+@media(max-width:830px){
+body:not(.inner) main{padding-top:36px}
+.choice{min-height:146px}
+.opts{grid-template-columns:1fr}
+.step .grid{gap:0}
+.step:has(.paperpanel) .plate{margin-top:22px}
+.paperpanel{padding:20px;border-radius:21px}
+.paperpanel h2{font-size:1.2rem}
+.row{margin-top:14px;padding-top:14px}
+.row p{font-size:.94rem}
+.metatop{font-size:.81rem}
+.advance{gap:14px}
+.step .next{padding:14px 18px;gap:9px}
+}
+@media(max-width:390px){
+.step .next{font-size:.94rem;padding-inline:11px}
+.step .next svg{width:17px}
+}
+@media(max-width:830px){.step:has(.paperpanel) .grid,.step:has(.good[open]) .grid{align-items:stretch}.metatop{gap:5px}.commands{width:100%}.preview{line-height:1.35}.step .codeclip code{font-size:.87rem}.step .codeclip{padding:13px 16px 16px}.paperpanel .row{margin-top:13px;padding-top:13px}} .step .codeclip code{display:block;line-height:1.5} .step .plate .row p{line-height:1.42} #command{word-spacing:-.08em} </style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="mark" viewBox="0 0 100 100"><g stroke-linecap="round" fill="none"><path d="M7 53C21 59 39 48 39 33C39 13 24 19 24 46C24 89 58 89 63 36C67 20 56 44 59 59C65 76 82 69 93 56" stroke="currentColor" stroke-width="7"/><path d="M76.5 24 77 14M82 26.4 92.4 15.4M85 32.5 95 31.9" stroke="#f5653e" stroke-width="5.9"/></g></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+<symbol id="back" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
+<symbol id="chev" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+<symbol id="compare" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M12 4v16M3 10h18"/></symbol>
+<symbol id="qrcode" viewBox="0 0 24 24"><path d="M3 8V4h5m8 0h5v4M3 16v4h5m8 0h5v-4M7 8h3v3H7zm7 0h3v3h-3zm-7 6h3v3H7zm7 0v2h3"/></symbol>
+<symbol id="rack" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6.5" rx="2"/><rect x="3" y="13.5" width="18" height="6.5" rx="2"/><path d="M7 7h.1m3 0h7M7 17h.1m3 0h7"/></symbol>
+<symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4m-3 0h6"/></symbol>
+<symbol id="bell" viewBox="0 0 24 24"><path d="M5 16c2-2 1-5 2-9a5.2 5.2 0 0 1 10 0c1 4 0 7 2 9H5Zm5 4q2 2 4 0"/></symbol>
+<symbol id="mac" viewBox="0 0 96 85"><ellipse fill="var(--shade)" cx="48" cy="72" rx="43" ry="4"/><g stroke="#153b38" stroke-linejoin="round" stroke-width="2.3"><rect x="12" y="14" width="72" height="52" rx="6" fill="#fff3d9"/><path fill="#ffd49a" d="M17 20h62v40H17z"/><circle fill="#f56943" stroke="none" cx="56" cy="35" r="9"/><path fill="#78a694" stroke="none" d="M18 44 31 37 44 43 58 47 78 34V59H18"/><path d="M18 47 31 44 49 51 71 44 78 45V59H18" fill="#206457" stroke="none"/><path d="M4 65H92Q91 73 82 73H14Q6 73 4 65" fill="#dbe6da"/><path d="M38 65h20l-2 3H40Z" fill="#153b38" stroke="none"/></g></symbol>
+<symbol id="phone" viewBox="0 0 36 66"><rect x="2" y="2" width="32" height="62" rx="7" fill="#fff5e0" stroke="#153b38" stroke-width="2.8"/><rect x="5" y="5" width="26" height="56" rx="4" fill="#ffd39b"/><rect x="13" y="6" width="10" height="3" rx="1.5" fill="#153b38"/><circle cx="14" cy="30" r="6" fill="#f5653e"/><path fill="#83ad99" d="m5 39 14-4 12 7v10H5"/><path fill="#206457" d="m5 44 10 2 16-6v16q0 5-4 5H9q-4 0-4-5Z"/></symbol>
+
+<symbol id="server" viewBox="0 0 96 85"><ellipse fill="var(--shade)" cx="48" cy="74" rx="38" ry="4"/><g stroke="#153b38" stroke-width="2.2" stroke-linejoin="round"><path d="M14 27 26 13H72L82 27" fill="#ffe0aa"/><rect x="14" y="26" width="68" height="15" rx="4" fill="#fff6e8"/><rect x="14" y="42" width="68" height="15" rx="4" fill="#b3d2c0"/><rect x="14" y="58" width="68" height="15" rx="4" fill="#81b39f"/><path d="M40 34h31M40 50h31M40 66h31" stroke-linecap="round"/></g><g fill="#163f37"><circle cx="24" cy="34" r="2.5"/><circle cx="24" cy="50" r="2.5"/><circle cx="24" cy="66" r="2.5"/></g><g fill="#f5653e"><circle cx="31" cy="34" r="2.5"/><circle cx="31" cy="50" r="2.5"/><circle cx="31" cy="66" r="2.5"/></g></symbol>
+</defs></svg>
+<div class="wrap">
+<header><div class="brandline"><div class="brand"><svg aria-hidden="true"><use href="#mark"/></svg>Unbound</div><span>Setup guide</span></div><button class="link" id="home" hidden></button></header>
+<main id="app"></main>
+</div>
+<div class="scene" aria-hidden="true"></div>
+<script>
+const $=s=>document.querySelector(s), app=$('#app')
+const icon=name=>`<svg aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><use href="#${name}"/></svg>`
+const device=name=>`<svg aria-hidden="true" class="device" viewBox="0 0 96 85"><use href="#${name}"/></svg>`
+const logo='<svg class="inlogo" viewBox="0 0 100 100" aria-hidden="true"><use href="#mark"/></svg>'
+const chrome='<div class="chrome"><i></i><i></i><i></i></div>'
+const paths=[
+ ['On your Mac','Mac app','The easiest way to try it. Work stops when you quit the app. Your iPhone can’t connect.','mac','m','Mac only','No server rental','Only while the app is open and your Mac is awake','Mac only','Open the Mac app and sign in'],
+ ['On a server that’s always on','Server setup','For iPhone and Mac access day and night. Rent a Linux server or use a spare computer.','server','s','Linux server','US$24/month in our example, or use a spare computer','Yes, if you leave the server on and online','iPhone and Mac, over a private connection','Set up Tailscale, paste one command and pair your device']
+]
+const state={path:null,n:0,mode:'scan',mac:'welcome',device:'iphone',review:false}
+const label=i=>`<span class="status ${paths[i][4]}">${paths[i][1]}</span>`
+function draw(content,style='',initial=false){
+  document.body.classList.toggle('inner',!!style)
+  $('#home').hidden=!style
+  $('#home').innerHTML=icon('back')+(style==='step'?'Change setup':'All options')
+  app.className=style
+  app.innerHTML=content
+  const h=$('h1');h.tabIndex=-1
+  if(!initial){h.focus({preventScroll:true});window.scrollTo(0,0)}
+}
+function home(initial=false){
+ state.path=null;state.n=0;state.review=false
+ draw(`<div class="grid"><div class="intro"><h1>Where should Unbound run?</h1><p class="lead">Choose the computer where OpenCode will do the work for you.</p><button class="link compare" data-act="compare">${icon('compare')}Compare your options</button></div><div class="choices">${paths.map(([t,s,d,img],i)=>`<button class="choice" data-path="${i}">${device(img)}<span>${label(i)}<strong>${t}</strong><span class="desc">${d}</span></span>${icon('chev')}</button>`).join('')}</div></div>`,'',initial)
+}
+const prices='DigitalOcean Basic Regular, checked December 29, 2026. Prices and availability vary. AI costs are separate.'
+function compare(){
+ draw(`<h1>Compare your options</h1><p class="lead">Try it on your Mac, or use a server for iPhone and Mac access day and night.</p><div class="opts">${paths.map((p,i)=>`<section class="option">${label(i)}<h2>${p[0]}</h2><dl>${['Cost','Always on','Works on','Setup'].map((k,j)=>`<div><dt>${k}</dt><dd>${p[6+j]}</dd></div>`).join('')}</dl><button class="next" data-path="${i}">${i?'Set up a server':'See Mac steps'}${icon('arrow')}</button></section>`).join('')}</div><p class="hint">${prices}</p><p class="hint">This guide doesn’t include the Unbound app download for iPhone or Mac. You’ll need the app installed before pairing.</p>`,'comparison')
+}
+const help=(title,text)=>`<details><summary>${title}${icon('plus')}</summary><p>${text}</p></details>`
+const macHelp=help('Will my Mac work?',`Open the Apple menu and choose <strong>About This Mac</strong>. Look for an Apple M‑series chip and macOS 27 or later. An Intel Mac can’t run this app. If the version is older, check <strong>System Settings → General → Software Update</strong>.`)
+const osHelp=help('How do I check my iOS version?',`On your iPhone, open <strong>Settings → General → About</strong>. Look for iOS 27 or later. If it’s older, check <strong>Software Update</strong> under <strong>General</strong>.`)
+const tailHelp=help('Can’t reach the server?',`Open Tailscale on your iPhone or Mac. Turn it on and check that the server is online in the same private network. In the server console, <code>tailscale status</code> should print this server; Tailscale on your iPhone or Mac should show it connected. If setup stopped before it made a private address, run the setup command again. Don’t make the server public.`)
+const expire=help('Code or link expired?',`In the Linux server’s console, run <code>sudo unbound-server pair</code>. If you’re signed in as root, leave off <code>sudo</code>. No need to reinstall. If you see <strong>Use another link</strong> in Unbound, choose it first. Then scan or paste the new link. Each one works once and lasts five minutes.`)
+const frame=(body,caption,cls='')=>`<figure class="plate"><div class="mock ${cls}">${body}</div><figcaption>${caption}</figcaption></figure>`
+const segLabel={mac:'Mac screen',mode:'Pairing method',device:'Device to pair'}
+const segment=(name,arr)=>`<div class="seg" role="group" aria-label="${segLabel[name]||name}">${arr.map(([key,text])=>`<button data-seg="${name}" data-val="${key}" aria-pressed="${state[name]===key}">${text}</button>`).join('')}</div>`
+const inTitle=`${logo}<div class="inhead">Unbound</div>`
+const sub=`<div class="center inmut">Connect to OpenCode to open your projects and conversations.</div>`
+const note=text=>`<p class="hint">${text}</p>`
+const panel=(title,content,footer='')=>`<figure class="plate"><div class="paperpanel"><h2>${title}</h2>${content}</div>${footer?`<figcaption>${footer}</figcaption>`:''}</figure>`
+const item=(name,content)=>`<div class="row"><strong>${name}</strong><p>${content}</p></div>`
+const warn=text=>`<p class="preview">${text}</p>`
+const macStep=()=>({
+ title:'Start Unbound on your Mac',
+ lead:`You’ll need an Apple silicon Mac with macOS 27 or later and a copy of Unbound that includes OpenCode.`,
+ more:note('This guide doesn’t include a Mac download. If you don’t have the app yet, install it before you start.')+segment('mac',[['welcome','Welcome screen'],['servers','Server screen']])+`<p class="method">${state.mac==='welcome'?'Open Unbound and click <strong>Get started</strong>. If you see the server screen instead, click <strong>Run on this Mac</strong>.':'Click <strong>Run on this Mac</strong>. On the welcome screen, the same action is called <strong>Get started</strong>.'}</p>`,
+ image:state.mac==='welcome'?frame(`${chrome}${logo}<div class="inhead">Welcome to Unbound</div><div class="center inmut">A place to talk through work and have it done, on this Mac.</div><div class="inbtn center">Get started</div><div class="center mutedSmall">Unbound remembers preferences between chats. OpenCode can send recent chat text from your projects to the AI model it uses for daily cleanup. Turn it off in Settings → Server → Advanced → Experiments.</div><div class="center linkText">Connect to another computer</div>`,'First launch · Mac app'):frame(`${chrome}${inTitle}${sub}<div class="inbox"><div class="inrow"><svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.7"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></svg><div>Run on this Mac<div class="mutedSmall" style="font-weight:400">Start the included OpenCode server</div></div>${icon('chev')}</div></div>`,'Server screen · Mac app'),
+ help:macHelp+help('What if I built the app myself?',`The app built from source doesn’t include OpenCode. Even if you see a local start button, choose <strong>Connect to another computer</strong>. You’ll need an existing server and a private pairing link.`)
+})
+const prep=()=>({
+ title:'Before you start',
+ lead:'A computer makes this easier. You can open the server’s console there, paste one command, and then pair your iPhone or Mac.',
+ more:note('<strong>Only have your phone?</strong> If your host’s console lets you copy and paste on your phone, you can paste the pairing link into Unbound instead of scanning a code.'),
+ image:panel('What you’ll need',
+ item('An iPhone or Mac with Unbound','Open your copy on iOS 27 or later, or on an Apple silicon Mac with macOS 27 or later. This guide only sets up the server; it doesn’t include the Unbound app, so install it before you pair.')+
+ item('A free Tailscale account','Tailscale connects your iPhone or Mac and server privately. For personal, noncommercial use, the free plan is enough. Install Tailscale on your iPhone or Mac—from the App Store on iPhone or tailscale.com/download/mac on Mac—sign in with the same account, and turn it on. Keep it on while you use Unbound. Setup installs Tailscale on the Linux server for you.')+
+ item('A Linux server','Use a spare computer you can leave on, or rent one. Our example costs <strong>US$24 a month</strong>.'),prices),
+ help:macHelp+osHelp+help('What’s a server console?',`It’s a window on the hosting website where you type instructions. The command runs on the server, not on your phone or Mac.`)
+})
+const linux=()=>({
+ title:'Open the server console',
+ lead:'The console is where you type instructions for your server. Start with a fresh Linux server that you can manage as an administrator.',
+ more:note('DigitalOcean calls a server a <strong>Droplet</strong>. We’re using it as an example. If you already have a server, see the other options below.'),
+ image:panel('Example: DigitalOcean',
+ item('1. Choose a Droplet','Sign in to DigitalOcean and start creating a Droplet. Choose a region near you and <strong>Ubuntu 24.04 LTS</strong> for Intel or AMD (x86‑64).')+
+ item('2. Choose a size','Start with <strong>2 CPUs, 4 GB of memory and 20 GB of disk</strong>. The Basic Regular plan with 2 vCPUs, 4 GiB and 80 GiB was <strong>US$24/month</strong> on December 29, 2026.')+
+ item('3. Open the console','Choose how to sign in and check the total before creating the Droplet. Open it, then choose <strong>Web Console</strong> or <strong>Actions → Connect</strong>. Wait for a line where you can type.'),
+ 'This is a suggested starter size for chat with an online AI provider, not a tested minimum.'),
+ help:help('Using another host?',`<strong>Akamai / Linode:</strong> Open the server and choose <strong>Launch LISH Console</strong>. Sign in as <code>root</code> using the password you set. A similar plan starts at US$24/month, depending on region.<br><br><strong>Hetzner:</strong> Open the server, use the console icon at the top right and sign in with the root password. CPX22 starts at €16.99/month before VAT.<br><br>Prices checked December 29, 2026. Check the final price and availability with the host.`)+
+ help('Using a spare computer?',`Use Ubuntu 24.04 LTS on a 64-bit Intel, AMD or ARM computer, or Debian 13 on 64-bit Intel or AMD. Leave it awake and online. Open <strong>Terminal</strong> on that Linux computer, not on your Mac.`)+
+ help('Which systems work?',`The full setup was walked through on Ubuntu 24.04 LTS and Debian 13 for x86‑64 (also called amd64). Ubuntu 24.04 LTS on ARM (arm64) passed an earlier private HTTPS test; Debian 13 on ARM hasn’t had a full test yet. Choose an x86‑64 server if you’re unsure. Don’t install over an existing OpenCode setup or another service using Tailscale HTTPS on port 443. Setup also stops if another program already uses port 4096; use an empty server.`)+
+ help('Can’t open the console?',`DigitalOcean’s console needs SSH and its Droplet agent. If the host gives you an SSH command, paste <em>that</em> into Terminal on your computer and sign in first. Wait for the Linux server’s prompt. If your phone can’t use the console, switch to a computer before going any further.`)
+})
+const command='curl -fsSL https://kinglollipop.com/unbound/setup | bash'
+const install=()=>({
+ title:'Set up the server',
+ lead:'Copy this line. Paste it into the <strong>Linux server’s console</strong>, not into Unbound or the address bar. Press Return.',
+ more:`<div class="codeclip"><div class="commandhead"><span>Linux console</span><button class="copycmd" data-act="copy" aria-label="Copy setup command">Copy</button></div><code id="command">${command.replace('.com/','.com/<wbr>')}</code><div role="status" id="response"></div></div>`+
+ note('Keep the console open. Setup downloads about 130 MB and may ask for your Linux administrator password.'),
+ image:panel('What to expect',
+ item('1. Wait for setup to start','Look for “Setting up OpenCode on this computer…” Setup downloads OpenCode and usually takes a few minutes. Setup does not install Claude Code. If you want to use Claude Agent with a Claude subscription, you can add it after setup.')+
+ item('2. Sign in if asked','Open the Tailscale sign-in link in a browser on your computer or phone. Sign in with the same Tailscale account you use on your iPhone or Mac. If Tailscale asks you to approve the new computer, approve it, then return to the console.')+
+ item('3. If it asks for HTTPS certificates','The certificate makes the server name public, not the server itself. Open <strong>https://login.tailscale.com/admin/dns</strong> in a browser, open <strong>DNS → HTTPS Certificates</strong> and enable them. Go back to the console and press Return.')+
+ item('4. Wait for the pairing code','The terminal shows a QR code and the same private link as text, then confirms the starter add-ons are installed. Keep the console open and go to the next step.'),
+ 'If setup skips a Tailscale step, that part is already ready on this server.'),
+ help:help('Can’t enable certificates?',`Turn on <strong>MagicDNS</strong> first if Tailscale asks. If you don’t manage this private network, ask its administrator to enable HTTPS certificates. Go back to the server console and press Return. If it closed, run the setup command again.`)+
+ help('Setup stopped: port 4096?',`Another program on the server already uses OpenCode’s port. Run <code>sudo ss -ltnp 'sport = :4096'</code> in the server console to see it. Keep that program running and use a fresh server for Unbound, or stop the other program and run the setup command again.`)+
+ help('Setup stopped: Tailscale route?',`Setup doesn’t change existing Tailscale routes. Run <code>tailscale serve status</code> in the server console to see them. If Tailscale Funnel is on, turn it off in the server console with <code>sudo tailscale funnel --https=443 off</code>. If another Serve route uses port 443, leave it alone and use a fresh server for Unbound, or turn it off yourself with <code>sudo tailscale serve --https=443 off</code>. Then run the setup command again.`)+
+ help('The console says “curl: command not found”',`On Ubuntu or Debian, run <code>sudo apt-get update &amp;&amp; sudo apt-get install -y curl ca-certificates</code> in the server console, then try again. If you’re signed in as root, omit both instances of <code>sudo</code>.`)+
+ help('Want to use Claude Agent?',`After setup, run <code>sudo unbound-server claude</code> in the server console, then sign in from Unbound. Skip this if you use another AI provider.`)+
+ help('What will it install?',`OpenCode runs under its own non-administrator account and restarts after a reboot. Setup installs Tailscale on the server for the private connection, and the same starting add-ons as Unbound on a Mac. Claude Code is optional for Claude subscribers. You don’t need to open a public port or sign in to an AI account during installation.`)
+})
+function pair(){
+ const macDevice=state.device==='mac'
+ const scan=!macDevice&&state.mode==='scan'
+ const deviceSeg=segment('device',[['iphone','iPhone'],['mac','Mac']])
+ const modeSeg=macDevice?'':segment('mode',[['scan','Scan a code'],['paste','Paste a link']])
+ const method=macDevice
+  ? `In a new macOS user account, open Unbound and click <strong>Connect to another computer</strong> on the welcome screen. If <strong>Get started</strong> is the main button, <strong>Connect to another computer</strong> is the link below it. That opens <strong>Pair with a server</strong>. If Unbound is already set up on this Mac, open <strong>Settings → Server</strong>, click the server row, and find <strong>Pair with a server</strong>. Paste the complete link into <strong>Pairing link</strong>, then click <strong>Continue</strong>. The button appears after you paste.`
+  : scan ? `Tap <strong>Scan pairing code</strong> in Unbound, not the Camera app. Allow camera access if asked. Point your iPhone at the QR code on the other screen.`
+  : `Copy the entire pairing link from the server console, including the part after <strong>.ts.net</strong>. Switch to Unbound, paste it into <strong>Pairing link</strong>, then tap <strong>Continue</strong>. The button appears after you paste.`
+ const hint=macDevice
+  ? 'Keep the link private. Don’t open it in a browser or send it in a message. You can pair an iPhone later with the same server.'
+  : scan ? 'Only have your iPhone? Choose <strong>Paste a link</strong> above.'
+  : 'Keep the link private. Don’t open it in a browser or send it in a message. If the QR code is on another screen, try <strong>Scan a code</strong> instead.'
+ const image=macDevice
+  ? frame(`${chrome}<div class="inhead" style="margin-top:16px">Unbound</div><div class="center inmut">Connect to OpenCode to open your projects and conversations.</div><div class="inbox"><div class="inrow">Pair with a server</div><div class="inmut" style="margin:11px 0 0">Paste a pairing link. A connected device makes one under Pair another device.</div><div class="field" style="margin-top:11px">Pairing link</div><div class="inbtn">Continue</div></div>`,'Unbound · Mac app')
+  : frame(`${inTitle}${sub}<div class="inbox"><div class="inrow">Pair with a server</div><div class="inbtn">${icon('qrcode')}Scan pairing code</div><div class="inmut">You can also paste a pairing link. A connected device makes one under Pair another device.</div><div class="field">${scan?'Pairing link':'•••••••••••••••••••••••'}</div>${scan?'':'<div class="inbtn">Continue</div>'}</div>`,'Unbound · iPhone','phone')
+ return {title:macDevice?'Pair your Mac':'Pair your iPhone',
+ lead:macDevice?'The server console shows a QR code and the same link as text. Copy the whole link and use it within five minutes; then open Unbound on your Mac and find <strong>Pair with a server</strong>. Each code pairs one device. If it expires, run <code>sudo unbound-server pair</code> in the server console for a new one (leave off sudo if signed in as root).':'The server console shows a QR code and the same link as text. Use either one within five minutes. In Unbound, open <strong>Pair with a server</strong>: on a new account it is on the first screen; if Unbound is already set up, open <strong>Settings → Server</strong>, click the server row, and scroll to it. Each code pairs one device; if it expires, run <code>sudo unbound-server pair</code> in the server console for a new one (leave off sudo if signed in as root).',
+ more:deviceSeg+modeSeg+`<p class="method">${method}</p>`+note(hint),
+ image,
+ help:expire+tailHelp,next:'Check the address'}
+}
+function confirm(){
+ return {title:'Check the address',notice:'',
+ lead:`Unbound shows this screen after you scan or paste the link. Look at the link in the server console. Compare just the part from <strong>https://</strong> through <strong>.ts.net</strong>—ignore the rest of the link—with the address in Unbound.`,
+ more:`<p class="method">If they match, choose <strong>Pair with OpenCode</strong>. If they don’t, choose <strong>Use another link</strong>. Don’t pair with an address you don’t recognize.</p>`+
+ note('Only pair your own devices. Each one gets full access to this OpenCode server and the files its account can reach.'),
+ image:frame(`${inTitle}<div class="inbox"><div class="inrow">${icon('rack')}Pair with OpenCode</div><div class="addr">https://lake.example.ts.net</div><div class="inmut">This device will have full access to the server. Check the address before pairing.</div><div class="inbtn">Pair with OpenCode</div><div class="linkText">Use another link</div></div>`,'Example only. Ignore everything after .ts.net when comparing.','phone'),
+ help:expire+tailHelp,next:'Connect your AI'}
+}
+const good=`<details class="good"><summary>Good to know${icon('plus')}</summary><div class="fold">
+ <p><strong>Who has access?</strong> Anyone you pair has full access to OpenCode and the files its Linux account can reach. Pair only your own devices. Don’t share a pairing link.</p>
+ <p><strong>What you start with.</strong> Setup installs the same starting add-ons as Unbound on a Mac: coordinator, Artifacts, Proactive, Fallback, Limits, Quiet Alerts, and Unbound Help, with the same starter instructions and ask-first rules. Each is verified by checksum. Updates refresh them without changing your own settings.</p>
+ <p>Shared home memory is on by default for new servers: OpenCode can send recent chat text from your projects to the AI model it uses for daily cleanup; turn it off in Settings → Server → Advanced → Experiments → Shared home memory.</p>
+ <p><strong>Updates.</strong> When no work is running, run <code>sudo unbound-server update</code> in the server console. If signed in as root, omit <code>sudo</code>. It keeps your chats and settings and refreshes the starter add-ons. If the new version can’t start, the update puts the previous binary back and tells you.</p>
+ <p><strong>Lost your iPhone or Mac?</strong> On an iPhone, mark it as lost in Find My. In Tailscale, open <strong>Machines</strong>, find the lost device and choose <strong>Remove → Remove machine</strong>. That blocks this connection. It doesn’t revoke the device’s OpenCode sign-in; to sign it out, run the command in the next paragraph.</p>
+ <p>If someone might have access, run <code>sudo unbound-server reset-sign-ins</code> in the server console. This restarts OpenCode and signs out every paired device. Run <code>sudo unbound-server pair</code> for each device you still have.</p>
+ <p><strong>Remove OpenCode.</strong> In the console, run <code>sudo unbound-server remove</code>. This stops OpenCode, removes the private Tailscale route setup created (not Tailscale itself), and removes the <code>unbound-server</code> command; run the setup command again if you want to reinstall. Chats, settings and files stay on the server. This doesn’t cancel a rental. Save what you need before deleting a rented server.</p>
+ </div></details>`
+function finish(){
+ const mac=state.path===0
+ const checklist=frame(`<div class="inhead">Setup checklist</div><div class="inmut" style="margin:.25em 0 0">See what’s ready and fix what’s missing.</div><div class="sub">To start chatting <span>1 of 2 ready</span></div><div class="inbox zero" style="margin-top:8px"><div class="fakeRow"><strong>Server</strong><small>✓ Connected</small></div><div class="fakeRow"><div><strong>AI provider</strong><div class="inmut orange">Not connected</div></div></div></div><div class="inbtn" style="margin-top:12px">Connect an AI provider</div>`,'Unbound · Setup checklist','phone check')
+ return {title:'Send your first message',
+ notice:'',
+ lead:mac?'On <strong>Sign in to your AI</strong>, choose a provider you already use. Sign in and click <strong>Continue</strong>.':'In a new account or on iPhone, pairing opens <strong>Setup checklist</strong>. Under <strong>To start chatting</strong>, <strong>Server</strong> says <strong>Connected</strong> and <strong>AI provider</strong> says <strong>Not connected</strong>. Choose <strong>Connect an AI provider</strong>. If the checklist doesn’t open, go to <strong>Settings → Setup checklist</strong>.',
+ more:(mac?'':note('On that screen, for a Claude subscription choose <strong>Claude Agent</strong> under <strong>Model providers</strong>, then <strong>Use Claude Code sign-in</strong>. Unbound opens a terminal sheet titled <strong>Sign in to Claude Code</strong>. Open Claude’s link in the browser—on iPhone it opens inside Unbound; on Mac it opens your browser. Approve the sign-in (sign in to your Claude account if Claude asks), copy the code Claude shows, close the browser to return to the terminal sheet, paste the code, and press Return. Unbound closes the terminal sheet and returns to the <strong>Claude Agent</strong> screen. Wait for <strong>Connected</strong>. If it says <strong>Claude Code signed in</strong> without <strong>Connected</strong>, or offers <strong>Check sign-in again</strong>, choose <strong>Check sign-in again</strong>. You can also open this screen from <strong>Settings → Connections → Models → Claude Agent</strong>.')+
+ note('Using another provider? On the same screen, under <strong>Model providers</strong>, choose it and follow its sign-in instructions. If no sign-in appears, see <a href="https://opencode.ai/docs/providers/">OpenCode’s provider setup</a>. You don’t need Claude Code to use another provider.')+
+ note('Return to <strong>Setup checklist</strong>. The provider row should show the provider’s name and <strong>Connected</strong>. The checklist also offers optional Dictation and Notifications steps; this test version doesn’t send push alerts yet, so you can choose <strong>Skip optional steps</strong> (or <strong>Not now</strong>) to finish it.'))+
+ `<p class="method">${mac?'Open the new chat.':'If you don’t see a channel yet, choose <strong>New channel</strong>, enter a <strong>Channel name</strong> such as <strong>First chat</strong>, and choose <strong>Create</strong>. A channel is one chat with its own workspace.'} Send <strong>“Reply with: first-day check complete.”</strong> When you get one reply, you’re ready. Pairing and signing in don’t send a message or choose a model for every future chat.</p>`+
+ note(mac?'Keep Unbound open. Work stops when you quit the app. This setup is just for your Mac.':'This test version doesn’t send push alerts yet. Open Unbound to check replies and approvals. Dictation needs a separate transcription service.'),
+ image:mac?frame(`${chrome}<div class="inhead" style="margin-top:18px">Sign in to your AI</div><p class="inmut center">Use the plan you already pay for. One is enough, and you can add more later.</p><div class="inbox zero"><div class="fakeRow"><strong>ChatGPT</strong><span style="margin-left:auto">Sign in</span></div><div class="fakeRow"><strong>Claude</strong><span style="margin-left:auto">Sign in</span></div></div><div class="inbtn center" style="opacity:.62">Continue</div><div class="center linkText">Use a different provider</div><div class="center linkText">Connect to another computer</div>`,'Mac app · Example sign-in options'):checklist,
+ help:mac?help('Using Claude?',`If you see <strong>Install and sign in</strong> or <strong>Update and sign in</strong>, use that button. A free Claude account doesn’t include Claude Code. You can choose another provider instead.`)+help('Good to know',`For updates, choose <strong>Unbound → Check for Updates…</strong> if available. Quitting stops OpenCode on this Mac but keeps your workspace. This local setup doesn’t allow other devices to pair.`):
+ help('Trouble signing in to Claude?',`If you haven’t installed Claude Code yet, or its optional install failed, run <code>sudo unbound-server claude</code> in the server console, then sign in from Unbound.<br><br>A free Claude account doesn’t include Claude Code. If Unbound says the host uses specific Claude profiles, use <a href="https://code.claude.com/docs/en/authentication">Claude Code’s host sign-in</a> with the intended account, then reopen the checklist and choose <strong>Check sign-in again</strong>.`)+
+ help('No channel or no reply?',`If you closed the checklist, open <strong>Settings → Setup checklist</strong>. If you don’t see a channel yet, choose <strong>New channel</strong>, give it a name and choose <strong>Create</strong>. Choose a model from the provider you connected. If it didn’t offer a sign-in, see <a href="https://opencode.ai/docs/providers/">OpenCode’s provider setup</a>. If you’ve lost the connection, check Tailscale on both devices.`)+good}
+}
+const flows=[[macStep,finish],[prep,linux,install,pair,finish]]
+function step(){
+ const {path:i,n,review}=state,flow=flows[i],s=review?confirm():flow[n](),end=n===flow.length-1
+ draw(`<div class="grid"><div class="copy"><div class="metatop"><span>${paths[i][5]}</span><span>Step ${n+1} of ${flow.length}</span></div><div class="progress" aria-hidden="true">${flow.map((_,j)=>`<i class="${j===n?'here':j<n?'done':''}"></i>`).join('')}</div>${s.notice?`<div class="pills">${warn(s.notice)}</div>`:''}<h1>${s.title}</h1><p class="lead">${s.lead}</p>${s.more}<div class="actions"><div class="advance">${n?`<button class="link" data-act="back">${icon('back')}Back</button>`:''}<button class="next" data-act="${end?'home':'next'}">${end?'All setup options':s.next||'Next step'}${icon('arrow')}</button></div>${s.help}</div></div>${s.image}</div>`,'step')
+}
+async function copyCommand(b){
+ const field=$('#command'),feedback=$('#response')
+ try{
+   if(!navigator.clipboard?.writeText)throw Error()
+   await navigator.clipboard.writeText(command)
+   b.textContent='Copied'
+   feedback.textContent='Copied. Paste it into the Linux server’s console.'
+ }catch{
+   const r=document.createRange();r.selectNodeContents(field);const selection=window.getSelection();selection.removeAllRanges();selection.addRange(r)
+   feedback.textContent='Copy wasn’t available. Select the line and choose Copy.'
+ }
+}
+$('#home').onclick=()=>home()
+app.onclick=e=>{
+ const b=e.target.closest('button');if(!b)return
+ const d=b.dataset
+ if(d.path!==undefined){Object.assign(state,{path:Number(d.path),n:0,mode:matchMedia('(max-width:640px)').matches?'paste':'scan',mac:'welcome',device:'iphone',review:false});step()}
+ else if(d.seg){const pos=b.getBoundingClientRect().top;state[d.seg]=d.val;step();const item=$(`[data-val="${d.val}"]`);item.focus({preventScroll:true});window.scrollBy(0,item.getBoundingClientRect().top-pos)}
+ else if(d.act==='compare')compare()
+ else if(d.act==='copy')copyCommand(b)
+ else if(d.act==='next'){if(state.path===1&&state.n===3&&!state.review)state.review=true;else{state.n++;state.review=false}step()}
+ else if(d.act==='back'){if(state.review)state.review=false;else{state.n--;state.review=state.path===1&&state.n===3}step()}
+ else if(d.act==='home')home()
+}
+home(true)
+
+</script>
+<script>
+function lake(){
+ const narrow=matchMedia('(max-width:830px)').matches
+ const w=narrow?670:1560,sun=narrow?305:390
+ let seed=42
+ const rand=()=> (seed=(seed*1664525+1013904223)>>>0)/4294967296
+ function side(right){
+ const mul=right?-1:1,sw=narrow?.52:1
+ function trees(n,len,start,end,h){
+ let out=''
+ for(let i=0;i<n;i++){
+ const t=i/n,x=t*len,y=start+(end-start)*t,ht=(.23+rand()*.8)*h*(1-t*.88)
+ out+=`<use href="#spruce" x="${(x-ht*.25).toFixed(1)}" y="${(y-ht).toFixed(1)}" width="${(ht*.5).toFixed(1)}" height="${ht.toFixed(1)}"/>`
+ }
+ return out
+ }
+ return `<g transform="translate(${right?w:0} 0) scale(${mul*sw} 1)">
+ <g fill="var(--mount)"><path d="M0 84Q50 90 121 128T260 168T471 218H0Z"/><path d="M0 175Q134 158 216 184T493 218H0Z"/></g>
+ <g fill="var(--forest)"><path d="M0 153L330 222 495 236Q248 240 0 253Z"/>${trees(88,340,157,225,60)}</g>
+ <g fill="var(--near)"><path d="M0 202Q111 238 167 248L268 258 330 280 406 293 463 300H0Z"/>${trees(53,236,206,266,106)}<use href="#spruce" x="13" y="${right?25:60}" width="92" height="203"/><use href="#spruce" x="93" y="125" width="65" height="135"/><use href="#spruce" x="134" y="151" width="54" height="110"/></g></g>`
+ }
+ const banks=side(false)+side(true)
+ let glints=''
+ for(let i=0;i<66;i++){
+ const x=i<21?sun+rand()*100-50:rand()*w,y=220+rand()*80,l=8+rand()*60
+ glints+=`<path d="M${Math.floor(x-l/2)} ${Math.floor(y)}h${Math.floor(l)}" stroke="${i<21?'#ffe4ae':i%2?'var(--forest)':'var(--paper)'}" opacity="${i<21?.7:.38}" stroke-width="${i%3===0?2:1}"/>`
+ }
+ $('.scene').innerHTML=`<svg viewBox="0 0 ${w} 300" preserveAspectRatio="none">
+ <defs><linearGradient id="sunrise" x2="0" y2="1"><stop stop-color="var(--paper)" stop-opacity="0"/><stop offset="1" stop-color="var(--sky)"/></linearGradient>
+ <symbol id="spruce" viewBox="0 0 50 100"><path d="M24 1 18 24 21 22 12 37 18 35 8 51 17 47 4 65 11 63 1 82 14 79 6 89 23 85 22 100H27L27 85 46 89 38 80 49 82 37 65 45 67 31 46 41 50 30 33 36 37 28 22 31 25Z"/></symbol></defs>
+ <path fill="url(#sunrise)" d="M0 0h${w}v230H0z"/>
+ <circle cx="${sun}" cy="162" r="52" fill="var(--coral)"/>
+ <g transform="scale(${w/1560} 1)">
+ <path fill="var(--far)" d="M0,95,102,107,192,135,297,169,359,159,430,165,540,151,610,128,645,133,758,166,851,142,968,117,1079,139,1119,128,1267,156,1401,108,1560,61V224H0Z"/>
+ <path fill="var(--midmount)" d="M0,35C115,67,191,138,302,169S439,198,534,183,630,154,742,181,854,151,989,167,1096,145,1190,152,1350,105,1417,92,1502,93,1560,59V228H0Z"/>
+ <path fill="var(--mount)" d="M0 130Q128 143 293 192T662 209T1022 182T1248 154T1560 107V220H0Z"/></g>
+ <path fill="var(--water)" d="M0 218h${w}v82H0z"/>
+ ${glints}${banks}
+ <g stroke="var(--pine)" fill="none" stroke-linecap="round" stroke-width="2.3" transform="translate(${sun+(narrow?62:85)},95)"><path d="M0 3q9-2 15 6Q20 0 31 0M32-13q6 0 10 4 4-6 11-6M55 9q6-1 10 4 3-5 10-6"/></g>
+ <g transform="translate(${w*.56} 256)" fill="var(--near)"><path d="M-30-3Q-5 1 30-4L20 4H-22Z"/><path d="M-2-5V-46L-23-7Z" fill="#fff7db"/><path d="M1-40V-5L18-8Z" fill="#fe915d"/><path d="M-1-47V0" stroke="var(--near)" stroke-width="1.3"/><path d="M-22 9H19M-7 14H6" stroke="var(--near)" opacity=".45" stroke-linecap="round" stroke-width="2"/></g>
+ </svg>`
+}
+lake()
+matchMedia('(max-width:830px)').addEventListener('change',lake)
+</script>
+</body>
+</html>

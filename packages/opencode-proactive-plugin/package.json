@@ -1,0 +1,33 @@
+{
+  "name": "@unbound/opencode-proactive",
+  "version": "0.7.10",
+  "description": "Opt-in Morning Brief, Catch me up, Suggested Tasks, and silent Code Mode checks for stock OpenCode.",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./server": "./index.mjs"
+  },
+  "files": [
+    "index.mjs",
+    "facts.mjs",
+    "apps.mjs",
+    "background.mjs",
+    "checks.mjs",
+    "models.mjs",
+    "offers.mjs",
+    "open.mjs",
+    "quiet-alerts.mjs",
+    "quick-actions.mjs",
+    "recent.mjs",
+    "replies.mjs",
+    "suggestions.mjs",
+    "texts.mjs",
+    "watch.mjs",
+    "backup.mjs",
+    "skills/proactive-workflows/SKILL.md",
+    "README.md",
+    "LICENSE"
+  ],
+  "license": "MIT"
+}

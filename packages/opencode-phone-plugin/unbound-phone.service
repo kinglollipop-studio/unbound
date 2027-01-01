@@ -1,0 +1,39 @@
+[Unit]
+Description=Unbound voice phone transport
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=unbound-phone
+Group=unbound-phone
+SupplementaryGroups=unbound-phone-bridge
+UMask=0077
+StateDirectory=unbound-phone
+StateDirectoryMode=0700
+RuntimeDirectory=unbound-phone
+RuntimeDirectoryMode=0750
+LoadCredential=phone-config:/etc/unbound-phone/phone-config.json
+LoadCredential=phone-owner:/etc/unbound-phone/owner.json
+LoadCredential=channel-bridge:/etc/unbound-phone/channel-bridge
+LoadCredential=twilio-signing:/etc/unbound-phone/twilio-signing
+LoadCredential=openai-voice:/etc/unbound-phone/openai-voice
+ExecStart=/opt/unbound/phone-runtime/bun /opt/unbound/phone-gateway/gateway.mjs
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+UnsetEnvironment=HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
+StandardOutput=null
+# Without this, stderr would follow stdout to null.
+StandardError=journal
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=256
+
+[Install]
+WantedBy=multi-user.target

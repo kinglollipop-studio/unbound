@@ -1,0 +1,143 @@
+import Foundation
+import Testing
+@testable import OpenCodeKit
+
+@Suite
+struct OCSettingsLinksTests {
+    @Test func everySettingsPageIsAddressable() throws {
+        let pages: [(OCSettingsPage, String)] = [
+            (.general, "general"),
+            (.models, "models"),
+            (.voice, "voice"),
+            (.dictation, "dictation"),
+            (.usage, "usage"),
+            (.proactive, "proactive"),
+            (.instructions, "instructions"),
+            (.permissions, "permissions"),
+            (.connections, "connections"),
+            (.appearance, "appearance"),
+            (.notifications, "notifications"),
+            (.lostDevice, "lost-device"),
+            (.server, "server"),
+            (.setupChecklist, "setup-checklist"),
+            (.advanced, "advanced"),
+        ]
+        for (page, slug) in pages {
+            let string = "unbound://settings/" + slug
+            let link = try #require(OCSettingsLink(url: string))
+            #expect(link == .page(page))
+            #expect(link.url.absoluteString == string)
+        }
+        #expect(try #require(OCSettingsLink(url: "unbound://settings/lostdevice")) == .page(.lostDevice))
+        #expect(try #require(OCSettingsLink(url: "unbound://settings/setupchecklist")) == .page(.setupChecklist))
+    }
+
+    @Test func everyProjectRouteIsAddressable() throws {
+        for route in OCProjectRoute.allCases {
+            let string = "unbound://settings/project/" + route.rawValue
+            let link = try #require(OCSettingsLink(url: string))
+            #expect(link == .page(.project(route)))
+            #expect(link.url.absoluteString == string)
+        }
+        #expect(OCSettingsLink(url: "unbound://settings/project/unknown") == nil)
+        #expect(OCSettingsLink(url: "unbound://settings/project") == nil)
+    }
+
+    @Test func connectionsRootAndCategoriesAreAddressable() throws {
+        #expect(OCSettingsLink(url: "unbound://settings/connections") == .page(.connections))
+        let categories: [(OCConnectionCategory, String)] = [
+            (.all, "all"),
+            (.providers, "models"),
+            (.plugins, "plugins"),
+            (.skills, "skills"),
+            (.design, "design"),
+            (.developer, "developer"),
+            (.productivity, "productivity"),
+            (.search, "search"),
+        ]
+        for (category, slug) in categories {
+            let string = "unbound://settings/connections/" + slug
+            let link = try #require(OCSettingsLink(url: string))
+            #expect(link == .connection(.category(category)))
+            #expect(link.url.absoluteString == string)
+        }
+        #expect(try #require(OCSettingsLink(url: "unbound://settings/connections/providers")) == .connection(.category(.providers)))
+    }
+
+    @Test func namedConnectionDestinationsAreAddressable() throws {
+        #expect(try #require(OCSettingsLink(url: "unbound://settings/connections/github")) == .connection(.github))
+        #expect(try #require(OCSettingsLink(url: "unbound://settings/connections/google-drive")) == .connection(.googleDrive))
+        #expect(try #require(OCSettingsLink(url: "unbound://settings/connections/drive")) == .connection(.googleDrive))
+        #expect(try #require(OCSettingsLink(url: "unbound://settings/connections/chrome")) == .connection(.chrome))
+        for name in ["x", "composio", "recap", "device-router", "mystery"] {
+            let string = "unbound://settings/connections/" + name
+            let link = try #require(OCSettingsLink(url: string))
+            #expect(link == .connection(.named(name)))
+            #expect(link.url.absoluteString == string)
+        }
+        #expect(try #require(OCSettingsLink(url: "unbound://settings/connections/provider/openai")) == .connection(.provider("openai")))
+        #expect(try #require(OCSettingsLink(url: "unbound://settings/connections/service/device-router")) == .connection(.service("device-router")))
+        let server = try #require(OCSettingsLink(url: "unbound://settings/connections/server/My%20Server"))
+        #expect(server == .connection(.server("My Server")))
+        #expect(server.url.absoluteString == "unbound://settings/connections/server/My%20Server")
+    }
+
+    @Test func rootAndNotificationsKeepWorking() throws {
+        #expect(OCSettingsLink(url: "unbound://settings") == .root)
+        #expect(OCSettingsLink(url: "unbound://settings/") == .root)
+        #expect(try #require(OCSettingsLink(url: "unbound://settings/notifications")) == .page(.notifications))
+        #expect(try #require(OCSettingsLink(url: "unbound://settings/notifications/")) == .page(.notifications))
+        let navigation = OCSettingsNavigation(link: .page(.notifications))
+        #expect(navigation.selection == .notifications)
+        #expect(navigation.compactPath == [.notifications])
+    }
+
+    @Test func unknownAndMalformedLinksAreIgnored() {
+        let invalid = [
+            "",
+            "https://settings/general",
+            "unbound://other/general",
+            "unbound://settings/unknown",
+            "unbound://settings/general/extra",
+            "unbound://settings/connections/design/extra",
+            "unbound://settings/notifications?x=1",
+            "unbound://settings/notifications#top",
+            "unbound://user@settings/general",
+        ]
+        for string in invalid {
+            #expect(OCSettingsLink(url: string) == nil, "\(string) should not navigate")
+        }
+    }
+
+    @Test func navigationLandsInCompactStackAndSplitSelection() {
+        var navigation = OCSettingsNavigation()
+        #expect(navigation.selection == .models)
+        #expect(navigation.compactPath.isEmpty)
+        #expect(navigation.connectionRoute == nil)
+
+        navigation.open(.page(.lostDevice))
+        #expect(navigation.selection == .lostDevice)
+        #expect(navigation.compactPath == [.lostDevice])
+        #expect(navigation.connectionRoute == nil)
+
+        navigation.open(.connection(.category(.skills)))
+        #expect(navigation.selection == .connections)
+        #expect(navigation.compactPath == [.connections])
+        #expect(navigation.connectionRoute == .category(.skills))
+
+        navigation.open(.connection(.server("demo")))
+        #expect(navigation.selection == .connections)
+        #expect(navigation.compactPath == [.connections])
+        #expect(navigation.connectionRoute == .server("demo"))
+
+        navigation.select(.general)
+        #expect(navigation.selection == .general)
+        #expect(navigation.compactPath == [.connections])
+        #expect(navigation.connectionRoute == nil)
+
+        navigation.open(.root)
+        #expect(navigation.selection == .models)
+        #expect(navigation.compactPath.isEmpty)
+        #expect(navigation.connectionRoute == nil)
+    }
+}

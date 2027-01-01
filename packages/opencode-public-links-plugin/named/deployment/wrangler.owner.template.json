@@ -1,0 +1,39 @@
+{
+  "name": null,
+  "account_id": null,
+  "main": "../authority-worker.mjs",
+  "compatibility_date": "2026-12-29",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    { "pattern": null, "zone_id": null }
+  ],
+  "logpush": false,
+  "observability": {
+    "enabled": false,
+    "logs": { "enabled": false, "invocation_logs": false, "persist": false },
+    "traces": { "enabled": false, "persist": false },
+    "issues": { "enabled": false }
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "NAMED_SHARES", "class_name": "NamedShareAuthority" }]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["NamedShareAuthority"] }
+  ],
+  "vars": {
+    "NAMED_OWNER_ORIGIN": null,
+    "NAMED_VISITOR_ORIGIN": null,
+    "NAMED_ACCESS_ACCOUNT": null,
+    "NAMED_ACCESS_APP": null,
+    "NAMED_ACCESS_POLICY": null,
+    "NAMED_ACCESS_OTP_ID": null,
+    "NAMED_ACCESS_POLICY_NAME": null,
+    "NAMED_VISITOR_WORKER_ID": null,
+    "NAMED_ACCESS_AUDIENCE": null,
+    "NAMED_BOOTSTRAP_EMAIL": null
+  },
+  "secrets": {
+    "required": ["NAMED_OWNER_BEARER", "NAMED_ACCESS_APP_READ_TOKEN", "NAMED_ACCESS_POLICY_ADMIN_TOKEN"]
+  }
+}

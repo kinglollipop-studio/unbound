@@ -1,0 +1,24 @@
+{
+  "name": "@unbound/opencode-message-delete",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Reversible message deletion for OpenCode 2.6.7: hides a settled message from the app and model requests without rewriting the transcript.",
+  "type": "module",
+  "exports": {
+    ".": "./index.mjs",
+    "./server": "./index.mjs",
+    "./rpc": "./rpc.mjs"
+  },
+  "files": [
+    "index.mjs",
+    "history.mjs",
+    "native.mjs",
+    "README.md",
+    "rpc.mjs"
+  ],
+  "scripts": {
+    "test": "node --test *.test.mjs"
+  },
+  "main": "./index.mjs",
+  "license": "AGPL-3.0-only"
+}

@@ -1,0 +1,17 @@
+{
+  "include": ["CompanionFeatures.yml"],
+  "targets": {
+    "Unbound": {
+      "info": {"properties": {"UnboundStorageNamespace": "$(UNBOUND_APP_BUNDLE_ID)", "UnboundMacToolsAgentPlist": "org.example.unbound.tools.plist", "UnboundMacToolsStoragePath": "Unbound/Tools"}},
+      "sources": [
+        {
+          "path": "MacTools/org.example.unbound.tools.plist",
+          "destinationFilters": ["macOS"],
+          "buildPhase": {"copyFiles": {"destination": "wrapper", "subpath": "Contents/Library/LaunchAgents"}}
+        }
+      ]
+    },
+    "UnboundNotifications": {"info": {"properties": {"UnboundStorageNamespace": "$(UNBOUND_APP_BUNDLE_ID)"}}},
+    "UnboundShare": {"info": {"properties": {"UnboundStorageNamespace": "$(UNBOUND_APP_BUNDLE_ID)"}}}
+  }
+}

@@ -1,0 +1,722 @@
+// Knows how much of each connected subscription is used, tells other plugins and the app, and alerts at 95% and 100%.
+// Limits come from the replies OpenCode already gets, then from the page each service shows its own apps.
+import { readFileSync } from "node:fs"
+import { claudeAccount, readClaudeAccount, readLinkedClaude, showClaudeAccounts, subscriptionRoute } from "./claude.mjs"
+import { createPace, paceSchema, paceTool } from "./pace.mjs"
+import { createCredits } from "./provider-credits.mjs"
+import {
+  readClaude, readClaudeReply, readGo, readGrok, readKimi, readMetaEvent, readOpenAI, readOpenAIFrame, readOpenAIHeaders, readRefusal,
+} from "./readers.mjs"
+import { countRequests, emptyCount, PASS_MODEL, passOption, readPass } from "./routerplus.mjs"
+
+const ID = "unbound.limits"
+const SETTINGS = `${ID}.settings`
+const LEDGER = `${ID}.ledger`
+const ROUTERPLUS = `${ID}.routerplus`
+
+const SECOND = 1000
+const MINUTE = 60 * SECOND
+const HOUR = 60 * MINUTE
+const NEAR = 95
+/** Below this, a limit that was near or reached counts as available again. The gap avoids repeats. */
+const CLEAR = 90
+const TICK = 20 * SECOND
+const FRESH = 20 * SECOND
+const PATIENCE = 5 * SECOND
+/** How long a finished reply takes to be in a service's request log. */
+const SETTLE = 3 * SECOND
+const OLD = 2 * HOUR
+/** Time for a busy chat to pause and ask by itself before this plugin sends its own 100% alert. */
+const GRACE = 20 * SECOND
+
+async function get(url, credential, headers = {}) {
+  const response = await fetch(url, {
+    headers: { authorization: `Bearer ${credential.access ?? credential.key}`, accept: "application/json", "user-agent": "opencode", ...headers },
+    redirect: "error",
+    signal: AbortSignal.timeout(10 * SECOND),
+  })
+  if (!response.ok) throw Object.assign(new Error(`http_${response.status}`), { status: response.status })
+  return response.json()
+}
+
+/** What was counted so far. Every copy of the plugin changes the same object. */
+async function counted(ctx) {
+  const saved = shared.count ? null : await ctx.storage.get(ROUTERPLUS)
+  return shared.count ??= saved ?? emptyCount()
+}
+
+/**
+ * A key has no plan of its own, so the options say which pass this one belongs to.
+ * Its count is made from RouterPlus's request log, and only the pass's own model draws on it.
+ */
+const routerPlus = {
+  name: "RouterPlus",
+  covers: (model) => String(model).includes(PASS_MODEL),
+  async connect(ctx) {
+    if (!passOption(ctx.options?.routerplus)) return null
+    const provider = (await ctx.provider.get({ providerID: "routerplus" }).catch(() => null))?.data
+    const { apiKey, baseURL } = provider?.settings ?? {}
+    // The key is only ever sent to RouterPlus.
+    return apiKey && String(baseURL).startsWith("https://api.routerplus.com/") ? { key: apiKey } : null
+  },
+  async read(credential, ctx) {
+    const body = await get("https://api.routerplus.com/v1/usage", credential)
+    const state = await counted(ctx)
+    if (!countRequests(state, body)) return null
+    await ctx.storage.set(ROUTERPLUS, state)
+    return readPass(state, passOption(ctx.options.routerplus))
+  },
+  /** The request log doesn't list refusals, so one is kept with the count. */
+  async refused(ctx, window) {
+    const state = await counted(ctx)
+    // Another pass starts a new allowance, so the refusal is remembered with the one it was about.
+    state.refused = { ...window, at: Date.now(), allowance: passOption(ctx.options.routerplus).allowance }
+    await ctx.storage.set(ROUTERPLUS, state)
+  },
+}
+
+/** `read` asks the service itself. Without it, only replies say something. */
+export const SERVICES = {
+  openai: {
+    name: "ChatGPT",
+    oauth: true,
+    read: async (credential) => readOpenAI(await get("https://chatgpt.com/backend-api/wham/usage", credential,
+      credential.metadata?.accountID ? { "chatgpt-account-id": credential.metadata.accountID } : {})),
+  },
+  "claude-agent": {
+    name: "Claude",
+    slow: true,
+    read: async (_, ctx) => {
+      const provider = (await ctx.provider.get({ providerID: "claude-agent" }).catch(() => null))?.data
+      const answer = await readLinkedClaude(provider)
+      const reading = readClaude(answer?.usage)
+      return reading && { ...reading, identity: answer.identity }
+    },
+  },
+  xai: { name: "Grok", oauth: true, read: async (credential) => readGrok(await get("https://cli-chat-proxy.grok.com/v1/billing?format=credits", credential)) },
+  "opencode-go": { name: "OpenCode Go", integrations: ["opencode-go", "opencode"], read: async (credential) => readGo(await get("https://opencode.ai/zen/go/v1/usage", credential)) },
+  "kimi-code-plan-global": { name: "Kimi", read: async (credential) => readKimi(await get("https://api.kimi.ai/coding/v1/usages", credential)) },
+  "kimi-code-plan-cn": { name: "Kimi", read: async (credential) => readKimi(await get("https://api.kimi.com/coding/v1/usages", credential)) },
+  meta: { name: "Meta" },
+  routerplus: routerPlus,
+}
+
+/** "Codex Spark" applies to gpt-6.3-codex-spark, and "Sonnet" to claude-sonnet-5-6 or sonnet. */
+const covers = (window, model) => {
+  if (!window.model) return true
+  const words = window.model.toLowerCase().split(/[^a-z0-9.]+/).filter(Boolean)
+  return Boolean(model) && words.every((word) => String(model).toLowerCase().includes(word))
+}
+
+const PERIOD = { "5h": "5-hour ", day: "daily ", week: "weekly ", month: "monthly " }
+export const allowanceName = (name, window) =>
+  `${PERIOD[window?.id.split(":")[0]] ?? ""}${name} allowance${window?.model ? ` for ${window.model}` : ""}`
+
+/** Windows still running. Once a window has reset, its last reading says nothing. */
+export const current = (entry, now) => (entry?.windows ?? []).filter((window) => (window.until ?? window.resetAt ?? Infinity) > now)
+
+/** One answer for one model: the window that blocks it, or else the fullest. */
+export function summarize(entry, model, now = Date.now()) {
+  const windows = current(entry, now).filter((window) => covers(window, model))
+  const reached = windows.filter((window) => window.reached).sort((left, right) => (right.resetAt ?? 0) - (left.resetAt ?? 0))
+  const fullest = windows.filter((window) => window.percent !== null).sort((left, right) => right.percent - left.percent)[0]
+  const old = now - (entry?.checkedAt ?? 0) > OLD
+  const window = reached[0] ?? fullest
+  const state = reached.length ? "reached" : !fullest || old ? "unknown" : fullest.percent >= NEAR ? "near" : "ok"
+  return {
+    name: entry?.name ?? null,
+    label: allowanceName(entry?.name ?? "", window).trim(),
+    state,
+    reached: state === "reached" ? true : state === "unknown" ? null : false,
+    resetAt: window?.resetAt ?? null,
+    hasCredits: entry?.credits?.has ?? null,
+    checkedAt: entry?.checkedAt ?? null,
+  }
+}
+
+/** A full reading replaces what was known. A reply can name one window only, so the others stay. */
+export function merge(entry, reading, full, now = Date.now()) {
+  const kept = full ? [] : current(entry, now).filter((window) => window.id !== "refused" && !reading.windows.some((next) => next.id === window.id))
+  const windows = reading.windows.map((window) => {
+    const before = window.percent === null && current(entry, now).find((other) => other.id === window.id)
+    return before ? { ...window, percent: before.percent } : window
+  })
+  const order = ["5h", "day", "week", "month"]
+  const rank = (window) => order.indexOf(window.id.split(":")[0]) + (window.model ? 10 : 0)
+  return {
+    ...entry,
+    windows: [...kept, ...windows].sort((left, right) => rank(left) - rank(right)),
+    credits: reading.credits ?? entry.credits ?? null,
+    checkedAt: now,
+  }
+}
+
+const levelOf = (window, told) => window.reached ? 2 : window.percent === null ? null : window.percent >= NEAR ? 1 : window.percent < CLEAR ? 0 : Math.min(told, 1)
+
+/**
+ * Compares the limits with what the owner was told. Returns the alerts due now and the ledger to save once they are sent.
+ * An alert that must wait stays due, so it goes out later only if it is still true.
+ */
+export function dueAlerts(provider, entry, ledger, { now, quiet, muted = false, firstSeen = {}, asking = false }) {
+  const alerts = []
+  const next = { ...ledger }
+  const windows = current(entry, now)
+  const prefix = `${provider}/`
+  const reachedNow = windows.some((window) => window.reached)
+  const gone = Object.keys(ledger).filter((key) => key.startsWith(prefix) && !windows.some((window) => prefix + window.id === key))
+  // A refusal and the service's own page can describe the same limit under two names.
+  const alreadyTold = gone.some((key) => ledger[key].level === 2 && !(ledger[key].resetAt <= now))
+  for (const key of gone) {
+    const { level, resetAt } = ledger[key]
+    if (level === 2 && resetAt && resetAt <= now && !reachedNow) {
+      if (quiet && !muted) continue
+      if (!muted) alerts.push({ kind: "available", window: { id: key.slice(prefix.length) } })
+    } else if (resetAt && resetAt > now && !reachedNow) continue
+    delete next[key]
+  }
+  for (const window of windows) {
+    const key = prefix + window.id
+    const told = ledger[key]?.level ?? 0
+    const level = levelOf(window, told)
+    if (level === null || level === told || (told === 2 && level === 1)) continue
+    const save = () => { level ? next[key] = { level, resetAt: window.resetAt ?? window.until ?? null } : delete next[key] }
+    if (muted || (level === 2 && (asking || alreadyTold)) || (level < told && told !== 2) || (level === 0 && reachedNow)) { save(); continue }
+    if (quiet || (level === 2 && now - (firstSeen[key] ?? now) < GRACE)) continue
+    save()
+    alerts.push({ kind: level === 2 ? "reached" : level === 1 ? "near" : "available", window })
+  }
+  return { alerts, ledger: next }
+}
+
+export function alertText({ kind, window }, name, { timeZone, now = Date.now(), waited = false } = {}) {
+  const allowance = allowanceName(name, window)
+  const time = (at) => {
+    const day = (value) => new Intl.DateTimeFormat("en-US", { timeZone, dateStyle: "short" }).format(value)
+    const clock = new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "2-digit" }).format(at)
+    const date = at - now < 6 * 24 * HOUR ? { weekday: "long" } : { month: "long", day: "numeric" }
+    return `${day(at) === day(now) ? "today" : new Intl.DateTimeFormat("en-US", { timeZone, ...date }).format(at)} at ${clock}`
+  }
+  const resets = window.resetAt ? `resets ${time(window.resetAt)}` : null
+  if (kind === "near") return { title: `${name} is at ${Math.floor(window.percent)}%`, body: `Your ${allowance} ${resets ?? "is almost used up"}. Nothing has changed in your chats.` }
+  if (kind === "reached") return { title: `${name} is used up`, body: resets ? `Your ${allowance} ${resets}.` : `Your ${allowance} has run out.` }
+  return { title: `${name} is available again`, body: waited ? "Paused chats that were waiting have carried on." : `Your ${allowance} has reset.` }
+}
+
+// OpenCode runs one copy of this plugin per folder in one process. Copies of the same
+// package version share what is known; a newer version starts with fresh state.
+const VERSION = (() => {
+  try {
+    return JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")).version || "unknown"
+  } catch {
+    return new URL(".", import.meta.url).href
+  }
+})()
+const GLOBAL = Symbol.for(ID)
+let registry
+let shared
+let meter
+
+/** The registered state for this package version, or a fresh one registered for it. */
+function acquire() {
+  const existing = globalThis[GLOBAL]
+  if (existing?.id === ID && existing.versions instanceof Map) registry = existing
+  else {
+    // A pre-versioned copy kept its state directly on globalThis. Stop its shared timer.
+    if (existing?.soon) clearTimeout(existing.soon)
+    registry = { id: ID, versions: new Map() }
+    globalThis[GLOBAL] = registry
+  }
+  shared = registry.versions.get(VERSION)
+  if (!shared) {
+    shared = {
+      version: VERSION, entries: {}, reading: new Map(), tried: {}, failed: {}, firstSeen: {}, waited: {}, connected: null, copies: new Set(), tickedAt: 0, ticking: false, ledger: null,
+    }
+    registry.versions.set(VERSION, shared)
+  }
+  meter = shared.claudeMeter ??= { slots: [], triedAt: 0, pending: null }
+  return shared
+}
+acquire()
+
+// Meters are server-wide. One RPC event reaches every connected client; the
+// next live registration takes over automatically when a folder unloads.
+function notify(provider, state) {
+  shared.copies.values().next().value?.emit({ provider, state })
+}
+
+function windowView(window, pace) {
+  const { id, label, percent, reached, resetAt } = window
+  return { id, label, percent, reached, resetAt, ...(pace ? { pace } : {}) }
+}
+const accountSlots = [1, 2]
+const accountSource = (ordinal) => `claude-agent/claude-${ordinal}`
+const linkedClaude = "claude-agent/linked"
+const nullableNumber = { type: ["number", "null"] }
+const windowsSchema = { type: "array", items: { type: "object", properties: {
+  id: { type: "string" }, label: { type: ["string", "null"] }, percent: nullableNumber,
+  reached: { type: "boolean" }, resetAt: nullableNumber, pace: paceSchema,
+} } }
+const accountSchema = {
+  type: "object",
+  required: ["id", "ordinal", "state", "windows", "checkedAt"],
+  properties: {
+    id: { type: "string" },
+    ordinal: { type: "integer" },
+    state: { enum: ["ok", "near", "reached", "unknown", "stale"] },
+    windows: windowsSchema,
+    checkedAt: nullableNumber,
+  },
+}
+const balanceSchema = {
+  type: "object",
+  properties: {
+    provider: { type: "string" }, name: { type: "string" },
+    kind: { enum: ["credit", "plan", "not-offered", "unknown"] },
+    state: { enum: ["ok", "near", "reached", "unknown", "unavailable"] },
+    balance: { type: ["object", "null"], properties: { left: { type: "number" }, currency: { type: "string" } } },
+    plan: { type: ["object", "null"], properties: { name: { type: "string" } } },
+    note: { type: ["string", "null"] }, billingUrl: { type: ["string", "null"] },
+    checkedAt: nullableNumber,
+  },
+}
+const listLimitsOutput = {
+  type: "object",
+  properties: {
+    providers: { type: "array", items: {
+      type: "object", properties: { windows: windowsSchema, accounts: { type: "array", items: accountSchema } },
+    } },
+    balances: { type: "array", items: balanceSchema },
+  },
+}
+function accountViews(now, pace) {
+  return accountSlots.map((ordinal, index) => {
+    const entry = meter.slots[index]?.entry
+    const duplicate = index > 0 && meter.slots[0]?.identity && meter.slots[0].identity === meter.slots[index]?.identity
+    const visible = duplicate ? null : entry
+    const checkedAt = visible?.checkedAt ?? null
+    const stale = checkedAt !== null && now - checkedAt > OLD
+    return {
+      id: `claude-${ordinal}`, ordinal,
+      state: stale ? "stale" : summarize(visible, null, now).state,
+      windows: stale ? [] : current(visible, now).map((window) =>
+        windowView(window, pace?.estimate(accountSource(ordinal), window, now, meter.slots[index]?.identity))),
+      checkedAt,
+    }
+  })
+}
+
+function accountState(accounts) {
+  if (accounts.every((account) => account.state === "reached")) return "reached"
+  if (accounts.some((account) => account.state === "ok")) return "ok"
+  if (accounts.some((account) => account.state === "near")) return "near"
+  return "unknown"
+}
+
+export default {
+  id: ID,
+  async setup(ctx) {
+    const state = acquire()
+    const owners = registry
+    const pace = await (shared.pace ??= createPace(ctx.storage))
+    const credits = shared.credits ??= createCredits()
+    const rows = (value) => Array.isArray(value) ? value : value?.data ?? []
+    const objects = { input: { type: "object" }, output: { type: "object" } }
+    const proactive = ctx.rpc({ id: "unbound.proactive", methods: { getBackground: objects }, events: {} })
+    const fallback = ctx.rpc({ id: "unbound.fallback", methods: { getPauses: objects }, events: {} })
+    const settings = async () => ({ alerts: true, ...await ctx.storage.get(SETTINGS) })
+
+    /** Subscriptions that are signed in. An API key is paid by use and has no plan, except where the key belongs to one. */
+    async function connected() {
+      if (shared.connected && Date.now() - shared.connected.at < MINUTE) return shared.connected.value
+      const found = {}
+      const known = new Set(Object.entries(SERVICES).flatMap(([id, service]) => service.integrations ?? [id]))
+      for (const [id, service] of Object.entries(SERVICES)) {
+        if (service.connect) {
+          const plan = await service.connect(ctx)
+          if (plan) found[id] = { name: service.name, ...plan }
+          continue
+        }
+        for (const integration of service.integrations ?? [id]) {
+          const connection = await ctx.integration.connection.active(integration).catch(() => undefined)
+          if (!connection || (service.oauth && connection.method !== "oauth") || (id === "claude-agent" && connection.method !== "external")) continue
+          found[id] = { name: service.name, connection }
+          break
+        }
+      }
+      const [integrations, providers] = await Promise.all([ctx.integration.list(), ctx.provider.list()]).then((lists) => lists.map(rows), () => [[], []])
+      for (const integration of integrations) {
+        if (known.has(integration.id) || !providers.some((provider) => (provider.integrationID ?? provider.id) === integration.id)) continue
+        if (integration.connections?.some((connection) => connection.method === "oauth")) found[integration.id] = { name: integration.name }
+      }
+      shared.connected = { at: Date.now(), value: found }
+      return found
+    }
+
+    function changed(provider, before) {
+      const entry = shared.entries[provider]
+      const view = (value) => JSON.stringify([value?.windows, value?.credits, value?.none])
+      if (view(before) === view(entry)) return
+      const { state } = summarize(entry)
+      notify(provider, state)
+    }
+
+    function learn(provider, reading, full = false) {
+      if (!reading) return false
+      const before = shared.entries[provider]
+      const now = Date.now()
+      if (provider !== "claude-agent") pace.observe(provider, reading.windows, now)
+      else if (reading.identity) pace.observe(linkedClaude, reading.windows, now, reading.identity)
+      else {
+        if (full) pace.clear(linkedClaude)
+        // A reply does not name its login. It can describe this reading, but not a trend across requests.
+        pace.observe(provider, reading.windows, now, undefined, false)
+      }
+      shared.entries[provider] = { ...merge(before ?? { name: SERVICES[provider]?.name ?? provider }, reading, full, now), none: false }
+      changed(provider, before)
+      return true
+    }
+
+    /** Even an urgent pause check joins a pending read before considering the throttle. */
+    function refresh(provider, force = false) {
+      const service = SERVICES[provider]
+      if (!service?.read) return Promise.resolve()
+      const running = shared.reading.get(provider)
+      if (running) return running
+      if (!force && Date.now() - (shared.tried[provider] ?? 0) < (service.slow ? 3 : 1) * FRESH) return Promise.resolve()
+      shared.tried[provider] = Date.now()
+      const work = (async () => {
+        const plan = (await connected())[provider]
+        if (!plan) return
+        const credential = service.slow ? null : plan.connection ? await ctx.integration.connection.resolve(plan.connection) : plan
+        if (!service.slow && !(credential?.access ?? credential?.key)) throw new Error("no_credential")
+        if (!learn(provider, await service.read(credential, ctx), true)) throw new Error("not_recognized")
+        shared.failed[provider] = 0
+      })().catch((error) => {
+        shared.failed[provider] = (shared.failed[provider] ?? 0) + 1
+        // A key without the subscription isn't a plan to show.
+        if (error?.status === 403 && provider === "opencode-go") shared.entries[provider] = { name: service.name, windows: [], none: true }
+      }).finally(() => shared.reading.delete(provider))
+      shared.reading.set(provider, work)
+      return work
+    }
+
+    /** Replies that end together share one read. */
+    function readSoon(provider) {
+      if (shared.soon) return
+      shared.soon = setTimeout(() => {
+        shared.soon = null
+        if (shared.reading.has(provider)) return readSoon(provider)
+        refresh(provider, !shared.failed[provider])
+      }, SETTLE)
+      shared.soon.unref?.()
+    }
+
+    const waitFor = (work) => {
+      let timer
+      return Promise.race([work, new Promise((resolve) => { timer = setTimeout(resolve, PATIENCE) })]).finally(() => clearTimeout(timer))
+    }
+
+    async function canShowAccounts(plans) {
+      if (!showClaudeAccounts(ctx.options?.claudeAccounts) || !plans["claude-agent"]) return false
+      const provider = (await ctx.provider.get({ providerID: "claude-agent" }).catch(() => null))?.data
+      return subscriptionRoute(provider)
+    }
+
+    async function claudeModel(model) {
+      if (!model || !showClaudeAccounts(ctx.options?.claudeAccounts)) return null
+      const row = rows(await ctx.model.list().catch(() => [])).find((item) => item.providerID === "claude-agent" && item.id === model)
+      if (!row || !subscriptionRoute(row)) return null
+      const dir = row.settings?.configDir
+      const account = dir === undefined ? 1 : claudeAccount(dir)
+      return account ? { account, model: row.modelID ?? model } : null
+    }
+
+    function refreshAccounts(fresh = false, force = false) {
+      const now = Date.now()
+      if (meter.pending) return meter.pending
+      const due = meter.slots.some((slot) => slot?.entry?.windows.some((window) => window.resetAt && window.resetAt > meter.triedAt && window.resetAt <= now))
+      const sooner = meter.slots.some((slot) => current(slot?.entry, now).some((window) => window.reached || window.percent >= CLEAR))
+      const interval = fresh || due ? MINUTE : (sooner ? 5 : 30) * MINUTE
+      if (!force && now - meter.triedAt < interval) return Promise.resolve()
+      meter.triedAt = now
+      meter.pending = (async () => {
+        const next = []
+        // A step reports a limit but not the profile that produced it. These meters only learn from direct reads.
+        for (const ordinal of accountSlots) {
+          const previous = meter.slots[ordinal - 1]
+          try {
+            const answer = await readClaudeAccount(ordinal)
+            const reading = readClaude(answer?.usage)
+            const checkedAt = Date.now()
+            if (reading) pace.observe(accountSource(ordinal), reading.windows, checkedAt, answer.identity)
+            else if (!answer) pace.clear(accountSource(ordinal))
+            next.push(answer && {
+              identity: answer.identity,
+              entry: reading ? merge({}, reading, true, checkedAt) : previous?.identity === answer.identity ? previous.entry : null,
+            })
+          } catch {
+            next.push(previous)
+          }
+        }
+        const before = JSON.stringify(accountViews(Date.now()))
+        meter.slots = next
+        const after = accountViews(Date.now())
+        if (before !== JSON.stringify(after)) {
+          notify("claude-agent", accountState(after))
+        }
+      })().finally(() => { meter.pending = null })
+      return meter.pending
+    }
+
+    function isDue(provider, now) {
+      const entry = shared.entries[provider]
+      const failed = shared.failed[provider] ?? 0
+      if (failed) return now - shared.tried[provider] > Math.min(HOUR, 2 ** failed * 5 * MINUTE)
+      if (!entry?.checkedAt || entry.windows.some((window) => window.resetAt && window.resetAt <= now)) return true
+      const close = entry.windows.some((window) => window.reached || window.percent >= CLEAR)
+      return now - entry.checkedAt > (close ? 5 : SERVICES[provider].slow ? 30 : 15) * MINUTE
+    }
+
+    /** Alerts open the owner's main conversation, or else the latest one. */
+    async function conversation() {
+      const sessions = rows(await ctx.session.list({ limit: 100, archived: false })).filter((session) => !session.parentID && session.time?.archived == null)
+      return sessions.find((session) => session.metadata?.["unbound.sidebar"]?.primary === true) ?? sessions[0]
+    }
+
+    async function tick() {
+      const now = Date.now()
+      if (shared.ticking || now - shared.tickedAt < TICK * 0.9) return
+      shared.ticking = true
+      shared.tickedAt = now
+      try {
+        const plans = await connected()
+        for (const provider of Object.keys(shared.entries)) if (!plans[provider] && SERVICES[provider]?.read) delete shared.entries[provider]
+        await Promise.all(Object.keys(plans).filter((provider) => SERVICES[provider]?.read && isDue(provider, now)).map((provider) => refresh(provider)))
+        await alert(plans)
+        if (await canShowAccounts(plans)) await refreshAccounts()
+      } catch {
+        // The next round tries again.
+      } finally {
+        await pace.flush(ctx.storage)
+        shared.ticking = false
+      }
+    }
+
+    async function alert(plans) {
+      const now = Date.now()
+      const saved = shared.ledger ??= await ctx.storage.get(LEDGER) ?? {}
+      const reached = Object.keys(shared.entries).filter((provider) => current(shared.entries[provider], now).some((window) => window.reached))
+      const pauses = reached.length ? ((await fallback.getPauses({}).catch(() => null))?.pauses ?? [])
+        .filter((pause) => pause.source !== "claude-agent/claude-2") : []
+      for (const pause of pauses) if (pause.state === "waiting") shared.waited[pause.provider] = true
+      const seen = {}
+      for (const provider of reached) for (const window of current(shared.entries[provider], now)) {
+        const key = `${provider}/${window.id}`
+        if (window.reached) seen[key] = shared.firstSeen[key] ?? now
+      }
+      shared.firstSeen = seen
+
+      const muted = !(await settings()).alerts
+      let background, ledger = saved
+      const due = []
+      for (const [provider, entry] of Object.entries(shared.entries)) {
+        const state = { now, muted, quiet: false, firstSeen: seen, asking: pauses.some((pause) => pause.provider === provider && pause.state === "asking") }
+        let found = dueAlerts(provider, entry, ledger, state)
+        if (found.alerts.length) {
+          background ??= await proactive.getBackground({}).catch(() => null) ?? {}
+          if (background.quietNow) found = dueAlerts(provider, entry, ledger, { ...state, quiet: true })
+        }
+        ledger = found.ledger
+        due.push(...found.alerts.map((item) => ({ ...item, provider, name: plans[provider]?.name ?? entry.name })))
+      }
+      if (JSON.stringify(ledger) !== JSON.stringify(saved)) {
+        // Saved first: after a crash, a missed alert is better than the same one again and again.
+        await ctx.storage.set(LEDGER, ledger)
+        shared.ledger = ledger
+      }
+      if (!due.length) return
+      const session = await conversation()
+      for (const item of due) {
+        const text = alertText(item, item.name, { timeZone: background?.settings?.timeZone, now, waited: Boolean(shared.waited[item.provider]) })
+        if (item.kind === "available") delete shared.waited[item.provider]
+        // The same id replaces the earlier alert about this limit on the phone.
+        if (session) await ctx.experimental.push.send({ id: `${ID}.${item.provider}.${item.window.id}`, sessionID: session.id, attention: true, ...text }).catch(() => {})
+      }
+    }
+
+    // What replies say. None of these hooks changes a request or a reply, and a failure here must not reach the chat.
+    const quietly = (work) => (event) => { try { work(event) } catch { /* The service's page still answers. */ } }
+    await ctx.session.hook("http.response", quietly((event) => { learn("openai", readOpenAIHeaders(event.response.headers)) }), { providerID: "openai" })
+    await ctx.session.hook("experimental.ws.receive", quietly((event) => { learn("openai", readOpenAIFrame(event.frame)) }), { providerID: "openai" })
+    await ctx.session.hook("experimental.ws.receive", quietly((event) => { learn("meta", readMetaEvent(event.frame)) }), { providerID: "meta" })
+    await ctx.session.hook("http.response", quietly((event) => {
+      if (event.response.ok) event.response.clone().text().then((text) => learn("meta", readMetaEvent(text))).catch(() => {})
+    }), { providerID: "meta" })
+    await ctx.session.hook("retry", quietly((event) => {
+      const provider = event.model.providerID
+      const refusal = readRefusal(event.error, Date.now(), provider)
+      if (refusal) connected().then(async (plans) => {
+        // An API key that ran out of money isn't a plan.
+        if (!plans[provider]) return
+        const service = SERVICES[provider]
+        // Other models on the same key are paid by use.
+        if (service?.covers && !service.covers(event.model.id)) return
+        if (provider === "claude-agent" && (await claudeModel(event.model.id))?.account === 2) {
+          return refreshAccounts(true)
+        }
+        await service?.refused?.(ctx, refusal.windows[0])
+        learn(provider, refusal)
+        shared.tried[provider] = 0
+        return refresh(provider)
+      }).catch(() => {})
+    }))
+
+    const stop = new AbortController()
+    const stepModels = new Map()
+    const routerSteps = new Set()
+    ;(async () => {
+      for await (const event of ctx.event.subscribe({ types: ["session.step.started", "session.step.ended", "session.step.failed", "credential.updated", "credential.switched"], signal: stop.signal })) {
+        const { assistantMessageID, model } = event.data
+        if (event.type === "session.step.started") {
+          if (model?.providerID === "claude-agent") stepModels.set(assistantMessageID, model.id)
+          if (stepModels.size > 200) stepModels.delete(stepModels.keys().next().value)
+          if (model?.providerID === "routerplus") routerSteps.add(assistantMessageID)
+          if (routerSteps.size > 200) routerSteps.delete(routerSteps.values().next().value)
+        } else if (event.type === "session.step.ended" || event.type === "session.step.failed") {
+          const id = stepModels.get(assistantMessageID)
+          stepModels.delete(assistantMessageID)
+          if (routerSteps.delete(assistantMessageID)) readSoon("routerplus")
+          const reading = readClaudeReply(event.data.native?.["claude-agent"]?.rateLimit)
+          if (!reading) continue
+          const split = showClaudeAccounts(ctx.options?.claudeAccounts)
+          // End events do not carry a model. An unmatched step must not change the primary meter.
+          if (split && (!id || (await claudeModel(id).catch(() => null))?.account !== 1)) continue
+          learn("claude-agent", reading)
+        } else if (event.type.startsWith("credential.")) {
+          // Another account has limits of its own.
+          const provider = Object.keys(SERVICES).find((id) => (SERVICES[id].integrations ?? [id]).includes(event.data.integrationID)) ?? event.data.integrationID
+          credits.forget(provider)
+          credits.forget(event.data.integrationID)
+          shared.connected = null
+          pace.clear(provider)
+          if (provider === "claude-agent") pace.clear(linkedClaude)
+          delete shared.entries[provider]
+          delete shared.tried[provider]
+          delete shared.failed[provider]
+        }
+      }
+    })().catch(() => {})
+
+    async function usedBy() {
+      const [agents, models, standard] = await Promise.all([ctx.agent.list(), ctx.model.list(), ctx.model.default()]).catch(() => [])
+      const used = [standard?.data ?? standard, ...rows(agents).filter((agent) => !agent.hidden).map((agent) => agent.model)].filter(Boolean)
+      const names = {}
+      for (const ref of used) {
+        const name = rows(models).find((model) => model.providerID === ref.providerID && model.id === ref.id)?.name
+        if (name) (names[ref.providerID] ??= new Set()).add(name)
+      }
+      return names
+    }
+
+    async function providerViews({ fresh, includeModels } = {}) {
+      const plans = await connected()
+      const showAccounts = await canShowAccounts(plans)
+      if (fresh) await waitFor(Promise.all([
+        ...Object.keys(plans).map((provider) => refresh(provider)),
+        ...(showAccounts ? [refreshAccounts(true)] : []),
+      ]))
+      const names = includeModels ? await usedBy() : {}
+      const now = Date.now()
+      return Object.entries({ ...Object.fromEntries(Object.entries(shared.entries).map(([id, entry]) => [id, { name: entry.name }])), ...plans })
+        // A key alone doesn't say whether there is a plan behind it. Show it once something is known.
+        .filter(([id]) => shared.entries[id] ? !shared.entries[id].none : SERVICES[id]?.read || !SERVICES[id])
+        .map(([id, { name }]) => {
+          const entry = shared.entries[id]
+          const accounts = id === "claude-agent" && showAccounts ? accountViews(now, pace) : null
+          return {
+            provider: id,
+            name,
+            state: summarize(entry, null, now).state,
+            readable: Boolean(SERVICES[id]),
+            usedBy: [...names[id] ?? []],
+            windows: current(entry, now).map((window) => {
+              const linked = id === "claude-agent" ? pace.estimate(linkedClaude, window, now) : undefined
+              return windowView(window, linked ?? pace.estimate(id, window, now))
+            }),
+            credits: accounts ? null : entry?.credits ?? null,
+            checkedAt: entry?.checkedAt ?? null,
+            ...(accounts ? { accounts } : {}),
+          }
+        })
+    }
+
+    await ctx.tool.transform((editor) => {
+      editor.namespace({ name: "unbound_limits", description: "Subscription meters." })
+      editor.add(paceTool(providerViews))
+    })
+
+    const registration = await ctx.rpc.register({
+      id: ID,
+      methods: { getLimits: objects, listLimits: { ...objects, output: listLimitsOutput }, updateSettings: objects },
+      events: { updated: { schema: { type: "object", properties: { provider: { type: "string" }, state: { type: "string" } } } } },
+    }, {
+      getLimits: async (input) => {
+        const provider = String(input?.provider ?? "")
+        const force = input?.force === true
+        const claude = provider === "claude-agent" ? await claudeModel(input?.model) : null
+        if (claude?.account === 2) {
+          const name = "Claude (Account 2)"
+          if (!await canShowAccounts(await connected())) return { ...summarize({ name }, claude.model), account: "claude-2" }
+          if (force || input?.fresh || !meter.triedAt) await waitFor(refreshAccounts(Boolean(input?.fresh), force))
+          const [first, second] = meter.slots
+          const verified = second?.identity && first?.identity && second.identity !== first.identity
+          const entry = verified && Date.now() - (second.entry?.checkedAt ?? 0) <= OLD ? second.entry : null
+          const summary = summarize({ ...entry, name }, claude.model)
+          return { ...summary, account: "claude-2" }
+        }
+        if (force || input?.fresh || !shared.entries[provider]) await waitFor(refresh(provider, force))
+        const model = claude?.model ?? input?.model
+        const service = SERVICES[provider]
+        const entry = shared.entries[provider] ?? { name: service?.name }
+        // A pass on a shared key covers only its own model; another model on the key is paid by use.
+        const scoped = model && service?.covers && !service.covers(model) ? { ...entry, windows: [] } : entry
+        return summarize(scoped, model)
+      },
+      listLimits: async (input) => {
+        const fresh = input?.fresh === true
+        const plans = await connected()
+        // A subscription already has its own row; the built-in OpenCode provider isn't a connected key.
+        const exclude = new Set([...Object.keys(plans), "opencode"])
+        const pendingCredits = credits.list(ctx, { fresh, exclude })
+        const [providers, balances] = await Promise.all([
+          providerViews({ fresh, includeModels: true }),
+          fresh ? waitFor(pendingCredits) : pendingCredits,
+        ])
+        return { ...await settings(), providers, balances: balances ?? await credits.list(ctx, { fresh: false, exclude }) }
+      },
+      updateSettings: async (input) => {
+        if (typeof input?.alerts !== "boolean") return { ok: false, error: "invalid_setting:alerts" }
+        await ctx.storage.set(SETTINGS, { alerts: input.alerts })
+        return { ok: true, alerts: input.alerts }
+      },
+    })
+
+    const copy = { emit: (data) => registration.events.emit("updated", data).catch(() => {}) }
+    state.copies.add(copy)
+    const timer = setInterval(tick, TICK)
+    timer.unref?.()
+    tick()
+    return () => {
+      clearInterval(timer)
+      stop.abort()
+      state.copies.delete(copy)
+      if (state.copies.size) return
+      if (state.soon) {
+        clearTimeout(state.soon)
+        state.soon = null
+      }
+      if (owners.versions.get(VERSION) === state) owners.versions.delete(VERSION)
+      if (!owners.versions.size && globalThis[GLOBAL] === owners) delete globalThis[GLOBAL]
+    }
+  },
+}

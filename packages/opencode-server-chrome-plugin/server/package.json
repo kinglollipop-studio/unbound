@@ -1,0 +1,9 @@
+{
+  "name": "unbound-server-chrome",
+  "private": true,
+  "description": "Pinned parts for the server's Chrome.",
+  "dependencies": {
+    "@novnc/novnc": "1.7.0",
+    "@playwright/mcp": "0.0.88"
+  }
+}

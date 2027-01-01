@@ -1,0 +1,888 @@
+#if os(iOS)
+import CryptoKit
+import Observation
+import SwiftUI
+import UIKit
+import UserNotifications
+
+enum OCNotificationOpenResult: Equatable {
+    case opened, failed, notReady
+}
+
+@MainActor
+public final class OCNotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    static var hasPendingNavigation: Bool { OCNotificationState.shared.tap != nil }
+    public override init() { super.init() }
+
+    public func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        if OCCompanionFeatures.included { OCWatchHost.shared.start() }
+        return true
+    }
+
+    public func application(
+        _ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+    ) {
+        OCNotificationState.shared.finishAPNs(.success(deviceToken))
+    }
+
+    public func application(
+        _ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error
+    ) {
+        OCNotificationState.shared.finishAPNs(.failure(OCNotificationError.registration))
+    }
+
+    public func application(
+        _ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]
+    ) async -> UIBackgroundFetchResult {
+        guard let envelope = OCPushEnvelope(userInfo: userInfo) else { return .noData }
+        return await OCNotificationState.shared.receiveClear(envelope) ? .newData : .noData
+    }
+
+    // UIKit asserts that these completion handlers run on the main thread. The async
+    // forms of both methods call them from a background thread and crash the app.
+    public nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void
+    ) {
+        let request = notification.request
+        let envelope = request.trigger is UNPushNotificationTrigger
+            ? OCPushEnvelope(userInfo: request.content.userInfo) : nil
+        Task { @MainActor in
+            guard let envelope else { return completionHandler([]) }
+            completionHandler(await OCNotificationState.shared.present(envelope))
+        }
+    }
+
+    public nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping @Sendable () -> Void
+    ) {
+        let request = response.notification.request
+        let requestID = request.identifier
+        let envelope = response.actionIdentifier == UNNotificationDefaultActionIdentifier
+            && request.trigger is UNPushNotificationTrigger
+            ? OCPushEnvelope(userInfo: request.content.userInfo) : nil
+        Task { @MainActor in
+            if let envelope { OCNotificationState.shared.receiveTap(envelope, requestID: requestID) }
+            completionHandler()
+        }
+    }
+
+    static func clear(api: OCAPI, sessionID: String) async {
+        await OCNotificationState.shared.clearSeenTurn(api: api, sessionID: sessionID)
+    }
+
+    static func decisionHint(api: OCAPI, conversationID: String) -> OCNotificationDecisionHint? {
+        guard let hint = OCNotificationState.shared.decisionHint, hint.scope == api.scopeID,
+              hint.request.conversationID == conversationID, hint.isCurrent else { return nil }
+        return hint
+    }
+
+    static func consumeDecisionHint(_ hint: OCNotificationDecisionHint) -> Bool {
+        OCNotificationState.shared.consumeDecisionHint(hint)
+    }
+
+    static var decisionRefresh: UInt64 { OCNotificationState.shared.decisionRefresh }
+
+    static func refreshDecisionHint(_ hint: OCNotificationDecisionHint) {
+        OCNotificationState.shared.refreshDecisionHint(hint)
+    }
+
+    static func checkDecisionHint(_ hint: OCNotificationDecisionHint, stage: OCPushRequestAttempts.Stage,
+                                  connection: UInt64, refresh: UInt64, recording: Bool = false) -> Bool {
+        OCNotificationState.shared.checkDecisionHint(hint, stage: stage, connection: connection,
+                                                      refresh: refresh, recording: recording)
+    }
+
+    static func resetOtherOrigin() { OCNotificationState.shared.resetOtherOrigin() }
+}
+
+/// A decrypted routing hint, not proof that the request can still be answered.
+struct OCNotificationDecisionHint: Equatable, Sendable {
+    let id: UUID
+    let scope: UUID
+    let request: OCPushRequest
+    let receivedAt: Date
+
+    var isCurrent: Bool { Date().timeIntervalSince(receivedAt) < 300 }
+}
+
+/// Verify on the current connection. A failed read waits for a real refresh,
+/// rather than dropping the target or starting its own retry timer.
+struct OCRevealNotificationDecision: ViewModifier {
+    let hint: OCNotificationDecisionHint?
+    let cards: [OCPushRequest.Anchor]
+    let client: OCSessionClient
+    let connection: UInt64
+    let refresh: UInt64
+    let stillHere: @MainActor () -> Bool
+    let refreshCards: @MainActor (OCPushRequest) async -> Void
+    let reveal: @MainActor (OCPushRequest.Anchor) -> Bool
+    private struct Check: Hashable {
+        let tap: UUID
+        let stage: OCPushRequestAttempts.Stage
+        let connection: UInt64
+        let refresh: UInt64
+    }
+
+    func body(content: Content) -> some View {
+        let check = hint.map {
+            Check(tap: $0.id, stage: cards.contains($0.request.anchor) ? .reveal : .locate,
+                  connection: connection, refresh: refresh)
+        }
+        content.task(id: check) { @MainActor in
+            guard let hint, let check, isCurrent(hint),
+                  OCNotificationDelegate.checkDecisionHint(hint, stage: check.stage, connection: check.connection,
+                                                           refresh: check.refresh) else { return }
+            let status = await requestStatus(hint.request)
+            // Ignore late results after navigation, another tap, or a change of server.
+            guard isCurrent(hint),
+                  OCNotificationDelegate.checkDecisionHint(hint, stage: check.stage, connection: check.connection,
+                                                           refresh: check.refresh, recording: true) else { return }
+            switch status {
+            case .unavailable: break
+            case .absent: _ = OCNotificationDelegate.consumeDecisionHint(hint)
+            case .pending:
+                if check.stage == .locate { await refreshCards(hint.request) }
+                else if reveal(hint.request.anchor) { _ = OCNotificationDelegate.consumeDecisionHint(hint) }
+            }
+        }
+    }
+
+    @MainActor private func isCurrent(_ hint: OCNotificationDecisionHint) -> Bool {
+        !Task.isCancelled && stillHere() &&
+            OCNotificationDelegate.decisionHint(api: client.api, conversationID: hint.request.conversationID) == hint
+    }
+
+    private func requestStatus(_ request: OCPushRequest) async -> OCPushRequest.Status {
+        let pending: [OCValue]?
+        switch request.kind {
+        case .permission: pending = try? await client.permissions(request.sessionID)
+        case .form: pending = try? await client.forms(request.sessionID)
+        }
+        return request.status(from: pending)
+    }
+}
+
+private extension OCPushEnvelope {
+    func open(api: OCAPI) -> OCPushMessage? {
+        try? OCPushClient(api: api).open(deviceID: deviceID, box: box)
+    }
+}
+
+private enum OCNotificationError: LocalizedError {
+    case registration, relay
+
+    var errorDescription: String? {
+        switch self {
+        case .registration: "This device couldn’t reach Apple Push. Try again in a moment."
+        case .relay: "This server doesn’t have Apple notification delivery configured."
+        }
+    }
+}
+
+@Observable @MainActor
+private final class OCNotificationState {
+    static let shared = OCNotificationState()
+
+    enum Action {
+        case enable, resume, level(OCPushLevel), remove
+    }
+
+    enum Renewal {
+        case foreground, reconnect
+    }
+
+    struct Status {
+        var authorization: UNAuthorizationStatus?
+        var device: OCPushDevice?
+        /// True once the server's record for this device has been read; false before then or after a failed read.
+        var checked = false
+        var enrolled = false
+        var busy = false
+        var issue: String?
+    }
+
+    struct Tap {
+        let id = UUID()
+        let receivedAt = Date()
+        let requestID: String
+        let envelope: OCPushEnvelope
+        var isCurrent: Bool { Date().timeIntervalSince(receivedAt) < 300 }
+    }
+
+
+
+    private let center = UNUserNotificationCenter.current()
+    private var attachments: [UUID: UUID] = [:]
+    private var statuses: [UUID: Status] = [:]
+    private var renewalAfterBusy: [UUID: Renewal] = [:]
+    private var renewed: (scope: UUID, time: Date)?
+    private var tokenWaiters: [UUID: CheckedContinuation<Data, any Error>] = [:]
+    private var tokenTimeout: Task<Void, Never>?
+    private var queuedClears: [OCPushEnvelope] = []
+    private var openingTap: UUID?
+    // A tap may close a panel once and change servers once, even if it never opens.
+    private var roomMadeFor: UUID?
+    private var switchedFor: UUID?
+    private(set) var tap: Tap?
+    private(set) var tapRetry = 0
+    private(set) var decisionHint: OCNotificationDecisionHint?
+    private(set) var decisionRefresh: UInt64 = 0
+    @ObservationIgnored private var decisionAttempts = OCPushRequestAttempts()
+
+    func status(for api: OCAPI) -> Status {
+        statuses[api.scopeID, default: Status()]
+    }
+
+    func attach(_ api: OCAPI, window: UUID) {
+        let previous = attachments.updateValue(api.scopeID, forKey: window)
+        if let previous, previous != api.scopeID { discardDecisionHint(from: previous) }
+    }
+
+    func detach(_ api: OCAPI, window: UUID) {
+        if attachments[window] == api.scopeID {
+            attachments.removeValue(forKey: window)
+            discardDecisionHint(from: api.scopeID)
+        }
+    }
+
+    private func discardDecisionHint(from scope: UUID) {
+        if decisionHint?.scope == scope, !attachments.values.contains(scope) { decisionHint = nil }
+    }
+
+    private func isAttached(_ api: OCAPI) -> Bool {
+        attachments.values.contains(api.scopeID)
+    }
+
+    func renew(_ api: OCAPI, reason: Renewal = .foreground) async {
+        guard !Task.isCancelled else { return }
+        if reason == .reconnect, !isAttached(api) { return }
+        let previous = status(for: api)
+        if previous.busy {
+            if renewalAfterBusy[api.scopeID] != .foreground { renewalAfterBusy[api.scopeID] = reason }
+            return
+        }
+        if reason == .reconnect, !previous.enrolled || previous.issue == nil { return }
+        guard var state = start(api) else { return }
+        defer { finish(state, api: api) }
+        let client = OCPushClient(api: api)
+        do {
+            state.authorization = await center.notificationSettings().authorizationStatus
+            try Task.checkCancellation()
+            state.enrolled = try client.hasEnrollment()
+            guard state.enrolled else {
+                state.device = nil
+                return
+            }
+            // A registration whose relay expiry passed is still worth renewing; only a removed one is not.
+            guard let registered = try await client.registration() else {
+                state.device = nil
+                state.checked = true
+                return
+            }
+            state.device = registered.expiresAt > Date() ? registered : nil
+            state.checked = true
+            try Task.checkCancellation()
+            guard Self.allowed(state.authorization), isAttached(api) else { return }
+            if let renewed, renewed.scope == api.scopeID, Date().timeIntervalSince(renewed.time) < 6 * 3600,
+               registered.expiresAt.timeIntervalSinceNow > 7 * 86_400 {
+                return
+            }
+            let token = try await apnsToken()
+            try Task.checkCancellation()
+            guard isAttached(api) else { return }
+            state.device = try await client.register(token: token, name: deviceName)
+            renewed = (api.scopeID, Date())
+        } catch is CancellationError {
+            state = previous
+        } catch {
+            if Task.isCancelled { state = previous }
+            else { state.issue = error.localizedDescription }
+        }
+    }
+
+    func perform(_ action: Action, api: OCAPI) async {
+        guard isAttached(api), var state = start(api) else { return }
+        defer { finish(state, api: api) }
+        let client = OCPushClient(api: api)
+        do {
+            switch action {
+            case .enable:
+                state.authorization = await center.notificationSettings().authorizationStatus
+                guard state.authorization != .denied else { return }
+                let info = try await client.info()
+                guard info.environment == "production", info.topic == Bundle.main.bundleIdentifier else {
+                    throw OCNotificationError.relay
+                }
+                guard isAttached(api) else { return }
+                if state.authorization == .notDetermined || state.authorization == .provisional {
+                    _ = try await center.requestAuthorization(options: [.alert, .sound])
+                    state.authorization = await center.notificationSettings().authorizationStatus
+                }
+                guard Self.allowed(state.authorization), isAttached(api) else { return }
+                let token = try await apnsToken()
+                guard isAttached(api) else { return }
+                state.device = try await client.register(token: token, name: deviceName)
+                state.enrolled = true
+                state.checked = true
+                renewed = (api.scopeID, Date())
+            case .level(let level):
+                state.device = try await client.setLevel(level)
+            case .resume:
+                // Alerts paused or muted earlier come back with the one switch.
+                if state.device?.paused == true { state.device = try await client.setPaused(false) }
+                if state.device?.level == OCPushLevel.none { state.device = try await client.setLevel(.all) }
+            case .remove:
+                let delivered = await delivered(api: api)
+                try await client.unregister()
+                remove(delivered.map(\.requestID))
+                state.device = nil
+                state.enrolled = false
+                state.checked = true
+                if renewed?.scope == api.scopeID { renewed = nil }
+            }
+        } catch {
+            state.issue = error.localizedDescription
+            state.enrolled = (try? client.hasEnrollment()) ?? state.enrolled
+        }
+    }
+
+    private var deviceName: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
+
+    private static func allowed(_ authorization: UNAuthorizationStatus?) -> Bool {
+        authorization == .authorized || authorization == .provisional || authorization == .ephemeral
+    }
+
+    private func start(_ api: OCAPI) -> Status? {
+        var state = status(for: api)
+        guard !state.busy else { return nil }
+        state.busy = true
+        state.issue = nil
+        statuses[api.scopeID] = state
+        return state
+    }
+
+    private func finish(_ state: Status, api: OCAPI) {
+        var state = state
+        state.busy = false
+        statuses[api.scopeID] = state
+        if let reason = renewalAfterBusy.removeValue(forKey: api.scopeID) {
+            Task {
+                guard isAttached(api), UIApplication.shared.applicationState == .active else { return }
+                await renew(api, reason: reason)
+            }
+        }
+    }
+
+    private func apnsToken() async throws -> Data {
+        let id = UUID()
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { continuation in
+                tokenWaiters[id] = continuation
+                // The Apple request can still complete after its original waiter cancels.
+                guard tokenTimeout == nil else { return }
+                tokenTimeout = Task {
+                    try? await Task.sleep(for: .seconds(15))
+                    if !Task.isCancelled { finishAPNs(.failure(OCNotificationError.registration)) }
+                }
+                UIApplication.shared.registerForRemoteNotifications()
+            }
+        } onCancel: {
+            Task { @MainActor in
+                self.tokenWaiters.removeValue(forKey: id)?.resume(throwing: CancellationError())
+            }
+        }
+    }
+
+    func finishAPNs(_ result: Result<Data, any Error>) {
+        let waiters = tokenWaiters.values
+        tokenWaiters.removeAll()
+        tokenTimeout?.cancel()
+        tokenTimeout = nil
+        for waiter in waiters { waiter.resume(with: result) }
+    }
+
+    func receiveTap(_ envelope: OCPushEnvelope, requestID: String) {
+        decisionHint = nil
+        tap = Tap(requestID: requestID, envelope: envelope)
+    }
+
+    func openTap(api: OCAPI, _ openSession: @MainActor (String, OCVisitorAlert?) async -> OCNotificationOpenResult) async {
+        guard !Task.isCancelled, let tap, openingTap != tap.id else { return }
+        guard tap.isCurrent else {
+            self.tap = nil
+            return
+        }
+        guard let message = tap.envelope.open(api: api) else {
+            // This tap can't be opened by the connected server (its key or device belongs elsewhere).
+            if self.tap?.id == tap.id { self.tap = nil }
+            return
+        }
+        openingTap = tap.id
+        defer {
+            if openingTap == tap.id {
+                openingTap = nil
+                // An eligible window may already have seen this tap while it was claimed.
+                if Task.isCancelled, self.tap?.id == tap.id { tapRetry &+= 1 }
+            }
+        }
+        if let sessionID = message.sessionID, !sessionID.isEmpty {
+            let result = await openSession(sessionID, OCVisitorAlert(message))
+            guard !Task.isCancelled else { return }
+            guard result != .notReady else { return }
+            guard result == .opened else {
+                // A failed or superseded navigation is done; don't leave it armed to fire again later.
+                remove([tap.requestID])
+                if self.tap?.id == tap.id { self.tap = nil }
+                return
+            }
+        }
+        remove([tap.requestID])
+        guard self.tap?.id == tap.id else { return }
+        self.tap = nil
+        if let request = message.requestTarget {
+            decisionAttempts = OCPushRequestAttempts()
+            decisionHint = OCNotificationDecisionHint(id: tap.id, scope: api.scopeID, request: request, receivedAt: tap.receivedAt)
+        }
+    }
+
+    func checkDecisionHint(_ hint: OCNotificationDecisionHint, stage: OCPushRequestAttempts.Stage,
+                           connection: UInt64, refresh: UInt64, recording: Bool) -> Bool {
+        guard decisionHint == hint, hint.isCurrent, decisionRefresh == refresh,
+              decisionAttempts.canCheck(stage, connection: connection, refresh: refresh) else { return false }
+        if recording { decisionAttempts.checked(stage, connection: connection, refresh: refresh) }
+        return true
+    }
+
+    func refreshDecisionHint(_ hint: OCNotificationDecisionHint) {
+        if decisionHint == hint, hint.isCurrent { decisionRefresh &+= 1 }
+    }
+
+    func consumeDecisionHint(_ hint: OCNotificationDecisionHint) -> Bool {
+        guard decisionHint == hint else { return false }
+        decisionHint = nil
+        return hint.isCurrent
+    }
+
+    func moved(api: OCAPI, conversationID: String?) {
+        guard let hint = decisionHint, hint.scope == api.scopeID,
+              hint.request.conversationID != conversationID else { return }
+        decisionHint = nil
+    }
+
+    func shouldMakeRoom() -> Bool {
+        guard let tap, tap.isCurrent, roomMadeFor != tap.id else { return false }
+        roomMadeFor = tap.id
+        return true
+    }
+
+    /// The saved server a tap belongs to, when the current connection can't open it.
+    func otherOrigin(for api: OCAPI) -> String? {
+        guard let tap, tap.isCurrent, switchedFor != tap.id,
+              let origin = try? OCPushKeychain().enrolledOrigin(deviceID: tap.envelope.deviceID),
+              origin != (try? OCPushClient.origin(of: api.baseURL)) else { return nil }
+        switchedFor = tap.id
+        return origin
+    }
+
+    func resetOtherOrigin() { switchedFor = nil }
+
+    func present(_ envelope: OCPushEnvelope) async -> UNNotificationPresentationOptions {
+        guard let identity = try? OCPushKeychain().loadEnrolled(deviceID: envelope.deviceID),
+              let message = envelope.open(identity: identity) else { return [] }
+        if message.version == 1, message.type == "clear" {
+            _ = await applyClear(message, deviceID: envelope.deviceID) { $0.open(identity: identity) }
+            return []
+        }
+        guard message.body?.isEmpty == false, !wasCleared(message, deviceID: envelope.deviceID) else { return [] }
+        if let id = message.id, let time = message.time {
+            let matching = await delivered { $0.open(identity: identity) }.filter { $0.message.id == id }
+            guard !matching.contains(where: { $0.message.time.map { $0 > time } == true }) else { return [] }
+            remove(matching.map(\.requestID))
+        }
+        guard !wasCleared(message, deviceID: envelope.deviceID) else { return [] }
+        let subject = OCAlertSubject(id: message.id, type: message.type, sessionID: message.sessionID,
+                                     openID: message.data["replySessionID"].string)
+        let origin = subject.isChatKeyedPluginReply
+            ? (try? OCPushKeychain().enrolledOrigin(deviceID: envelope.deviceID)) : nil
+        guard OCOnScreen.shared.showsForegroundAlert(subject, serverOrigin: origin) else { return [.banner, .list, .sound] }
+        // A question stays in Notification Center until it is answered, without a banner or sound.
+        return subject.needsAnswer ? [.list] : []
+    }
+
+    func receiveClear(_ envelope: OCPushEnvelope) async -> Bool {
+        do {
+            guard let identity = try OCPushKeychain().loadEnrolled(deviceID: envelope.deviceID),
+                  let message = envelope.open(identity: identity) else { return false }
+            return await applyClear(message, deviceID: envelope.deviceID) { $0.open(identity: identity) }
+        } catch {
+            // Data Protection can temporarily lock Keychain after a reboot.
+            queuedClears = Array((queuedClears + [envelope]).suffix(32))
+            return false
+        }
+    }
+
+    func reconcile(api: OCAPI) async {
+        let clears = queuedClears
+        queuedClears.removeAll()
+        for envelope in clears {
+            _ = await receiveClear(envelope)
+        }
+        let alerts = await delivered(api: api)
+        var latest: [String: Delivered] = [:]
+        var removals: [String] = []
+        for alert in alerts {
+            if wasCleared(alert.message, deviceID: alert.deviceID) {
+                removals.append(alert.requestID)
+            } else if let id = alert.message.id, let time = alert.message.time {
+                if let previous = latest[id], let previousTime = previous.message.time {
+                    if previousTime > time || (previousTime == time && previous.receivedAt >= alert.receivedAt) {
+                        removals.append(alert.requestID)
+                        continue
+                    }
+                    removals.append(previous.requestID)
+                }
+                latest[id] = alert
+            }
+        }
+        remove(removals)
+    }
+
+    func clearSeenTurn(api: OCAPI, sessionID: String) async {
+        let viewedAt = Date()
+        let alerts = await delivered(api: api).filter {
+            $0.message.clearsWhenChatOpens(sessionID) && $0.receivedAt <= viewedAt
+        }
+        guard !Task.isCancelled, isAttached(api) else { return }
+        for alert in alerts {
+            if let id = alert.message.id, let time = alert.message.time {
+                rememberClear(ids: [id], time: time, deviceID: alert.deviceID)
+            }
+        }
+        remove(alerts.map(\.requestID))
+    }
+
+    private func applyClear(
+        _ message: OCPushMessage, deviceID: String, open: (OCPushEnvelope) -> OCPushMessage?
+    ) async -> Bool {
+        guard message.version == 1, message.type == "clear", let time = message.time, !message.ids.isEmpty else { return false }
+        let ids = Set(message.ids)
+        rememberClear(ids: message.ids, time: time, deviceID: deviceID)
+        let alerts = await delivered { envelope in
+            envelope.deviceID == deviceID ? open(envelope) : nil
+        }.filter {
+            $0.message.time.map { $0 <= time } == true && $0.message.id.map(ids.contains) == true
+        }
+        remove(alerts.map(\.requestID))
+        return true
+    }
+
+    private struct Delivered {
+        let requestID: String
+        let deviceID: String
+        let receivedAt: Date
+        let message: OCPushMessage
+    }
+
+    private func delivered(api: OCAPI) async -> [Delivered] {
+        await delivered { $0.open(api: api) }
+    }
+
+    private func delivered(open: (OCPushEnvelope) -> OCPushMessage?) async -> [Delivered] {
+        await center.deliveredNotifications().compactMap { notification in
+            let request = notification.request
+            guard request.trigger is UNPushNotificationTrigger,
+                  let envelope = OCPushEnvelope(userInfo: request.content.userInfo),
+                  let message = open(envelope) else { return nil }
+            return Delivered(requestID: request.identifier, deviceID: envelope.deviceID,
+                             receivedAt: notification.date, message: message)
+        }
+    }
+
+    private func remove(_ ids: [String]) {
+        if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
+    }
+
+    private func wasCleared(_ message: OCPushMessage, deviceID: String) -> Bool {
+        guard let id = message.id, let time = message.time,
+              let marker = Self.markers[Self.markerKey(deviceID: deviceID, id: id)] else { return false }
+        return time <= marker.time
+    }
+
+    private func rememberClear(ids: [String], time: Date, deviceID: String) {
+        var markers = Self.markers
+        let expiresAt = Date().addingTimeInterval(3600)
+        for id in ids {
+            let key = Self.markerKey(deviceID: deviceID, id: id)
+            markers[key] = Marker(time: max(time, markers[key]?.time ?? time), expiresAt: expiresAt)
+        }
+        if let data = try? JSONEncoder().encode(markers) { UserDefaults.standard.set(data, forKey: Self.markerStore) }
+    }
+
+    private struct Marker: Codable {
+        let time: Date
+        let expiresAt: Date
+    }
+
+    private static let markerStore = "opencode.notifications.cleared"
+
+    private static var markers: [String: Marker] {
+        guard let data = UserDefaults.standard.data(forKey: markerStore),
+              let markers = try? JSONDecoder().decode([String: Marker].self, from: data) else { return [:] }
+        let now = Date()
+        return markers.filter { $0.value.expiresAt > now }
+    }
+
+    private static func markerKey(deviceID: String, id: String) -> String {
+        SHA256.hash(data: Data((deviceID + "\n" + id).utf8)).description
+    }
+}
+
+private struct OCNotificationLifecycle: ViewModifier {
+    let api: OCAPI
+    let isOnline: Bool
+    let conversationID: String?
+    let canOpen: Bool
+    let makeRoom: @MainActor () -> Void
+    let openServer: @MainActor (String) -> Bool
+    let openSession: @MainActor (String, OCVisitorAlert?) async -> OCNotificationOpenResult
+    @Environment(\.scenePhase) private var phase
+    @State private var window = UUID()
+    private let state = OCNotificationState.shared
+
+    private struct TapTask: Hashable {
+        let scope: UUID
+        let phase: ScenePhase
+        let isOnline: Bool
+        let canOpen: Bool
+        let tapID: UUID?
+        let retry: Int
+    }
+
+    private struct ActiveScope: Hashable {
+        let scope: UUID
+        let phase: ScenePhase
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { state.attach(api, window: window) }
+            .onChange(of: api.scopeID) { _, _ in state.attach(api, window: window) }
+            .onChange(of: conversationID) { _, id in state.moved(api: api, conversationID: id) }
+            .onDisappear { state.detach(api, window: window) }
+            .onChange(of: isOnline) { _, online in
+                if online, phase == .active { Task { await state.renew(api, reason: .reconnect) } }
+            }
+            .task(id: ActiveScope(scope: api.scopeID, phase: phase)) {
+                guard phase == .active else { return }
+                await state.reconcile(api: api)
+                await state.renew(api)
+            }
+            .task(id: TapTask(scope: api.scopeID, phase: phase, isOnline: isOnline, canOpen: canOpen,
+                              tapID: state.tap?.id, retry: state.tapRetry)) {
+                guard phase == .active, state.tap != nil else { return }
+                guard canOpen else {
+                    if state.shouldMakeRoom() {
+                        makeRoom()
+                    }
+                    return
+                }
+                if let origin = state.otherOrigin(for: api), openServer(origin) {
+                    return
+                }
+                if state.tap != nil { state.resetOtherOrigin() }
+                await state.openTap(api: api, openSession)
+            }
+    }
+}
+
+extension View {
+    func ocNotificationLifecycle(
+        api: OCAPI, isOnline: Bool, conversationID: String?, canOpen: Bool, makeRoom: @escaping @MainActor () -> Void,
+        openServer: @escaping @MainActor (String) -> Bool,
+        openSession: @escaping @MainActor (String, OCVisitorAlert?) async -> OCNotificationOpenResult
+    ) -> some View {
+        modifier(OCNotificationLifecycle(api: api, isOnline: isOnline, conversationID: conversationID,
+                                         canOpen: canOpen, makeRoom: makeRoom,
+                                         openServer: openServer, openSession: openSession))
+    }
+
+    func ocClearNotifications(api: OCAPI, sessionID: String?) -> some View {
+        task(id: sessionID) {
+            if let sessionID { await OCNotificationDelegate.clear(api: api, sessionID: sessionID) }
+        }
+    }
+}
+
+/// Whether this device gets notifications, for the row in Settings.
+@MainActor
+enum OCNotificationSummary {
+    static func checklistStatus(for api: OCAPI) -> OCSetupChecklistStatus.Notifications {
+        guard api.baseURL.scheme == "https" else { return .needsSecureConnection }
+        let status = OCNotificationState.shared.status(for: api)
+        guard let authorization = status.authorization, !status.busy else { return .checking }
+        if authorization == .denied { return .denied }
+        if status.issue != nil { return .unavailable }
+        guard status.enrolled else { return .notEnabled }
+        guard let device = status.device else { return .unavailable }
+        if device.paused || device.level == OCPushLevel.none { return .paused }
+        return authorization == .notDetermined ? .notEnabled : .ready
+    }
+
+    static func value(for api: OCAPI) -> String? {
+        let status = OCNotificationState.shared.status(for: api)
+        guard let authorization = status.authorization else { return nil }
+        return authorization != .denied && OCPushClient.reportsOn(enrolled: status.enrolled, device: status.device,
+                                                                   checked: status.checked)
+            ? String(localized: "On") : String(localized: "Off")
+    }
+}
+
+/// Asks once, in the main chat, on a device that has never been asked.
+/// iOS shows its own question only after the owner agrees here.
+struct OCNotificationOffer: View {
+    let api: OCAPI
+    @Environment(\.duetPalette) private var palette
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @AppStorage("unbound.notifications.declined") private var declined = false
+    private let state = OCNotificationState.shared
+
+    var body: some View {
+        let status = state.status(for: api)
+        if !declined, api.baseURL.scheme == "https", status.authorization == .notDetermined, !status.enrolled {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    if !typeSize.isAccessibilitySize {
+                        Image(systemName: "bell").foregroundStyle(palette.muted).accessibilityHidden(true)
+                    }
+                    Text("Know when something needs you").font(.headline).accessibilityAddTraits(.isHeader)
+                }
+                Text("Get a notification when a task finishes or asks a question.")
+                    .font(.subheadline).foregroundStyle(palette.muted)
+                if let issue = status.issue {
+                    Text(verbatim: issue).font(.footnote).foregroundStyle(palette.warn)
+                }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { notNow; allow(busy: status.busy) }
+                    VStack(spacing: 8) { allow(busy: status.busy); notNow }
+                }
+                .disabled(status.busy)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .foregroundStyle(palette.ink)
+            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            .duetCard(cornerRadius: 22)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("notifications.offer")
+        }
+    }
+
+    private var notNow: some View {
+        OCCardButton("Not now", .quiet) { declined = true }
+            .accessibilityHint("You can turn notifications on later in Settings")
+    }
+
+    private func allow(busy: Bool) -> some View {
+        OCCardButton("Allow notifications", .main, busy: busy) { Task { await state.perform(.enable, api: api) } }
+            .accessibilityIdentifier("notifications.offer.allow")
+    }
+}
+
+struct OCNotifications: View {
+    let api: OCAPI
+    @Environment(\.duetPalette) private var palette
+    @Environment(\.openURL) private var openURL
+    @Environment(\.ocSettingsJump) private var jump
+    private let state = OCNotificationState.shared
+    private var status: OCNotificationState.Status { state.status(for: api) }
+
+    var body: some View {
+        OCSettingsScroll(title: String(localized: "Notifications"), anchorReady: anchorReady) {
+            if api.baseURL.scheme != "https" {
+                words("Notifications need a secure connection. Pair again with the server address that starts with https.")
+                    .accessibilityIdentifier("notifications.requires-https")
+                    .id("notifications.switch")
+            } else if status.authorization == nil {
+                ProgressView("Checking notifications…").frame(maxWidth: .infinity).padding(.vertical, 24)
+            } else if status.authorization == .denied {
+                OCSettingsGroup(note: String(localized: "They’re turned off for Unbound in the Settings app.")) {
+                    Button {
+                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+                    } label: {
+                        OCSettingsLine(title: String(localized: "Open Settings"), value: String(localized: "Off"), indicator: "arrow.up.forward")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens the Settings app")
+                    .accessibilityIdentifier("notifications.system")
+                }
+                .id("notifications.switch")
+            } else {
+                preferences
+            }
+            if let issue = status.issue { problem(issue) } else if status.enrolled, status.checked, status.device == nil, !status.busy, status.authorization != .denied {
+                problem(String(localized: "The server doesn’t know this device yet."))
+            }
+        }
+        .disabled(status.busy)
+    }
+
+    private var anchorReady: Bool {
+        if jump?.row == "notifications.delivery" { return isOn && status.device != nil }
+        return api.baseURL.scheme != "https" || status.authorization != nil
+    }
+
+    /// Trying again only helps a device that is meant to get them.
+    @ViewBuilder private func problem(_ text: String) -> some View {
+        OCSettingsProblem(text: text, retry: status.enrolled && status.authorization != .denied ? { perform(.enable) } : nil)
+    }
+
+    private func words(_ text: LocalizedStringKey) -> some View {
+        Text(text).foregroundStyle(palette.muted).padding(.horizontal, 16)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// On this device and not silenced by an older pause or mute.
+    private var isOn: Bool {
+        OCPushClient.reportsOn(enrolled: status.enrolled, device: status.device, checked: status.checked)
+    }
+
+    private var preferences: some View {
+        OCSettingsGroup(note: String(localized: "To quiet one project, use its Notifications tab.")) {
+            OCSettingsSwitch(title: String(localized: "On this device"),
+                             isOn: Binding { isOn } set: { on in perform(on ? (status.device == nil ? .enable : .resume) : .remove) },
+                             id: "notifications.switch")
+                .id("notifications.switch")
+            if isOn, let device = status.device {
+                Menu {
+                    Picker("Send me", selection: Binding { device.level } set: { perform(.level($0)) }) {
+                        ForEach([OCPushLevel.all, .attention], id: \.rawValue) { Text(levelTitle($0)).tag($0) }
+                    }
+                } label: {
+                    OCSettingsLine(title: String(localized: "Send me"), value: levelTitle(device.level), indicator: "chevron.up.chevron.down")
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("notifications.delivery")
+                .id("notifications.delivery")
+            }
+        }
+    }
+
+    private func perform(_ action: OCNotificationState.Action) {
+        Task { await state.perform(action, api: api) }
+    }
+
+    private func levelTitle(_ level: OCPushLevel) -> String {
+        switch level {
+        case .all: String(localized: "Everything")
+        case .attention: String(localized: "Only what needs me")
+        case .none: String(localized: "Off")
+        }
+    }
+}
+#endif

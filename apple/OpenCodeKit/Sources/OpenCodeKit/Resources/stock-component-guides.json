@@ -1,0 +1,474 @@
+{
+  "opencode.agent": {
+    "title": "Built-in agents",
+    "summary": "Registers OpenCode’s standard agents and their default roles and tool permissions."
+  },
+  "opencode.browser": {
+    "title": "OpenCode desktop browser",
+    "summary": "Lets the agent open web pages and preview workspace files in a connected OpenCode desktop browser."
+  },
+  "opencode.command": {
+    "title": "Built-in commands",
+    "summary": "Registers the setup and change review commands and makes prompts from connected MCP servers available as commands."
+  },
+  "opencode.config.agent": {
+    "title": "Agent configuration",
+    "summary": "Loads agent definitions from configuration files and folders and refreshes them when the definitions change."
+  },
+  "opencode.config.command": {
+    "title": "Command configuration",
+    "summary": "Loads custom commands from configuration files and folders and refreshes them when the definitions change."
+  },
+  "opencode.config.compaction": {
+    "title": "Compaction settings",
+    "summary": "Applies settings for automatic compaction, background summarization, buffer size and how much recent context to keep."
+  },
+  "opencode.config.compatibility": {
+    "title": "Compatible skill sources",
+    "summary": "Loads skills from supported Claude Code and agent skill directories when compatibility settings allow it."
+  },
+  "opencode.config.formatter": {
+    "title": "Formatter configuration",
+    "summary": "Applies formatting settings that choose which code formatters OpenCode registers."
+  },
+  "opencode.config.identity": {
+    "title": "Provider identity settings",
+    "summary": "Maps providers to configured sign-in identities and refreshes identity status when settings change."
+  },
+  "opencode.config.image": {
+    "title": "Image handling settings",
+    "summary": "Applies automatic resize settings and limits for image dimensions and encoded image size."
+  },
+  "opencode.config.instruction": {
+    "title": "Instruction sources",
+    "summary": "Loads instructions from configured sources and watches them for changes."
+  },
+  "opencode.config.location-watcher": {
+    "title": "File watcher settings",
+    "summary": "Applies ignore patterns to the project file watcher."
+  },
+  "opencode.config.mcp": {
+    "title": "MCP configuration",
+    "summary": "Loads configured MCP servers and connection options and refreshes the definitions when settings change."
+  },
+  "opencode.config.policy": {
+    "title": "Managed access policy",
+    "summary": "Applies policy to which model providers, MCP servers, skills and web search providers are available."
+  },
+  "opencode.config.provider": {
+    "title": "Provider configuration",
+    "summary": "Applies configured provider and model definitions, including names, settings and sign-in options."
+  },
+  "opencode.config.reference": {
+    "title": "Reference sources",
+    "summary": "Registers named reference sources from configuration and refreshes them when the definitions change."
+  },
+  "opencode.config.session-search": {
+    "title": "Session search index",
+    "summary": "Starts building the full-text index for saved sessions when that feature is enabled."
+  },
+  "opencode.config.shell": {
+    "title": "Shell selection",
+    "summary": "Uses the configured shell for commands run through OpenCode."
+  },
+  "opencode.config.skill": {
+    "title": "Skill sources",
+    "summary": "Loads skills from configured directories and refreshes the inventory when the source files change."
+  },
+  "opencode.config.snapshot": {
+    "title": "Snapshot settings",
+    "summary": "Applies the setting that controls recording project snapshots for session changes."
+  },
+  "opencode.config.tool-output": {
+    "title": "Tool output limits",
+    "summary": "Applies configured line and byte limits to tool output."
+  },
+  "opencode.config.websearch": {
+    "title": "Web search defaults",
+    "summary": "Applies the configured default search provider or turns off automatic provider selection."
+  },
+  "opencode.config.worktree": {
+    "title": "Worktree location",
+    "summary": "Applies the configured parent directory for separate project worktrees."
+  },
+  "opencode.fork-notice": {
+    "title": "Forked session notice",
+    "summary": "Adds a note to a newly forked session so the agent knows the conversation is a branch of another session."
+  },
+  "opencode.goal": {
+    "title": "Session goals",
+    "summary": "Stores a conversation’s goal and manages the work loop until you pause, clear or finish the goal."
+  },
+  "opencode.home-memory": {
+    "title": "Home memory",
+    "summary": "When enabled, prepares local memory, document, script and skill folders as sources the agent can reference."
+  },
+  "opencode.mcp.codemode.defaults": {
+    "title": "MCP Code Mode defaults",
+    "summary": "Avoids nested Code Mode with supported servers and requests individual tools from PostHog unless configured otherwise."
+  },
+  "opencode.mcp.skill": {
+    "title": "Skills from MCP",
+    "summary": "Loads and caches skills published by MCP servers so OpenCode can discover and read them."
+  },
+  "opencode.models.dev": {
+    "title": "Models.dev catalog",
+    "summary": "Loads provider and model metadata such as model names, capabilities, context limits and prices from Models.dev."
+  },
+  "opencode.plan": {
+    "title": "Plan agent",
+    "summary": "Lets the Plan agent explore a project and write plans in its dedicated folder while blocking edits elsewhere."
+  },
+  "opencode.prompt.anthropic": {
+    "title": "Anthropic prompt guidance",
+    "summary": "Adds model-specific system instructions for Claude when the selected agent uses the default prompt."
+  },
+  "opencode.prompt.arcee": {
+    "title": "Arcee prompt guidance",
+    "summary": "Selects the built-in Trinity system prompt when the selected agent uses the default prompt."
+  },
+  "opencode.prompt.identity": {
+    "title": "Model identity prompt",
+    "summary": "Adds the active model name, model ID and provider ID to the session’s system instructions."
+  },
+  "opencode.prompt.kimi": {
+    "title": "Kimi prompt guidance",
+    "summary": "Adds model-specific system instructions for Kimi when the selected agent uses the default prompt."
+  },
+  "opencode.prompt.meta": {
+    "title": "Meta prompt guidance",
+    "summary": "Adds tailored system instructions for Muse models, with distinct guidance for Muse Ember."
+  },
+  "opencode.prompt.openai": {
+    "title": "OpenAI prompt guidance",
+    "summary": "Selects a built-in system prompt for GPT models, with variants for model families such as Astra."
+  },
+  "opencode.prompt.verbosity": {
+    "title": "OpenAI reply length",
+    "summary": "Defaults supported OpenAI models to low text verbosity when the request, model and variant leave it unset."
+  },
+  "opencode.provider.amazon.bedrock": {
+    "title": "Amazon Bedrock provider",
+    "summary": "Connects Amazon Bedrock using an API key or AWS credentials and discovers local AWS profiles."
+  },
+  "opencode.provider.azure": {
+    "title": "Azure OpenAI provider",
+    "summary": "Connects an Azure OpenAI resource and can discover model deployments available to the signed-in account."
+  },
+  "opencode.provider.bifrost": {
+    "title": "Bifrost gateway",
+    "summary": "Discovers the models exposed by a configured Bifrost gateway and routes model requests through it."
+  },
+  "opencode.provider.cerebras": {
+    "title": "Cerebras request attribution",
+    "summary": "Identifies OpenCode as the application on supported Cerebras requests."
+  },
+  "opencode.provider.chatgpt": {
+    "title": "Sign in with ChatGPT",
+    "summary": "Connects with ChatGPT token sharing and uses the signed-in account’s eligible model list where available."
+  },
+  "opencode.provider.claude-agent": {
+    "title": "Claude Agent provider",
+    "summary": "Runs Claude Agent sessions through the Claude CLI installed on the OpenCode host."
+  },
+  "opencode.provider.claude-context-caps": {
+    "title": "Claude context limits",
+    "summary": "Reduces the working context for Claude models with large input windows so automatic compaction can start earlier."
+  },
+  "opencode.provider.cloudflare.ai.gateway": {
+    "title": "Cloudflare AI Gateway provider",
+    "summary": "Connects Cloudflare AI Gateway using the selected account, gateway and access token."
+  },
+  "opencode.provider.cloudflare.workers.ai": {
+    "title": "Cloudflare Workers AI provider",
+    "summary": "Connects Workers AI models using a Cloudflare account and Workers AI credentials."
+  },
+  "opencode.provider.databricks": {
+    "title": "Databricks provider settings",
+    "summary": "Applies the Databricks token and host settings and enables explicit prompt caching for supported Claude models."
+  },
+  "opencode.provider.digitalocean": {
+    "title": "DigitalOcean provider",
+    "summary": "Provides DigitalOcean sign-in and discovers available DigitalOcean model routers."
+  },
+  "opencode.provider.discovery": {
+    "title": "Gateway model discovery",
+    "summary": "Queries model-listing endpoints for providers configured to discover their models and updates the catalog."
+  },
+  "opencode.provider.dynamic": {
+    "title": "Provider package loader",
+    "summary": "Loads a configured external provider package on demand when OpenCode needs to use it."
+  },
+  "opencode.provider.github.copilot": {
+    "title": "GitHub Copilot provider",
+    "summary": "Connects a GitHub Copilot account and refreshes the models available to that account."
+  },
+  "opencode.provider.gitlab": {
+    "title": "GitLab provider",
+    "summary": "Signs in to GitLab and discovers Agent Platform workflow models available to that connection."
+  },
+  "opencode.provider.google-ai-plan": {
+    "title": "Google AI plan sign-in",
+    "summary": "Lets eligible Google AI plan subscribers sign in for Gemini access alongside the separate Gemini API key option."
+  },
+  "opencode.provider.google.vertex": {
+    "title": "Google Vertex AI provider",
+    "summary": "Uses Google Cloud credentials for Vertex AI and helps select a discovered Cloud project and region."
+  },
+  "opencode.provider.kilo": {
+    "title": "Kilo request attribution",
+    "summary": "Identifies OpenCode as the application on supported Kilo requests."
+  },
+  "opencode.provider.kong": {
+    "title": "Kong AI Gateway provider",
+    "summary": "Routes requests through a configured Kong gateway and discovers models when the gateway provides a model list."
+  },
+  "opencode.provider.litellm": {
+    "title": "LiteLLM gateway",
+    "summary": "Connects to a configured LiteLLM gateway and discovers the models it exposes."
+  },
+  "opencode.provider.llmgateway": {
+    "title": "LLM Gateway request attribution",
+    "summary": "Identifies OpenCode as the application on supported LLM Gateway requests."
+  },
+  "opencode.provider.lmstudio": {
+    "title": "LM Studio model discovery",
+    "summary": "Lists language and decision models exposed by the LM Studio server OpenCode is configured to use."
+  },
+  "opencode.provider.modal": {
+    "title": "Modal model discovery",
+    "summary": "Refreshes the list of models available through the connected Modal endpoint."
+  },
+  "opencode.provider.neon": {
+    "title": "Neon AI Gateway credentials",
+    "summary": "Recognizes a Neon AI Gateway token supplied through the server environment."
+  },
+  "opencode.provider.nvidia": {
+    "title": "NVIDIA request attribution",
+    "summary": "Identifies OpenCode as the application on supported NVIDIA requests."
+  },
+  "opencode.provider.ollama": {
+    "title": "Ollama model discovery",
+    "summary": "Lists models exposed by the Ollama server OpenCode is configured to use."
+  },
+  "opencode.provider.openai": {
+    "title": "OpenAI provider",
+    "summary": "Connects with an OpenAI API key or an eligible ChatGPT sign-in and updates the available model list."
+  },
+  "opencode.provider.openai-context-caps": {
+    "title": "OpenAI context limits",
+    "summary": "Applies lower input limits for supported GPT models based on the model, sign-in method and metered price tiers."
+  },
+  "opencode.provider.openai.persistent-reminders": {
+    "title": "OpenAI Persistent mode reminders",
+    "summary": "Restores reasoning budgets and deadline reminders for supported Persistent sessions after compaction or a restart."
+  },
+  "opencode.provider.opencode": {
+    "title": "OpenCode Console provider",
+    "summary": "Connects an OpenCode account and loads model access, project guidance and configuration shared by its organization."
+  },
+  "opencode.provider.openrouter": {
+    "title": "OpenRouter provider",
+    "summary": "Uses the connected API key to narrow the OpenRouter model catalog to models available to that account."
+  },
+  "opencode.provider.poe": {
+    "title": "Poe provider",
+    "summary": "Supports browser sign-in to Poe and checks whether saved credentials are still valid."
+  },
+  "opencode.provider.portkey": {
+    "title": "Portkey gateway",
+    "summary": "Connects to Portkey Cloud or a configured self-hosted gateway and discovers the models it exposes."
+  },
+  "opencode.provider.prompt-cache-key": {
+    "title": "Prompt cache key support",
+    "summary": "Enables prompt cache key support for providers that accept it on compatible chat requests."
+  },
+  "opencode.provider.sap.ai.core": {
+    "title": "SAP AI Core provider",
+    "summary": "Uses SAP AI Core service credentials and deployment settings to connect to hosted models."
+  },
+  "opencode.provider.snowflake.cortex": {
+    "title": "Snowflake Cortex provider",
+    "summary": "Connects Snowflake Cortex with browser sign-in or a token and applies the linked Snowflake account settings."
+  },
+  "opencode.provider.vllm": {
+    "title": "vLLM model discovery",
+    "summary": "Lists the models and reported context limits exposed by a configured vLLM server."
+  },
+  "opencode.provider.xai": {
+    "title": "xAI provider",
+    "summary": "Supports SuperGrok device sign-in or an API key and configures how OpenCode sends requests to xAI."
+  },
+  "opencode.provider.zenmux": {
+    "title": "Zenmux request attribution",
+    "summary": "Identifies OpenCode as the application on supported Zenmux requests."
+  },
+  "opencode.skill": {
+    "title": "Built-in skills",
+    "summary": "Registers OpenCode’s built-in product help and issue-reporting skills where those features are available."
+  },
+  "opencode.tool.artifact": {
+    "title": "Artifact tools",
+    "summary": "Creates, reads, updates and deletes artifacts through the configured OpenCode artifact provider."
+  },
+  "opencode.tool.automation": {
+    "title": "Automation tools",
+    "summary": "Creates, lists, updates, pauses, resumes and deletes the project’s OpenCode automations."
+  },
+  "opencode.tool.cancel": {
+    "title": "Cancel background work",
+    "summary": "Stops selected background jobs or child agent sessions started by the current conversation."
+  },
+  "opencode.tool.cd": {
+    "title": "Change working folder",
+    "summary": "Changes the working folder used by tools, including on an available paired computer or sandbox."
+  },
+  "opencode.tool.classify": {
+    "title": "Classification tool",
+    "summary": "Uses an available decision model to answer yes-or-no, multiple-choice or scoring questions about supplied input."
+  },
+  "opencode.tool.codemode-agents": {
+    "title": "Code Mode agents",
+    "summary": "Lets Code Mode scripts coordinate child agents and model calls when agent scripting is enabled."
+  },
+  "opencode.tool.cross-session": {
+    "title": "Cross-session tools",
+    "summary": "Creates sessions and sends prompts to another session, with an option to wait for its current work to finish."
+  },
+  "opencode.tool.edit": {
+    "title": "Edit a file",
+    "summary": "Replaces specified text in a file."
+  },
+  "opencode.tool.env-secret": {
+    "title": "Command secrets",
+    "summary": "Helps users store secrets for shell commands and masks recognized values in command output."
+  },
+  "opencode.tool.glob": {
+    "title": "Find files by name",
+    "summary": "Finds files whose paths match a supplied pattern."
+  },
+  "opencode.tool.grep": {
+    "title": "Search file contents",
+    "summary": "Searches inside files for text or patterns and returns the matching lines."
+  },
+  "opencode.tool.image-generate": {
+    "title": "Image generation",
+    "summary": "Uses an available image model to generate an image and save the output to a file."
+  },
+  "opencode.tool.input.repair": {
+    "title": "Tool input repair",
+    "summary": "Tries to correct tool names and arguments that fail validation."
+  },
+  "opencode.tool.machine": {
+    "title": "Paired computer tools",
+    "summary": "Lists available machines, transfers files between them and manages approved port forwards."
+  },
+  "opencode.tool.patch": {
+    "title": "Apply a patch",
+    "summary": "Applies file additions, edits, moves or deletions in a single patch."
+  },
+  "opencode.tool.question": {
+    "title": "Ask the user",
+    "summary": "Presents questions to the user and returns the answers to the conversation."
+  },
+  "opencode.tool.read": {
+    "title": "Read files and folders",
+    "summary": "Reads a file’s contents or lists entries in a directory for the agent."
+  },
+  "opencode.tool.session-interrupt": {
+    "title": "Interrupt a session",
+    "summary": "Stops the selected session’s active work, including its background commands and child sessions."
+  },
+  "opencode.tool.session-search": {
+    "title": "Search past sessions",
+    "summary": "Finds saved OpenCode messages by keyword, phrase, session or folder and can read nearby messages."
+  },
+  "opencode.tool.shell": {
+    "title": "Run shell commands",
+    "summary": "Runs commands in a selected folder on the server or an available execution environment."
+  },
+  "opencode.tool.skill": {
+    "title": "Load a skill",
+    "summary": "Loads the selected skill’s full instructions into the current conversation."
+  },
+  "opencode.tool.subagent": {
+    "title": "Subagent sessions",
+    "summary": "Starts a child agent session or sends a follow-up to an existing one."
+  },
+  "opencode.tool.todo": {
+    "title": "To-do list",
+    "summary": "Stores and updates the session’s checklist."
+  },
+  "opencode.tool.video-generate": {
+    "title": "Video generation",
+    "summary": "Starts a video generation job with a compatible model and tracks it through completion."
+  },
+  "opencode.tool.wait": {
+    "title": "Wait for updates",
+    "summary": "Waits for background results or new messages and returns control when an update is ready."
+  },
+  "opencode.tool.webfetch": {
+    "title": "Read a web page",
+    "summary": "Fetches the content of a web address and returns it in a readable format."
+  },
+  "opencode.tool.websearch": {
+    "title": "Web search tool",
+    "summary": "Sends a search query through an available web search provider and returns its results."
+  },
+  "opencode.tool.write": {
+    "title": "Write a file",
+    "summary": "Creates a file or replaces its contents and creates missing parent folders when needed."
+  },
+  "opencode.tools": {
+    "title": "OpenCode management tools",
+    "summary": "Renames sessions, lists models and manages local worktrees and session folders where supported."
+  },
+  "opencode.tools.mcp-events": {
+    "title": "MCP event tools",
+    "summary": "Lists the events connected MCP servers make available as automation triggers."
+  },
+  "opencode.tools.mcp-resources": {
+    "title": "MCP resource tools",
+    "summary": "Lists and reads resources, such as documents or records, exposed by connected MCP servers."
+  },
+  "opencode.vcs.git": {
+    "title": "Git version control",
+    "summary": "Detects or initializes local Git repositories and reads branch, base and status information."
+  },
+  "opencode.vcs.hg": {
+    "title": "Mercurial version control",
+    "summary": "Detects or initializes local Mercurial repositories and reads repository information."
+  },
+  "opencode.warming": {
+    "title": "Prompt cache warming",
+    "summary": "Sends keep-alive prompts on a configured schedule to keep the session’s model cache warm."
+  },
+  "opencode.websearch.exa": {
+    "title": "Exa web search",
+    "summary": "Searches the web through Exa and returns result links, titles and available excerpts."
+  },
+  "opencode.websearch.firecrawl": {
+    "title": "Firecrawl web search",
+    "summary": "Searches the web through Firecrawl and returns result links, titles and descriptions."
+  },
+  "opencode.websearch.parallel": {
+    "title": "Parallel web search",
+    "summary": "Searches the web through Parallel and returns links with relevant excerpts from the results."
+  },
+  "opencode.websearch.perplexity": {
+    "title": "Perplexity web search",
+    "summary": "Searches the web through Perplexity and returns links and snippets. A connected API key is required."
+  },
+  "opencode.websearch.tavily": {
+    "title": "Tavily web search",
+    "summary": "Searches the web through Tavily and returns links with excerpts from matching pages."
+  },
+  "opencode.websearch.tinyfish": {
+    "title": "TinyFish web search",
+    "summary": "Searches the web through TinyFish and returns links, titles and available snippets."
+  },
+  "opencode.wellknown": {
+    "title": "Well-known sign-in",
+    "summary": "Makes command-based sign-in methods available when a discovered web domain publishes a compatible integration manifest."
+  }
+}

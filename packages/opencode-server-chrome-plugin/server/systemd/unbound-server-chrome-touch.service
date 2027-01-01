@@ -1,0 +1,17 @@
+[Unit]
+Description=Server Chrome: touch input for paired apps
+After=unbound-server-chrome-chrome.service
+RequiresMountsFor=/var/lib/unbound/opencode
+
+[Service]
+User=unbound
+Group=unbound
+Environment=HOME=/var/lib/unbound/opencode/home SERVER_CHROME_STATE=/var/lib/unbound/opencode/server-chrome
+ExecStart=/opt/unbound/server-chrome/server/server-chrome.sh touch
+Restart=always
+RestartSec=3
+UMask=0077
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

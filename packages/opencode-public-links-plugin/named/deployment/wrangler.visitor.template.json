@@ -1,0 +1,26 @@
+{
+  "name": null,
+  "account_id": null,
+  "main": "../visitor-worker.mjs",
+  "compatibility_date": "2026-12-29",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    { "pattern": null, "zone_id": null }
+  ],
+  "logpush": false,
+  "observability": {
+    "enabled": false,
+    "logs": { "enabled": false, "invocation_logs": false, "persist": false },
+    "traces": { "enabled": false, "persist": false },
+    "issues": { "enabled": false }
+  },
+  "services": [
+    { "binding": "NAMED_VISITOR_AUTHORITY", "service": null, "entrypoint": "NamedVisitorAuthority" }
+  ],
+  "vars": {
+    "NAMED_VISITOR_ORIGIN": null,
+    "NAMED_ACCESS_AUDIENCE": null
+  },
+  "secrets": { "required": ["NAMED_WORKSPACE_KEY"] }
+}

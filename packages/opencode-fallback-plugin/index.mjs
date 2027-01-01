@@ -1,0 +1,432 @@
+// Moves a conversation to its agent's fallback model when the selected model fails.
+// OpenCode does the work: the `retry` hook runs after a failure, `switchModel` changes the
+// conversation's model, and OpenCode's own retry repeats the step on the new one.
+import net from "node:net"
+import { homedir } from "node:os"
+import { isAbsolute, join, resolve } from "node:path"
+import { blocksRequest, isNotOnPlan, isPlanLimit, MODES, NOWHERE, serialize, sessionRoot, setupPause } from "./pause.mjs"
+
+const ID = "unbound.fallback"
+const SETTINGS = `${ID}.settings`
+const PROJECT = `${ID}.project:`
+const SESSION = `${ID}.session:`
+const OFF = "off"
+const MINUTE = 60_000
+const RETRY_AFTER = 10 * MINUTE
+const LIMIT_RETRY_AFTER = 60 * MINUTE
+const BUSY_RETRY_AFTER = 2 * MINUTE
+const KEEP_SESSIONS = 30 * 24 * 60 * MINUTE
+const PATIENCE = 30_000
+const CONNECT_TIMEOUT = 3_000
+const OPENSCALE_GAP_MAX = 150_000
+
+const DEFAULTS = Object.freeze({ fallback: null, agents: {}, planLimit: "ask" })
+
+// Proactive skips a run rather than spend money, so it never inherits a fallback.
+const NO_INHERIT = new Set(["proactive"])
+const canOverride = (agent) => !agent.hidden && !NO_INHERIT.has(agent.id)
+
+// A model that declined the content must not be replaced to get another answer.
+const KEEP_MODEL = new Set(["provider.content-filter"])
+// OpenCode's first quick retry usually clears these.
+const TRANSIENT = new Set(["provider.internal", "provider.rate-limit", "provider.invalid-output", "provider.unknown"])
+const LIMITS = /limit|quota/
+const UNREACHABLE = "The computer that runs this model can't be reached."
+
+export const refOf = (value) => {
+  const match = /^([^/#\s]+)\/([^#\s]+?)(?:#([^#\s]+))?$/.exec(typeof value === "string" ? value : "")
+  return match && { providerID: match[1], id: match[2], ...(match[3] ? { variant: match[3] } : {}) }
+}
+export const nameOf = (ref) => `${ref.providerID}/${ref.id}`
+const same = (left, right) => Boolean(left && right) && nameOf(left) === nameOf(right)
+const sameSelection = (left, right) => same(left, right) && (left.variant ?? "default") === (right.variant ?? "default")
+const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
+
+function mergeAgents(current, patch) {
+  const next = new Map(Object.entries(current ?? {}))
+  for (const [agent, value] of Object.entries(patch ?? {})) {
+    if (value === null) next.delete(agent)
+    else if (value === OFF || refOf(value)) next.set(agent, value)
+    else throw new Error(`invalid_model:${agent}`)
+  }
+  return Object.fromEntries(next)
+}
+
+export function mergeSettings(current, patch = {}) {
+  const next = { ...current }
+  if (Object.hasOwn(patch, "fallback")) {
+    if (patch.fallback !== null && !refOf(patch.fallback)) throw new Error("invalid_model:fallback")
+    next.fallback = patch.fallback
+  }
+  if (Object.hasOwn(patch, "planLimit")) {
+    if (!MODES.includes(patch.planLimit)) throw new Error("invalid_setting:planLimit")
+    next.planLimit = patch.planLimit
+  }
+  next.agents = mergeAgents(current.agents, patch.agents)
+  return next
+}
+
+/** The agent's own choice wins. Without one it uses the default fallback. */
+export function fallbackFor(settings, agent) {
+  const own = Object.hasOwn(settings.agents, agent) ? settings.agents[agent] : undefined
+  if (own === OFF) return null
+  return refOf(own ?? (NO_INHERIT.has(agent) ? null : settings.fallback))
+}
+
+export function reasonFor(error, provider) {
+  if (isNotOnPlan(error, provider)) return "failed"
+  const type = String(error?.type ?? "")
+  if (LIMITS.test(type) || error?.status === 429) return "limit"
+  if (type === "provider.auth") return "sign_in"
+  if (error?.message === UNREACHABLE || type === "provider.transport" || type === "provider.timeout" || type === "provider.no-route") return "unreachable"
+  return /memory/i.test(String(error?.message)) || error?.status === 507 ? "memory" : "failed"
+}
+
+/** A hosted service drops a connection now and then. A computer that doesn't answer is asleep. */
+const isTransient = (error, hosted) => error?.message !== UNREACHABLE &&
+  ((TRANSIENT.has(error?.type) && reasonFor(error) !== "memory") || (hosted && error?.type === "provider.transport"))
+
+/** True while OpenCode's own retry on the same model is still the better choice. The first failure is attempt 2. */
+export function shouldWait(event, hosted = false) {
+  return event.attempt <= (hosted ? 3 : 2) && event.decision.retry && event.decision.delay <= PATIENCE && isTransient(event.error, hosted)
+}
+
+function isOpenScaleCapacity({ model, error }) {
+  if (model.providerID !== "openscale-plan" || !model.id.startsWith("deepseek/") ||
+      error.type !== "provider.rate-limit" || error.status !== 200) return false
+  try { return JSON.parse(error.response?.body ?? "")?.error?.code === "model_at_capacity" }
+  catch { return false }
+}
+
+/** A sleeping computer on a private network accepts nothing, and OpenCode would wait five minutes for it. */
+export function isPrivateHost(host) {
+  const name = host.replace(/^\[|\]$/g, "")
+  if (/^(localhost|.*\.(local|ts\.net))$/i.test(name)) return true
+  const [a, b] = name.split(".").map(Number)
+  if (net.isIPv4(name)) return a === 10 || a === 127 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b < 32) || (a === 100 && b >= 64 && b < 128)
+  return net.isIPv6(name) && /^(::1$|f[cd])/i.test(name)
+}
+
+function canConnect(url) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host: url.hostname.replace(/^\[|\]$/g, ""), port: Number(url.port) || (url.protocol === "https:" ? 443 : 80) })
+    const finish = (value) => { socket.destroy(); resolve(value) }
+    socket.setTimeout(CONNECT_TIMEOUT, () => finish(false))
+    socket.once("connect", () => finish(true))
+    socket.once("error", () => finish(false))
+  })
+}
+
+/** Match stock's explicit variant and settings precedence without opening a credential directory. */
+function claudeRoute(provider, model, variant) {
+  const selected = variant && variant !== "default" ? model.variants?.find((row) => row.id === variant) : undefined
+  if (variant && variant !== "default" && !selected) return null
+  const layers = [selected?.settings, model.settings, provider.settings]
+  const get = (key) => layers.find((settings) => settings?.[key] !== undefined)?.[key]
+  // A directory does not identify the account when a model overrides credentials or request authentication.
+  if (["apiKey", "authToken"].some((key) => typeof get(key) === "string") ||
+    [model, selected].some((row) => Object.keys(row?.headers ?? {}).length || Object.keys(row?.body ?? {}).length)) return null
+  const url = get("baseURL")
+  if (typeof url === "string" && url.includes("${")) return null
+  const dirs = [get("configDir")].flat().filter((dir) => typeof dir === "string")
+  const inherited = process.env.CLAUDE_CONFIG_DIR
+  if (!dirs.length && inherited && isAbsolute(inherited)) dirs.push(inherited)
+  const folders = [...new Set(dirs.map((dir) => resolve(dir.startsWith("~/") ? join(homedir(), dir.slice(2)) : dir)))]
+  return folders.length > 1 ? null : { folder: folders[0], url }
+}
+
+/** The model refused what this conversation sent, so it still works in the others. A missing model (404) doesn't. */
+export const isAboutConversation = (error) => error?.type === "provider.invalid-request" && error.status !== 404
+
+/** How long to leave a model alone after it failed. */
+export function restFor({ error, decision }, provider, hosted = false) {
+  if (isPlanLimit(error, provider)) return LIMIT_RETRY_AFTER
+  if (reasonFor(error, provider) !== "limit") return hosted && isTransient(error, hosted) ? BUSY_RETRY_AFTER : RETRY_AFTER
+  // Too many requests at once clears quickly, unless the provider names a longer wait.
+  return Math.min(LIMIT_RETRY_AFTER, Math.max(BUSY_RETRY_AFTER, decision?.retry ? decision.delay : 0))
+}
+
+// Shared by every folder this server has open. A model rests for everyone, or for one conversation.
+const restingUntil = new Map()
+const restKey = (ref, sessionID) => sessionID ? `${nameOf(ref)} ${sessionID}` : nameOf(ref)
+const isResting = (ref, sessionID) => [restKey(ref), restKey(ref, sessionID)].some((key) => (restingUntil.get(key) ?? 0) > Date.now())
+function rest(ref, sessionID, time) {
+  for (const [key, until] of restingUntil) if (until <= Date.now()) restingUntil.delete(key)
+  restingUntil.set(restKey(ref, sessionID), Date.now() + time)
+}
+function wakeModel(ref, sessionID) {
+  restingUntil.delete(restKey(ref))
+  restingUntil.delete(restKey(ref, sessionID))
+}
+
+/** OpenCode fails the owner's message when a hook throws, so an error here is only logged. */
+const quietly = (name, run) => async (event) => {
+  try { await run(event) } catch (error) { console.error(`${ID} ${name}:`, error?.message ?? error) }
+}
+
+export default {
+  id: ID,
+  async setup(ctx) {
+    const rows = (value) => Array.isArray(value) ? value : value?.data ?? []
+    async function getSession(sessionID) {
+      if (typeof sessionID !== "string" || !sessionID) return null
+      const session = await ctx.session.get({ sessionID }).catch(() => null)
+      return session?.id === sessionID ? session : null
+    }
+
+    async function readSettings() {
+      const raw = await ctx.storage.get(SETTINGS)
+      return { revision: raw?.revision ?? 0, settings: { ...DEFAULTS, ...raw?.settings } }
+    }
+
+    async function readProject(projectSessionID) {
+      // Separate from legacy settings so old plugin versions can still read and write them.
+      const raw = await ctx.storage.get(PROJECT + projectSessionID)
+      return { revision: raw?.revision ?? 0, projectAgents: raw?.projectAgents ?? {} }
+    }
+
+    async function requireProject(projectSessionID) {
+      const root = await getSession(projectSessionID)
+      if (!root || root.parentID != null || root.fork != null) throw new Error("invalid_project")
+      return root
+    }
+
+    async function readProjectSettings(projectSessionID) {
+      const [{ settings }, project] = await Promise.all([readSettings(), readProject(projectSessionID)])
+      return { projectSessionID, settings, ...project }
+    }
+
+    async function agentsAt(session) {
+      const location = session.location && { directory: session.location.directory, workspace: session.location.workspaceID }
+      // Stock inherits the caller's workspace when none is supplied; do not look up a local root there.
+      if (ctx.location?.workspaceID && !location?.workspace) throw new Error("invalid_project")
+      return rows(await ctx.agent.list(location ? { location } : undefined))
+    }
+
+    async function fallbackIn(settings, agent, session) {
+      if (agent && !NO_INHERIT.has(agent)) {
+        const root = await sessionRoot(session, getSession, true)
+        if (root) {
+          const { projectAgents } = await readProject(root.id)
+          if (Object.hasOwn(projectAgents, agent) &&
+            (await agentsAt(root)).some((row) => row.id === agent && canOverride(row))) {
+            return refOf(projectAgents[agent])
+          }
+        }
+      }
+      return fallbackFor(settings, agent)
+    }
+
+    /** Returns the fallback only when it can take over now. */
+    async function usableFallback(settings, agent, current, session) {
+      if (!current) return null
+      const target = await fallbackIn(settings, agent, session)
+      const sessionID = session?.id
+      if (!target || same(target, current) || isResting(target, sessionID)) return null
+      const models = rows(await ctx.model.list())
+      const targetModel = models.find((model) => same(model, target) && model.enabled !== false)
+      if (!targetModel) return null
+      if (current.providerID === "claude-agent" && target.providerID === current.providerID) {
+        const currentModel = models.find((model) => same(model, current))
+        const provider = (await ctx.provider.get({ providerID: current.providerID }).catch(() => null))?.data
+        if (!currentModel || !provider) return null
+        const before = claudeRoute(provider, currentModel, current.variant)
+        const after = claudeRoute(provider, targetModel, target.variant)
+        if (!before || !after || before.folder !== after.folder || before.url !== after.url) return null
+      }
+      if (settings.planLimit !== "continue" && (await pause.limitOf(target)).reached === true) return null
+      return target
+    }
+
+    async function agentOf(session) {
+      const agents = rows(await ctx.agent.list())
+      return agents.find((agent) => session.agent ? agent.id === session.agent : !agent.hidden && agent.mode !== "subagent")
+    }
+
+    /** A conversation without a model of its own follows its agent, then the server's default. */
+    async function modelOf(session) {
+      if (session.model) return session.model
+      const chosen = (await agentOf(session))?.model
+      if (chosen) return chosen
+      const standard = await ctx.model.default()
+      return standard?.data ?? standard
+    }
+
+    async function move(session, current, target, reason) {
+      const key = SESSION + session.id
+      const record = await ctx.storage.get(key)
+      const from = record?.active && same(record.active.to, current) ? record.active.from : current
+      await ctx.session.switchModel({ sessionID: session.id, model: target })
+      const change = { at: Date.now(), from: current, to: target, reason }
+      await ctx.storage.set(key, {
+        active: same(from, target) ? null : { from, to: target },
+        changes: [...(record?.changes ?? []), change].slice(-20),
+      })
+    }
+
+    const labelOf = async (ref) => rows(await ctx.model.list()).find((model) => same(model, ref))?.name ?? ref.id
+    const pause = await setupPause(ctx, { readSettings, usableFallback, agentOf, move, nameOf, labelOf })
+
+    // Before a turn: go back to the chosen model when it had time to recover, or skip one known to fail.
+    await ctx.session.hook("prompt", quietly("prompt", async (event) => {
+      const { settings } = await readSettings()
+      const session = await ctx.session.get({ sessionID: event.sessionID })
+      let current = await modelOf(session)
+      if (!current) return
+      await pause.onPrompt(event, session)
+
+      const key = SESSION + session.id
+      const record = await ctx.storage.get(key)
+      if (record?.active && !sameSelection(record.active.to, current)) {
+        // A model or effort picked by the owner replaces the active fallback.
+        await ctx.storage.set(key, { ...record, active: null })
+        wakeModel(current, session.id)
+      } else if (record?.active && !isResting(record.active.from, session.id) &&
+        (settings.planLimit === "continue" || !blocksRequest(await pause.limitOf(record.active.from)))) {
+        await move(session, current, record.active.from, "recovered")
+        current = record.active.from
+      }
+
+      const reason = isResting(current, session.id) && !await pause.tryWithoutCredits(current) ? "resting"
+        : await pause.leaves(session, current) ? "limit" : null
+      if (!reason) return
+      const target = await usableFallback(settings, (await agentOf(session))?.id, current, session)
+      if (target) await move(session, current, target, reason)
+    }))
+
+    // Models on a private network. The others are hosted.
+    const watched = new Set()
+    await ctx.session.hook("retry", quietly("retry", async (event) => {
+      if (KEEP_MODEL.has(event.error.type) || await pause.onRetry(event)) return
+      if (ctx.options?.waitForOpenScaleCapacity === true && isOpenScaleCapacity(event)) {
+        // Keep this turn on the plan. Stock keeps its ten-retry cap and owns the step's tool history.
+        // 5, 10, 20, 40, 80, then five 150 second waits, plus a little jitter.
+        if (event.decision.retry) {
+          const delay = Math.min(OPENSCALE_GAP_MAX, 5000 * 2 ** (event.attempt - 2))
+          event.decision = { retry: true, delay: Math.max(event.decision.delay, Math.ceil(delay * (1 + 0.05 * Math.random()))) }
+        }
+        return
+      }
+      if (shouldWait(event, !watched.has(event.model.providerID))) return
+      const session = await ctx.session.get({ sessionID: event.sessionID })
+      // Titles and summaries can use a model of their own. Their failure says nothing about the conversation's.
+      if (!same(await modelOf(session), event.model) || event.agent !== (await agentOf(session))?.id) return
+      const reason = reasonFor(event.error, event.model.providerID)
+      rest(event.model, isAboutConversation(event.error) ? session.id : undefined, restFor(event, event.model.providerID, !watched.has(event.model.providerID)))
+      const { settings } = await readSettings()
+      const target = await usableFallback(settings, event.agent, event.model, session)
+      if (!target) return
+      await move(session, event.model, target, reason)
+      event.decision = { retry: true, delay: 0 }
+    }))
+
+    // Checks only computers on a private network, and only when a fallback could take over.
+    const reachedAt = new Map()
+    await ctx.session.hook("model.request", quietly("model.request", async (event) => {
+      const { providerID } = event.model
+      // A plan-limit pause redirects requests to NOWHERE; don't mistake that for a private host.
+      if (watched.has(providerID) || event.baseURL === NOWHERE || !URL.canParse(event.baseURL) || !isPrivateHost(new URL(event.baseURL).hostname)) return
+      watched.add(providerID)
+      await ctx.session.hook("http.request", quietly("http.request", async (request) => {
+        const url = new URL(request.request.url)
+        if (Date.now() - (reachedAt.get(url.origin) ?? 0) < MINUTE / 2) return
+        const { settings } = await readSettings()
+        const session = await getSession(request.sessionID)
+        if (!await fallbackIn(settings, request.agent, session)) return
+        if (await canConnect(url)) {
+          reachedAt.set(url.origin, Date.now())
+          return
+        }
+        if (!await usableFallback(settings, request.agent, request.model, session)) return
+        request.response = Response.json({ error: { message: UNREACHABLE } }, { status: 503 })
+      }), { providerID })
+    }))
+
+    const stop = new AbortController()
+    ;(async () => {
+      for await (const { type, data } of ctx.event.subscribe({ types: ["session.step.ended", "session.model.selected", "credential.updated", "credential.switched"], signal: stop.signal })) {
+        if (type.startsWith("session.")) {
+          if (!restingUntil.size) continue
+          const session = await ctx.session.get({ sessionID: data.sessionID }).catch(() => null)
+          // Any good answer shows that the model works again, and a model the owner picks gets a try.
+          // This plugin's own moves never go to a resting model.
+          const model = type === "session.step.ended" ? session && await modelOf(session).catch(() => null) : !session?.parentID && data.model
+          if (model) wakeModel(model, data.sessionID)
+          continue
+        }
+        // Another account or a fresh sign-in has limits and errors of its own.
+        for (const key of restingUntil.keys()) if (key.startsWith(`${data.integrationID}/`)) restingUntil.delete(key)
+        pause.forget(data.integrationID)
+      }
+    })().catch((error) => stop.signal.aborted || console.error(`${ID}:`, error?.message ?? error))
+
+    const old = await ctx.storage.scan({ prefix: SESSION, limit: 1000 })
+    for (const { key, value } of old.entries) {
+      if ((value?.changes?.at(-1)?.at ?? 0) < Date.now() - KEEP_SESSIONS) await ctx.storage.remove(key)
+    }
+
+    const objects = { input: { type: "object" }, output: { type: "object" } }
+    const projectError = (input, error) => ({
+      ok: false,
+      ...(typeof input?.projectSessionID === "string" ? { projectSessionID: input.projectSessionID } : {}),
+      error: String(error?.message ?? error),
+    })
+    const registered = await ctx.rpc.register({
+      id: ID,
+      methods: { getFallbacks: objects, updateFallbacks: objects, getProjectFallbacks: objects, updateProjectFallbacks: objects,
+        getChanges: objects, getPauses: objects },
+      events: { pause: { schema: { type: "object" } } },
+    }, {
+      getFallbacks: readSettings,
+      getPauses: async () => ({ pauses: await pause.list() }),
+      // RPC errors reach the app without their text, so return the reason instead.
+      updateFallbacks: (input) => serialize(SETTINGS, async () => {
+        const current = await readSettings()
+        if (Number.isInteger(input?.expectedRevision) && input.expectedRevision !== current.revision) throw new Error("settings_conflict")
+        const next = { revision: current.revision + 1, settings: mergeSettings(current.settings, input?.settings) }
+        await ctx.storage.set(SETTINGS, next)
+        return { ok: true, ...next }
+      }).catch((error) => ({ ok: false, error: String(error?.message ?? error) })),
+      getProjectFallbacks: async (input) => {
+        try {
+          const root = await requireProject(input?.projectSessionID)
+          return await readProjectSettings(root.id)
+        } catch (error) { return projectError(input, error) }
+      },
+      updateProjectFallbacks: async (input) => {
+        try {
+          const root = await requireProject(input?.projectSessionID)
+          const patch = input.settings
+          if (!isObject(patch) || !Object.hasOwn(patch, "agents") || !isObject(patch.agents) ||
+            Object.keys(patch).some((key) => key !== "agents")) throw new Error("invalid_setting:agents")
+          return await serialize(PROJECT + root.id, async () => {
+            const current = await readProjectSettings(root.id)
+            if (input.expectedRevision !== undefined && input.expectedRevision !== current.revision) throw new Error("settings_conflict")
+            const changed = Object.entries(patch.agents).filter(([, value]) => value !== null)
+            if (changed.length) {
+              const agents = await agentsAt(root)
+              for (const [id] of changed) {
+                if (!agents.some((agent) => agent.id === id && canOverride(agent))) throw new Error(`invalid_agent:${id}`)
+              }
+            }
+            const next = { revision: current.revision + 1, projectAgents: mergeAgents(current.projectAgents, patch.agents) }
+            await ctx.storage.set(PROJECT + root.id, next)
+            return { ok: true, ...current, ...next }
+          })
+        } catch (error) { return projectError(input, error) }
+      },
+      getChanges: async (input) => {
+        const changes = (await ctx.storage.get(SESSION + input?.sessionID))?.changes ?? []
+        if (!changes.length) return { changes }
+        const models = rows(await ctx.model.list())
+        const label = (ref) => models.find((model) => same(model, ref))?.name ?? ref.id
+        return { changes: changes.map((change) => ({ ...change, fromName: label(change.from), toName: label(change.to) })) }
+      },
+    })
+    pause.onChange((change) => registered.events.emit("pause", change))
+    return () => {
+      stop.abort()
+      pause.stop()
+    }
+  },
+}

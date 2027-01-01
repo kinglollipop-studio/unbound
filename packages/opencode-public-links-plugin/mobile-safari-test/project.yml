@@ -1,0 +1,39 @@
+name: SafariTrial
+options:
+  deploymentTarget:
+    iOS: "27.0"
+settings:
+  base:
+    CODE_SIGNING_ALLOWED: NO
+    SWIFT_VERSION: "5.0"
+targets:
+  SafariTrial:
+    type: application
+    platform: iOS
+    sources: [Host]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: org.unbound.trial.safaripost.host
+        TARGETED_DEVICE_FAMILY: "1,2"
+  SafariTrialUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: SafariTrial
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: org.unbound.trial.safaripost.tests
+        TARGETED_DEVICE_FAMILY: "1,2"
+schemes:
+  SafariTrial:
+    build:
+      targets:
+        SafariTrial: [test]
+        SafariTrialUITests: [test]
+    test:
+      targets:
+        - name: SafariTrialUITests
+          parallelizable: false

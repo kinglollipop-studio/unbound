@@ -1,0 +1,24 @@
+{
+  "name": "@unbound/opencode-secret",
+  "version": "0.1.12",
+  "description": "Lets the owner enter passwords and codes without putting them in a chat message.",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./server": "./index.mjs"
+  },
+  "files": [
+    "index.mjs",
+    "browsers.mjs",
+    "hide.mjs",
+    "mac.mjs",
+    "owner.mjs",
+    "shared.mjs",
+    "codes.mjs",
+    "vault-client.mjs",
+    "vault/",
+    "README.md"
+  ],
+  "license": "AGPL-3.0-only"
+}

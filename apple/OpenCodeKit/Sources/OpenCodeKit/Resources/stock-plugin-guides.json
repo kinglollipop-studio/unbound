@@ -1,0 +1,538 @@
+{
+  "unbound.artifacts": {
+    "author": "Unbound",
+    "overview": "Create offline pages, reports and other multi-file deliverables in Artifacts. The plugin automatically records a verified project snapshot when a supported OpenCode artifact tool creates or updates a local artifact.",
+    "activation": "After the plugin loads, ask for an artifact. New pages get a painted scene and colors that suit their subject. Ask for a product’s own look to use that one instead.",
+    "example": "Use Make Artifacts to build an offline project status page with a release timeline and an accessible phone layout.",
+    "considerations": "Revisions use project storage. Direct API edits bypass the revision history, and the plugin reports a gap when it can’t verify a snapshot.",
+    "documentation": "",
+    "artwork": {
+      "symbol": "doc.richtext.fill",
+      "detail": "square.stack",
+      "colors": "coral"
+    }
+  },
+  "unbound.coordinator": {
+    "author": "Unbound",
+    "overview": "Give every conversation the same way of working on any model. It plans, hands bigger jobs to tasks, checks the results and tells you when something finishes or needs you.",
+    "activation": "It works in every conversation once it loads. A new workspace on this Mac starts with it on.",
+    "example": "Compare three ways to organize my photo library, then set up the one you recommend in a test folder.",
+    "considerations": "Its instructions are added to each model request. Reminders about finished tasks can start a short extra reply. Use only one coordinator plugin at a time.",
+    "documentation": "",
+    "artwork": {
+      "symbol": "person.2.fill",
+      "detail": "checklist",
+      "colors": "seaGlass"
+    }
+  },
+  "unbound.proactive": {
+    "author": "Unbound",
+    "overview": "Catch up on unfinished work, open decisions and recent project changes. Review the daily brief and suggestions in Everything, then decide which steps to turn into tasks.",
+    "activation": "Suggestions and the brief appear in the conversation. Choose the model, a fallback and the times in Settings, under Proactive. Ask for proactive-workflows to run a check manually.",
+    "example": "Show me what changed in this project since yesterday and suggest one task that would help finish the release.",
+    "considerations": "The brief and check-ins use the model you choose. They can share project details with its provider and incur charges. When you start a task, it uses the destination channel’s model.",
+    "documentation": "",
+    "artwork": {
+      "symbol": "sun.horizon.fill",
+      "detail": "checklist",
+      "colors": "ochre"
+    }
+  },
+  "unbound.fallback": {
+    "author": "Unbound",
+    "overview": "When a model can’t be reached or fails, the conversation carries on with the fallback model you chose and answers the same message. When a plan runs out, it pauses and asks what to do.",
+    "activation": "Choose a shared backup under Models & agents, or open an agent’s Model / Backup model in project settings to choose one just for that project.",
+    "example": "Which model answered this message, and why did it change?",
+    "considerations": "A request that is already running when a plan runs out still finishes and can use credits. A fallback with a smaller context window can make a long conversation compact.",
+    "documentation": "",
+    "artwork": {
+      "symbol": "arrow.triangle.2.circlepath",
+      "detail": "checkmark",
+      "colors": "seaGlass"
+    }
+  },
+  "unbound.limits": {
+    "author": "Unbound",
+    "overview": "Keep track of how much of your ChatGPT, Claude and other subscriptions is used. You get one alert at 95%, one at 100% and one when the plan is available again.",
+    "activation": "It finds the subscriptions you signed in to. Open Usage in Settings to see them or to turn alerts off.",
+    "example": "How much of my ChatGPT plan is left this week?",
+    "considerations": "Some services share no numbers, so their use stays unknown. A reply that is already running when a plan runs out still finishes and can use credits.",
+    "documentation": "",
+    "artwork": {
+      "symbol": "gauge.with.dots.needle.67percent",
+      "detail": "bell.fill",
+      "colors": "azure"
+    }
+  },
+  "unbound.onscreen": {
+    "author": "Unbound",
+    "overview": "When a conversation is open in front of you, its replies don’t also alert your devices. A question waits, and alerts you if you leave without answering.",
+    "activation": "Nothing to set up. It asks the Unbound apps connected to this server whether the conversation is on screen before each alert.",
+    "example": "Tell me when the tests finish.",
+    "considerations": "If no app answers, the alert goes out about two seconds later. Usage alerts always go out.",
+    "documentation": "",
+    "artwork": {
+      "symbol": "bell.slash",
+      "detail": "eye",
+      "colors": "ochre"
+    }
+  },
+  "unbound.nanolize": {
+    "author": "NVIDIA Research skills, packaged by Unbound",
+    "overview": "Plan procedural video, shaders or synchronized audio with nano-code2video. Use nano-coding to build a small feature or simplify one while preserving its behavior.",
+    "activation": "OpenCode lists both skills so the model can load either one when it fits. You can also choose a skill in Commands & skills. Existing skills with the same ID keep priority.",
+    "example": "Use nano-code2video to plan a short animation of a solar eclipse. List the tools the render needs before running it.",
+    "considerations": "The bundle includes NVIDIA’s original skill instructions, references and a browser capture script. Rendering uses tools on the computer doing the work, such as Blender, FFmpeg or a browser.",
+    "documentation": "https://github.com/NVlabs/nanolize/tree/b184db3dbd47c0a0b7ee6bf2fb9164c314239319/nano-skill",
+    "artwork": {
+      "symbol": "film.stack.fill",
+      "detail": "waveform",
+      "colors": "lilac"
+    }
+  },
+  "unbound.chrome": {
+    "author": "Unbound",
+    "overview": "Let OpenCode use an allowed site or work in a Chrome tab you share on a connected Mac. You can take over the tab for sign-in and return control when ready.",
+    "activation": "On a Mac with the extension, open Computer → Google Chrome on this Mac, turn on Chrome Bridge and link your chosen Chrome profile. Then allow a site or share a tab. Keep Unbound and Chrome open on the Mac.",
+    "example": "Open the documentation on the site I allowed and summarize the release notes. Hand control back if I need to sign in.",
+    "considerations": "The plugin registers chrome-bridge and lists connected Macs. The connected Mac supplies browser access. Page content the agent reads can reach its model provider. Complete private sign-in and confirmation steps in Chrome.",
+    "documentation": "",
+    "artwork": {
+      "symbol": "macwindow.on.rectangle",
+      "detail": "cursorarrow",
+      "colors": "azure"
+    }
+  },
+  "superpowers": {
+    "author": "Jesse Vincent and Prime Radiant",
+    "overview": "Work through a coding change from clarifying the requirements to reviewing a design, writing a plan and verifying the result. For debugging, the workflow traces a failure to its root cause before proposing a fix.",
+    "activation": "OpenCode registers 15 skills and loads using-superpowers automatically in controller sessions. Ask for brainstorming or systematic-debugging to start a specific workflow. Child sessions can load individual skills.",
+    "example": "Use brainstorming to design a CSV export for this report. Ask me about edge cases and show me the design before writing code.",
+    "considerations": "Larger changes can produce design and plan files, use a separate Git worktree or involve review steps. The optional visual companion makes a request to Prime Radiant for its logo and shares the installed Superpowers version.",
+    "documentation": "https://github.com/obra/superpowers/blob/522986dabe61efd8bee711a6ffe30df679cf6195/docs/README.opencode.md",
+    "artwork": {
+      "symbol": "bolt.shield.fill",
+      "detail": "list.bullet.rectangle",
+      "colors": "lilac"
+    }
+  },
+  "chrisbanes-skills": {
+    "author": "Chris Banes",
+    "overview": "Investigate Compose recomposition, decide where UI state belongs or write a device test. The Kotlin skills also cover API design, coroutines and Flow, and reading Gradle failures.",
+    "activation": "OpenCode registers 22 skills and adds a note to model requests about loading focused guidance. Ask for compose-performance when you have a slow screen or gradle-run when you want help with a build.",
+    "example": "Use compose-performance to inspect the search results screen. Find which state reads could cause the list to recompose on every keystroke and explain how to verify it.",
+    "considerations": "Runtime measurements help diagnose Compose performance. Build and device checks depend on the project’s Gradle wrapper, an Android SDK and a device or emulator.",
+    "documentation": "https://github.com/chrisbanes/skills/blob/336d64c170d5edbe8e09f1dd1b063828c229c5d6/README.md",
+    "artwork": {
+      "symbol": "square.stack.3d.up.fill",
+      "detail": "gauge.with.dots.needle.67percent",
+      "colors": "seaGlass"
+    }
+  },
+  "tartinerlabs.design": {
+    "author": "Tartiner Labs",
+    "overview": "Catch keyboard focus problems, poor contrast and layouts that break at larger text sizes. The visual-design and ux-psychology skills also help choose a visual direction and simplify a flow.",
+    "activation": "Describe the review in chat or name a registered skill such as accessibility, visual-design or ux-psychology. Share the affected code, mockups or screenshots.",
+    "example": "Use accessibility to review the checkout form for keyboard order, error announcements and WCAG 2.2 AA contrast. Give me a prioritized report before editing.",
+    "considerations": "The upstream whole-app audit agents run in Claude Code. Regional App Store pricing reviews need comparable listings and either current prices you supply or App Store Connect access.",
+    "documentation": "https://github.com/tartinerlabs/skills/blob/727b66921bd6653304dcaf3d3e0d3b84cb6bdc52/plugins/design/README.md",
+    "artwork": {
+      "symbol": "paintpalette.fill",
+      "detail": "eye",
+      "colors": "rose"
+    }
+  },
+  "tartinerlabs.workflow": {
+    "author": "Tartiner Labs",
+    "overview": "Prepare branches, commits and pull requests in the project’s style. The clean-branches skill identifies squash-merged work, and release helps prepare version changes, release notes and tags.",
+    "activation": "Describe the Git or release task, or ask for clean-branches, create-pr or release by name. Specify the branches, files or release you want it to work on.",
+    "example": "Use clean-branches to identify local branches whose pull requests were squash-merged. Show me the candidates before deleting anything.",
+    "considerations": "Remote operations use your authenticated gh or glab CLI. Pull requests can push a branch, and release workflows can create tags or publish to a Git forge or App Store Connect.",
+    "documentation": "https://github.com/tartinerlabs/skills/blob/727b66921bd6653304dcaf3d3e0d3b84cb6bdc52/plugins/workflow/README.md",
+    "artwork": {
+      "symbol": "arrow.triangle.branch",
+      "detail": "tag.fill",
+      "colors": "coral"
+    }
+  },
+  "tartinerlabs.quality": {
+    "author": "Tartiner Labs",
+    "overview": "Review a codebase for deeply nested logic, unclear names or code that belongs closer to the feature using it. The i18n skill checks translatable strings, locale-sensitive values and right-to-left layouts.",
+    "activation": "Name refactor, naming-format, project-structure or i18n and point to the affected directory. The plugin registers the skills for the agent to load when needed.",
+    "example": "Use i18n to audit the order history screen for hard-coded text, date formatting and right-to-left layout. List the affected files before changing them.",
+    "considerations": "The documented audits report findings first. If you ask it to apply a cleanup, it can rename or move project files with git mv.",
+    "documentation": "https://github.com/tartinerlabs/skills/blob/727b66921bd6653304dcaf3d3e0d3b84cb6bdc52/plugins/quality/README.md",
+    "artwork": {
+      "symbol": "globe",
+      "detail": "checkmark.seal",
+      "colors": "azure"
+    }
+  },
+  "tartinerlabs.tooling": {
+    "author": "Tartiner Labs",
+    "overview": "Set up linting, formatting and Git hooks or add regression coverage with the project’s existing test runner. Use update-project to bring README and agent instructions in line with recent changes.",
+    "activation": "Ask for setup, testing or update-project. Point to the target files or name the tooling problem.",
+    "example": "Use testing to add regression coverage for rounding in src/cart.ts and run the project’s existing test command.",
+    "considerations": "Setup can install packages from a registry and write config files or Git hooks. The documented setup and testing workflows cover JavaScript, TypeScript, Python and Go.",
+    "documentation": "https://github.com/tartinerlabs/skills/blob/727b66921bd6653304dcaf3d3e0d3b84cb6bdc52/plugins/tooling/README.md",
+    "artwork": {
+      "symbol": "wrench.and.screwdriver",
+      "detail": "hammer",
+      "colors": "slate"
+    }
+  },
+  "tartinerlabs.business": {
+    "author": "Tartiner Labs",
+    "overview": "Turn notes and exports into a proposal, reconcile a report across sources or evaluate a pricing decision. Use fact-check to trace figures in a draft before sharing it.",
+    "activation": "Give the agent the relevant exports, notes or draft and ask for business-report, fact-check or proposal.",
+    "example": "Use business-report to reconcile these payment and analytics exports. Show which source supports each number and explain any difference in definitions.",
+    "considerations": "The agent can read files you supply and use connectors already available to the project. Public research sends query text to the selected web search tool.",
+    "documentation": "https://github.com/tartinerlabs/skills/blob/727b66921bd6653304dcaf3d3e0d3b84cb6bdc52/plugins/business/README.md",
+    "artwork": {
+      "symbol": "chart.bar.doc.horizontal.fill",
+      "detail": "magnifyingglass",
+      "colors": "ochre"
+    }
+  },
+  "nax-spec-kit": {
+    "author": "William Khoo",
+    "overview": "Turn an agreed design into a specification with implementation boundaries and verifiable behavior. Spec review checks whether the draft assumes an API the code lacks or conflicts with a project rule.",
+    "activation": "Ask for spec-writing to draft a SPEC-*.md file or spec-review to compare an existing draft against the repository.",
+    "example": "Use spec-review to check SPEC-batch-export.md against the repository. Flag APIs that do not exist and acceptance criteria that conflict with existing tests.",
+    "considerations": "Drafting and review can run inside OpenCode. Automated plan generation and the machine-readable lint gate require the nax CLI on the OpenCode host.",
+    "documentation": "https://github.com/nathapp-io/nax-spec-kit-skills/blob/a61788fd2c693a15509b8076c298a848033889d3/README.md",
+    "artwork": {
+      "symbol": "doc.text.magnifyingglass",
+      "detail": "checkmark",
+      "colors": "lilac"
+    }
+  },
+  "monkey-skills-deconstruct-toolkit": {
+    "author": "kouko",
+    "overview": "Break down the design choices behind an interface, deck or document. Use argument-deconstruct to connect claims to evidence and identify assumptions or missing rebuttals.",
+    "activation": "Ask for artifact-deconstruct to review presentation and structure or argument-deconstruct to analyze a written case. The toolkit covers English, Japanese and Chinese.",
+    "example": "Use argument-deconstruct on this proposal to replace our ticketing system. Map the main claim to its evidence and tell me which assumption does the most work.",
+    "considerations": "Visual review needs the interface or screenshots. For argument analysis, provide a developed written argument of roughly 200 words or more.",
+    "documentation": "https://github.com/kouko/monkey-skills/blob/02b7581440f89d0ea91d0b6d83ec45d5811918a2/deconstruct-toolkit/README.md",
+    "artwork": {
+      "symbol": "cube.transparent.fill",
+      "detail": "text.magnifyingglass",
+      "colors": "coral"
+    }
+  },
+  "monkey-skills-four-dx-coach": {
+    "author": "kouko",
+    "overview": "Give a priority a measurable finish and a date, then choose weekly actions the team can control. Review a scoreboard or commitment notes to see where progress has stalled.",
+    "activation": "Ask for 4DX coaching to shape a goal or for 4dx-d2-lead-measures to choose weekly actions for an existing one.",
+    "example": "Use 4dx-d2-lead-measures to find two actions our team can influence each week to lift first-week activation from 30% to 45% by March 31.",
+    "considerations": "Supply the current goal, scoreboard or meeting notes for an audit. The weekly cadence depends on people making and reviewing their commitments.",
+    "documentation": "https://github.com/kouko/monkey-skills/blob/02b7581440f89d0ea91d0b6d83ec45d5811918a2/four-dx-coach/README.md",
+    "artwork": {
+      "symbol": "target",
+      "detail": "chart.bar",
+      "colors": "leafy"
+    }
+  },
+  "monkey-skills-philosophers-toolkit": {
+    "author": "kouko",
+    "overview": "Break down a problem from first principles, test an assumption or reflect on a setback. The toolkit includes methods for finding evidence that would disprove a claim.",
+    "activation": "Describe where you’re stuck or name a method. Ask for aristotle-first-principles to examine what a design is made of, how it is organized, what produced it and what it is for.",
+    "example": "Use popper-falsifiability to help me test my assumption that a shorter sign-up form will increase completed registrations.",
+    "considerations": "Several skills include Japanese reference material. To test an existing claim, give the agent a specific hypothesis and describe what evidence you can collect.",
+    "documentation": "https://github.com/kouko/monkey-skills/blob/02b7581440f89d0ea91d0b6d83ec45d5811918a2/philosophers-toolkit/README.md",
+    "artwork": {
+      "symbol": "building.columns.fill",
+      "detail": "lightbulb",
+      "colors": "ochre"
+    }
+  },
+  "srobroek.debate": {
+    "author": "Sjors Robroek",
+    "overview": "Test a proposal against the strongest case on each side and see what evidence would change the decision. Use grilling to work through unresolved decisions and to-questionnaire to collect them in a file.",
+    "activation": "Ask for debate, grilling or to-questionnaire by name. Questions can appear in Parley where supported or as prompts in the conversation.",
+    "example": "Use debate to assess whether we should move scheduled reports to a separate worker. Compare the operational cost and explain what evidence would change the recommendation.",
+    "considerations": "Debate and grilling can ask follow-up questions. The questionnaire workflow writes a file, so give it a destination if you intend to keep it with the project.",
+    "documentation": "https://github.com/sjors-agentic/opencode-plugins/blob/ddaef6c14de967a50555fcdddf3fb3188cde0336/plugins/debate/README.md",
+    "artwork": {
+      "symbol": "scale.3d",
+      "detail": "bubble.left.and.bubble.right",
+      "colors": "azure"
+    }
+  },
+  "srobroek.eli5": {
+    "author": "Sjors Robroek",
+    "overview": "Start with a short, jargon-free explanation of an unfamiliar topic. Ask for more detail to explore how it works, where it can fail and which questions remain open.",
+    "activation": "Say ELI5, ask for a beginner explanation or name the audience and ask for plain language.",
+    "example": "ELI5 how a message queue works, then explain why the same job might run twice.",
+    "considerations": "The beginner explanation stays concise by default. Ask for all five levels when you want a single response that progresses from a simple analogy to the details.",
+    "documentation": "https://github.com/sjors-agentic/opencode-plugins/blob/ddaef6c14de967a50555fcdddf3fb3188cde0336/plugins/eli5/README.md",
+    "artwork": {
+      "symbol": "lightbulb.max",
+      "detail": "text.bubble",
+      "colors": "ochre"
+    }
+  },
+  "srobroek.lang-go": {
+    "author": "Sjors Robroek",
+    "overview": "Structure Go packages, choose libraries or write focused tests. The quality skills help review formatting, module files and test results, and the profiling workflow helps investigate slow code.",
+    "activation": "Ask for lang-go or name a specialist skill such as lang-go-testing. OpenCode exposes the top-level skill so the agent can load focused guidance when it applies.",
+    "example": "Use lang-go-testing to add table-driven tests for the retry policy, including a canceled context and a non-retryable error.",
+    "considerations": "Checks run through the project’s shell and Go toolchain. Optional checks such as golangci-lint and govulncheck need those tools on the OpenCode host.",
+    "documentation": "https://github.com/sjors-agentic/opencode-plugins/blob/ddaef6c14de967a50555fcdddf3fb3188cde0336/plugins/lang-go/README.md",
+    "artwork": {
+      "symbol": "hare.fill",
+      "detail": "gauge.with.dots.needle.50percent",
+      "colors": "seaGlass"
+    }
+  },
+  "srobroek.lang-python": {
+    "author": "Sjors Robroek",
+    "overview": "Write pytest coverage, add validation at data boundaries or review an Alembic migration. Use the quality workflow to check the lockfile, lint, formatting, types and tests together.",
+    "activation": "Ask for lang-python or a specialist skill such as lang-python-persistence. OpenCode exposes the top-level skill to help the agent find testing, typing, database or profiling guidance.",
+    "example": "Use lang-python-persistence to review this Alembic migration and check whether the project’s migration history still has one head.",
+    "considerations": "Checks run with the project’s Python tools on the OpenCode host. The documented quality workflow calls for uv, Ruff, a type checker and pytest.",
+    "documentation": "https://github.com/sjors-agentic/opencode-plugins/blob/ddaef6c14de967a50555fcdddf3fb3188cde0336/plugins/lang-python/README.md",
+    "artwork": {
+      "symbol": "flask.fill",
+      "detail": "cylinder",
+      "colors": "azure"
+    }
+  },
+  "srobroek.lang-rust": {
+    "author": "Sjors Robroek",
+    "overview": "Work on crate boundaries, integration tests and SQLx migrations, or choose a performance baseline. The package also covers Tauri v2 bundles and updates.",
+    "activation": "Ask for lang-rust or a specialist skill such as lang-rust-testing or lang-rust-persistence. OpenCode exposes the top-level skill so the agent can load relevant guidance.",
+    "example": "Use lang-rust-testing to cover retry timing with a paused Tokio clock and run the relevant tests.",
+    "considerations": "The quality workflow expects Cargo and calls for rustfmt, Clippy and cargo nextest. Profiling and Tauri workflows can require additional host tools.",
+    "documentation": "https://github.com/sjors-agentic/opencode-plugins/blob/ddaef6c14de967a50555fcdddf3fb3188cde0336/plugins/lang-rust/README.md",
+    "artwork": {
+      "symbol": "gearshape.2.fill",
+      "detail": "shippingbox",
+      "colors": "coral"
+    }
+  },
+  "srobroek.lang-typescript": {
+    "author": "Sjors Robroek",
+    "overview": "Write TypeScript or JavaScript tests with fake timers and network mocks. The skills also cover runtime validation, package exports and TypeScript project references in monorepos.",
+    "activation": "Ask for lang-typescript or name a specialist skill such as lang-typescript-testing. OpenCode exposes the top-level skill to help the agent find testing, packaging, type-safety or profiling guidance.",
+    "example": "Use lang-typescript-testing to add a Vitest regression test for duplicate autosaves using the project’s existing fake timer setup.",
+    "considerations": "The quality workflow uses the project’s package manager with a frozen lockfile before checking lint, types and tests. Profiling depends on whether the project runs on Node or Bun.",
+    "documentation": "https://github.com/sjors-agentic/opencode-plugins/blob/ddaef6c14de967a50555fcdddf3fb3188cde0336/plugins/lang-typescript/README.md",
+    "artwork": {
+      "symbol": "curlybraces",
+      "detail": "checkmark.circle",
+      "colors": "azure"
+    }
+  },
+  "@slkiser/opencode-quota.server": {
+    "author": "slkiser",
+    "overview": "See remaining model limits and reset times for supported providers. Usage reports estimate API spend from OpenCode session tokens and available model prices.",
+    "activation": "Run /quota for limits, /quota_usage for usage and estimated spending, or /quota_status to check provider setup. The separate sidebar, status line and settings panel require a supported OpenCode client.",
+    "example": "/quota_usage 7d",
+    "considerations": "The plugin uses provider credentials on the server to fetch limits. Estimated spending can differ from the provider’s bill.",
+    "documentation": "https://github.com/slkiser/opencode-quota/blob/v6.6.0/README.md",
+    "artwork": {
+      "symbol": "gauge.with.dots.needle.50percent",
+      "detail": "chart.bar.xaxis",
+      "colors": "slate"
+    },
+    "exampleKind": "command"
+  },
+  "opencode-dcp": {
+    "author": "Tarquinen",
+    "overview": "Keep long sessions smaller by pruning duplicate tool results and stale inputs from failed tool calls. The model can also summarize a completed stretch of work using the compression tool. The full transcript remains available.",
+    "activation": "Pruning runs automatically after the plugin loads. Use /dcp-compress with an optional focus to ask for a model compression pass. In the OpenCode terminal interface, /dcp opens stats and manual controls.",
+    "example": "/dcp-compress earlier test retries",
+    "considerations": "Changing earlier messages can break prompt cache reuse even when each request gets smaller. Magic Context turns itself off in projects configured to use this plugin.",
+    "documentation": "https://github.com/Tarquinen/opencode-dynamic-context-pruning/blob/v3.2.2/README.md",
+    "artwork": {
+      "symbol": "scissors",
+      "detail": "text.alignleft",
+      "colors": "lilac"
+    },
+    "exampleKind": "command"
+  },
+  "envsitter-guard": {
+    "author": "boxpositron",
+    "overview": "Let the agent inspect which dotenv keys exist while protecting values. The guard can block OpenCode operations on protected dotenv files and redact matching secret values in tool output.",
+    "activation": "The guard checks covered tool calls automatically after it loads. Ask for envsitter_keys to list variable names or envsitter_validate to check a dotenv file.",
+    "example": "Use envsitter_keys to check whether DATABASE_URL and PORT exist in the project’s .env file. Show only the matching key names.",
+    "considerations": "Maintenance can hit the same blocks as agent operations. Redaction depends on the guard recognizing the secret in tool output.",
+    "documentation": "https://github.com/boxpositron/envsitter-guard/blob/v0.1.1/README.md",
+    "artwork": {
+      "symbol": "lock.shield.fill",
+      "detail": "eye.slash",
+      "colors": "leafy"
+    }
+  },
+  "opencode.figma": {
+    "author": "OpenCode and Figma",
+    "overview": "Install the Figma connection and 14 official skills. The agent can inspect a design frame for implementation or work with a Figma canvas when its account has the needed access.",
+    "activation": "After the plugin loads, open the Figma connection and sign in. Ask the agent to run Figma’s whoami tool to verify the account, then choose figma-design-to-code or figma-use.",
+    "example": "Use figma-design-to-code to inspect this checkout frame and implement it with our existing form components.",
+    "considerations": "An existing Figma MCP configuration takes precedence. File permissions control access, and Figma limits MCP usage according to plan and seat.",
+    "documentation": "https://github.com/anomalyco/opencode/blob/bd15a6c20e7fc1af357e209f5627f184e644c40c/packages/plugins/figma/README.md",
+    "artwork": {
+      "symbol": "square.on.square",
+      "detail": "curlybraces",
+      "colors": "rose"
+    }
+  },
+  "ponytail": {
+    "author": "Dietrich Gebert",
+    "overview": "Prompt the agent to check the current code and standard library before adding more code. Review a diff for correctness risks and places where the change could be simpler.",
+    "activation": "The active rules run automatically on each turn. Use /ponytail lite, /ponytail full or /ponytail ultra to set the intensity. Use /ponytail off to turn off the automatic guidance.",
+    "example": "/ponytail-review staged",
+    "considerations": "The selected mode persists on the OpenCode host. State any required architectural boundaries or abstractions in the task so the agent can account for them.",
+    "documentation": "https://github.com/DietrichGebert/ponytail/blob/v5.4.0/INSTALL.md#opencode",
+    "artwork": {
+      "symbol": "line.3.horizontal.decrease.circle.fill",
+      "detail": "checkmark",
+      "colors": "coral"
+    },
+    "exampleKind": "command"
+  },
+  "cc-safety-net": {
+    "author": "J Liew",
+    "overview": "Check covered tool calls before they run. The plugin can block destructive Git commands, risky file removal and access to common credential files.",
+    "activation": "Checks run automatically after OpenCode loads the plugin. Share supported policies through the project’s .cc-safety-net directory.",
+    "example": "Find generated build files and preview each proposed removal. If a guard blocks an operation, explain the block before trying another command.",
+    "considerations": "A policy can stop an intentional operation. Coverage depends on the tool, command and active rules.",
+    "documentation": "https://ccsafetynet.com/docs/installation/opencode",
+    "artwork": {
+      "symbol": "exclamationmark.shield.fill",
+      "detail": "terminal",
+      "colors": "ochre"
+    }
+  },
+  "ensemble": {
+    "author": "hueyexe",
+    "overview": "Give a lead agent separate OpenCode sessions for parallel work. Teammates can send updates, share a task board and work in separate Git worktrees.",
+    "activation": "Ask the project’s lead to use Ensemble and name the independent assignments. Ask for team_status to check progress. The live sidebar runs in OpenCode’s terminal interface.",
+    "example": "Use Ensemble to have one teammate update pagination and another add fixtures in a separate worktree. Have the lead review and integrate both changes.",
+    "considerations": "Teammates inherit the lead’s model unless you override it. Each session can use model quota. Team records stay on the host, worktrees require repository access and the separate browser dashboard uses port 4747 by default.",
+    "documentation": "https://github.com/hueyexe/opencode-ensemble/blob/v0.23.0/README.md",
+    "artwork": {
+      "symbol": "person.3.sequence.fill",
+      "detail": "arrow.triangle.branch",
+      "colors": "azure"
+    }
+  },
+  "oh-my-opencode-slim": {
+    "author": "alvinunreal",
+    "overview": "Give a project an Orchestrator with specialist agents. Explorer can map existing code, Fixer can handle a focused edit and Oracle can review a design decision.",
+    "activation": "Configure a Slim preset with providers available on the server. Select Orchestrator, then ask it to use deepwork for a phased change.",
+    "example": "Use deepwork to migrate the settings store in phases and have Oracle review the migration before changing callers.",
+    "considerations": "Specialist agents can make separate billable model calls. Slim and Ensemble each coordinate delegated work. Slim’s companion and multiplexer views run separately from Unbound.",
+    "documentation": "https://github.com/alvinunreal/oh-my-opencode-slim/blob/v3.0.9/README.md",
+    "artwork": {
+      "symbol": "point.3.connected.trianglepath.dotted",
+      "detail": "arrow.up.right",
+      "colors": "seaGlass"
+    }
+  },
+  "opencode-mem": {
+    "author": "tickernelz",
+    "overview": "Save project decisions and preferences for future sessions. Relevant memories can enter the model’s context automatically. The memory tool can add, find or remove an entry on request.",
+    "activation": "The memory tool is available once the plugin loads. Configure a model that supports structured output for automatic capture when sessions go idle.",
+    "example": "Use the memory tool to save that we kept CSV exports in UTC for compatibility with the finance importer.",
+    "considerations": "The memory database stays on the server. Automatic capture can use model quota, and the default local embeddings download a model and use server memory. The separate web browser shares port 4747 as a default with Ensemble’s dashboard.",
+    "documentation": "https://github.com/tickernelz/opencode-mem/blob/v3.2.0/README.md",
+    "artwork": {
+      "symbol": "brain.head.profile",
+      "detail": "bookmark",
+      "colors": "leafy"
+    }
+  },
+  "opencode-magic-context": {
+    "author": "CortexKit",
+    "overview": "Summarize older parts of a long session with a background historian model. Use ctx_search to find past work and ctx_expand to recover exact wording from summarized history.",
+    "activation": "Set historian.opencode.model in magic-context.jsonc to a connected provider and model. On OpenCode 2, the plugin links into the host’s compaction. In the OpenCode terminal interface, /ctx-status opens the status panel.",
+    "example": "Use ctx_search to find why we kept the original migration, then use ctx_expand to quote the relevant discussion.",
+    "considerations": "The historian makes extra model requests and stores context on the server. Magic Context turns itself off when DCP is configured. Its cross-session recall overlaps with OpenCode Mem.",
+    "documentation": "https://github.com/cortexkit/magic-context/blob/v0.49.154/README.md",
+    "artwork": {
+      "symbol": "sparkles.rectangle.stack.fill",
+      "detail": "magnifyingglass",
+      "colors": "lilac"
+    }
+  },
+  "opencode.s3-artifacts": {
+    "author": "OpenCode",
+    "overview": "Publish a static artifact to an S3-compatible bucket and return a public URL. Markdown renders as HTML and relative links keep bundled images and other assets connected.",
+    "activation": "Enable experimental artifacts. On the server, configure a bucket, a public base URL and credentials that can write and delete objects in the chosen prefix. Ask for the s3 artifact provider.",
+    "example": "Publish this release-notes page and its images through the s3 artifact provider and return the public URL.",
+    "considerations": "Publishing sends files to the storage provider, and anyone with the public URL can read them. Updates and deletion use the original bucket and prefix.",
+    "documentation": "https://github.com/anomalyco/opencode/blob/bd15a6c20e7fc1af357e209f5627f184e644c40c/packages/plugins/s3-artifacts/README.md",
+    "artwork": {
+      "symbol": "externaldrive",
+      "detail": "folder",
+      "colors": "ochre"
+    }
+  },
+  "opencode.cloudflare-artifacts": {
+    "author": "OpenCode",
+    "overview": "Publish an artifact as a Cloudflare Worker that can serve a static site or run server code and scheduled jobs. Deployments can also use Cloudflare data bindings.",
+    "activation": "Enable experimental artifacts. On the server, configure a Cloudflare account ID and authorized API token. The account needs a workers.dev subdomain. Ask for the cloudflare artifact provider.",
+    "example": "Publish the static component gallery through the cloudflare artifact provider and return its workers.dev link.",
+    "considerations": "Deployments are public and can create billable resources. Deleting the artifact removes its Worker. Any D1 databases, KV namespaces and R2 buckets remain in the account.",
+    "documentation": "https://github.com/anomalyco/opencode/blob/bd15a6c20e7fc1af357e209f5627f184e644c40c/packages/plugins/cloudflare-artifacts/README.md",
+    "artwork": {
+      "symbol": "cloud",
+      "detail": "bolt.fill",
+      "colors": "coral"
+    }
+  },
+  "opencode.vercel-artifacts": {
+    "author": "OpenCode",
+    "overview": "Publish an artifact in its own Vercel project. The production URL stays the same across updates, and deployments can include static files, a server bundle and private Blob storage.",
+    "activation": "Enable experimental artifacts and configure a Vercel access token on the server. Set the team ID if the token can reach multiple teams. Ask for the vercel artifact provider.",
+    "example": "Publish the static product demo through the vercel artifact provider and return its production link.",
+    "considerations": "The deployment is public and can incur Vercel charges. Deleting the artifact removes its project. Any Blob stores remain in your account.",
+    "documentation": "https://github.com/anomalyco/opencode/blob/bd15a6c20e7fc1af357e209f5627f184e644c40c/packages/plugins/vercel-artifacts/README.md",
+    "artwork": {
+      "symbol": "triangle",
+      "detail": "arrow.up.right.square",
+      "colors": "slate"
+    }
+  },
+  "unbound.bloodshot": {
+    "author": "By the makers of OpenCode, packaged by Unbound",
+    "overview": "Ask for a film and the agent writes it, looks at still pictures, corrects it and gives you a video with sound. Bloodshot builds 3D worlds, 2D motion graphics, camera moves, lighting, cuts and sound in one place.",
+    "activation": "Install it here, then ask for a film in any project. The agent writes the film inside your project folder, renders still pictures to check the look, and renders a preview with sound. The first film takes longer because the app downloads Bloodshot and the compiler it needs first: about 1.1 GB, usually a few minutes. Guides and examples come with the tool.",
+    "example": "Make a 5-second film of a paper boat crossing a moonlit pond, with sound.",
+    "considerations": "Rendering uses graphics hardware when it is available and falls back to the processor otherwise, so 3D scenes can be slow on a server without one. Short previews take seconds to a minute; full-length, full-resolution or heavy 3D renders belong on a Mac with Apple Silicon. Paid voices, footage and video models stay off unless you turn them on. Bloodshot is early software and may change a lot. Pick Bloodshot for 3D scenes, camera and lighting; pick OpenFilm for titles, text and web graphics.",
+    "documentation": "https://github.com/anomalyco/bloodshot",
+    "artwork": {
+      "symbol": "drop.fill",
+      "detail": "film",
+      "colors": "rose"
+    }
+  },
+  "unbound.openfilm": {
+    "author": "By the OpenFilm project, packaged by Unbound",
+    "overview": "Ask for a film and the agent writes it, looks at still pictures, corrects it and gives you a video with sound. OpenFilm is made for titles, text, motion graphics and web-style visuals.",
+    "activation": "Install it here, then ask for a film in any project. The agent writes the film inside your project folder, looks at still pictures to check the look, and renders a video with sound. The first film takes longer because the app downloads OpenFilm and the files it needs first: about 600 MB, usually a few minutes. No account or system-wide install is needed.",
+    "example": "Make a 5-second film of a paper boat crossing a moonlit pond, with sound.",
+    "considerations": "OpenFilm works without an account. Paid voices, footage and video models stay off unless you turn them on. Keep short previews on a server; full-length or high-resolution films belong on a Mac with room. Pick OpenFilm for titles, text and web graphics; pick Bloodshot for 3D scenes, camera and lighting.",
+    "documentation": "https://github.com/openfilm/openfilm",
+    "artwork": {
+      "symbol": "play.rectangle.fill",
+      "detail": "slider.horizontal.3",
+      "colors": "ochre"
+    }
+  },
+  "unbound.help": {
+    "author": "Unbound",
+    "overview": "Ask how to set up or use Unbound and the agent reads the matching guide, checks what it can read-only, and tells you the exact page or step.",
+    "activation": "Ask a question about installing, setting up, pairing, updating or using Unbound and its features. The agent loads only the matching guide, does what it can itself, and gives the exact Settings path and page link for the rest.",
+    "example": "How do I turn on notifications on my iPhone?",
+    "considerations": "Covers Unbound's own app, server and bundled features. It does not change settings as a check, print secrets, or replace the app's Help screen. Guides match OpenCode 2.7.0 and may be older than a future app build.",
+    "documentation": "",
+    "artwork": {
+      "symbol": "book.closed.fill",
+      "detail": "questionmark.circle",
+      "colors": "seaGlass"
+    }
+  }
+}

@@ -1,0 +1,35 @@
+[Unit]
+Description=Unbound delivery of encrypted OpenCode notifications to Apple
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/unbound/apple-delivery
+EnvironmentFile=/etc/unbound-apple-delivery/service.env
+LoadCredential=apns.p8:/etc/unbound-apple-delivery/apns.p8
+LoadCredential=route-key:/etc/unbound-apple-delivery/route-key
+ExecStart=/usr/local/bin/node /opt/unbound/apple-delivery/relay.mjs
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+CapabilityBoundingSet=
+LimitCORE=0
+MemoryMax=192M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

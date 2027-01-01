@@ -1,0 +1,11 @@
+{
+  "name": "@unbound/opencode-artifacts",
+  "version": "0.3.10",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./index.mjs",
+    "./server": "./index.mjs"
+  },
+  "license": "AGPL-3.0-only"
+}

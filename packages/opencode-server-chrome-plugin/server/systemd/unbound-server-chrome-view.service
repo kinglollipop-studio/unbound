@@ -1,0 +1,18 @@
+[Unit]
+Description=Server Chrome: the picture for paired apps
+After=unbound-server-chrome-screen.service
+BindsTo=unbound-server-chrome-screen.service
+PartOf=unbound-server-chrome-screen.service
+
+[Service]
+User=unbound
+Group=unbound
+Environment=HOME=/var/lib/unbound/opencode/home SERVER_CHROME_STATE=/var/lib/unbound/opencode/server-chrome
+ExecStart=/opt/unbound/server-chrome/server/server-chrome.sh view
+Restart=always
+RestartSec=3
+UMask=0077
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

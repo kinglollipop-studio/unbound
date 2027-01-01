@@ -1,0 +1,817 @@
+import Foundation
+
+/// What a page draws over itself while its owner comments on it. The page's own code can't read or change any of it.
+struct OCPageMarks: Encodable, Equatable {
+    struct Mark: Encodable, Equatable {
+        let part: OCArtifactPart
+        /// Missing for a part that is still being written about.
+        var number: Int?
+        var chosen = false
+        var label = ""
+        var key = ""
+    }
+
+    struct Visitor: Encodable, Equatable {
+        let key: String
+        let path: String
+        let number: Int
+        let name: String
+        let label: String
+        let nearby: String
+        let chosen: Bool
+    }
+
+    var picking: Bool
+    var marks: [Mark]
+    var line: String
+    var ink: String
+    var hasComments = false
+    var visitors: [Visitor] = []
+    var visitorSurface: String?
+    var visitorInk: String?
+
+    static let name = "unboundMarks"
+
+    /// A page can lead to another one of its artifact, which has comments of its own.
+    func on(_ path: String) -> Self {
+        var page = self
+        page.hasComments = !marks.isEmpty
+        page.marks.removeAll { $0.part.path != path }
+        page.visitors.removeAll { $0.path != path }
+        return page
+    }
+
+    var call: String { "unboundMark(\(Self.json(self))); null" }
+
+    static func json(_ value: some Encodable) -> String {
+        (try? JSONEncoder().encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "null"
+    }
+
+    static let script = #"""
+    (() => {
+      const root = document.documentElement;
+      const send = (body) => webkit.messageHandlers.unboundMarks.postMessage(body);
+      const host = document.createElement('unbound-marks');
+      for (const [name, value] of Object.entries({ all: 'initial', position: 'absolute', left: '0', top: '0', width: '0',
+        height: '0', 'z-index': '2147483647', 'pointer-events': 'none' })) host.style.setProperty(name, value, 'important');
+      const layer = host.attachShadow({ mode: 'closed' });
+      const looks = document.createElement('style');
+      looks.textContent = `
+        .box { position: absolute; box-sizing: border-box; border: 2px solid var(--line); border-radius: 12px; }
+        .box.words { border: 0; border-radius: 3px; }
+        .box::before { content: ''; position: absolute; inset: 0; background: var(--line); opacity: .12; border-radius: inherit; }
+        .box.words::before { opacity: .32; }
+        .dot { position: absolute; width: 26px; height: 26px; margin: -13px; border-radius: 50%; }
+        button { all: unset; position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; display: grid;
+          place-items: center; pointer-events: auto; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+        button span { min-width: 26px; height: 26px; border-radius: 13px; background: var(--line); color: var(--ink);
+          font: 600 14px/26px -apple-system, system-ui, sans-serif; text-align: center; box-shadow: 0 1px 5px rgb(0 0 0 / .3); }
+        button:focus-visible span { outline: 3px solid var(--line); outline-offset: 2px; }
+        button.visitor { width: auto; min-width: 44px; height: 44px; margin-left: 0; white-space: nowrap; }
+        button.visitor strong { display: flex; align-items: center; gap: 6px; padding: 3px 9px 3px 3px;
+          max-width: 136px; border-radius: 18px; background: var(--visitor-surface, Canvas);
+          color: var(--visitor-ink, CanvasText); font: 600 13px system-ui;
+          box-shadow: 0 1px 5px rgb(0 0 0 / .25); }
+        button.visitor b { overflow: hidden; text-overflow: ellipsis; }
+        button.visitor[aria-current=true] strong { outline: 2px solid var(--line); outline-offset: 2px; }
+        button.pick { position: fixed; top: 8px; left: 8px; margin: 0; width: auto; height: auto; padding: 8px;
+          background: var(--line); color: var(--ink); border-radius: 8px; font: 600 14px system-ui; }
+        button.pick:not(:focus-visible) { width: 1px; height: 1px; padding: 0; clip-path: inset(50%); }`;
+      const marks = document.createElement('div');
+      const pins = document.createElement('div'), pinNodes = new Map();
+      const pick = document.createElement('button');
+      pick.className = 'pick';
+      pick.textContent = 'Comment at the center of this view';
+      pick.addEventListener('click', (event) => {
+        if (event.isTrusted && state.picking) pickSpot(innerWidth / 2, innerHeight / 2);
+      });
+      layer.append(looks, marks, pins);
+      // While a part is being chosen, a tap has to reach it. WebKit sends one only to things that look clickable.
+      const picks = document.createElement('style');
+      picks.textContent = '* { cursor: pointer !important; -webkit-tap-highlight-color: transparent !important; }';
+      // On iPhone and iPad a listener on the window doesn't make a plain paragraph clickable, one on the document does.
+      const heard = () => {};
+
+      let state = { picking: false, marks: [], visitors: [] };
+
+      const parts = 'h1,h2,h3,h4,h5,h6,p,li,dt,dd,td,th,blockquote,pre,figcaption,summary,img,picture,video,canvas,svg,'
+        + 'button,input,select,textarea,label';
+      const kinds = { p: 'paragraph', li: 'item', dt: 'term', dd: 'detail', td: 'cell', th: 'cell', blockquote: 'quote', pre: 'code',
+        figcaption: 'caption', summary: 'heading', img: 'picture', picture: 'picture', video: 'video', canvas: 'drawing',
+        svg: 'drawing', button: 'button', input: 'control', select: 'control', textarea: 'control', label: 'control' };
+      const tag = (element) => element.localName.toLowerCase();
+      const tidy = (text, limit = 160) => {
+        const line = (text ?? '').replace(/\s+/g, ' ').trim();
+        return line.length > limit ? line.slice(0, limit).trimEnd() + '…' : line;
+      };
+      const words = (element) => tidy(element.innerText ?? element.textContent);
+
+      function part(element) {
+        if (!(element instanceof Element) || element === host) return null;
+        const drawing = element.closest('svg');
+        if (drawing) { while (drawing.parentElement?.closest('svg')) return part(drawing.parentElement.closest('svg')); return drawing; }
+        const known = element.closest(parts);
+        if (known) return known;
+        let found = element;
+        while (found.parentElement && getComputedStyle(found).display.startsWith('inline')) found = found.parentElement;
+        if (found === document.body || found === root) return null;
+        const box = found.getBoundingClientRect();
+        if (box.height > innerHeight * 0.75 && box.width > innerWidth * 0.75) return null;
+        return words(found) ? found : null;
+      }
+
+      // The way to an element from the top of the page, with its tag, so a page that changed shows no mark in a wrong place.
+      function anchor(element) {
+        const way = [];
+        for (let at = element; at !== root; at = at.parentElement) way.unshift([...at.parentElement.children].indexOf(at));
+        return way.join('/') + ':' + tag(element);
+      }
+      function find(name) {
+        const [way, kind] = name.split(':');
+        let at = root;
+        for (const place of way.split('/')) { at = at?.children[place]; if (!at) return null; }
+        return tag(at) === kind ? at : null;
+      }
+      const reader = (element, seen) => document.createTreeWalker(element, NodeFilter.SHOW_TEXT, seen
+        && ((text) => /^(script|style)$/.test(text.parentElement?.localName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));
+      function range(element, from, to, seen) {
+        const result = document.createRange(), walk = reader(element, seen);
+        let count = 0, started = false;
+        while (walk.nextNode()) {
+          const text = walk.currentNode, length = text.data.length;
+          if (!started && from < count + length) { result.setStart(text, from - count); started = true; }
+          if (started && to <= count + length) { result.setEnd(text, to - count); return result; }
+          count += length;
+        }
+        return null;
+      }
+
+      // What the owner commented on is known by its words. Its old place can hold something else by now.
+      const plain = (text) => String(text ?? '').replace(/\s+/g, '').toLowerCase();
+      const cut = (quote) => quote.length > 160 && quote.endsWith('…');
+      const says = (text, quote) => cut(quote) ? plain(text).startsWith(plain(quote.slice(0, -1))) : plain(text) === plain(quote);
+      const tokens = (text) => new Set(tidy(text).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean));
+      function alike(text, quote) {
+        const now = tokens(text), then = tokens(quote);
+        return then.size > 0 && [...then].filter((word) => now.has(word)).length * 2 >= Math.max(now.size, then.size);
+      }
+      function search(element, quote) {
+        const walk = reader(element, true);
+        let text = '';
+        while (walk.nextNode()) text += walk.currentNode.data;
+        const letters = [...(cut(quote) ? quote.slice(0, -1) : quote).replace(/\s+/g, '')];
+        const pattern = letters.map((letter) => letter.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&')).join('\\s*');
+        const places = [...text.matchAll(new RegExp(pattern, 'giu'))];
+        return places.length === 1 ? range(element, places[0].index, places[0].index + places[0][0].length, true) : null;
+      }
+      function seek({ anchor, quote, place, kind, preview }) {
+        const [way, from, to] = anchor.split('|'), candidate = find(way), context = view();
+        const scope = /^(slide|tab):/.test(context.key) ? context.within : document.body;
+        const old = scope.contains(candidate) && samePreview(candidate, preview) ? candidate : null;
+        if (!quote) return old && { element: old };
+        if (to !== undefined) {
+          const text = old && range(old, +from, +to);
+          if (text && says(text, quote)) return { element: old, text };
+          const moved = (old && search(old, quote)) ?? search(scope, quote);
+          if (moved) {
+            const around = moved.commonAncestorContainer;
+            const element = around instanceof Element ? around : around.parentElement;
+            if (samePreview(element, preview)) return { element, text: moved };
+          }
+          return text && alike(text.toString(), quote) ? { element: old, text } : null;
+        }
+        // A slide that isn't showing has no visible words, only its text.
+        const same = (element) => (says(said(element), quote) || says(element.textContent, quote))
+          && (kind !== 'cell' || inRow(element, place)) && samePreview(element, preview);
+        if (old && same(old)) return { element: old };
+        const others = [...scope.querySelectorAll(kind === 'heading' ? 'h1,h2,h3,h4,h5,h6,summary' : way.split(':')[1])].filter(same);
+        if (others.length === 1) return { element: others[0] };
+        return old && (alike(said(old), quote) || alike(old.textContent, quote)) && (kind !== 'cell' || inRow(old, place)) ? { element: old } : null;
+      }
+      const slideOf = (element) => {
+        const slides = [...document.querySelectorAll('section.slide')], slide = element.closest('section.slide');
+        return slides.length > 1 && slide ? slides.indexOf(slide) : null;
+      };
+      function heading(element) {
+        const place = element.closest('section.slide') ?? document;
+        let last = null;
+        for (const heading of place.querySelectorAll('h1,h2,h3,h4')) {
+          if (heading === element || heading.contains(element)) return null;
+          if (heading.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING) last = heading; else break;
+        }
+        return last && tidy(last.innerText, 80);
+      }
+      const kindOf = (element) => /^h[1-6]$/.test(tag(element)) ? 'heading' : kinds[tag(element)] ?? 'part';
+      function said(element) {
+        switch (kindOf(element)) {
+          case 'picture': case 'video': return tidy(element.getAttribute('alt') ?? element.querySelector?.('img')?.alt);
+          case 'drawing': return tidy(element.getAttribute('aria-label') ?? element.querySelector('title')?.textContent
+            ?? element.closest('figure')?.querySelector('figcaption')?.innerText, 80);
+          case 'control': return tidy(element.labels?.[0]?.innerText ?? element.getAttribute('aria-label') ?? element.placeholder ?? words(element), 80);
+          default: return words(element);
+        }
+      }
+      function cell(element) {
+        const row = element.closest('tr'), names = element.closest('table')?.querySelector('tr'), about = {};
+        if (!row) return about;
+        const column = [...row.children].indexOf(element);
+        if (column > 0) about.row = tidy(row.children[0].innerText, 80);
+        if (names && names !== row) about.column = tidy(names.children[column]?.innerText, 80);
+        return about;
+      }
+      // The same number can be in many rows.
+      function inRow(element, place) {
+        const { row } = cell(element);
+        return !row || place.includes(`“${row}”`);
+      }
+      const rect = (box, origin) => ({ x: box.left - origin.left, y: box.top - origin.top, w: box.width, h: box.height });
+
+      const visible = (element) => element.getClientRects().length && getComputedStyle(element).visibility !== 'hidden';
+      let current;
+      function view() {
+        if (current) return current;
+        const slide = document.querySelector('section.slide[data-unbound-current]');
+        const tab = document.querySelector('[role=tab][aria-selected=true], [aria-current=page], [aria-current=step]');
+        const panel = [...document.querySelectorAll('[role=tabpanel]')].find(visible);
+        const within = slide ?? panel ?? document.querySelector('main,[role=main]') ?? document.body;
+        const title = [...within.querySelectorAll('h1,h2,[role=heading]')].find(visible);
+        const label = title ? tidy(title.innerText, 120) : '';
+        const number = label.match(/^(\d+)[.)]\s/);
+        let key = 'page', name = label;
+        if (slide) { key = 'slide:' + slideOf(slide); name ||= `Slide ${slideOf(slide) + 1}`; }
+        else if (tab) {
+          name = tidy(tab.getAttribute('aria-label') ?? tab.innerText, 120) || label;
+          key = 'tab:' + (tab.getAttribute('aria-controls') || tab.id || name);
+        } else if (number && [...document.querySelectorAll('button,[role=button]')].some((button) =>
+          /^(previous|next)\b/i.test(button.getAttribute('aria-label') ?? button.innerText))) key = 'number:' + number[1];
+        else if (label) key = 'heading';
+        // Pages can replace a panel without announcing a tab or a slide. Use its main copy and media as a second clue.
+        const witness = [];
+        const content = (key.startsWith('number:') && title?.closest('article,section')) || within;
+        for (const element of content.querySelectorAll('h2,h3,p,figcaption,img,[role=img]')) {
+          if (element === title || element.closest('nav,[hidden],[aria-hidden=true]')) continue;
+          const clue = tidy(said(element) || element.getAttribute('src') || element.getAttribute('viewBox'), 70);
+          if (clue && !witness.includes(clue)) witness.push(clue);
+          if (witness.length === 6) break;
+        }
+        return current = { key, label: name, witness: witness.join(' / '), within };
+      }
+      const viewOf = () => { const { key, label, witness } = view(); return { key, label, ...(witness ? { witness } : {}) }; };
+      const viewPlacement = (part) => {
+        const now = view();
+        if (part.view) {
+          const then = part.view;
+          const sameScope = then.key === now.key && (then.label === now.label || alike(now.label, then.label));
+          const sameContent = !then.witness || (now.witness && alike(now.witness, then.witness));
+          return sameScope ? (sameContent ? null : 'missing') : 'otherView';
+        }
+        if (now.key.startsWith('slide:')) {
+          const slide = part.place.match(/(?:^| )on slide (\d+)$/);
+          return slide && Number(slide[1]) !== Number(now.key.slice(6)) + 1 ? 'otherView' : slide ? null : 'unknownView';
+        }
+        if (!now.key.startsWith('number:') && !now.key.startsWith('tab:')) return null;
+        // Old notes didn't save the view. A heading is evidence; a reused node path or a shared caption isn't.
+        const title = part.place.match(/^under “(.+?)”/)?.[1];
+        if (title && (says(now.label, title) || (title.endsWith('…') && now.label.startsWith(title.slice(0, -1))))) return null;
+        return title?.match(/^\d+[.)]\s/) ? 'otherView' : 'unknownView';
+      };
+
+      function identity(element) {
+        const title = kindOf(element) === 'part' ? element.querySelector('h1,h2,h3,h4,figcaption') : null;
+        const label = tidy(element.getAttribute('aria-label') ?? title?.textContent ?? said(element));
+        const source = element.getAttribute('src') ?? element.querySelector('img')?.getAttribute('src');
+        const drawing = ['canvas', 'svg'].includes(tag(element));
+        const table = kindOf(element) === 'cell' ? cell(element) : null;
+        if (!label && !source && !element.id && !drawing) return '';
+        return JSON.stringify([element.id, label, source, drawing && !label && !element.id ? tidy(element.outerHTML) : null, table]);
+      }
+      function matchesIdentity(element, fingerprint) {
+        const key = identity(element);
+        if (key === fingerprint) return true;
+        if (!key || !element.id) return false;
+        // A named card can keep its identity through small copy changes, but a reused ID alone isn't proof.
+        try {
+          const [id, title, media] = JSON.parse(fingerprint), [, currentTitle, currentMedia] = JSON.parse(key);
+          return id === element.id && media === currentMedia && alike(currentTitle, title);
+        } catch { return false; }
+      }
+      // Captions like "Before" and "After" get their meaning from the figure they label.
+      function previewOf(element) {
+        const figure = element?.closest('figure');
+        if (!figure) return null;
+        const bodies = [...figure.children].filter((child) => tag(child) !== 'figcaption');
+        const copy = tidy(bodies.map((body) => body.innerText ?? body.textContent).join(' '), 260);
+        const media = bodies.flatMap((body) => [body, ...body.querySelectorAll('img[src],video[src],image[href]')])
+          .map((item) => item.getAttribute('src') ?? item.getAttribute('href')).filter(Boolean).slice(0, 8);
+        return copy || media.length ? JSON.stringify({ copy, media }) : null;
+      }
+      function samePreview(element, then) {
+        if (!then) return true;
+        const now = previewOf(element);
+        if (now === then) return true;
+        if (!now) return false;
+        try {
+          const old = JSON.parse(then), current = JSON.parse(now);
+          if (old.media.length && !old.media.some((source) => current.media.includes(source))) return false;
+          return old.copy === current.copy || alike(old.copy, current.copy);
+        } catch { return false; }
+      }
+      function matchingParts(element, fingerprint, scope) {
+        const name = tag(element), matches = [];
+        for (const part of [scope, ...scope.getElementsByTagName(name)]) {
+          if (tag(part) === name && matchesIdentity(part, fingerprint) && visible(part)) matches.push(part);
+        }
+        return matches;
+      }
+      function layoutToken() {
+        const context = view();
+        if (context.layout) return context.layout;
+        // Only points without a distinguishable element need this check. Never reuse their coordinates on different content.
+        const html = (context.key.startsWith('slide:') ? context.within : document.body)
+          .innerHTML.replace(/\s(?:class|style)="[^"]*"/g, '');
+        let hash = 2166136261;
+        for (let i = 0; i < html.length; i++) hash = Math.imul(hash ^ html.charCodeAt(i), 16777619);
+        return context.layout = `${html.length}:${hash >>> 0}`;
+      }
+      const extent = () => {
+        const { within, key } = view();
+        const body = document.body.getBoundingClientRect();
+        return key.startsWith('slide:') ? within.getBoundingClientRect() : {
+          left: -scrollX, top: -scrollY, width: Math.max(root.clientWidth, body.left + scrollX + document.body.scrollWidth),
+          height: Math.max(root.clientHeight, body.top + scrollY + document.body.scrollHeight)
+        };
+      };
+      const fraction = (value) => Math.min(1, Math.max(0, value));
+      const percentage = (value) => Math.round(fraction(value) * 100);
+      const pointIn = (x, y) => `${percentage(x)}% from the left and ${percentage(y)}% from the top`;
+      // Inside a part, scale with it. Outside it, keep the distance from its nearest edge in CSS pixels.
+      const offset = (p, start, length) => p < start ? p - start : p > start + length ? 1 + p - start - length : (p - start) / length;
+      const position = (p, start, length) => start + (p < 0 ? p : p > 1 ? length + p - 1 : p * length);
+
+      function reference(x, y) {
+        const hit = document.elementsFromPoint(x, y).find((element) => element !== host);
+        const element = part(hit);
+        const expanded = hit?.closest('svg,canvas,img,video,figure,article,section,aside,[role=img],div[id],div[aria-label]');
+        const candidate = element ?? expanded;
+        if (!candidate || !identity(candidate)) return null;
+        const box = candidate.getBoundingClientRect();
+        return box.width && box.height ? { element: candidate, box } : null;
+      }
+
+      function pickSpot(x, y) {
+        let picked = reference(x, y);
+        const nearby = [], layout = picked?.element;
+        if (!picked || (kindOf(layout) === 'part' && layout.querySelector('article,section,figure,li'))) {
+          for (const distance of [24, 56, 112, 224]) {
+            for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+              const next = reference(x + dx * distance, y + dy * distance);
+              if (next && next.element !== layout && !nearby.some((other) => other.element === next.element)) nearby.push(next);
+            }
+            if (nearby.length >= 2) break;
+          }
+          if (nearby.length >= 2) picked = null;
+        }
+        const target = picked ?? nearby[0], element = target?.element, page = extent(), box = target?.box ?? page;
+        const pageX = fraction((x - page.left) / page.width), pageY = fraction((y - page.top) / page.height);
+        const rx = offset(x, box.left, box.width), ry = offset(y, box.top, box.height);
+        const name = (element) => tidy(element.querySelector('h1,h2,h3,h4,figcaption')?.textContent || said(element), 80);
+        const quote = element ? name(element) : '', other = nearby[1] ? name(nearby[1].element) : '';
+        const description = quote ? `“${quote}”` : element ? `the ${kindOf(element)}`
+          : null;
+        const position = picked ? `inside ${description}, ${pointIn(rx, ry)}`
+          : description ? (other && other !== quote ? `in the empty space between ${description} and “${other}”`
+            : `in the empty space ${y < box.top ? 'above' : y > box.bottom ? 'below' : x < box.left ? 'to the left of' : 'to the right of'} ${description}`)
+          : `on the page, ${pointIn(pageX, pageY)}`;
+        const { within } = view();
+        const fingerprint = element ? identity(element) : 'page';
+        const scope = within.contains(element) ? within : document.body;
+        const conservative = !element || matchingParts(element, fingerprint, scope).length !== 1;
+        send({ part: { kind: 'pageSpot', quote, position, view: viewOf(), preview: previewOf(element), slide: slideOf(within),
+          under: element ? heading(element) : null, ...(element && kindOf(element) === 'cell' ? cell(element) : {}),
+          anchor: `${element ? anchor(element) : 'page'}@${rx.toFixed(6)},${ry.toFixed(6)}`,
+          location: { x: rx, y: ry, pageX, pageY, identity: fingerprint,
+            ...(conservative ? { layout: layoutToken() } : {}), ...(!picked ? { background: layout ? identity(layout) : '' } : {}) } } });
+      }
+
+      function seekSpot(part) {
+        const { identity: fingerprint, layout } = part.location;
+        if (layout && layout !== layoutToken()) return null;
+        if (fingerprint === 'page') return { fallback: true };
+        const [way] = part.anchor.split('@'), old = find(way);
+        if (old && matchesIdentity(old, fingerprint) && visible(old) && samePreview(old, part.preview)) return { element: old };
+        // An indistinguishable copy at a different position isn't a replacement for the original.
+        if (layout) return null;
+        const kind = way.split(':')[1];
+        if (!/^[a-z][a-z0-9-]*$/.test(kind)) return null;
+        const { within } = view();
+        const matches = [within, ...within.querySelectorAll(kind)]
+          .filter((element) => tag(element) === kind && visible(element) && matchesIdentity(element, fingerprint) && samePreview(element, part.preview));
+        return matches.length === 1 ? { element: matches[0] } : null;
+      }
+      let found = new Map();
+      function spot(mark) {
+        if (!found.has(mark)) {
+          const status = viewPlacement(mark.part);
+          found.set(mark, status ? { status } : (mark.part.location ? seekSpot(mark.part) : seek(mark.part)) ?? { status: 'missing' });
+        }
+        return found.get(mark);
+      }
+      function pinPoint(mark, element) {
+        const { x, y, pageX, pageY } = mark.part.location;
+        if (!element) {
+          const page = extent();
+          return { x: page.left + pageX * page.width, y: page.top + pageY * page.height };
+        }
+        const box = element.getBoundingClientRect();
+        return { x: position(x, box.left, box.width), y: position(y, box.top, box.height) };
+      }
+
+      let waiting = false;
+      let lastPlacement, movesOnScroll = false;
+      const chosenVisitor = (layer) => layer.visitors.find((visitor) => visitor.chosen)?.key;
+      const visitorLabel = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
+      const visitorText = (element) => visitorLabel(element.innerText ?? element.textContent);
+      let revealVisitor;
+      const pinKey = (mark) => mark.key || String(mark.number);
+      function draw() {
+        waiting = false;
+        if (state.picking && pick.parentNode !== layer) layer.prepend(pick);
+        else if (!state.picking) pick.remove();
+        if (!state.marks.length && !state.visitors.length && !state.picking) host.remove();
+        else if (!host.isConnected) root.append(host);
+        const placements = {}, taken = [], drawn = new Set();
+        let visitorTarget;
+        movesOnScroll = false;
+        if (state.marks.length || state.visitors.length || state.picking) {
+          host.style.setProperty('--line', state.line);
+          host.style.setProperty('--ink', state.ink);
+        }
+        const origin = host.getBoundingClientRect();
+        marks.replaceChildren();
+        for (const mark of state.marks) {
+          const { element, text, fallback, status } = spot(mark);
+          if (status) { if (mark.key) placements[mark.key] = status; continue; }
+          if (mark.part.location && (element || fallback)) {
+            const point = pinPoint(mark, element), x = point.x - origin.left, y = point.y - origin.top;
+            if (mark.part.location.background !== undefined) {
+              // A note about empty space mustn't turn into a note about a new control, card, or drawing.
+              movesOnScroll = true;
+              if (point.x >= 0 && point.x < innerWidth && point.y >= 0 && point.y < innerHeight) {
+                const now = reference(point.x, point.y);
+                if ((now ? identity(now.element) : '') !== mark.part.location.background) {
+                  if (mark.key) placements[mark.key] = 'missing';
+                  continue;
+                }
+              }
+            }
+            for (let node = element; node && !movesOnScroll; node = node.parentElement) {
+              movesOnScroll ||= /^(sticky|fixed)$/.test(getComputedStyle(node).position);
+            }
+            if (mark.number) { addPin(mark, x, y); drawn.add(pinKey(mark)); taken.push({ x, y }); }
+            else if (mark.chosen) {
+              const dot = document.createElement('div');
+              dot.className = 'box dot';
+              dot.style.left = x + 'px'; dot.style.top = y + 'px';
+              marks.append(dot);
+            }
+            continue;
+          }
+          if (!element) continue;
+          movesOnScroll = true;
+          const slide = element.closest('section.slide');
+          if (slide && getComputedStyle(slide).visibility === 'hidden') continue;
+          const boxes = (text ? [...text.getClientRects()] : [element.getBoundingClientRect()]).filter((box) => box.width && box.height);
+          if (!boxes.length) continue;
+          if (mark.chosen) for (const box of boxes) {
+            const at = rect(box, origin), gap = text ? 1 : 6, line = document.createElement('div');
+            line.className = 'box' + (text ? ' words' : '');
+            Object.assign(line.style, { left: at.x - gap + 'px', top: at.y - gap + 'px', width: at.w + gap * 2 + 'px', height: at.h + gap * 2 + 'px' });
+            marks.append(line);
+          }
+          if (mark.number) {
+            const last = rect(boxes.at(-1), origin);
+            const edge = Math.max(root.clientWidth, innerWidth) - origin.left - 16;
+            let x = Math.min(last.x + last.w + (text ? 8 : 2), edge), y = Math.max(rect(boxes[0], origin).y, 16 - origin.top - scrollY);
+            while (taken.some((spot) => Math.abs(spot.x - x) < 24 && Math.abs(spot.y - y) < 24)) x -= 26;
+            taken.push({ x, y });
+            addPin(mark, x, y);
+            drawn.add(pinKey(mark));
+          }
+        }
+        if (!state.picking && state.visitors.length) {
+          // A guest's viewport omits where the document was scrolled, so
+          // only a unique matching label can identify an element here.
+          host.style.setProperty('--visitor-surface', state.visitorSurface || 'Canvas');
+          host.style.setProperty('--visitor-ink', state.visitorInk || 'CanvasText');
+          const labels = new Map(state.visitors.map(visitor => [visitorLabel(visitor.nearby), []]));
+          const candidates = document.body?.querySelectorAll('*') ?? [];
+          // Unusual, very large documents still have the inbox. Don't run an
+          // unbounded search or claim certainty from only part of a document.
+          if (candidates.length <= 4000) for (const element of candidates) {
+            if (element.closest('script,style,template,title,noscript')) continue;
+            const explicit = new Set([visitorLabel(element.getAttribute('aria-label')), visitorLabel(element.getAttribute('alt'))]);
+            const names = new Set([...explicit, visitorText(element)]);
+            for (const name of names) if (labels.has(name)) labels.get(name).push({ element, explicit: explicit.has(name) });
+          }
+          const visitors = [];
+          for (const visitor of state.visitors) {
+            // An inline wrapper and its text are one spot, not two separate
+            // occurrences. Distinct occurrences still make the label ambiguous.
+            const label = visitorLabel(visitor.nearby);
+            const occurrences = labels.get(label);
+            const matches = occurrences?.filter(match => match.explicit ||
+              !occurrences.some(other => other !== match && match.element.contains(other.element)));
+            if (matches?.length !== 1 || !visible(matches[0].element)) continue;
+            const { element } = matches[0];
+            let box = element.getBoundingClientRect();
+            let text;
+            if (visitorText(element) === label) {
+              // A block can span the whole page even when its label is short.
+              const range = document.createRange();
+              range.selectNodeContents(element);
+              const bounds = range.getBoundingClientRect();
+              if (bounds.width && bounds.height) { box = bounds; text = range; }
+            }
+            if (revealVisitor === visitor.key && !view().key.startsWith('slide:')) {
+              revealVisitor = undefined;
+              visitorTarget = { element, text };
+            }
+            for (let node = element; node && !movesOnScroll; node = node.parentElement) {
+              movesOnScroll ||= /^(sticky|fixed)$/.test(getComputedStyle(node).position);
+            }
+            const maxLeft = Math.max(0, innerWidth - 152);
+            const beside = box.right + 8 <= maxLeft;
+            const x = Math.max(0, beside ? box.right + 8 : Math.min(box.left, maxLeft)) - origin.left;
+            let y = Math.max(22, (beside ? box.top + box.height / 2 : box.bottom + 26) - origin.top);
+            while (visitors.some(spot => Math.abs(spot.x - x) < 152 && Math.abs(spot.y - y) < 44)
+                || taken.some(spot => spot.x > x - 44 && spot.x < x + 152 && Math.abs(spot.y - y) < 44)) y += 44;
+            visitors.push({ x, y });
+            const key = 'visitor:' + visitor.key;
+            addVisitorPin(key, visitor, x, y);
+            drawn.add(key);
+          }
+        }
+        for (const [key, pin] of pinNodes) if (!drawn.has(key)) { pin.remove(); pinNodes.delete(key); }
+        if (visitorTarget) {
+          showVisitorLabel(visitorTarget);
+          later();
+        }
+        const summary = JSON.stringify(placements);
+        if (lastPlacement !== summary && (state.hasComments || state.marks.length || lastPlacement !== undefined)) {
+          lastPlacement = summary;
+          send({ placements });
+        }
+      }
+      function showVisitorLabel({ element, text }) {
+        // Let the browser expose the element, including inside nested scrolling
+        // boxes. Then use the text itself: a tall wrapper can have words at its far edge.
+        element.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+        const distance = (top, height) => {
+          const box = (text ?? element).getBoundingClientRect(), gap = Math.min(16, height / 8);
+          if (box.top >= top + gap && box.bottom <= top + height - gap) return 0;
+          return box.height <= height - gap * 2
+            ? box.top - top + (box.height - height) / 2 : box.top - top - gap;
+        };
+        for (let box = element.parentElement; box && box !== root; box = box.parentElement) {
+          if (box !== document.scrollingElement && box.clientHeight && box.scrollHeight > box.clientHeight &&
+              /^(auto|scroll|hidden)$/.test(getComputedStyle(box).overflowY)) {
+            const top = distance(box.getBoundingClientRect().top + box.clientTop, box.clientHeight);
+            if (top) box.scrollBy({ top, behavior: 'instant' });
+          }
+        }
+        const top = distance(0, innerHeight);
+        if (top) scrollBy({ top, behavior: 'instant' });
+      }
+      function addPin(mark, x, y) {
+        const key = pinKey(mark);
+        let pin = pinNodes.get(key);
+        if (!pin) {
+          pin = document.createElement('button');
+          pin.append(document.createElement('span'));
+          pin.addEventListener('click', (event) => {
+            event.stopPropagation();
+            if (!event.isTrusted) return;
+            const current = state.marks.find((mark) => pinKey(mark) === key);
+            if (!current || spot(current).status) return;
+            const box = pin.getBoundingClientRect();
+            if (state.picking && event.detail && Math.hypot(event.clientX - box.left - box.width / 2,
+              event.clientY - box.top - box.height / 2) > 13) pickSpot(event.clientX, event.clientY);
+            else send(current.key ? { openPin: current.key } : { open: current.number });
+          });
+          pinNodes.set(key, pin);
+          pins.append(pin);
+        }
+        pin.style.left = x + 'px'; pin.style.top = y + 'px';
+        pin.setAttribute('aria-label', mark.label);
+        if (pin.firstElementChild.textContent !== String(mark.number)) pin.firstElementChild.textContent = mark.number;
+      }
+      function addVisitorPin(key, visitor, x, y) {
+        let pin = pinNodes.get(key);
+        if (!pin) {
+          pin = document.createElement('button');
+          pin.className = 'visitor';
+          const badge = document.createElement('strong');
+          badge.append(document.createElement('span'), document.createElement('b'));
+          pin.append(badge);
+          pin.addEventListener('click', (event) => {
+            event.stopPropagation();
+            if (event.isTrusted && !state.picking) send({ openVisitor: visitor.key });
+          });
+          pinNodes.set(key, pin);
+          pins.append(pin);
+        }
+        pin.style.left = x + 'px'; pin.style.top = y + 'px';
+        pin.setAttribute('aria-label', visitor.label);
+        pin.setAttribute('aria-current', String(visitor.chosen));
+        pin.firstChild.firstChild.textContent = visitor.number;
+        pin.firstChild.lastChild.textContent = visitor.name;
+      }
+      const later = () => {
+        if (!waiting && (state.marks.length || state.visitors.length)) { waiting = true; requestAnimationFrame(draw); }
+      };
+      const refresh = () => { current = null; found.clear(); later(); };
+      const changes = new MutationObserver((changes) => {
+        if (changes.some((change) => change.target !== host &&
+          (change.target !== root || change.type !== 'childList' || [...change.addedNodes, ...change.removedNodes].some((node) => node !== host)))) refresh();
+      });
+      for (const name of ['change', 'hashchange', 'popstate']) addEventListener(name, refresh);
+      addEventListener('resize', () => {
+        revealVisitor = chosenVisitor(state);
+        refresh();
+      });
+      // The box for a comment and the keyboard make the page shorter. What the comment is about moves above them.
+      let tall = innerHeight, settled;
+      addEventListener('resize', () => {
+        const shorter = innerHeight < tall;
+        tall = innerHeight;
+        if (!shorter) return;
+        clearTimeout(settled);
+        settled = setTimeout(() => {
+          const mark = state.marks.find((mark) => mark.chosen), { element, text, fallback } = (mark && spot(mark)) ?? {};
+          if ((!element && !fallback) || view().key.startsWith('slide:')) return;
+          const point = mark.part.location && pinPoint(mark, element);
+          const box = point ? { top: point.y, bottom: point.y, height: 0 } : (text ?? element).getBoundingClientRect(), gap = 16;
+          if (box.top >= gap && box.bottom <= innerHeight - gap) return;
+          const fits = box.height <= innerHeight - gap * 2;
+          scrollBy({ top: fits && box.bottom > innerHeight - gap ? box.bottom - innerHeight + gap : box.top - gap,
+            behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+        }, 120);
+      });
+      addEventListener('scroll', (event) => { if (movesOnScroll || event.target !== document) later(); }, { capture: true, passive: true });
+      new ResizeObserver(later).observe(root);
+
+      const mine = (event) => state.picking && event.isTrusted && event.target !== host;
+      addEventListener('click', (event) => {
+        if (!mine(event)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!getSelection().isCollapsed) return;
+        const box = event.detail === 0 && event.target.getBoundingClientRect?.();
+        if (box?.width && box.height) pickSpot(box.left + box.width / 2, box.top + box.height / 2);
+        else pickSpot(event.clientX, event.clientY);
+      }, true);
+      // A selection counts only when the owner's hand made it. The page's own scripts can select text too.
+      let touched = -Infinity, chose = false;
+      for (const name of ['pointerdown', 'pointerup', 'touchstart', 'touchend', 'keydown']) {
+        addEventListener(name, (event) => { if (event.isTrusted) touched = performance.now(); }, { capture: true, passive: true });
+      }
+      // The page's own controls rest while a part is being chosen.
+      for (const name of ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend', 'dblclick', 'submit']) {
+        addEventListener(name, (event) => {
+          if (!mine(event)) return;
+          event.stopImmediatePropagation();
+          if (name === 'submit' || (name === 'mousedown' && event.target.closest?.('button,input,select,textarea,summary,video,label'))) event.preventDefault();
+        }, { capture: true, passive: false });
+      }
+
+      let settle;
+      document.addEventListener('selectionchange', () => {
+        clearTimeout(settle);
+        if (!state.picking || getSelection().isCollapsed) { chose = false; return; }
+        chose ||= performance.now() - touched < 1500;
+        if (!chose) return;
+        settle = setTimeout(() => {
+          const chosen = getSelection();
+          if (!state.picking || chosen.isCollapsed || !chosen.rangeCount) return;
+          const picked = chosen.getRangeAt(0), quote = tidy(chosen.toString());
+          if (!quote) return;
+          const around = picked.commonAncestorContainer, element = around instanceof Element ? around : around.parentElement;
+          const before = document.createRange();
+          before.selectNodeContents(element);
+          before.setEnd(picked.startContainer, picked.startOffset);
+          const from = before.toString().length;
+          send({ part: { kind: 'words', quote, under: heading(element), slide: slideOf(element),
+            view: viewOf(), preview: previewOf(element),
+            anchor: `${anchor(element)}|${from}|${from + picked.toString().length}` } });
+        }, 350);
+      });
+
+      let moved;
+      addEventListener('scroll', () => { clearTimeout(moved); moved = setTimeout(() => send({ scroll: scrollY }), 150); }, { passive: true });
+
+      globalThis.unboundMark = (next) => {
+        const chosen = chosenVisitor(next);
+        if (chosen !== chosenVisitor(state)) revealVisitor = chosen;
+        if (next.picking !== state.picking) {
+          if (next.picking) { document.head.append(picks); document.addEventListener('click', heard, true); }
+          else { picks.remove(); document.removeEventListener('click', heard, true); getSelection().removeAllRanges(); }
+        }
+        const observing = state.picking || state.marks.length > 0 || state.visitors.length > 0;
+        const observe = next.picking || next.marks.length > 0 || next.visitors.length > 0;
+        if (observing !== observe) {
+          current = null;
+          if (observe) changes.observe(root, { childList: true, characterData: true, subtree: true, attributes: true,
+            attributeFilter: ['hidden', 'class', 'style', 'id', 'src', 'aria-selected', 'aria-current', 'aria-hidden', 'aria-label', 'data-unbound-current'] });
+          else changes.disconnect();
+        }
+        state = next;
+        found.clear();
+        draw();
+      };
+
+      const blocks = 'h1,h2,h3,h4,h5,h6,p,li,dt,dd,tr,figcaption,blockquote,pre,summary,svg,img';
+      const key = (element) => tag(element) + ' ' + (tag(element) === 'svg' ? element.innerHTML : tag(element) === 'img'
+        ? element.getAttribute('src') : element.textContent).replace(/\s+/g, ' ').trim();
+      // Goes back to where the reader was and shows for a moment what is new.
+      globalThis.unboundResume = ({ scroll, before, after, tint }) => {
+        if (scroll != null) scrollTo({ top: scroll, behavior: 'instant' });
+        const chosen = chosenVisitor(state);
+        if (chosen) { revealVisitor = chosen; later(); }
+        if (before == null) return;
+        const read = (html) => [...new DOMParser().parseFromString(html, 'text/html').querySelectorAll(blocks)].map(key);
+        const old = new Set(read(before)), all = read(after), fresh = new Set(all.filter((name) => !old.has(name)));
+        if (!fresh.size || (all.length > 5 && all.filter((name) => fresh.has(name)).length > all.length * 0.6)) return;
+        const changed = [...document.body.querySelectorAll(blocks)].filter((element) => fresh.has(key(element)));
+        for (const element of changed) {
+          if (changed.some((other) => other !== element && element.contains(other))) continue;
+          const look = { backgroundColor: tint, boxShadow: `0 0 0 6px ${tint}`, borderRadius: '8px' };
+          element.animate([look, { ...look, offset: 0.8 }, {}], { duration: 7000, easing: 'ease-out' });
+        }
+        if (!chosen && scroll == null && !changed[0]?.closest('section.slide')) changed[0]?.scrollIntoView({ block: 'center', behavior: 'instant' });
+      };
+    })();
+    """#
+}
+
+/// Where the reader was before a page changed, and what it said then.
+struct OCPageResume: Encodable, Equatable {
+    var scroll: Double?
+    var before: String?
+    var after: String?
+    var tint: String
+
+    var call: String { "unboundResume(\(OCPageMarks.json(self))); null" }
+}
+
+/// Kept while an artifact is open, so an update by the agent doesn't lose the reader's place.
+@MainActor final class OCPagePlace {
+    var scroll: Double?
+    var webPath: String?
+    var readWebScroll: (() -> Double?)?
+    var nativeScroll: Double?
+    var markdown: OCMarkdownPlace?
+    var readMarkdown: (() -> OCMarkdownPlace?)?
+    var sourceScroll: Double?
+    var activeSourceReader: UUID?
+    var slide = 0
+    var pdf: OCArtifactReturn.Reading.PDFPlace?
+    var readPDF: (() -> OCArtifactReturn.Reading.PDFPlace?)?
+    /// The text of the page before it changed, to show what is new.
+    var before: String?
+}
+
+/// What the owner did in a page.
+enum OCPageMark {
+    enum Placement: String {
+        case missing, otherView, unknownView
+
+        var explanation: String {
+            switch self {
+            case .missing: String(localized: "Can’t find this spot in this revision.")
+            case .otherView: String(localized: "This comment is on another view.")
+            case .unknownView: String(localized: "The original view wasn’t recorded. Your comment is kept here.")
+            }
+        }
+    }
+
+    case part(OCValue)
+    case open(Int)
+    case openPin(UUID)
+    case openVisitor(String)
+    case scroll(Double)
+    case placements([String: Placement])
+
+    init?(_ body: Any) {
+        guard JSONSerialization.isValidJSONObject(body), let data = try? JSONSerialization.data(withJSONObject: body),
+              let value = try? JSONDecoder().decode(OCValue.self, from: data) else { return nil }
+        if value["part"] != .null { self = .part(value["part"]) }
+        else if let number = value["open"].int { self = .open(number) }
+        else if let id = value["openPin"].string.flatMap(UUID.init(uuidString:)) { self = .openPin(id) }
+        else if let key = value["openVisitor"].string, !key.isEmpty, key.utf8.count <= 1024 { self = .openVisitor(key) }
+        else if let scroll = (body as? [String: Any])?["scroll"] as? Double, scroll.isFinite { self = .scroll(max(scroll, 0)) }
+        else if value["placements"] != .null {
+            self = .placements(value["placements"].object.compactMapValues { $0.string.flatMap(Placement.init(rawValue:)) })
+        }
+        else { return nil }
+    }
+}

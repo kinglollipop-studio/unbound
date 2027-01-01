@@ -1,0 +1,158 @@
+import SwiftUI
+
+/// Tells the page around an editor about unsaved changes and saves in progress.
+@MainActor @Observable
+final class OCOpenEdit {
+    @MainActor
+    final class Scope {
+        private let id = UUID()
+        private weak var edit: OCOpenEdit?
+        var discard: () -> Void = {}
+
+        func update(in edit: OCOpenEdit?, changed: Bool, saving: Bool, discard: @escaping () -> Void) {
+            if self.edit !== edit {
+                remove()
+                self.edit = edit
+            }
+            edit?.update(id, changed: changed, saving: saving, discard: discard)
+        }
+
+        func remove() { edit?.remove(id) }
+
+        isolated deinit { remove() }
+    }
+
+    private var entries: [UUID: (changed: Bool, saving: Bool, discard: () -> Void)] = [:]
+
+    var changed: Bool {
+        get { entries.values.contains { $0.changed } }
+        set { if !newValue { discard() } }
+    }
+    var saving: Bool { entries.values.contains { $0.saving } }
+
+    func update(_ id: UUID, changed: Bool, saving: Bool = false, discard: @escaping () -> Void) {
+        if changed || saving { entries[id] = (changed, saving, discard) } else { remove(id) }
+    }
+
+    func remove(_ id: UUID) {
+        guard entries[id] != nil else { return }
+        entries.removeValue(forKey: id)
+    }
+
+    @discardableResult func discard() -> Bool {
+        guard !saving else { return false }
+        guard !entries.isEmpty else { return true }
+        let actions = entries.values.map { $0.discard }
+        entries.removeAll()
+        for action in actions { action() }
+        return true
+    }
+}
+
+private struct OCPageItem<Item: Identifiable>: Hashable {
+    let value: Item
+
+    static func == (left: Self, right: Self) -> Bool { left.value.id == right.value.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(value.id) }
+}
+
+extension View {
+    /// Opens a page on top of this one for as long as there is an item.
+    /// Not for use inside a lazy stack or grid, where a page may never open.
+    func ocPage<Item: Identifiable, Page: View>(_ item: Binding<Item?>, onClose: @escaping () -> Void = {},
+                                                @ViewBuilder page: @escaping (Item) -> Page) -> some View {
+        navigationDestination(item: Binding<OCPageItem<Item>?>(
+            get: { item.wrappedValue.map { OCPageItem(value: $0) } },
+            set: { item.wrappedValue = $0?.value }
+        )) { page($0.value) }
+        .onChange(of: item.wrappedValue?.id) { _, id in if id == nil { onClose() } }
+    }
+
+    /// A screen that can open as a page inside Settings, or in a window of its own elsewhere.
+    @ViewBuilder func ocStack(unless isPage: Bool) -> some View {
+        if isPage { self } else { NavigationStack { self } }
+    }
+
+    @ViewBuilder func ocEscapeGoesBack(if isPage: Bool, unless busy: Bool, perform: @escaping () -> Void) -> some View {
+        if isPage { ocOnEscape(!busy, perform: perform) } else { self }
+    }
+
+    /// A page with something to lose. Once anything changed, Back becomes Cancel and asks first.
+    func ocEditingPage(changed: Bool, busy: Bool, showsCancel: Bool = false, discard: @escaping () -> Void = {}) -> some View {
+        modifier(OCEditingPage(changed: changed, busy: busy, showsCancel: showsCancel, discard: discard))
+    }
+
+    func ocDiscardQuestion(_ isPresented: Binding<Bool>, discard: @escaping () -> Void) -> some View {
+        confirmationDialog("Discard your changes?", isPresented: isPresented, titleVisibility: .visible) {
+            Button("Discard changes", role: .destructive, action: discard)
+            Button("Keep editing", role: .cancel) {}
+        }
+    }
+}
+
+enum OCEditorExit: Equatable {
+    case dismiss, ask, wait
+
+    init(changed: Bool, busy: Bool) {
+        if busy { self = .wait }
+        else if changed { self = .ask }
+        else { self = .dismiss }
+    }
+}
+
+private struct OCEditingPage: ViewModifier {
+    let changed: Bool
+    let busy: Bool
+    let showsCancel: Bool
+    let discard: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(OCOpenEdit.self) private var edit: OCOpenEdit?
+    @State private var scope = OCOpenEdit.Scope()
+    @State private var asking = false
+
+    #if os(macOS)
+    // A window over the app has no place for buttons at its top. This is beside Save.
+    private let leading = ToolbarItemPlacement.cancellationAction
+    #else
+    private let leading = ToolbarItemPlacement.topBarLeading
+    #endif
+
+    private var exit: OCEditorExit { .init(changed: changed, busy: busy) }
+
+    private func leave() {
+        switch exit {
+        case .dismiss: dismiss()
+        case .ask: asking = true
+        case .wait: break
+        }
+    }
+
+    func body(content: Content) -> some View {
+        scope.discard = discard
+        return content
+            .navigationBarBackButtonHidden(exit != .dismiss)
+            .toolbar {
+                if showsCancel || exit != .dismiss {
+                    ToolbarItem(placement: leading) {
+                        // The page answers Escape itself. A Mac's Cancel would take the key and never give it back.
+                        Button("Cancel", action: leave).keyboardShortcut(nil).disabled(exit == .wait)
+                            .accessibilityIdentifier("editor.cancel")
+                    }
+                }
+            }
+            .interactiveDismissDisabled(exit != .dismiss)
+            .ocOnEscape(perform: leave)
+            .ocDiscardQuestion($asking) {
+                scope.remove()
+                discard()
+                dismiss()
+            }
+            .onChange(of: changed, initial: true) { _, _ in sync() }
+            .onChange(of: busy) { _, _ in sync() }
+            .onAppear { sync() }
+    }
+
+    private func sync() {
+        scope.update(in: edit, changed: changed, saving: busy) { [weak scope] in scope?.discard() }
+    }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "@unbound/opencode-memory",
+  "version": "0.2.5",
+  "description": "Loads Hindsight's own OpenCode plugin and saves workers' reports instead of their whole conversations, on stock OpenCode 2.6.7.",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./server": "./index.mjs"
+  },
+  "files": [
+    "index.mjs",
+    "after-delivery.mjs",
+    "README.md"
+  ],
+  "license": "AGPL-3.0-only"
+}

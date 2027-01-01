@@ -1,0 +1,11 @@
+{
+  "name": "@unbound/opencode-phone",
+  "version": "0.3.5",
+  "private": true,
+  "type": "module",
+  "description": "Voice-only phone bridge and OpenCode plugin for a private Twilio number, OpenAI Realtime voice and one existing conversation.",
+  "exports": { ".": "./channel.mjs" },
+  "files": ["channel.mjs", "budget.mjs", "gateway.mjs", "ingress.mjs", "native.mjs", "pin-setup.mjs", "socket.mjs", "unbound-phone.service", "voice.mjs"],
+  "scripts": { "test": "node --test *.test.mjs" },
+  "license": "AGPL-3.0-only"
+}

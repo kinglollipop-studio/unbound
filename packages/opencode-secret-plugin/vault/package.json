@@ -1,0 +1,14 @@
+{
+  "name": "@unbound/passwords-service",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local service that holds the owner's 1Password service-account key and fills saved logins without returning them to the conversation.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "dependencies": {
+    "@1password/sdk": "0.6.0"
+  },
+  "license": "AGPL-3.0-only"
+}

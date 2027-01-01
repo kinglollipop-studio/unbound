@@ -1,0 +1,39 @@
+[Unit]
+Description=Second private Apple notification relay
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/unbound/apple-delivery-second
+EnvironmentFile=/etc/unbound-apple-delivery-second/service.env
+LoadCredential=apns.p8:/etc/unbound-apple-delivery-second/apns.p8
+LoadCredential=route-key:/etc/unbound-apple-delivery-second/route-key
+ExecStartPre=/bin/sh -ec 'test "$APPLE_DELIVERY_SOCKET" = /run/apple-delivery-second/relay.sock && ! /usr/bin/printenv APPLE_DELIVERY_PORT >/dev/null && ! /usr/bin/printenv APPLE_DELIVERY_HOST >/dev/null'
+ExecStart=/usr/local/bin/node /opt/unbound/apple-delivery-second/relay.mjs
+Restart=on-failure
+RestartSec=5
+RuntimeDirectory=apple-delivery-second
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=no
+UMask=0177
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+CapabilityBoundingSet=
+LimitCORE=0
+MemoryMax=192M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

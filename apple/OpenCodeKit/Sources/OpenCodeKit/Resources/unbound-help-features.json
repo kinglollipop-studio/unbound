@@ -1,0 +1,2932 @@
+{
+  "schema": 1,
+  "updated": "2026-12-31",
+  "openCodeVersion": "2.7.0",
+  "statusLabels": [
+    "Works right after install",
+    "A few taps",
+    "Needs an account",
+    "Needs a server",
+    "Advanced"
+  ],
+  "routes": [
+    {
+      "slug": "general",
+      "label": "General",
+      "url": "unbound://settings/general"
+    },
+    {
+      "slug": "models",
+      "label": "Models & agents",
+      "url": "unbound://settings/models"
+    },
+    {
+      "slug": "voice",
+      "label": "Voice",
+      "url": "unbound://settings/voice"
+    },
+    {
+      "slug": "dictation",
+      "label": "Dictation",
+      "url": "unbound://settings/dictation"
+    },
+    {
+      "slug": "usage",
+      "label": "Plans and limits",
+      "url": "unbound://settings/usage"
+    },
+    {
+      "slug": "proactive",
+      "label": "Proactive",
+      "url": "unbound://settings/proactive"
+    },
+    {
+      "slug": "instructions",
+      "label": "Instructions",
+      "url": "unbound://settings/instructions"
+    },
+    {
+      "slug": "permissions",
+      "label": "Permissions",
+      "url": "unbound://settings/permissions"
+    },
+    {
+      "slug": "connections",
+      "label": "Connections",
+      "url": "unbound://settings/connections"
+    },
+    {
+      "slug": "appearance",
+      "label": "Appearance",
+      "url": "unbound://settings/appearance"
+    },
+    {
+      "slug": "notifications",
+      "label": "Notifications",
+      "url": "unbound://settings/notifications"
+    },
+    {
+      "slug": "lost-device",
+      "label": "Lost device",
+      "url": "unbound://settings/lost-device"
+    },
+    {
+      "slug": "server",
+      "label": "Server",
+      "url": "unbound://settings/server"
+    },
+    {
+      "slug": "setup-checklist",
+      "label": "Setup checklist",
+      "url": "unbound://settings/setup-checklist"
+    },
+    {
+      "slug": "advanced",
+      "label": "Advanced",
+      "url": "unbound://settings/advanced"
+    },
+    {
+      "slug": "connections/all",
+      "label": "Connections: All",
+      "url": "unbound://settings/connections/all"
+    },
+    {
+      "slug": "connections/models",
+      "label": "Connections: Models",
+      "url": "unbound://settings/connections/models"
+    },
+    {
+      "slug": "connections/plugins",
+      "label": "Connections: Plugins",
+      "url": "unbound://settings/connections/plugins"
+    },
+    {
+      "slug": "connections/skills",
+      "label": "Connections: Skills",
+      "url": "unbound://settings/connections/skills"
+    },
+    {
+      "slug": "connections/design",
+      "label": "Connections: Design & media",
+      "url": "unbound://settings/connections/design"
+    },
+    {
+      "slug": "connections/developer",
+      "label": "Connections: Developer",
+      "url": "unbound://settings/connections/developer"
+    },
+    {
+      "slug": "connections/productivity",
+      "label": "Connections: Productivity",
+      "url": "unbound://settings/connections/productivity"
+    },
+    {
+      "slug": "connections/search",
+      "label": "Connections: Search & research",
+      "url": "unbound://settings/connections/search"
+    },
+    {
+      "slug": "connections/github",
+      "label": "Connections: GitHub",
+      "url": "unbound://settings/connections/github"
+    },
+    {
+      "slug": "connections/google-drive",
+      "label": "Connections: Google Drive",
+      "url": "unbound://settings/connections/google-drive"
+    },
+    {
+      "slug": "connections/x",
+      "label": "Connections: X",
+      "url": "unbound://settings/connections/x"
+    },
+    {
+      "slug": "connections/chrome",
+      "label": "Connections: Chrome",
+      "url": "unbound://settings/connections/chrome"
+    },
+    {
+      "slug": "connections/composio",
+      "label": "Connections: Composio",
+      "url": "unbound://settings/connections/composio"
+    },
+    {
+      "slug": "connections/recap",
+      "label": "Connections: Recap",
+      "url": "unbound://settings/connections/recap"
+    },
+    {
+      "slug": "connections/device-router",
+      "label": "Connections: DeviceRouter",
+      "url": "unbound://settings/connections/device-router"
+    },
+    {
+      "slug": "project/channel",
+      "label": "Project: Project settings",
+      "url": "unbound://settings/project/channel"
+    },
+    {
+      "slug": "project/models",
+      "label": "Project: Other models",
+      "url": "unbound://settings/project/models"
+    },
+    {
+      "slug": "project/goal",
+      "label": "Project: Goal",
+      "url": "unbound://settings/project/goal"
+    },
+    {
+      "slug": "project/schedules",
+      "label": "Project: Schedules",
+      "url": "unbound://settings/project/schedules"
+    },
+    {
+      "slug": "project/usage",
+      "label": "Project: Usage",
+      "url": "unbound://settings/project/usage"
+    },
+    {
+      "slug": "project/context",
+      "label": "Project: Chat context",
+      "url": "unbound://settings/project/context"
+    },
+    {
+      "slug": "project/notifications",
+      "label": "Project: Notifications",
+      "url": "unbound://settings/project/notifications"
+    },
+    {
+      "slug": "project/activity",
+      "label": "Project: Conversation activity",
+      "url": "unbound://settings/project/activity"
+    },
+    {
+      "slug": "project/changes",
+      "label": "Project: File changes",
+      "url": "unbound://settings/project/changes"
+    },
+    {
+      "slug": "project/permissions",
+      "label": "Project: Project permissions",
+      "url": "unbound://settings/project/permissions"
+    },
+    {
+      "slug": "project/instructions",
+      "label": "Project: Project instructions",
+      "url": "unbound://settings/project/instructions"
+    },
+    {
+      "slug": "project/coordinator",
+      "label": "Project: This coordinator only",
+      "url": "unbound://settings/project/coordinator"
+    },
+    {
+      "slug": "project/repositories",
+      "label": "Project: Repositories",
+      "url": "unbound://settings/project/repositories"
+    },
+    {
+      "slug": "project/configuration",
+      "label": "Project: Advanced",
+      "url": "unbound://settings/project/configuration"
+    }
+  ],
+  "features": [
+    {
+      "id": "start-mac",
+      "title": "Download, open, and send the first message on the Mac",
+      "shortTitle": "Start on your Mac",
+      "ask": [
+        "install Unbound on Mac",
+        "first answer",
+        "start on this Mac",
+        "download Unbound",
+        "Get started"
+      ],
+      "summary": "Set up Unbound on a Mac: it starts a private server on this Mac, connects an AI account, and opens a first chat.",
+      "devices": "Mac only for the local server.",
+      "status": [
+        "Works right after install",
+        "Needs an account"
+      ],
+      "statusDetail": "Works right after install for the server; Needs an account (or a reachable configured model) for the first reply.",
+      "needs": "Apple silicon Mac (documented release route), macOS 27 or later, intact signed app, writable private home folder, internet for provider sign-in. The app has no purchase step; provider plan/API charges follow the chosen model. About 2–5 minutes excluding download and sign-in.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "Download the official Mac build (extract the ZIP) when its public download link is available, move **Unbound** to **Applications**, and open it.",
+            "On **Welcome to Unbound**, click **Get started** (the big button; **Run on this Mac** is the button in the server chooser, not this screen).",
+            "Unbound starts its bundled server and shows **Sign in to your AI**.",
+            "Choose **ChatGPT** → **Sign in**, **Claude** → **Sign in** (or **Install and sign in** / **Update and sign in** if Claude Code needs it), or **Use a different provider** and finish that provider's method.",
+            "Return and click **Continue**; if there is no chat yet, Unbound creates **General**.",
+            "Type a short prompt (for example, “Reply with: first-day check complete.”) and wait for a reply."
+          ]
+        }
+      ],
+      "success": "**General** opens and a real model reply appears. The setup checklist should show **2 of 2 ready** under **To start chatting**.",
+      "fixes": [
+        "**Continue** stays disabled → finish a provider connection first; a saved key alone may not count until checked.",
+        "“Missing its bundled OpenCode server” or signature error → use the trusted signed package or **Connect to another computer**; don't bypass Gatekeeper.",
+        "“OpenCode didn’t become ready” → wait for shutdown and retry; if it persists, reopen the app.",
+        "Workspace permission error → run from your own account's private workspace; don't make it world-writable."
+      ],
+      "agent": {
+        "check": "`GET /api/info` confirms the local server is up; `GET /api/provider`/`GET /api/integration` show connected accounts; a harmless provider/tool read plus a real user-visible reply confirms the model. App-local setup is not server-visible.",
+        "roles": "Agent can inspect server status and suggest the next step. Person clicks **Get started**, completes browser sign-in, approves macOS prompts, and sends the test message.",
+        "data": "The local server listens only on loopback and stops when the app quits. Workspace data is in the app's Application Support folder, with projects under `Files`. Prompts and model inputs go to the chosen provider (for example OpenAI or Anthropic). Shared home memory is on by default for a new Mac workspace; the welcome notice says OpenCode can send recent chat text to its cleanup model; turn off in **Settings** → **Server** → **Advanced** → **Experiments** → **Shared home memory**.",
+        "unverified": "The public Mac download URL and a clean-account click-through of this exact flow. The current preview build is signed, notarized, stapled and scanned, but was not launched on a clean Mac or quarantined via Gatekeeper. Confirm by installing the published signed build in a new macOS user account and getting a real reply."
+      },
+      "links": [
+        {
+          "label": "Setup checklist",
+          "url": "unbound://settings/setup-checklist"
+        },
+        {
+          "label": "Server",
+          "url": "unbound://settings/server"
+        },
+        {
+          "label": "Advanced",
+          "url": "unbound://settings/advanced"
+        },
+        {
+          "label": "Connections: Models",
+          "url": "unbound://settings/connections/models"
+        }
+      ]
+    },
+    {
+      "id": "server-linux",
+      "title": "Set up your own always-on Linux server",
+      "shortTitle": "Run your own server",
+      "ask": [
+        "own server",
+        "Linux server",
+        "always-on OpenCode",
+        "server at home or cloud",
+        "pair my iPhone to a server",
+        "cheap VPS"
+      ],
+      "summary": "Install a private OpenCode server on a Linux machine you control so your Mac, iPhone and iPad can reach the same chats over Tailscale.",
+      "devices": "Server is Linux; Mac, iPhone, and iPad pair to it.",
+      "status": [
+        "A few taps",
+        "Needs a server",
+        "Advanced"
+      ],
+      "statusDetail": "Needs a server; Advanced to set up for provisioning; pairing is A few taps once ready.",
+      "needs": "One spare Linux computer left on, or a fresh rented server, with internet and a terminal using an administrator account (`sudo` or root login). Tested choices: Ubuntu 24.04 LTS x86-64 and Debian 13 x86-64; Ubuntu 24.04 arm64 and Debian 13 arm64 are accepted by the installer but have not been rehearsed with OpenCode 2.7.0 and a physical device. Suggested rental starter 2 vCPU / 4 GB RAM / 20 GB disk for chat with an online provider (not a tested minimum). Do not install over another OpenCode setup or on a server already serving Tailscale HTTPS port 443 or using port 4096. Install the Unbound app on your iPhone/Mac first (this guide provides no app download), and Tailscale on each iPhone/Mac signed in with the same account; free Tailscale Personal is enough. The installer needs `curl`; on a minimal image run `sudo apt-get update && sudo apt-get install -y curl ca-certificates` first (omit `sudo` if signed in as root). Hosting is billed by your chosen host/provider; AI usage is separate. Setup downloads about 130 MB and usually takes a few minutes.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "Install Tailscale on each iPhone/Mac and sign in with the same account; keep it on. On the Linux server, run the public installer command once it is live (the public installer address is not live yet and returns 404).",
+            "Follow the terminal in order: it prints `Setting up OpenCode on this computer…`; if needed, `Open this link to sign in to Tailscale, then return here.` (open the link in a browser, sign in with the same account, approve the new computer if asked); if needed, enable MagicDNS and in the Tailscale admin console open DNS → HTTPS Certificates, turn on HTTPS certificates, then press Enter in the same terminal.",
+            "Setup installs OpenCode 2.7.0 and runs it under a separate non-administrator account with systemd (restarts after crash or reboot, listens only on `127.0.0.1:4096`), sets up private Tailscale Serve HTTPS (no public Funnel and no public OpenCode port), and installs the seven checksum-verified starter add-ons: coordinator, Artifacts, Proactive, Fallback, Limits, Quiet Alerts, and Unbound Help, with the same starter instructions and ask-first rules as the Mac app.",
+            "It prints a QR code and the same private link as text, with these messages: `On your iPhone, open Unbound, find Pair with a server, and tap Scan pairing code.` and `On your Mac, open Unbound, choose Connect to another computer, paste the link below into Pairing link, then click Continue.` and `Check that the address matches, then choose Pair with OpenCode.` The link works once for one device and expires in 5 minutes; `sudo unbound-server pair` makes a new one.",
+            "It also tries to install Claude Code for Claude subscriptions without signing in; if that fails, setup continues and says how to retry with `sudo unbound-server claude`. If setup says nothing about Claude Code, it was installed or already available.",
+            "Setup finishes with `Starter add-ons are installed: coordinator, Artifacts, Proactive, Fallback, Limits, Quiet Alerts, and Unbound Help. Updates refresh them, and your own settings are kept.`",
+            "Shared home memory is on by default for new servers: OpenCode can send recent chat text from projects to the AI model used for daily cleanup. Turn it off in **Settings** → **Server** → **Advanced** → **Experiments** → **Shared home memory**."
+          ]
+        }
+      ],
+      "success": "The terminal prints the pairing link/QR and the starter add-ons message; on the server `tailscale status` shows connected; all seven starter add-ons are active; after pairing, a chat gets a one-line reply and can make an artifact.",
+      "fixes": [
+        "Public installer command returns 404 → the installer is not live yet; don't rent a server for it or use a placeholder.",
+        "Tailscale HTTPS step → enable MagicDNS first if asked and HTTPS certificates in the admin console, then return to the same terminal and press Enter; setup leaves existing routes alone.",
+        "Setup stops about Tailscale Funnel/port 443 → run `tailscale status` and `tailscale serve status`; turn Funnel off with `sudo tailscale funnel --https=443 off` or another route with `sudo tailscale serve --https=443 off` if that route belongs to nothing else, then rerun; if it belongs to another service, use another server.",
+        "Setup stops about port 4096 → run `sudo ss -ltnp 'sport = :4096'` to see the program; keep it and use another server, or stop it and rerun setup.",
+        "Pairing link expired or already used → `sudo unbound-server pair` makes a new one (valid once, five minutes).",
+        "Can't reach server → check Tailscale is connected on iPhone/Mac and the server is awake/online; if setup didn't finish the private address, rerun setup.",
+        "Claude Code didn't install → `sudo unbound-server claude`.",
+        "Remove the server service or reset paired devices → `sudo unbound-server remove` or `sudo unbound-server reset-sign-ins`; see backup and lost-device entries."
+      ],
+      "agent": {
+        "check": "`GET /api/info` reports version (expected 2.7.0), `GET /api/plugin` and `/api/provider` show server state. Server admin commands below are operator-only.",
+        "roles": "Person/operator creates the server, signs in to Tailscale, and runs `sudo` commands; the guide's commands can be pasted by the person. An agent with shell/root access could assist, but must not install over another service or expose the server.",
+        "data": "Chats, working files, settings, and credentials live under `/var/lib/unbound-opencode` on the server; don't delete that folder to repair. Tailscale keeps the server on a private network; the guide sets up no public Funnel and no public OpenCode port. Model inputs go to the chosen provider from the server.",
+        "unverified": "Real Tailscale sign-in and HTTPS certificate prompts, physical iPhone scan and Mac pairing against a live server, app screens on a physical device, Ubuntu 24.04 arm64 on OpenCode 2.7.0, Debian 13 arm64, non-root sudo flow, real provider sign-in, the 130 MB/few-minute duration, and public deployment. Offline unit tests pass and container walks on Ubuntu 24.04 x86-64 and Debian 13 x86-64 passed fresh install, guards, reboot, pairing, update, rollback, interrupted update, route and Funnel rejection, all seven starters active, reset sign-ins, and remove. Confirm by running the public page's steps on a fresh supported server and pairing both a physical iPhone and a Mac."
+      },
+      "links": [
+        {
+          "label": "Server",
+          "url": "unbound://settings/server"
+        },
+        {
+          "label": "Advanced",
+          "url": "unbound://settings/advanced"
+        },
+        {
+          "label": "Setup checklist",
+          "url": "unbound://settings/setup-checklist"
+        }
+      ]
+    },
+    {
+      "id": "pair-device",
+      "title": "Pair an iPhone, iPad, or Mac with a server",
+      "shortTitle": "Use it on your iPhone",
+      "ask": [
+        "pair my iPhone",
+        "pair another device",
+        "connect to another computer",
+        "pairing link",
+        "pairing code",
+        "scan pairing code",
+        "QR code",
+        "add iPad"
+      ],
+      "summary": "Connect another iPhone, iPad or Mac to a server you already set up. A paired device gets full access to that server and its files, so pair only your own devices.",
+      "devices": "Mac, iPhone, iPad; Watch pairing is separate (`watch`).",
+      "status": [
+        "A few taps",
+        "Needs a server"
+      ],
+      "statusDetail": "Needs a server; then A few taps.",
+      "needs": "Reachable private HTTPS server (for example on the same Tailscale network), a fresh single-use server invitation (valid once for one device, expires in 5 minutes), and private network access on the device. Pairing has no fee; host/network plans are separate. About 2–5 minutes if the server is ready.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "New iPhone or iPad: Unbound opens with **Pair with a server**; tap **Scan pairing code** and point it at the terminal QR code (use the scanner inside Unbound, not the Camera app; grant camera permission if prompted). Or transfer the link securely to your own phone, paste it into **Pairing link**, and tap **Continue** (appears after you paste). Don't open the link in a browser.",
+            "iPhone already set up: **Settings** → **Server** → server row → **Pair with a server** → **Scan pairing code**.",
+            "New Mac: choose **Connect to another computer** from **Welcome to Unbound** (or from **Sign in to your AI**; it is the smaller link below **Get started** if a local server is available and the main button if not). Paste the complete link into **Pairing link**, click **Continue** (appears after you paste).",
+            "Existing Mac: **Settings** → **Server** → server row → **Pair with a server**, paste the link, click **Continue**.",
+            "On **Pair with OpenCode**, compare the address with the server's `https://…ts.net` address, then tap **Pair with OpenCode**. If it doesn't match, choose **Use another link**.",
+            "After pairing, **Setup checklist** opens on iPhone and in a new macOS account.",
+            "For another device later, run `sudo unbound-server pair` in the server console for a fresh QR/text link (valid once, five minutes), or use **Settings** → **Server** → **Pair another device** (remote pairing shows a QR code for another phone)."
+          ]
+        }
+      ],
+      "success": "The existing server and its conversations appear; reopen the app and it reconnects; **Settings** → **Server** shows the server as **Connected**; a harmless prompt gets a reply.",
+      "fixes": [
+        "Used/expired or malformed link → get a fresh single-use link/QR with `sudo unbound-server pair` (valid once, five minutes); don't open the link in a browser.",
+        "“Couldn’t reach OpenCode” → connect Tailscale/private network, check host awake/HTTPS service and retry.",
+        "“This server didn’t report OpenCode 2” → server admin checks endpoint/version; don't expose it publicly.",
+        "Camera denied → paste the link instead.",
+        "Keychain locked → unlock the device and retry."
+      ],
+      "agent": {
+        "check": "`GET /api/info` from the server confirms it answers; device-side connection state is app-local. The agent can list sessions to confirm a paired client sees the same server, but should not print tokens.",
+        "roles": "Person taps/scans/pastes the link and compares the address; server admin generates a new code if expired. Agent can explain the steps or read server status.",
+        "data": "The pairing token is stored in the device Keychain. Chats and files remain on the server. A second pair is not a guest account; recipients can see the whole server and its files.",
+        "unverified": "Physical iPhone camera scan and Mac paste against the final public server; clean-device pairing on the signed release. Confirm by pairing a fresh iPhone and Mac to a fresh server and checking the conversation list and reply."
+      },
+      "links": [
+        {
+          "label": "Server",
+          "url": "unbound://settings/server"
+        }
+      ]
+    },
+    {
+      "id": "setup-checklist",
+      "title": "See what is ready and what is optional",
+      "shortTitle": "Check what is ready",
+      "ask": [
+        "setup checklist",
+        "what is left to set up",
+        "finish setup",
+        "first day",
+        "why can't I chat"
+      ],
+      "summary": "Shows what is ready to chat and what is optional, with a button to fix each item.",
+      "devices": "Mac, iPhone, iPad.",
+      "status": [
+        "Works right after install",
+        "A few taps",
+        "Needs an account",
+        "Needs a server"
+      ],
+      "statusDetail": "Works right after install/first pairing; optional rows can be A few taps, Needs an account, or Needs a server.",
+      "needs": "A local Mac workspace or a paired server; no separate charge. About 30–60 seconds to review.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "It opens automatically after a fresh Mac **Continue**, and after a qualifying first pairing (on iPhone and in a new macOS account); existing paired installs don't repeat it.",
+            "Reopen **Settings** → **Setup checklist**.",
+            "Under **To start chatting**, check **Server** (badge **Connected**; **Check connection** if offline) and the provider row. A paired server initially shows **AI provider** → **Not connected**; tap **Connect an AI provider** to open **Connections** with **Models** selected under **Model providers**.",
+            "For Claude choose **Claude Agent** → **Use Claude Code sign-in** (see provider-claude); for other providers choose one under **Model providers** and follow the browser, device-code, or API-key prompt when offered, or follow OpenCode provider setup on the server. Charges may apply; Claude Code is not needed.",
+            "Return to **Setup checklist** and look for **2 of 2 ready**; the AI provider row then shows the provider name and **Connected**.",
+            "Under **Optional**, use **Dictation** → **Open Dictation settings** (or **Open microphone settings** when microphone access is off) and **Notifications** → **Enable notifications** / **Open Notifications settings** (push is iPhone/iPad only; Mac says **Push alerts are available on iPhone and iPad**). This test version does not send push alerts yet.",
+            "On the first-day card, choose **Skip optional steps** once chat is ready or **Not now**; the checklist closes by itself when every applicable check is ready."
+          ]
+        }
+      ],
+      "success": "**Server** says **Connected**, the provider row shows the provider name and **Connected** with **2 of 2 ready**, and a real message gets a reply.",
+      "fixes": [
+        "Offline/“Checking…” → fix **Server** first; provider check may still say **Checking…** until online.",
+        "“Not connected”/“Couldn’t check the AI provider” → open **Connections** → **Models**, choose the provider and retry; `Retry checking providers` refreshes the list.",
+        "On a server from the current test version, the optional **Notifications** row may be skipped because push alerts are not sent yet.",
+        "A checklist “Connected” may count a saved untested key, and an accountless local model may not be recognized as an account — trust a real reply over the badge.",
+        "Dictation says choose a model/Apple download → open Dictation settings; notifications unavailable → check secure `https` server, OS permission, and the server's relay."
+      ],
+      "agent": {
+        "check": "App-local checklist state. Server side: `/api/info`, `/api/provider`, `/api/integration`. Agent can tell the person which row is failing but cannot see the checklist UI.",
+        "roles": "Person taps rows/buttons; agent can inspect server/provider status and guide the fix.",
+        "data": "Reads the current server/provider/dictation/notification status; no separate storage.",
+        "unverified": "Exact automatic-offer behavior on a signed clean install and existing upgrade; confirm in a new macOS user account and on a freshly paired iPhone."
+      },
+      "links": [
+        {
+          "label": "Setup checklist",
+          "url": "unbound://settings/setup-checklist"
+        }
+      ]
+    },
+    {
+      "id": "provider-chatgpt",
+      "title": "Use your ChatGPT plan for models",
+      "shortTitle": "Use ChatGPT",
+      "ask": [
+        "ChatGPT",
+        "Codex",
+        "OpenAI plan",
+        "sign in with ChatGPT",
+        "use my Plus subscription"
+      ],
+      "summary": "Signs OpenCode in with your ChatGPT account so eligible models can use your ChatGPT or Codex plan allowance.",
+      "devices": "Mac first-run, or any paired Mac/iPhone/iPad when the server offers the method.",
+      "status": [
+        "Needs an account"
+      ],
+      "statusDetail": "Needs an account.",
+      "needs": "Browser, eligible ChatGPT account/workspace, and an OpenCode host with OpenAI integration. Official pricing checked 2026-12-31: Free $0, Go $8/mo, Plus $20/mo, Pro from $100/mo; plan/workspace eligibility for third-party/CLI sign-in varies and Free/Go have limited Codex offerings. OpenAI bills the plan and any enabled extra usage; API-key billing is separate. About 1–5 minutes.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "Fresh Mac: **Sign in to your AI** → **ChatGPT** → **Sign in**; finish in the browser; return to **Signed in** / **Ready to use** → **Continue**.",
+            "Later or from a paired server: **Settings** → **Connections** → **Models** (or **Settings** → **Setup checklist** → **AI provider** → **Connect an AI provider**), find **OpenAI** under **Model providers**, and follow the browser or device-code prompt.",
+            "If offered for a headless server, choose **Sign in with a device code** → **Copy** → **Open sign-in**, finish in the browser, then return to the app; some flows use **Finish sign-in**. Return to **Setup checklist** and check the **AI provider** row."
+          ]
+        }
+      ],
+      "success": "The account shows **Signed in** / **Ready to use** or **Connected**, the **Setup checklist** provider row shows **OpenAI** and **Connected**, and a real prompt sent with a listed ChatGPT/OpenAI model returns a reply.",
+      "fixes": [
+        "**Waiting** → finish in the same browser/approved workspace.",
+        "Failed/expired → **Try again** or restart sign-in.",
+        "Host browser callback fails → use **Sign in with a device code** when offered.",
+        "Account saves but models are missing → check live plan/workspace eligibility and choose a listed model; don't assume every plan exposes the same models."
+      ],
+      "agent": {
+        "check": "For the project, read `GET /api/provider` and `GET /api/integration` with `location[directory]` set on both to the project’s absolute path. Verify that each response’s `location.directory` matches before looking for a ready OpenAI entry. Never read out tokens.",
+        "roles": "Person completes the browser sign-in/workspace approval; agent can inspect connection status and suggest a model.",
+        "data": "OpenCode stores the credential on the OpenCode host. Your prompts/context go to OpenAI for inference.",
+        "unverified": "Which exact plans/workspaces are accepted by the live OpenCode/OpenAI sign-in on 2026-12-31, and real clean-account sign-in. Confirm by authenticating a Free/Go/Plus/Pro account as applicable and getting a model reply; record which succeeds."
+      },
+      "links": [
+        {
+          "label": "Connections: Models",
+          "url": "unbound://settings/connections/models"
+        },
+        {
+          "label": "Connections",
+          "url": "unbound://settings/connections"
+        }
+      ]
+    },
+    {
+      "id": "provider-claude",
+      "title": "Use your Claude plan through Claude Code",
+      "shortTitle": "Use Claude",
+      "ask": [
+        "Claude",
+        "Claude Code",
+        "Claude Agent",
+        "Anthropic plan",
+        "use my Claude Max subscription"
+      ],
+      "summary": "Uses Claude Code on the server as Claude Agent so eligible Claude plans can be used from Unbound.",
+      "devices": "Mac first-run; Mac/iPhone/iPad can use an existing server's supported connection.",
+      "status": [
+        "Needs an account"
+      ],
+      "statusDetail": "Needs an account and Claude Code 2.1.248+ on the machine running OpenCode.",
+      "needs": "Internet/browser, eligible Claude Code login, Claude Code installed/updated on the OpenCode host. Official Claude pricing checked 2026-12-31: Pro $20/mo ($200 billed yearly), Max $100/mo, Ultra $200/mo; Claude Code is included on paid plans; a free account does not include it. Team/Enterprise eligibility varies. Anthropic bills the plan or metered Console account depending on authentication; an existing `ANTHROPIC_API_KEY` can make Claude Code use API billing instead of plan usage. About 2–8 minutes, or 1–4 minutes if Claude Code is already installed.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "Fresh Mac: **Sign in to your AI** → **Claude** → **Sign in**.",
+            "If missing, choose **Install and sign in**; if old, **Update and sign in**.",
+            "Follow the browser, wait for **Signed in** / **Ready to use** → **Continue**.",
+            "Later, from **Settings** → **Connections** → **Models** → **Claude Agent** (also reachable from **Setup checklist** → **Connect an AI provider**), choose **Use Claude Code sign-in** (or **Replace Claude Code sign-in** when offered; this replaces the host login, not just this device's choice).",
+            "In the **Sign in to Claude Code** terminal sheet, choose **Open sign-in in browser** (or click the terminal link), approve in Claude, copy the code, close the browser sheet to return to the terminal sheet, paste the code at the prompt, and press Return.",
+            "Unbound closes the terminal sheet and returns to the **Claude Agent** screen; wait for **Connected**. If **Claude Code signed in** appears without **Connected**, or **Check sign-in again** appears, choose **Check sign-in again**.",
+            "Return to **Setup checklist** and check the **AI provider** row. Send a test with a Claude Agent model."
+          ]
+        }
+      ],
+      "success": "Claude Agent shows **Connected** (or the welcome row is ready) and a real Claude model reply appears.",
+      "fixes": [
+        "Missing/old Claude Code on a remote server → install/update on that host (or `sudo unbound-server claude` on your Linux server), not on the iPhone.",
+        "Setup said Claude Code couldn't install → run `sudo unbound-server claude`; if setup said nothing about Claude Code, it was installed or already available.",
+        "Local installer fails → check internet, **Try again**, or **Open Anthropic’s download page**.",
+        "Browser canceled/terminal timed out → retry after checking whether the host actually signed in.",
+        "Host uses specific Claude profiles/shared accounts → use Claude Code's host sign-in with the intended account, then **Check sign-in again**; don't replace someone else's login.",
+        "A free Claude account does not include Claude Code; other providers do not need Claude Code."
+      ],
+      "agent": {
+        "check": "`GET /api/provider` / `/api/integration` for Claude Agent readiness; if Claude Code is on the OpenCode host, check its installed version read-only (must be ≥ 2.1.248) and model catalog. Don't read or print credential files.",
+        "roles": "Person approves in the browser and pastes the terminal code; agent/operator can run the host installer/update if permitted and verify version/status.",
+        "data": "Authentication lives in the host's Claude Code account/profile; inference goes to Anthropic.",
+        "unverified": "Live sign-in on each Claude plan and the `Install and sign in` / `Update and sign in` actions on a clean Mac/remote server. Confirm with a real paid-plan account and a Claude Agent reply."
+      },
+      "links": [
+        {
+          "label": "Connections: Models",
+          "url": "unbound://settings/connections/models"
+        }
+      ]
+    },
+    {
+      "id": "provider-apikey",
+      "title": "Connect another provider with an API key",
+      "shortTitle": "Add an API key",
+      "ask": [
+        "API key",
+        "OpenRouter",
+        "Anthropic API",
+        "OpenAI API",
+        "Gemini",
+        "add a provider",
+        "model provider"
+      ],
+      "summary": "Adds a model provider by saving its API key on the server, then shows that provider’s models in chat.",
+      "devices": "Mac, iPhone, iPad.",
+      "status": [
+        "Needs an account"
+      ],
+      "statusDetail": "Needs an account.",
+      "needs": "A valid provider API key, access to the intended models, network/service access from the OpenCode host, and the provider's billing account. The API provider bills model usage at its published rates; OpenAI API billing is separate from ChatGPT and Anthropic Console from Claude Code plan usage. No universal per-token price is quoted here. About 1–4 minutes with a key.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "**Settings** → **Connections** → **Add a connection or skill** → **Models** (or from **Setup checklist** → **Connect an AI provider**) → search in **Model providers** (for example **Anthropic** or **OpenAI**) → **Use an API key** → **API key** → **Save API key**.",
+            "If shown, use **Check key**.",
+            "Then choose a model from that provider in the chat model picker or project/default model settings, and send a short prompt."
+          ]
+        }
+      ],
+      "success": "**API key saved** is not proof; the key check passes (if available), the **Setup checklist** provider row shows the provider name and **Connected**, and a real prompt with an enabled provider model returns a reply.",
+      "fixes": [
+        "**API key not accepted** → choose **Use another API key**, verify the key, scope, and billing account.",
+        "**Account saved · Models unavailable** → check workspace model enablement or pick an actually available model.",
+        "**OpenCode’s provider directory is unavailable** → reconnect the server, **Retry checking providers**, and verify network.",
+        "Never paste a key into chat."
+      ],
+      "agent": {
+        "check": "Read `GET /api/provider` and `GET /api/integration` with `location[directory]` set on both to the project’s absolute path. Verify each response’s `location.directory` matches before using provider names or status. Never echo keys from `/api/config`.",
+        "roles": "Person obtains the key and enters it in the app or provider flow; agent can inspect status and help choose a model.",
+        "data": "The key is stored by OpenCode on the server/host. Prompts/context go to that provider for inference.",
+        "unverified": "Exact provider-specific key screens and live validation for each provider; confirm with one real key on the chosen host."
+      },
+      "links": [
+        {
+          "label": "Connections: Models",
+          "url": "unbound://settings/connections/models"
+        }
+      ]
+    },
+    {
+      "id": "provider-local",
+      "title": "Run a model on your own hardware",
+      "shortTitle": "Run a model here",
+      "ask": [
+        "local model",
+        "Ollama",
+        "LM Studio",
+        "vLLM",
+        "offline model",
+        "oMLX",
+        "no subscription"
+      ],
+      "summary": "Lets OpenCode use a model runtime you run yourself, such as Ollama, LM Studio or vLLM, instead of a hosted provider.",
+      "devices": "Mac, iPhone, iPad can all use the same server model catalog; the runtime must run on or be reachable from the **OpenCode host**.",
+      "status": [
+        "Advanced"
+      ],
+      "statusDetail": "Advanced; not bundled.",
+      "needs": "Installed runtime, downloaded/loaded chat model, enough RAM/storage, working API endpoint, and network access from the OpenCode host. No per-token subscription for inference on your hardware; you pay hardware/electricity/hosting. About 5–20+ minutes plus model download.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "Outside Unbound, install/start the runtime and load a chat-capable model.",
+            "OpenCode V2 can probe default localhost endpoints for Ollama, LM Studio, and vLLM; a custom remote endpoint is configured in OpenCode on the server.",
+            "In the app, open **Settings** → **Server** → **Advanced** → **Models & agents** → **Model providers** for the native config surface.",
+            "Then pick the model under **Settings** → **Models & agents** → **Default coordinator** → **Model** or the chat's **Choose a model**; discovery may label it **Runs on your own computer** or **Available on this server**.",
+            "Send a short prompt."
+          ]
+        }
+      ],
+      "success": "The model appears in the app's list and a short prompt returns a response with that model selected.",
+      "fixes": [
+        "Model missing → ensure the endpoint is reachable from the OpenCode host (not the phone's localhost), runtime is running, and a completion-capable model is loaded; correct API URL/model ID; if needed **Settings** → **Server** → **Reload server settings** (server-wide; wait for safe moment).",
+        "If the runtime is on another machine, use its reachable address and open the port only on your private network."
+      ],
+      "agent": {
+        "check": "`GET /api/provider` may list local entries; `GET /api/info` and model catalogs confirm availability. A harmless completion request through the selected model confirms real use.",
+        "roles": "Person installs/loads the runtime and configures server/endpoint if needed; agent can inspect config/model catalog and verify a reply, but needs shell/admin permission for server changes.",
+        "data": "Requests go only to your runtime/hardware (and the endpoint you configure); OpenCode and chats remain on the host.",
+        "unverified": "Accountless local-model onboarding through the welcome screen (the welcome gate appears to require an account-ready provider), and an oMLX/custom-endpoint walkthrough. Confirm in an isolated fresh Mac profile with Ollama/LM Studio and with a custom endpoint before advertising it as the only first-run route."
+      },
+      "links": [
+        {
+          "label": "Models & agents",
+          "url": "unbound://settings/models"
+        },
+        {
+          "label": "Connections: Models",
+          "url": "unbound://settings/connections/models"
+        },
+        {
+          "label": "Advanced",
+          "url": "unbound://settings/advanced"
+        }
+      ]
+    },
+    {
+      "id": "iphone-install",
+      "title": "Build or install the iPhone/iPad app",
+      "shortTitle": "Install on iPhone or iPad",
+      "ask": [
+        "get this on my iPhone",
+        "get Unbound on my phone",
+        "install on phone",
+        "iPhone app",
+        "iPad app",
+        "TestFlight",
+        "Xcode build",
+        "developer mode"
+      ],
+      "summary": "Installs the Unbound iPhone or iPad app by building it from source or through a TestFlight invitation. There is no App Store download. The phone connects to your server; it does not run one.",
+      "devices": "iPhone and iPad (target iOS/iPadOS 27.0 in this revision).",
+      "status": [
+        "Needs an account",
+        "Advanced"
+      ],
+      "statusDetail": "Advanced for source build; Needs an invitation for TestFlight.",
+      "needs": "For source build: Mac with Xcode and matching SDK, XcodeGen, package access, Apple signing team/profiles, and a reachable server; about 20–60 minutes the first time. For TestFlight: an authorized invitation for the exact app, Apple's TestFlight app, and about 5–10 minutes for the tester. Apple Developer Program paid membership is US $99/year (local currency varies) for distribution; a Personal Team build of the stock target was not verified. Server/model costs separate.",
+      "steps": [
+        {
+          "heading": "source build",
+          "items": [
+            "From the public source root, `cd apple/UnboundApp`, run `xcodegen generate`, open `Unbound.xcodeproj`; under Signing & Capabilities, choose your own team and matching bundle/App Group/extension identifiers and profiles (not the checked-in team's).",
+            "Select the Unbound scheme and your device; unlock and cable-connect it; accept Trust This Computer; in Xcode use Run or Device Hub.",
+            "Enable Developer Mode if required and confirm after restart.",
+            "Launch Unbound, pair to the server (`pair-device`); **Setup checklist** opens after a new pairing, then send a harmless prompt."
+          ]
+        },
+        {
+          "heading": "TestFlight",
+          "items": [
+            "Install Apple's TestFlight, accept the invitation for this app, tap **Install**, open Unbound, pair, and send a test message.",
+            "There is no verified public TestFlight link or current build; don't present it as a general download."
+          ]
+        }
+      ],
+      "success": "The app launches, pairs, shows the server's conversations, and a prompt gets a reply; **Settings** → **Server** → **About** → **App build** shows the build after relaunch.",
+      "fixes": [
+        "Signing fails → correct team/bundle IDs/capabilities/profiles/device registration.",
+        "Xcode doesn't see device → unlock, trust cable, update Xcode/device support, enable Developer Mode.",
+        "No TestFlight build → check invitation account/group, processing, and OS eligibility with the distributor.",
+        "Missing build permission/entitlement → verify your own team actually supports the extension/app group/APNs capability used."
+      ],
+      "agent": {
+        "check": "Server side `/api/info`; device-side app build is visible under **Settings** → **Server** → **About** → **App build**; server can list sessions but not verify the client binary.",
+        "roles": "Person owns Apple signing/team invitations, Xcode signing, device trust/Developer Mode, and TestFlight acceptance. Agent can prepare commands/docs and check server pairing.",
+        "data": "The app stores pairing material in Keychain; chats/files stay on the server. TestFlight/Apple handle distribution; app data stays on the phone.",
+        "unverified": "Any signed physical iPhone/iPad install from the public copy, TestFlight distribution, and clean source build of public branch. Confirm on a fresh Mac/Xcode and a registered device."
+      },
+      "links": [
+        {
+          "label": "Server",
+          "url": "unbound://settings/server"
+        }
+      ]
+    },
+    {
+      "id": "app-updates",
+      "title": "Update the Mac app, iPhone/iPad app, and server",
+      "shortTitle": "Update the app and server",
+      "ask": [
+        "update Unbound",
+        "new version",
+        "Check for Updates",
+        "TestFlight update",
+        "server update"
+      ],
+      "summary": "Updates the Mac app, iPhone or iPad app and server separately; updating one does not update the others.",
+      "devices": "Mac app (Sparkle or manual replace); iPhone/iPad (TestFlight or rebuild); server (admin command).",
+      "status": [
+        "A few taps",
+        "Advanced"
+      ],
+      "statusDetail": "A few taps on a Sparkle/TestFlight-enabled build; Advanced for source/server administration.",
+      "needs": "Trusted signed build/feed or TestFlight invitation; for server, admin access and a safe moment when no work is running. No provider charges for app updates; distribution/hosting fees belong to their providers. A few minutes plus download; server update usually a few minutes.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "Mac (Sparkle-enabled build): menu **Unbound** → **Check for Updates…**, follow the updater sheet.",
+            "The prepared public ready-made Mac app is intended to use Sparkle with a public feed, but that feed is not live; the current Mac preview build has no self-update, so quit, replace **Unbound** in Applications with the new trusted download, and reopen.",
+            "Plain source targets also do not self-update. iPhone and iPad: in Apple's **TestFlight** → **Unbound** → **Update** (or enable Automatic Updates), or install a newer signed build over the app from the signing Mac; don't uninstall first if you want to keep pairing.",
+            "Server: when idle, run `sudo unbound-server update` in the server console once the public installer is live. It prints `Updating OpenCode and the starter add-ons…` and then `OpenCode 2.7.0 is ready; the starter add-ons are up to date, and your chats, settings, and files were kept.`",
+            "The server update installs only the verified OpenCode version from the current official installer, refreshes the seven starter add-ons without changing your own settings, keeps chats and settings, restores the previous binary if the new one fails to start and checks that it answers, and tells you to rerun if interrupted."
+          ]
+        }
+      ],
+      "success": "**Settings** → **Server** → **About** → **App build** / **Server version** shows the expected new build/version; existing projects open; a test message works.",
+      "fixes": [
+        "No **Check for Updates…** menu → your build isn't updater-enabled; update manually.",
+        "Feed unreachable/invalid signature → retry on the required network and use the official signed bundle; don't bypass verification.",
+        "TestFlight has no newer build → check processing/group/OS compatibility or build number; same-bundle install fails → verify team/profile and cable/unlock.",
+        "Server update fails or is interrupted → run `sudo unbound-server update` again; it restores the previous binary if the new version fails to start and checks that it answers; check the service before trying again."
+      ],
+      "agent": {
+        "check": "`GET /api/info` reports server version; app build is app-local (**Settings** → **Server** → **About** → **App build**). Agent cannot verify Mac/iPhone binary version from the server.",
+        "roles": "Person taps app-update controls and enters admin password on server; agent/operator can run a server update if authorized, after checking no work is active.",
+        "data": "App update preserves local app data on normal signed update; server update keeps `/var/lib/unbound-opencode` data. Uninstalling or replacing the Mac app manually doesn't delete the app's Application Support data unless you remove it. Replacing an earlier Mac build with a newer one keeps the app's workspace and existing `opencode.jsonc`, but an existing workspace keeps its old starter plugins and old ask-first rules.",
+        "unverified": "Public Mac Sparkle feed/signature, public iPhone distribution channel, and clean update installs. The current preview build is signed and notarized but has no self-update; a real update from an earlier build preserving history was checked in the source only, not tried. Confirm with a signed update from the public feed/TestFlight and verify build number + existing chat."
+      },
+      "links": [
+        {
+          "label": "Server",
+          "url": "unbound://settings/server"
+        }
+      ]
+    },
+    {
+      "id": "channel-project",
+      "title": "Create a channel or project and start a chat",
+      "shortTitle": "Start a chat",
+      "ask": [
+        "new channel",
+        "new project",
+        "create a conversation",
+        "working folder",
+        "use existing folder",
+        "archive",
+        "delete chat"
+      ],
+      "summary": "Creates a project or channel, a conversation with its own working folder on the server, and starts a chat in it.",
+      "devices": "Mac, iPhone, iPad.",
+      "status": [
+        "A few taps"
+      ],
+      "statusDetail": "A few taps after the server and provider work.",
+      "needs": "Online server with write access; GitHub sign-in only if selecting repositories; about 1–3 minutes plus clone time. No separate charge for creating a folder.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "Open the sidebar and tap + (accessibility **New channel or project**) → **New project** or **New channel** → enter **Project name** / **Channel name**; optionally choose **Icon**, **Add repository**, and **Instructions** for a fresh folder.",
+            "To reuse an existing server folder, toggle **Use an existing folder** → **Folder** (enter an absolute path on the server, or **Use the open conversation’s folder**), then **Create**.",
+            "Send a prompt in the new conversation.",
+            "Confirm sidebar placement and use [conversation name] → **Advanced** → **Copy folder path** or **Files** to locate it.",
+            "Right-click for **Rename**, **Name and icon**, **Move to Channels** / **Move to Projects**, or **Archive**; sidebar menu **Archived** → **Restore** brings an archived chat back.",
+            "**Delete conversation** is permanent for the conversation/tasks, not the files/repository."
+          ]
+        }
+      ],
+      "success": "The new row appears under the chosen group and a message gets a reply; **Copy folder path** shows the intended server folder.",
+      "fixes": [
+        "**Create** disabled → add a nonblank name and an absolute path if reusing a folder.",
+        "Folder rejected → use a folder the paired host account can open (not a path on your phone/Mac locally), or turn off **Use an existing folder**.",
+        "No **Instructions** box when reusing a folder is intentional; update shared instructions later.",
+        "Can't find chat → check **Archived**; deleting is not archive."
+      ],
+      "agent": {
+        "check": "List sessions/projects via session APIs; inspect the project directory from the server shell read-only (`pwd`, ls). Don't create/rename/delete from a check.",
+        "roles": "Person creates/chooses the folder and confirms delete; agent can inspect/read or suggest a project layout.",
+        "data": "Conversations and files live on the paired server in the project folder. A reused folder shares its files/instructions with other conversations in that folder; sidebar grouping doesn't isolate access.",
+        "unverified": "Physical-device create/reuse/delete flows; confirm on Mac and iPhone against a disposable server folder."
+      },
+      "links": []
+    },
+    {
+      "id": "models-workers",
+      "title": "Choose models/agents and delegate work to workers",
+      "shortTitle": "Make a page with a helper",
+      "ask": [
+        "workers",
+        "coordinator",
+        "delegate a task",
+        "child tasks",
+        "choose agent",
+        "change model",
+        "Tasks tab"
+      ],
+      "summary": "Chooses which models and agents the coordinator and workers use, and lets the coordinator hand work to child tasks.",
+      "devices": "Mac, iPhone, iPad.",
+      "status": [
+        "A few taps"
+      ],
+      "statusDetail": "A few taps after server/provider setup.",
+      "needs": "Online host, a working model, and the **Unbound Coordinator** plugin for the built-in role behavior (seeded on a new local Mac workspace; not automatically added to an existing remote server). Separate worker model calls use the selected provider's quota/API rates; there is no universal “one task = one credit” conversion. About 1–3 minutes to set choices or start a task; runtime varies.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "Server defaults: **Settings** → **Models & agents** → **Default coordinator** → **Agent** / **Model** for new chats that follow server settings.",
+            "For a project: open the project/channel name or icon → **General** → **Coordinator** → **Agent** / **Model**; **Workers** → [role] changes future workers.",
+            "For only this chat: **Model and agent for this chat** → **Agent** / **Model**; **Same as project ([agent])** is a chat action where offered, not a model reset.",
+            "To delegate, tell the coordinator the goal/limits/what good looks like, or open **Tasks** in the conversation, type in **Add a task…**, and press its up-arrow (**Start task**).",
+            "Open the task row to verify its parent conversation/model and wait for its report."
+          ]
+        }
+      ],
+      "success": "The task appears as a child of the intended conversation, runs with the chosen model, and reports a result back to the parent.",
+      "fixes": [
+        "Model/effort unavailable or picker offline → reconnect, confirm it's enabled for that folder, pick another listed entry.",
+        "Project preference saved but chat switch unconfirmed → use **Try again** in Coordinator (or **Refresh** in chat when verification only).",
+        "Pending task says “delivery is unconfirmed” → **Retry task delivery** (it checks the same task rather than creating another).",
+        "Missing built-in roles on a remote host → check **Connections** → **Add a connection or skill** → **Plugins** → **Unbound Coordinator** with the server owner; don't install a second coordinator over an active one."
+      ],
+      "agent": {
+        "check": "Session list/thread APIs show parent/child sessions and task state; `GET /api/agent` lists agents, `/api/provider`/model endpoints show models, `/api/plugin` confirms `unbound.coordinator` active. Read-only.",
+        "roles": "Person chooses a model/goal or confirms a task; agent/coordinator can launch tasks within granted permissions and inspect results.",
+        "data": "Prompts/context go to the selected provider(s); child tasks and results stay with the conversation on the server.",
+        "unverified": "A live multi-worker task on the signed app/remote server and coordinator plugin installation on an older server. Confirm by delegating a harmless read task and watching it appear/return in **Tasks**."
+      },
+      "links": [
+        {
+          "label": "Models & agents",
+          "url": "unbound://settings/models"
+        },
+        {
+          "label": "Project: This coordinator only",
+          "url": "unbound://settings/project/coordinator"
+        },
+        {
+          "label": "Project: Other models",
+          "url": "unbound://settings/project/models"
+        }
+      ]
+    },
+    {
+      "id": "instructions",
+      "title": "Tell every chat, a project, or just the coordinator how to work",
+      "shortTitle": "Give instructions",
+      "ask": [
+        "instructions",
+        "AGENTS.md",
+        "custom rules",
+        "project instructions",
+        "coordinator instructions",
+        "tell the agent my preferences"
+      ],
+      "summary": "Saves lasting instructions for all projects, one project or channel, or only the coordinator, so you do not repeat them in every chat.",
+      "devices": "Mac, iPhone, iPad.",
+      "status": [
+        "A few taps"
+      ],
+      "statusDetail": "A few taps.",
+      "needs": "Online server and write access; no separate fee, though longer instructions consume prompt context on the selected provider. About 1–3 minutes.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "Global: **Settings** → **Instructions** → **All projects** → **Edit** → **Save** (or **All projects** → **Edit for all projects**).",
+            "Project/channel: open its name/icon → **General** → **Instructions** → **This project** / **This channel** → **Edit** → **Save**.",
+            "To target only the root: **This coordinator only** → **Save**.",
+            "Reopen to confirm saved text, then test with a short instruction on a later turn.",
+            "**Built-in instructions** → **Every chat** / **Coordinator** / **Tasks** is read-only where shown."
+          ]
+        }
+      ],
+      "success": "Saved text remains after leaving/reopening the page, and a later reply follows the instruction.",
+      "fixes": [
+        "Can't read/save → check host connection/access and edit on a writable server; don't assume a copy in another folder applies.",
+        "Save conflict in coordinator editor → compare and choose **Use the newer version** or **Keep mine and save** only deliberately.",
+        "Text too large → shorten below the 262,144-byte encoded coordinator limit.",
+        "No **This coordinator only** on a child task is intentional; use project instructions or give that task its prompt."
+      ],
+      "agent": {
+        "check": "Read the project/global `AGENTS.md` files and config read-only; session/thread read APIs show the coordinator entry. Don't edit during a check.",
+        "roles": "Person writes/approves lasting rules; agent can inspect current instructions or draft text for approval.",
+        "data": "Global/project instructions are the respective `AGENTS.md` on the server; coordinator-only text is stored in OpenCode's `channel-coordinator` session entry. They are sent to the model as prompt context.",
+        "unverified": "Save-conflict and size-limit UI on a physical device; confirm on a disposable project."
+      },
+      "links": [
+        {
+          "label": "Instructions",
+          "url": "unbound://settings/instructions"
+        },
+        {
+          "label": "Project: Project instructions",
+          "url": "unbound://settings/project/instructions"
+        },
+        {
+          "label": "Project: This coordinator only",
+          "url": "unbound://settings/project/coordinator"
+        }
+      ]
+    },
+    {
+      "id": "memory",
+      "title": "Remember preferences and decisions across chats",
+      "shortTitle": "Remember across chats",
+      "ask": [
+        "remember this",
+        "memory",
+        "notes across chats",
+        "shared home memory",
+        "project memory",
+        "forget"
+      ],
+      "summary": "Lets the coordinator keep shared notes for preferences and decisions across chats on this server.",
+      "devices": "Mac, iPhone, iPad (server-side feature).",
+      "status": [
+        "Works right after install"
+      ],
+      "statusDetail": "Works right after install on a fresh Mac workspace; an older/remote workspace inherits that host's setup.",
+      "needs": "New local Mac workspace or remote server with shared home memory enabled; no separate plugin subscription. Daily cleanup can send recent text across projects to its inference model and use that provider's quota/API billing. About 1–2 minutes to ask/save/test; daily timing is separate.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "In the coordinator chat say “Remember [non-sensitive fact] for this project only” or “in all projects.” Ask it to confirm where the note was saved.",
+            "Test recall in a new chat for the same project.",
+            "Toggle at **Settings** → **Server** → **Advanced** → **Experiments** → **Shared home memory**.",
+            "**Session full-text search** is a different toggle."
+          ]
+        }
+      ],
+      "success": "The coordinator confirms the saved location and recalls the detail in a new conversation in the same project; another project does not read it.",
+      "fixes": [
+        "No recall → check the toggle, selected server, and project; ask the agent for the actual note location/scope.",
+        "A summarized reply is not proof a note was saved.",
+        "Old name-only project folders are not automatically migrated.",
+        "New server/old workspace won't inherit another host's memory; don't enable cross-project processing without permission.",
+        "Turning memory off does not delete saved notes or prompt context already present."
+      ],
+      "agent": {
+        "check": "Read-only inspect OpenCode's shared home/notes directory and config for `home_memory`; a recall test is a read-only question but creates a session, so ask before doing it.",
+        "roles": "Person decides what is worth remembering and whether cross-project cleanup is allowed; agent can save/recall notes when asked and explain scope.",
+        "data": "Notes live in the OpenCode shared home on the server (current coordinator scopes project notes by sidebar session ID, not title). This is not a security boundary. Daily cleanup may send selected recent chat text to the configured model. Optional Hindsight semantic recall is not part of the default install.",
+        "unverified": "Same-project recall and no cross-project reading in a fresh isolated profile; confirm with a non-sensitive test fact and a second project."
+      },
+      "links": [
+        {
+          "label": "Server",
+          "url": "unbound://settings/server"
+        },
+        {
+          "label": "Advanced",
+          "url": "unbound://settings/advanced"
+        }
+      ]
+    },
+    {
+      "id": "permissions",
+      "title": "Approve what agents may do, and keep standing rules",
+      "shortTitle": "Approve what agents do",
+      "ask": [
+        "permission prompt",
+        "Allow once",
+        "Always allow",
+        "approvals",
+        "stop asking",
+        "revoke permission",
+        "Add a rule",
+        "project permissions"
+      ],
+      "summary": "Controls what agents may do through in-chat approval cards and saved rules, separate from macOS and iOS device permissions.",
+      "devices": "Mac, iPhone, iPad; agent cards also on companion Watch.",
+      "status": [
+        "Works right after install",
+        "A few taps"
+      ],
+      "statusDetail": "A few taps after pairing; Works right after install with default rules on a new Mac workspace (full access by default; asks before reading `.env` and before selected destructive commands).",
+      "needs": "Online chat; no separate fee. About 1 minute per decision.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "When an agent asks, open the original chat/task, inspect **Details**/**Show full command and details** and what **Always allow** covers.",
+            "Choose **Allow once**, **Always allow**, or **Don’t allow** (optionally **Say what to do instead**, then confirm).",
+            "To change saved grants: **Settings** → **Permissions** (or project **Project permissions**) → find **Always allow** → choose another policy or **Remove**.",
+            "To add a rule on Mac: **Settings** → **Permissions** → **Add a rule**.",
+            "On a new Mac workspace, starter rules ask before recursive `rm`, `find -delete`, force push, `git reset --hard`, `git clean -f`, deleting a GitHub repo, erasing disk, and sending iMessage; change them there."
+          ]
+        }
+      ],
+      "success": "**Allow once** acts once and doesn't create a standing grant; **Always allow** appears under saved permissions and can be revoked; a harmless requested action behaves as set.",
+      "fixes": [
+        "Details cut off → open **Details**/**Show full command and details** before approving.",
+        "Prompt offline/pending → reconnect or **Try again**, and confirm the server's current request instead of double-submitting.",
+        "Missing grant → check project vs global scope. iOS/macOS system permission still missing → fix it in device Settings (see `mac-access`/`permissions` OS steps)."
+      ],
+      "agent": {
+        "check": "Read `GET /api/permission/saved` with `location[directory]` set to the project’s absolute path and `projectID` set from the confirmed conversation. This endpoint does not return `location.directory`; verify the `projectID` on any returned rules instead. Read-only inspection should not approve anything.",
+        "roles": "Person makes approval/“Always allow” decisions; agent can explain the action, show details, and inspect existing rules.",
+        "data": "Rules/grants live in OpenCode on the server; approval choices apply to server tools and project folders. Device permissions are separate.",
+        "unverified": "Physical-device approval cards and saved-rule editing; confirm with a harmless command on a disposable project."
+      },
+      "links": [
+        {
+          "label": "Permissions",
+          "url": "unbound://settings/permissions"
+        },
+        {
+          "label": "Project: Project permissions",
+          "url": "unbound://settings/project/permissions"
+        }
+      ]
+    },
+    {
+      "id": "usage-limits",
+      "title": "See plan limits, remaining credits, and project usage",
+      "shortTitle": "Check usage and costs",
+      "ask": [
+        "usage",
+        "credits",
+        "rate limit",
+        "how much is left",
+        "plan limits",
+        "API balance",
+        "token count"
+      ],
+      "summary": "Shows plan and subscription limits, remaining API credits, and token usage for a project.",
+      "devices": "Mac, iPhone, iPad.",
+      "status": [
+        "A few taps",
+        "Needs an account"
+      ],
+      "statusDetail": "A few taps for basic project totals; Needs an account and the Unbound Limits plugin for plan/allowance cards.",
+      "needs": "Online server and a supported signed-in provider; **Unbound Limits** is seeded on a fresh Mac workspace and can be installed on another server. Enhanced historical charts/cost use the `unbound.usage` server add-on (not one of the starter plugins). About 30 seconds–2 minutes. Provider sets charges; Limits reads, does not buy, credits.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "**Settings** → **Plans and limits** (also linked from **Models & agents** and project **Usage**).",
+            "Look for named plan/reset windows, last-checked time, and API credits where supported; enable **Usage alerts** if shown (once at 95% and again at 100%).",
+            "For a project: open its name/icon → **Usage**, check **Total tokens**, **Breakdown**, **Chat context**, or date/price presentation, and compare after a completed reply.",
+            "Compare actual charges on the provider's own dashboard."
+          ]
+        }
+      ],
+      "success": "A supported plan shows a current reading with a timestamp, or a key's API credits show; project token totals increase after a reply.",
+      "fixes": [
+        "Plugin missing → **Settings** → **Connections** → **Add a connection or skill** → **Plugins** → **Unbound Limits**, wait for **Installed** (not just **Configured**).",
+        "No readings/**Previous reading** → sign in to a supported provider, check timestamp/connection; a missing reading is not zero balance or an exhausted plan.",
+        "API key with no allowance card is expected; use the provider's billing page.",
+        "No chart/cost → native basic totals may still appear; verify the enhanced plugin independently."
+      ],
+      "agent": {
+        "check": "Read `GET /api/plugin` and `GET /api/provider` with `location[directory]` set on both to the project’s absolute path. Verify each returned `location.directory` matches before checking active `unbound.limits`/`unbound.usage` or provider status. Use the plugin’s read surface if exposed; never trigger a charge.",
+        "roles": "Person signs in to the provider and interprets billing; agent can read limits and warn before a plan runs out.",
+        "data": "Usage readings come from the provider through the server; project usage is stored/read on the server. Readings don't purchase credits.",
+        "unverified": "Live provider usage APIs and real plugin readings on 2026-12-31; confirm with a connected ChatGPT/Claude plan and a completed reply."
+      },
+      "links": [
+        {
+          "label": "Plans and limits",
+          "url": "unbound://settings/usage"
+        },
+        {
+          "label": "Project: Usage",
+          "url": "unbound://settings/project/usage"
+        }
+      ]
+    },
+    {
+      "id": "fallback",
+      "title": "Keep working with a backup model and choose what happens at plan limits",
+      "shortTitle": "Use a backup model",
+      "ask": [
+        "fallback model",
+        "backup model",
+        "plan runs out",
+        "out of credits",
+        "Keep going",
+        "Use the fallback",
+        "switch model when it fails"
+      ],
+      "summary": "Sets a backup model that can take over when a model fails, and chooses what happens when a readable plan limit is reached.",
+      "devices": "Mac, iPhone, iPad.",
+      "status": [
+        "A few taps"
+      ],
+      "statusDetail": "A few taps after providers/plugin; no backup model is selected by default.",
+      "needs": "Online OpenCode with the **Unbound Fallback** plugin (seeded on a fresh Mac workspace; programmatic project overrides require a compatible plugin/RPC version) and a second connected/reachable model. About 1–3 minutes. The backup provider may bill its quota/API rates and receives the request/context when used.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "Server default: **Settings** → **Models & agents** → **Default coordinator** → **Backup model**.",
+            "Project: [name/icon] → **General** → **Coordinator** → **Model** → **Backup model**, or **Workers** → [role] → **Backup model**; picker can inherit or choose **No fallback**.",
+            "Pick a genuinely different available model/effort and reopen to verify.",
+            "For plan policy: **Settings** → **Plans and limits** → **When a plan runs out** → **Ask me** / **Use the fallback** / **Keep going** (may appear under **Models & agents** when the Limits page is absent but Fallback supports the policy).",
+            "**Keep going** requires explicit confirmation.",
+            "Test with an isolated/simulated failure if possible and look for **Switched to [model]** / **Back to [model]**."
+          ]
+        }
+      ],
+      "success": "The selected backup is saved and, when the primary fails in scope, the conversation switches and later returns; plan-exhaustion policy matches your choice.",
+      "fixes": [
+        "No **Backup model**/project override → confirm plugin active and version supports scoped RPC; old/absent remote plugin isn't replaced by app logic.",
+        "Same model/unavailable model/effort → choose another usable model.",
+        "Failure outside the hook scope or backup provider also down → no switch is guaranteed; read the error before retrying.",
+        "If credits matter, watch actual usage: **Ask me** is the starting policy for known limits and cannot pause when usage is unreadable; replies already in flight may still use credits.",
+        "**Use the fallback** asks when no usable fallback; **Keep going** can spend bought OpenAI ChatGPT credits."
+      ],
+      "agent": {
+        "check": "`GET /api/plugin` for `unbound.fallback` active; `GET /api/config`/model settings read-only for selected backup/policy; do not cause a failure or spend credits to check.",
+        "roles": "Person chooses backup/policy and accepts credit spending; agent can inspect status and explain the tradeoff.",
+        "data": "Requests/context go to whichever provider handles each attempt; policy/selection is stored in OpenCode on the server.",
+        "unverified": "Real failover and plan-limit switching with live providers; confirm on a disposable project with a simulated/provider error and watch the switch UI."
+      },
+      "links": [
+        {
+          "label": "Models & agents",
+          "url": "unbound://settings/models"
+        },
+        {
+          "label": "Plans and limits",
+          "url": "unbound://settings/usage"
+        },
+        {
+          "label": "Project: Other models",
+          "url": "unbound://settings/project/models"
+        },
+        {
+          "label": "Project: This coordinator only",
+          "url": "unbound://settings/project/coordinator"
+        }
+      ]
+    },
+    {
+      "id": "schedules",
+      "title": "Send a prompt to a chat later or repeatedly",
+      "shortTitle": "Schedule a task",
+      "ask": [
+        "scheduled task",
+        "schedule",
+        "every morning",
+        "weekly",
+        "cron",
+        "remind this chat",
+        "run now"
+      ],
+      "summary": "Runs a prompt in a chosen conversation at a set time or on a repeating schedule while the app is closed.",
+      "devices": "Mac, iPhone, iPad can create/manage; runs on the server.",
+      "status": [
+        "A few taps"
+      ],
+      "statusDetail": "A few taps on a server with native schedules enabled.",
+      "needs": "Online compatible server, target conversation, and usable model; no scheduler fee shown. About 2–5 minutes.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "Open the project/channel name or icon → **Schedules** (Settings search also matches “Scheduled tasks”) → **New schedule** → **Name**, **Prompt** (“What should Unbound do?”), then choose **Once**, **Every day**, **Weekdays**, **Weekly**, **At intervals**, or **Custom** (cron expression).",
+            "Set **Time zone** where shown and **Save**.",
+            "Open an existing item for **Run now**, **Pause**/**Resume**, or **Delete schedule**.",
+            "Test with a benign near-future run and confirm one message appears in the originating conversation."
+          ]
+        }
+      ],
+      "success": "The schedule row shows the intended time/zone, **Run now** or a near-future run adds one message to the target chat, and pause stops further runs.",
+      "fixes": [
+        "Invalid timing/time zone → fix **When** / **Custom** and save again.",
+        "No capability/403 → enable native automation on the server.",
+        "Save unconfirmed → inspect the schedule list instead of creating a duplicate.",
+        "Not every existing Code Mode/shell/event schedule type can be created in this editor; MCP events need provider event support.",
+        "Adding a connection alone does not schedule checks."
+      ],
+      "agent": {
+        "check": "`GET /api/experimental/automation` (read-only) lists schedules and state; session/target chats via read APIs. Don't run/create/delete from a check.",
+        "roles": "Person chooses what/when and confirms recurring actions; agent can propose a schedule or inspect existing ones.",
+        "data": "Schedule definition and runs live on the server; prompts/results go to the target chat and its selected model/provider.",
+        "unverified": "Live scheduled firing, DST/time-zone behavior, and native automation availability on the public server build; confirm with a near-future disposable schedule and a timezone boundary test."
+      },
+      "links": [
+        {
+          "label": "Project: Schedules",
+          "url": "unbound://settings/project/schedules"
+        }
+      ]
+    },
+    {
+      "id": "proactive",
+      "title": "Morning brief, check-ins, and suggested next steps",
+      "shortTitle": "Get briefings and check-ins",
+      "ask": [
+        "morning brief",
+        "daily check-in",
+        "proactive",
+        "what needs me",
+        "suggestions",
+        "stuck work",
+        "quiet hours",
+        "Catch me up"
+      ],
+      "summary": "Turns on optional server-side morning briefs, check-ins and suggested tasks built from Everything, connectors and notifications.",
+      "devices": "Mac, iPhone, iPad (server-side; push alerts require iPhone/iPad + relay).",
+      "status": [
+        "A few taps",
+        "Needs a server",
+        "Advanced"
+      ],
+      "statusDetail": "Needs a server; then A few taps after package/model; Advanced to enable on an older/remote server.",
+      "needs": "Native scheduled runs, an **Everything** conversation, a chosen background model (and optional backup), and optional authorized mail/calendar/texts connectors plus push. **Unbound Proactive** is staged on a fresh **Run on this Mac** workspace, but that is not an enabled job or linked accounts; remote pairing doesn't install it. About 5–15 minutes after prerequisites. Model/connector billing applies to permitted use; context can include mail/calendar/texts and goes to the model.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "Open **Everything** once.",
+            "Go to **Settings** → **Proactive**; if the server lacks the plugin, choose **Set up Proactive** → **Install** (or install via Connections → Plugins).",
+            "Pick **Model** and optional **Backup model**, choose **Turn on**, enable **Morning brief** and set its **Time (…)**, optionally **Check-ins** → **Times**, **Suggestions for new texts**, **Flag stuck work**, and **Quiet hours** with **Questions**/**Approval requests** exceptions if shown.",
+            "Use **Pause**/**Resume** to stop/continue checks.",
+            "Check **Tasks** (clear the search to see the Proactive section) and **Everything** for results; a separate composer action **Catch me up** asks for a manual summary.",
+            "Review a suggestion and use **Start** only if you want a task; it does not authorize sending, buying, or deleting."
+          ]
+        }
+      ],
+      "success": "The settings show active Proactive with the intended model/time, **Run now**/a test period produces an entry in **Everything**/the Proactive section, and quiet hours hold checks; otherwise inspect schedule and next run.",
+      "fixes": [
+        "No results → confirm **Everything** exists, the package is active (not merely saved), and native automation is enabled.",
+        "Model unavailable/allowance exhausted → choose an eligible model/backup; don't assume an unapproved billed fallback.",
+        "Missing mail/calendar/texts in brief → authorize the connector for that service.",
+        "Quiet hours suppressing → check times/exceptions; push absent → see `notifications`."
+      ],
+      "agent": {
+        "check": "Read `GET /api/plugin` with `location[directory]` set to the project’s absolute path and verify the response’s `location.directory` before checking for active `unbound.proactive`. Use `unbound_proactive_scan` or the plugin’s settings read surface if available; do not start tasks or send messages.",
+        "roles": "Person chooses model/times/connectors, approves accounts, and reviews suggestions; agent can run read-only scans and draft suggestions.",
+        "data": "Briefs/check-ins run on the server; selected mail/calendar/text context and prompts go to the chosen model; push alerts go through Apple and your relay. Suggested tasks are stored in project plugin storage and only start when you press **Start**.",
+        "unverified": "Live scheduled/overnight behavior, actual mail/calendar/text ingestion, and plugin install on the public server; confirm with a test schedule and a sandbox model."
+      },
+      "links": [
+        {
+          "label": "Proactive",
+          "url": "unbound://settings/proactive"
+        }
+      ]
+    },
+    {
+      "id": "connections",
+      "title": "Find, add, and sign in to connections, MCP apps, and plugins",
+      "shortTitle": "Add connections and plugins",
+      "ask": [
+        "connections",
+        "integrations",
+        "plugins",
+        "MCP",
+        "add an app",
+        "add a connection",
+        "OAuth",
+        "connect Notion/Figma/Linear",
+        "sign in to an app"
+      ],
+      "summary": "Finds and adds outside services, MCP apps and server plugins so agents can use their tools.",
+      "devices": "Mac, iPhone, iPad.",
+      "status": [
+        "A few taps",
+        "Needs an account",
+        "Needs a server"
+      ],
+      "statusDetail": "A few taps for a service with an existing account; Needs an account; Needs a server for server-side plugins/credentials.",
+      "needs": "Reachable compatible OpenCode server; provider account only if the service asks; about 2–5 minutes on an existing account. No fee is collected in the flow; each provider/connector/model bills on its own terms. The directory is a catalog of presets/guides, not preinstalled paid subscriptions or a guarantee that every third-party label is available.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "Tap the house → **Settings** → **Connections** → **Add a connection or skill** (the grid shortcut is another entry).",
+            "Search **Search connections, plugins & skills**; choose a service (or category **All** / **Models** / **Plugins** / **Skills** / **Design & media** / **Developer** / **Productivity** / **Search & research**), then **Connect**.",
+            "To add a custom remote MCP endpoint: + / **Add connection** → **Name**, **Address, starting with https://**, **Add**.",
+            "On a connected-app row or its more menu, choose **Sign in** when offered; follow the provider's browser flow, approve only the listed access, and return.",
+            "Use **Continue**, **Open sign-in**, or **Continue sign-in** as offered; device-code/copied-response methods are provider-specific.",
+            "A server key form uses **API key** → **Save API key**; never paste keys into chat.",
+            "For plugins: **Plugins** category → plugin details → **Install**; wait for **Installed** and a matching loaded version."
+          ]
+        }
+      ],
+      "success": "The row shows **Connected**/**Installed**, and a harmless read through the actual tool returns the expected data (not merely an OAuth success screen).",
+      "fixes": [
+        "**Sign-in unavailable** → check whether OpenCode/the provider supports an auth method.",
+        "Failed/expired sign-in → reopen **Sign in**, check account/org/grants.",
+        "Not loaded → **Refresh connections**, **Details** → **Refresh connection**/**Reconnect**.",
+        "Settings can't be written → an add may be runtime-only and disappear after restart; **Configured in OpenCode** is not proof of live connection.",
+        "Plugin says **Configured** (saved but not loaded) or **Failed to load** → read **What OpenCode reported**, use **Check status**/**Refresh**; **Managed elsewhere** → don't overwrite another manager.",
+        "Removing a runtime connection doesn't revoke upstream access at the provider."
+      ],
+      "agent": {
+        "check": "Read `GET /api/mcp`, `GET /api/mcp/resource`, `GET /api/plugin` and `GET /api/skill` with `location[directory]` set on each to the project’s absolute path. Verify each returned `location.directory` matches before reporting status. A harmless tool read can confirm access. Never echo tokens or config secrets.",
+        "roles": "Person signs in/approves OAuth or enters keys; agent can install a plugin where permitted, read status, and run a harmless verification.",
+        "data": "OpenCode on the server stores credentials/authorization and runs tools. Data returned by a connected service may be used by the selected model; review each service's access screen.",
+        "unverified": "Live OAuth for each preset and exact third-party button labels; confirm one service end-to-end and run a harmless read."
+      },
+      "links": [
+        {
+          "label": "Connections",
+          "url": "unbound://settings/connections"
+        },
+        {
+          "label": "Connections: Models",
+          "url": "unbound://settings/connections/models"
+        },
+        {
+          "label": "Connections: Plugins",
+          "url": "unbound://settings/connections/plugins"
+        },
+        {
+          "label": "Connections: All",
+          "url": "unbound://settings/connections/all"
+        }
+      ]
+    },
+    {
+      "id": "skills-websearch",
+      "title": "Use skills and web search",
+      "shortTitle": "Use skills and web search",
+      "ask": [
+        "skills",
+        "/skills",
+        "web search",
+        "search the web",
+        "install a skill",
+        "Your skills"
+      ],
+      "summary": "Uses installed skills for repeatable tasks and lets the server search the web with a configured search provider.",
+      "devices": "Mac, iPhone, iPad on a compatible server.",
+      "status": [
+        "A few taps",
+        "Needs a server"
+      ],
+      "statusDetail": "A few taps once present/configured; Needs a server for server search config; provider/tool usage may bill.",
+      "needs": "Server skill/plugin or installed skill files, and a search provider configured on the server for web search. About a few taps; install/search setup 2–10 minutes.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "Inspect/discover existing skills under **Settings** → **Connections** → **Skills** → **Your skills** or **Add a connection or skill**.",
+            "Install a skill/plugin from the directory if offered, wait for active.",
+            "In chat, type `/` → **Skills** → choose the named skill, or just ask for the task.",
+            "For web search, open **Settings** → **Connections** → **Apps** → **Web search** and configure/observe the selected server's search option; ask a harmless question that needs sources."
+          ]
+        }
+      ],
+      "success": "The skill appears in `/` → **Skills** and runs; web search returns sourced results and the provider is shown/configured.",
+      "fixes": [
+        "Skill absent → confirm it's installed for this server/project and the project permission allows it; manual `/` selection is separate from automatic discovery.",
+        "Web search unavailable → check server search configuration and API/provider credentials, then retry a harmless query.",
+        "A provider charge can occur even when the skill/instructions are free; check the provider."
+      ],
+      "agent": {
+        "check": "Read `GET /api/skill` and `GET /api/websearch/provider` with `location[directory]` set on both to the project’s absolute path. Verify that each response’s `location.directory` matches before reporting discoverable skills or the search provider.",
+        "roles": "Person chooses/approves paid search provider or installs a skill; agent can inspect available skills and use them.",
+        "data": "Skill instructions come from the server/project; search queries go to the configured search provider.",
+        "unverified": "Live search provider config and directory skill install on the public server; confirm with one harmless query and one skill run."
+      },
+      "links": [
+        {
+          "label": "Connections: Skills",
+          "url": "unbound://settings/connections/skills"
+        },
+        {
+          "label": "Connections",
+          "url": "unbound://settings/connections"
+        }
+      ]
+    },
+    {
+      "id": "github",
+      "title": "Copy repositories, push branches, and open pull requests",
+      "shortTitle": "Work with GitHub",
+      "ask": [
+        "GitHub",
+        "repo",
+        "clone repository",
+        "push branch",
+        "pull request",
+        "gh"
+      ],
+      "summary": "Signs the server in to GitHub so projects can clone repositories, push branches and open pull requests.",
+      "devices": "Mac, iPhone, iPad.",
+      "status": [
+        "Needs an account"
+      ],
+      "statusDetail": "Needs an account and server capability (the `gh` command on the OpenCode host).",
+      "needs": "GitHub account, repository/organization access (SSO if required), and `gh` installed on the OpenCode host. About 2–5 minutes plus clone/push time. GitHub bills any paid plan/usage; GitHub Free is $0.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "**Settings** → **Connections** → **Apps** → **GitHub** → **Sign in**; the **Sign in to GitHub** sheet offers **Copy code and open GitHub**.",
+            "Enter the device code on GitHub, approve, and return to the waiting screen (it continues itself).",
+            "To use a repo: open the project/channel name or icon → **Files & repositories** → **Repositories** → **Add repository**; **Add repositories** offers **Search repositories** or paste a GitHub link, then **Add** / **Add** (for several)."
+          ]
+        }
+      ],
+      "success": "GitHub shows **Connected** with your account; the repo copy completes and you can read a file in it; a branch/PR action works when you ask.",
+      "fixes": [
+        "Missing `gh` → install it on the server, not the phone.",
+        "Expired/rejected code → **Get a new code** and authorize the correct account.",
+        "Repo absent/clone delayed → check org/SSO/repo rights, **Try again** in the picker or **Copy again** in the copy view.",
+        "**Sign out** breaks access for every project on that server; existing clones stay."
+      ],
+      "agent": {
+        "check": "Read-only server command `gh auth status`/`gh api user` (if permitted) or inspect repo status; `GET /api/mcp` may show GitHub access if configured as MCP. Never print tokens.",
+        "roles": "Person authorizes GitHub and chooses repositories; agent can clone/read/push within granted permissions.",
+        "data": "`gh` authentication stays on the server (not in each repo). Repo code goes to/from GitHub; the selected model can read cloned files when asked.",
+        "unverified": "Live device-code sign-in and a private org/SSO repo on the public server; confirm with a harmless test repo."
+      },
+      "links": [
+        {
+          "label": "Connections: GitHub",
+          "url": "unbound://settings/connections/github"
+        },
+        {
+          "label": "Project: Repositories",
+          "url": "unbound://settings/project/repositories"
+        }
+      ]
+    },
+    {
+      "id": "google-drive",
+      "title": "Save finished work to your own Google Drive folder",
+      "shortTitle": "Save to Google Drive",
+      "ask": [
+        "Google Drive",
+        "save to Drive",
+        "Drive folder",
+        "finished files in Drive",
+        "project Drive folder"
+      ],
+      "summary": "Lets agents find and save files in your Google Drive, and optionally sends finished work to each project’s Drive folder.",
+      "devices": "Mac, iPhone, iPad (server extension does the work).",
+      "status": [
+        "Needs an account",
+        "Advanced"
+      ],
+      "statusDetail": "Needs an account and a server; Advanced to set up for first setup (about 10–25 minutes).",
+      "needs": "OpenCode with the **Unbound Drive** server extension, your Google account, and your own Google OAuth Desktop app client. Google bills optional storage/Workspace; Google accounts include up to 15 GB storage, Google One plans are paid. The app describes creating the OAuth client as free.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "Find **Google Drive** under **Settings** → **Connections** → **Apps**, or search via **Add a connection or skill**.",
+            "In its native page: **1. Make your own key** → **Open Google** (or **I have the file**); in Google choose Desktop app → **Create** and download the client file.",
+            "**2. Add the file** → **Choose file** (or **Paste it instead** → **Client ID** / **Client secret** → **Add**).",
+            "**3. Sign in** → **Sign in with Google**, authorize your account.",
+            "Then use **Main folder** and optionally **Save finished work**.",
+            "For a project override: open its settings → **Files & repositories** → **Google Drive folder**; open a folder then **Use “[folder]”**, or **New folder** → **Make**."
+          ]
+        }
+      ],
+      "success": "The Drive connection shows **Connected**; a harmless finished file lands in the intended Drive folder; check **Waiting to be sent** if an upload is queued.",
+      "fixes": [
+        "Missing native row/controls → verify the Drive extension is installed/active (the Composio Drive tile does not enable auto-save).",
+        "Wrong OAuth file/account → **Use a different key** or **Disconnect**, then sign in again.",
+        "Uncertain upload → check Drive before retrying; a held upload may already exist and is not sent again automatically."
+      ],
+      "agent": {
+        "check": "`GET /api/mcp`/`/api/plugin` for the Drive extension; native plugin read status if exposed; a harmless folder listing. Don't upload/delete as a check.",
+        "roles": "Person creates/loads the OAuth client in Google and signs in; agent can inspect/save files within granted access.",
+        "data": "File transfers go directly between the OpenCode host and Google, not through the model. Independently asking an agent to read file contents can expose them to the model. OAuth material stays on the server; the UI says Can see: **Your whole Drive**. **Disconnect** leaves existing files in Drive.",
+        "unverified": "Live OAuth Desktop-client creation and upload on a fresh server; confirm with a disposable file and inspect Drive."
+      },
+      "links": [
+        {
+          "label": "Connections: Google Drive",
+          "url": "unbound://settings/connections/google-drive"
+        },
+        {
+          "label": "Project: Repositories",
+          "url": "unbound://settings/project/repositories"
+        }
+      ]
+    },
+    {
+      "id": "composio-google",
+      "title": "Connect Gmail, Google Calendar, and general app accounts",
+      "shortTitle": "Connect Gmail and apps",
+      "ask": [
+        "email",
+        "Gmail",
+        "calendar",
+        "Google Calendar",
+        "Outlook",
+        "Composio",
+        "read my mail",
+        "check my calendar",
+        "Notion/Gmail through Composio"
+      ],
+      "summary": "Connects Gmail, Google Calendar and other app accounts through Composio so agents can read or act on the data you allow.",
+      "devices": "Mac, iPhone, iPad via OpenCode.",
+      "status": [
+        "Needs an account"
+      ],
+      "statusDetail": "Needs an account.",
+      "needs": "Composio account and separate Google/other service grants for each linked app; network access from the server. About 3–8 minutes per service. Google may bill storage/Workspace and Composio bills its own usage/features (free Hobby tier exists; paid tiers for more); exact prices not verified.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "**Settings** → **Connections** → **Add a connection or skill**; search Gmail, Google Calendar, or **Composio**; choose **Composio** → **Connect** → **Sign in** when offered.",
+            "In the provider flow authorize the individual account and specific service; if an agent returns a consent link, open it in that chat (child links appear under **Tasks**).",
+            "Then ask for one known message/event/file as a read-only test without sending, booking, or changing anything."
+          ]
+        }
+      ],
+      "success": "The specific service is **Connected** and a known message/event/file is returned; a parent Composio connection alone isn't proof the specific Gmail/Calendar grant works.",
+      "fixes": [
+        "Wrong account/consent → reconnect the correct service in Connections.",
+        "Composio **Connected** but no data → check the exact app grant and organization permissions.",
+        "Missing messages/events → check account/calendar selection, scopes, and **Refresh connection**.",
+        "Provider button labels/tenant flows vary and are not verified here."
+      ],
+      "agent": {
+        "check": "Read `GET /api/mcp`, `GET /api/mcp/resource` and `GET /api/integration` with `location[directory]` set on each to the project’s absolute path. Verify each response’s `location.directory` before checking Composio. A harmless tool read confirms account access; don’t send, book or delete.",
+        "roles": "Person chooses services and grants access in the browser; agent can read and take only allowed actions.",
+        "data": "Data needed for a tool goes through Composio to OpenCode and may be used by the selected model; don't assume on-device processing or a local mail sync.",
+        "unverified": "Live Composio OAuth and exact provider consent screens; confirm one harmless Gmail/Calendar read on your own account."
+      },
+      "links": [
+        {
+          "label": "Connections: Composio",
+          "url": "unbound://settings/connections/composio"
+        },
+        {
+          "label": "Connections",
+          "url": "unbound://settings/connections"
+        }
+      ]
+    },
+    {
+      "id": "recap",
+      "title": "Search each person's own recorded conversations",
+      "shortTitle": "Search recorded conversations",
+      "ask": [
+        "Recap",
+        "recorded conversations",
+        "meeting notes",
+        "what did we say",
+        "transcripts"
+      ],
+      "summary": "Searches transcripts and recaps in your own Recap account without silently importing anyone else’s recordings.",
+      "devices": "Mac, iPhone, iPad.",
+      "status": [
+        "Needs an account"
+      ],
+      "statusDetail": "Needs an account.",
+      "needs": "A Recap service/account containing recordings and a compatible OpenCode server; about 2–5 minutes. Recap's own plan terms apply; public price not verified. Each person must use their own account; a shared OpenCode pair is not a per-person isolation boundary.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "**Settings** → **Connections** → **Add a connection or skill** → search Recap → **Recap**. The Recap settings link takes you directly to setup if no connection is configured.",
+            "Enter the address of your own Recap server, starting with https://. Use the address your Recap administrator gave you, not the example shown in the field. Choose **Connect**, then follow your own Recap sign-in when offered.",
+            "Verify by asking for an allowed known recording, then check that a second isolated server/account cannot see the first's recordings."
+          ]
+        }
+      ],
+      "success": "A known recording/transcript returns for the signed-in account; another account/server does not see it.",
+      "fixes": [
+        "Couldn’t check the connection → retry from Connections; you don’t need to open the link again.",
+        "Missing results → confirm the recording exists in Recap and the account has rights.",
+        "Repeated auth → retry **Sign in** and verify callback.",
+        "Shared OpenCode pair that must be separate → use separate private servers/accounts."
+      ],
+      "agent": {
+        "check": "Read `GET /api/mcp`, `GET /api/mcp/resource` and `GET /api/integration` with `location[directory]` set on each to the project’s absolute path. Verify each response’s `location.directory` before checking Recap. A failed or mismatched read is not proof that Recap is absent. If unconfigured, link to its setup form and ask for the person’s own server address.",
+        "roles": "Person signs in/authorizes their own Recap account; agent can search that account.",
+        "data": "Recap search results reach the selected server and agent, and can be sent to the model; use your own account/server if conversations are private.",
+        "unverified": "Provider enrollment, multi-account isolation, and exact Recap plan price; confirm with two isolated accounts/servers."
+      },
+      "links": [
+        {
+          "label": "Connections: Recap",
+          "url": "unbound://settings/connections/recap"
+        },
+        {
+          "label": "Connections",
+          "url": "unbound://settings/connections"
+        }
+      ]
+    },
+    {
+      "id": "passwords",
+      "title": "Fill passwords and codes without putting them in chat",
+      "shortTitle": "Fill passwords and codes",
+      "ask": [
+        "password",
+        "passwords",
+        "1Password",
+        "one-time code",
+        "OTP",
+        "fill password",
+        "secret card",
+        "Passwords app"
+      ],
+      "summary": "Fills passwords and one-time codes into a form without putting the value in the chat, using a private card or a vault.",
+      "devices": "Request/response on Mac, iPhone, iPad; browser must be supported; Mac password prompt requires the Mac helper.",
+      "status": [
+        "A few taps",
+        "Needs a server",
+        "Advanced"
+      ],
+      "statusDetail": "Needs a server; Advanced to set up; once provisioned, A few taps per card.",
+      "needs": "Compatible server-side `@unbound/opencode-secret` installed/configured. Vault automation additionally needs the separate service, a 1Password vault/service-account grant, and scope approval. 1Password is paid (official US page showed Individual from $2.99/mo billed annually on 2026-12-31). Private card itself doesn't need 1Password. Under 2 minutes per card; 30–90 minutes for a new vault service.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "Ask the agent to fill a field already open.",
+            "In the conversation where it asks, check the service/account, enter the value privately on the card, and choose **Fill in** or **Not now**.",
+            "For 1Password, ask to connect it; the tool presents **Connect 1Password** → **Service account key** → **Connect**.",
+            "This is not a verified permanent **Settings** → **Connections** → 1Password button.",
+            "On a new-password card, **Make a strong password** is available; only say a password was saved if the result confirms it.",
+            "For a Mac window, the person answers privately; if the window closes/times out, reopen it and **Try again**."
+          ]
+        }
+      ],
+      "success": "The intended field fills and the site signs in after you submit; a wrong/expired code prompts a fresh card.",
+      "fixes": [
+        "Wrong/expired value → get a new one in the card.",
+        "Hidden/ambiguous/wrong-origin field → have the agent reopen the correct form and inspect it.",
+        "No vault/code service → use the private card (OTP may wait up to 45 seconds before asking) or fix the service.",
+        "Configured Gmail/Mac Messages can provide OTPs, but this isn't a universal inbox."
+      ],
+      "agent": {
+        "check": "`GET /api/plugin` for `unbound.secret`; native secret status tool if exposed. Never read or echo a filled value. A harmless test form confirms.",
+        "roles": "Person enters the secret/code or service-account key privately and approves the fill; agent can open the form and request the card.",
+        "data": "The vault key stays in the server's vault service; chats can use every login allowed in that vault. A filled page is still sensitive; don't claim the model can never read it. No shipped Apple Passwords or Bitwarden connector was established.",
+        "unverified": "Mac password helper, browser combinations, and fresh vault deployment; confirm on a disposable site/password field and a Mac dialog."
+      },
+      "links": []
+    },
+    {
+      "id": "imessage",
+      "title": "Read and send Messages from a signed-in Mac",
+      "shortTitle": "Read and send Messages",
+      "ask": [
+        "iMessage",
+        "Messages",
+        "texts",
+        "send a text",
+        "read messages",
+        "reply suggestions"
+      ],
+      "summary": "Lets agents read Messages from a signed-in Mac and, with approval, send a text from one of its conversations.",
+      "devices": "Agents are prompted from Mac/iPhone/iPad, but it requires a signed-in Mac in its owner's login session, macOS permissions, and a reachable OpenCode MCP host.",
+      "status": [
+        "Advanced"
+      ],
+      "statusDetail": "Needs a Mac and server; Advanced to set up",
+      "needs": "Operator-provisioned `imsg` LaunchAgent/socket and separate read/send MCP entries with outgoing approval; on the Mac: **Settings** → **Permissions** → **This Mac** → **Allow Mac access**, **Messages**, and macOS permissions (**Full Disk Access** for the actual `imsg` process, control of Messages for send, **Contacts** if name lookup is needed). Those switches alone do not install the MCP worker. About 20–60 minutes operator setup, 2–5 minutes permissions. Apple/carrier plan and model costs may apply; no public per-message rate confirmed.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "After operator setup, ask the agent for one known recent conversation and confirm the read.",
+            "For a separately authorized send, use one test recipient and check the Messages receipt.",
+            "For suggestions only, enable **Settings** → **Proactive** → **Suggestions for new texts** when shown."
+          ]
+        }
+      ],
+      "success": "A known conversation's contents appear correctly; an approved test send lands in Messages; suggestions never auto-send.",
+      "fixes": [
+        "Missing history → allow the actual helper in System Settings → Privacy & Security → **Full Disk Access**, check the Mac login session/socket and Messages account.",
+        "Send blocked → grant Messages automation and approve the tool action.",
+        "Ambiguous send → verify in Messages; do not repeat it.",
+        "Suggestions omit groups/short codes and depend on a usable Proactive model."
+      ],
+      "agent": {
+        "check": "`GET /api/mcp` for the iMessage read/send servers; native read tool for a known conversation. Never send as a check. Mac permissions are readable only on the Mac (Settings app / helper), not the remote API.",
+        "roles": "Person signs in to Messages on the Mac and grants macOS permissions; agent can read and request approval to send.",
+        "data": "Message bodies seen by tools go from the Mac to OpenCode; Proactive may send selected text to its model. The service Mac can differ from the hosted OpenCode server; the phone app cannot read its native Messages database.",
+        "unverified": "Live signed-in Mac read/SMS delivery and full setup on a fresh server; confirm with a test recipient and one read."
+      },
+      "links": [
+        {
+          "label": "Permissions",
+          "url": "unbound://settings/permissions"
+        },
+        {
+          "label": "Proactive",
+          "url": "unbound://settings/proactive"
+        }
+      ]
+    },
+    {
+      "id": "x",
+      "title": "Read and search X within a spending cap",
+      "shortTitle": "Read and search X",
+      "ask": [
+        "X",
+        "Twitter",
+        "search X",
+        "new posts",
+        "check X",
+        "X API"
+      ],
+      "summary": "Reads and searches X, and can check for new posts on a schedule within a local monthly spending cap. It does not post or like.",
+      "devices": "Mac, iPhone, iPad via configured OpenCode server.",
+      "status": [
+        "Needs an account",
+        "Advanced"
+      ],
+      "statusDetail": "Needs an account and a server; Advanced to set up.",
+      "needs": "Server operator adds `@unbound/opencode-x`; you need an X developer app/credentials (consumer key/secret or Bearer token) and API access. About 5–15 minutes after getting keys. X API is pay-per-use credits; Unbound's local monthly cap is separate from X billing. The package documents **Settings** → **Connections** → **Add a connection or skill** → **X**, but this is not a static preset/clean-install tile; verify it renders with the matching server + app.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "After the operator enables the package, open **Settings** → **Connections** → **Add a connection or skill** → **X** (or search X) and use the server-offered credential method (consumer key/secret or Bearer token) / **API key** → **Save API key** if shown; never put keys in chat.",
+            "Ask for a small read only with spending consent, or use a zero-spend status check. `x_settings` can open a limit card and report connection in supported clients."
+          ]
+        }
+      ],
+      "success": "Connection is reported and a small read/search returns posts; the local spending counter respects its cap.",
+      "fixes": [
+        "API auth rejected → check key format, app permissions, and X API access. `limit_reached` → wait or deliberately change the cap; don't blindly retry.",
+        "No new results → check query/time window vs cap.",
+        "If the tile is absent, the server package isn't installed or this app's directory doesn't list it."
+      ],
+      "agent": {
+        "check": "`GET /api/plugin` for `unbound.x`; native status tool / `x_settings` if exposed; read-only status (no spend) first.",
+        "roles": "Person creates X developer credentials and approves spending; agent can read/check status within the cap.",
+        "data": "Queries and results go through X to the server/model; credentials live with OpenCode on the server; local accounting applies only to reads through this plugin instance.",
+        "unverified": "Clean-install tile rendering, key flow, and a live X API read; confirm on a disposable X app/account with a small cap."
+      },
+      "links": [
+        {
+          "label": "Connections: X",
+          "url": "unbound://settings/connections/x"
+        },
+        {
+          "label": "Connections",
+          "url": "unbound://settings/connections"
+        }
+      ]
+    },
+    {
+      "id": "device-router",
+      "title": "Rent hosted iOS/Android simulators for testing",
+      "shortTitle": "Rent test phones",
+      "ask": [
+        "DeviceRouter",
+        "iOS simulator",
+        "Android emulator",
+        "test on a phone",
+        "rent a device"
+      ],
+      "summary": "Rents hosted iOS simulators or Android emulators from a provider for testing; it is not a link to your own phone.",
+      "devices": "Mac, iPhone, iPad can sign in/request work through a compatible server; the simulator runs at the provider.",
+      "status": [
+        "Needs an account",
+        "Advanced"
+      ],
+      "statusDetail": "Needs an account and a server; Advanced to set up.",
+      "needs": "Server with `@unbound/opencode-device-router`, optional pinned CLI via npm, and a DeviceRouter account. About 5–15 minutes to sign in/list; building a compatible project takes longer. Provider bills rentals; exact pricing not verified. Connection does not allow spending by itself.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "After the operator enables the package: **Settings** → **Connections** → **Apps** → DeviceRouter → **Sign in**; use **Copy** for the short code and **Open sign-in**/**Continue sign-in**, approve in the browser.",
+            "Check Signed in until the shown expiry; ask the agent for `device_router` status or list (no rental).",
+            "Only with explicit owner agreement on time and dollar cap, rent a device, then check a screenshot and return/cost receipt."
+          ]
+        }
+      ],
+      "success": "Signed in with a visible expiry, status or list returns offers without spending, and a capped rental returns a screenshot and receipt.",
+      "fixes": [
+        "`signed_out` → sign in again. `no_access`/`needs_account`/`no_balance` → resolve in the provider account; don't rent automatically.",
+        "Wrong simulator/SDK, orientation, or foldable → consult offers/supported capabilities.",
+        "Don't interpret an unconfirmed release as stopped."
+      ],
+      "agent": {
+        "check": "Native `device_router` status/list (no rental) is the read-only check; `GET /api/plugin` confirms package active.",
+        "roles": "Person approves provider account, spend cap, and any rental; agent can list offers and run within the cap.",
+        "data": "Credentials/receipts stay on the server; app builds go to the rented provider.",
+        "unverified": "Live sign-in/rental and exact price; confirm with a zero-spend list and one explicitly capped test."
+      },
+      "links": [
+        {
+          "label": "Connections: DeviceRouter",
+          "url": "unbound://settings/connections/device-router"
+        },
+        {
+          "label": "Connections",
+          "url": "unbound://settings/connections"
+        }
+      ]
+    },
+    {
+      "id": "dictation",
+      "title": "Speak into an editable draft instead of typing",
+      "shortTitle": "Dictate a message",
+      "ask": [
+        "dictation",
+        "speech to text",
+        "microphone",
+        "transcribe",
+        "talk instead of type",
+        "Apple dictation",
+        "Cohere Transcribe"
+      ],
+      "summary": "Turns speech into an editable draft that you can review and send yourself, using Apple dictation, a server model or a cloud provider.",
+      "devices": "Mac, iPhone, iPad.",
+      "status": [
+        "A few taps",
+        "Needs an account",
+        "Needs a server"
+      ],
+      "statusDetail": "A few taps for Apple dictation (after microphone permission/language assets); Needs a server for private transcription; Needs an account for cloud.",
+      "needs": "Paired online workspace to change settings; microphone permission; supported Apple language/assets. Apple on-device: free, nothing to set up. Private transcription: server admin configures Cohere Transcribe 2 in OpenCode's base/global configuration (not per project); compute/hosting is yours. Cloud: OpenAI API key and a selected transcription model; OpenAI bills the API account. About 1–3 minutes for Apple, ~5 after the private endpoint exists, ~3–10 with a cloud key.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "Tap the house → **Dictation**.",
+            "Under **On this iPhone** / **On this iPad** / **On this Mac**, choose **Apple**; or select a configured model under **Your server**.",
+            "Under **Cloud**, choose **OpenAI** (the row says **Needs an API key** when missing) → **Use an API key** → **API key** → **Save API key**, then pick the available transcription model.",
+            "**Add another model** opens Connections.",
+            "Tap **Try it**, speak, tap **Stop**, and see text without sending.",
+            "In chat, tap the mic (**Start dictation**), speak, and tap again to finish; **Send** while recording finishes first and withholds sending if recovery is incomplete.",
+            "Drafts support up to 30 minutes; interrupted/failed transcription can leave audio for **Try again**."
+          ]
+        }
+      ],
+      "success": "**Try it** produces the known words without sending, and a chat dictation becomes an editable draft that sends when you choose.",
+      "fixes": [
+        "Mic/speech permission denied → allow in device settings.",
+        "Apple language assets missing → get online and tap **Try it**, or pick another supported language/model.",
+        "Model unavailable/loading or mic busy → reconnect/check provider, end an active Live voice call if it holds the mic, select the model explicitly, then **Try again**.",
+        "Apple is not an automatic fallback when a server/cloud model fails."
+      ],
+      "agent": {
+        "check": "Server transcription model can be checked in `/api/config`/model catalog; dictation choice and microphone permission are app-local (not in the server API). A harmless transcription test requires audio; ask the person.",
+        "roles": "Person grants microphone/speech permission, chooses Apple/server/cloud, and enters any API key; agent can inspect server model config and explain choices.",
+        "data": "Apple audio stays on device (language assets may download). Private/cloud audio goes through OpenCode transcription to the selected processor; OpenAI/private host handles it accordingly. Protected retry recordings are local temporarily.",
+        "unverified": "Long/locked-screen Apple on-device dictation, physical microphone permission, and private Cohere setup on a fresh server; confirm with a known phrase on a real device and a 30-minute draft."
+      },
+      "links": [
+        {
+          "label": "Dictation",
+          "url": "unbound://settings/dictation"
+        }
+      ]
+    },
+    {
+      "id": "live-voice",
+      "title": "Talk live with the chat (ChatGPT Live / GPT Live)",
+      "shortTitle": "Talk live",
+      "ask": [
+        "live voice",
+        "voice call",
+        "talk to Unbound",
+        "GPT Live",
+        "ChatGPT Live",
+        "voice mode",
+        "waveform"
+      ],
+      "summary": "Starts a two-way spoken call in a chat using a supported OpenAI live model and your own OpenAI API key.",
+      "devices": "Mac, iPhone, iPad (with microphone/audio). Watch calls are separate (`watch`).",
+      "status": [
+        "Needs an account",
+        "Advanced"
+      ],
+      "statusDetail": "Needs an account and a server; Advanced to set up.",
+      "needs": "An OpenCode experimental voice/GPT Live model with `openai-live`/WebRTC support in the current chat's directory, your own OpenAI API key that can use a GPT Live model, microphone permission, and network. OpenAI receives call audio and bills the connected API account separately from any ChatGPT/Claude subscription; app warning: “OpenAI processes what you say and charges your API account.” The text work request also uses the chat model. About 3–10 minutes after API credentials.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "Connect OpenAI: **Settings** → **Connections** → **Models** (or **Sign in to a model provider**) → **OpenAI** → **Use an API key** → **Save API key**.",
+            "Open the chat, leave the composer empty, and tap the waveform **Live voice**.",
+            "If not configured, the app says: “Live voice needs a GPT Live model. Connect OpenAI with an API key that can use it, then try again.” During the call use **Mute** / **Unmute** and **End live voice**.",
+            "In another chat, **Move here** explicitly changes where later requests go; browsing alone does not.",
+            "Optional preferences: **Settings** → **Voice** → **Live calls** → **Voice** → **Choose a voice**, **Talking speed** (Slower/Normal/Faster), **Reply timing** (Patient/Normal/Quick), **Style**, **Call feedback**; they affect the next call."
+          ]
+        }
+      ],
+      "success": "You hear a spoken reply and a harmless request (for example “What is in the current project's README first line?”) appears in the original chat; captions, if supported, appear under **Voice call captions** after hangup.",
+      "fixes": [
+        "No eligible model → confirm the OpenAI API key/credit and a supported GPT Live model in the current directory, check **Connections**, then **Try again**.",
+        "Mic denied/another recording → grant access, stop the other recording/call, retry.",
+        "Interrupted/backgrounded without Live Activity → reconnect and deliberately start a new call; it is not silently restarted.",
+        "If the waveform is missing, the build has live calls hidden (base portable build hides Voice settings) or the server doesn't offer the model; check the exact public build."
+      ],
+      "agent": {
+        "check": "`GET /api/info`/model catalog and `/api/config` for an `openai-live`/WebRTC-capable model in the directory; `GET /api/provider` for OpenAI; `GET /api/plugin` not relevant. App-local Voice visibility/mic cannot be verified remotely. Don't initiate a paid call as a check.",
+        "roles": "Person adds the OpenAI API key/credit, grants microphone permission, and starts/ends the call; agent can inspect model availability.",
+        "data": "OpenAI receives call audio; the app discards call audio. Local captions may be saved in the project under `History/Voice` if project writes are allowed. A separate text model also receives the resulting work request/context.",
+        "unverified": "A real microphone/audio call on a signed Mac/iPhone; exact public-release availability. The current Mac build includes the WebRTC framework, notices and code; a portable build may hide voice surfaces. Confirm on the exact signed public build with a real OpenAI API key."
+      },
+      "links": [
+        {
+          "label": "Voice",
+          "url": "unbound://settings/voice"
+        },
+        {
+          "label": "Connections: Models",
+          "url": "unbound://settings/connections/models"
+        }
+      ]
+    },
+    {
+      "id": "phone-line",
+      "title": "Call a private telephone number tied to one chat",
+      "shortTitle": "Call by phone",
+      "ask": [
+        "phone number",
+        "call Unbound",
+        "Twilio",
+        "phone gateway",
+        "dial in",
+        "voice-only gateway"
+      ],
+      "summary": "Lets an allowlisted mobile phone call a private Twilio number and talk to one fixed OpenCode conversation. It is separate from in-app live voice.",
+      "devices": "Any telephone handset that can dial; setup is server/operator side.",
+      "status": [
+        "Advanced"
+      ],
+      "statusDetail": "Advanced; operator setup only, not in-app Connections or generally enabled.",
+      "needs": "Private plugin/bridge deployment, Twilio Voice number/account + signed webhook, OpenAI Realtime API, dedicated HTTPS ingress (for example a Cloudflare Tunnel hostname), and private enrollment of caller/PIN. Estimate hours to provision. Twilio bills the number/usage and OpenAI bills Realtime API usage; exact rates not verified. No live install or public availability verified; an offline fixture exists.",
+      "steps": [
+        {
+          "heading": "operator",
+          "items": [
+            "Follow the phone plugin's split-deployment guide; don't use the old prototype.",
+            "Configure Twilio webhook/allowlist, OpenAI Realtime credential, ingress, and the existing conversation.",
+            "Then dial the allowed number, enter the private keypad PIN only if prompted, listen for the greeting, ask a benign distinctive question, and confirm it appears both on the call and in the configured chat."
+          ]
+        }
+      ],
+      "success": "The allowlisted caller reaches the configured chat; unrecognized numbers are denied; wrong PIN locks after attempts.",
+      "fixes": [
+        "Unrecognized number denied → add the caller privately; no greeting/audio → operator checks the WebSocket/private bridge, budget, and provider state; missing carrier verification → operator checks ingress/PIN policy.",
+        "Ownership input cards stay in the app; SMS is not supported by this pilot; audio is not saved by the transport."
+      ],
+      "agent": {
+        "check": "No clean app/server API check is established; operator checks the plugin/bridge/gateway service status directly (read-only) on the server. Don't place a call as a check.",
+        "roles": "Person/operator owns Twilio/OpenAI accounts, allows the number, sets the PIN, and deploys the bridge; agent can check service status if permitted.",
+        "data": "Call audio goes through Twilio/OpenAI/your bridge to the configured chat; it is not saved by the transport. The fixed conversation model receives the request.",
+        "unverified": "Live phone call, public install path, provider pricing, and fresh deployment; confirm with an isolated number and allowlisted test handset."
+      },
+      "links": []
+    },
+    {
+      "id": "live-activity-share",
+      "title": "Keep a live session on the Lock Screen and share content to Unbound",
+      "shortTitle": "See work on the Lock Screen",
+      "ask": [
+        "Live Activity",
+        "Dynamic Island",
+        "Lock Screen",
+        "share sheet",
+        "send to Unbound",
+        "share link to chat",
+        "Share Extension"
+      ],
+      "summary": "Shows an active dictation or live call on the Lock Screen and lets you share files, links or text from other apps into a chat.",
+      "devices": "iPhone/iPad; Dynamic Island only on supported iPhone hardware.",
+      "status": [
+        "A few taps"
+      ],
+      "statusDetail": "A few taps (part of the base iOS build once dictation/call works or the app is paired).",
+      "needs": "iOS/iPadOS permissions for Live Activities/notifications where needed; paired server for Share. No extra fee beyond the active speech/call or model route. About 1 minute.",
+      "steps": [
+        {
+          "heading": "Live Activity",
+          "items": [
+            "Start normal dictation or an eligible Live voice call in Unbound; background/lock the phone, tap the activity to return, or tap **Stop**.",
+            "It shows the current chat/detail and time.",
+            "Share sheet: in another app choose **Share** → **Unbound**, select a chat under **Send to** (or **All chats**), optionally add **Add a message**, then **Send**."
+          ]
+        }
+      ],
+      "success": "The Lock Screen activity appears/updates and stops or returns to the right chat; a shared file/link arrives in the exact conversation and is visible there.",
+      "fixes": [
+        "No Live Activity → allow Live Activities for Unbound; if removed/disabled mid-session it stops; leaving during call setup cancels.",
+        "Share target missing → open Unbound first (pair/launch), then retry.",
+        "Unsupported content or more than 10 items → try fewer supported items.",
+        "Missing chats → bring up private network/pairing and **Try again**."
+      ],
+      "agent": {
+        "check": "Server session/attachment read APIs can confirm the item landed; Live Activity and share UI are device-local and not remotely visible.",
+        "roles": "Person starts dictation/call and picks the app/chat in Share; agent can verify the conversation received it.",
+        "data": "Lock Screen text may reveal the chat label; shared items go to the paired server/conversation and can be read by its model.",
+        "unverified": "Physical Lock Screen/Dynamic Island and share-sheet flows; confirm on supported iPhone/iPad with a disposable chat and a harmless image/link."
+      },
+      "links": [
+        {
+          "label": "Notifications",
+          "url": "unbound://settings/notifications"
+        }
+      ]
+    },
+    {
+      "id": "widgets",
+      "title": "Home and Lock Screen shortcut widgets",
+      "shortTitle": "Use widgets",
+      "ask": [
+        "widget",
+        "Home Screen",
+        "Lock Screen widget",
+        "Launcher widget",
+        "Needs you",
+        "Activity widget",
+        "Live voice widget"
+      ],
+      "summary": "Adds Home Screen and Lock Screen widgets for launching a project, checking what needs you, or starting live voice.",
+      "devices": "iPhone/iPad on supported OS.",
+      "status": [
+        "A few taps",
+        "Advanced"
+      ],
+      "statusDetail": "Advanced for distributor/signing; A few taps once the companion build is installed/signed.",
+      "needs": "A companion-enabled signed build with the widget extension profiles/App Group. In the checked-in base project, `CompanionFeatures.yml` is disabled, so building/TestFlight of the base app alone does not include widgets or Watch. The extensions must be included when the companion build is made. No separate widget fee; Apple signing and optional voice/provider costs are separate. About 2–5 minutes once signed.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "On the Home Screen use Apple's widget picker to add **Unbound** → **Launcher** (medium), **Needs you**, or **Activity** (small); on a supported Lock Screen add **Live voice** in the system widget editor.",
+            "In Unbound: **Settings** → **General** → **Home Screen widgets** → **Share widget details** to expose project labels/counts; hold a sidebar project → **Choose for Launcher widget** (undo with **Remove from Launcher widget**).",
+            "Launcher offers **Message**, dictation shortcut **Open dictation in chat**, and **Start live voice**.",
+            "For the standalone shortcut routing: **Settings** → **Voice** → **Widgets** → **Start voice in** → **Everything** / **Last used for voice**."
+          ]
+        }
+      ],
+      "success": "Tapping a control opens the correct project/app section; a known count matches within the snapshot and shows an As of time.",
+      "fixes": [
+        "Missing widget/control → validate a companion-enabled signed archive with the right extensions/profiles/App Group.",
+        "Generic label/**Open to check** → enable **Share widget details**, open the paired app to refresh, or choose a favorite project.",
+        "Live shortcut can't talk → check eligible model/unlocked device/Live voice prerequisites; try from inside the app."
+      ],
+      "agent": {
+        "check": "No server API for widgets. Agent can inspect server pairing/model availability; the person verifies the widget on device.",
+        "roles": "Person installs/configures widgets and toggles sharing; agent can help with server/voice prerequisites.",
+        "data": "Widget counts are device-local snapshots, not live server polling; project labels/counts are shared with the widget extension only after **Share widget details**. Live voice audio follows the call data rules.",
+        "unverified": "Widget picker/deep links on real signed iPhone/iPad and the public companion build; confirm on a registered device."
+      },
+      "links": [
+        {
+          "label": "General",
+          "url": "unbound://settings/general"
+        },
+        {
+          "label": "Voice",
+          "url": "unbound://settings/voice"
+        }
+      ]
+    },
+    {
+      "id": "watch",
+      "title": "Read/reply and take calls from Apple Watch",
+      "shortTitle": "Use your Apple Watch",
+      "ask": [
+        "Apple Watch",
+        "Watch app",
+        "watch face",
+        "complication",
+        "approve on Watch",
+        "Talk live on Watch"
+      ],
+      "summary": "Lets an Apple Watch read and reply to chats, answer supported approval requests, and make live calls from its own network connection.",
+      "devices": "Apple Watch paired with iPhone (watchOS 26.0 target in this revision).",
+      "status": [
+        "Advanced"
+      ],
+      "statusDetail": "Advanced; needs a companion build signed with the Watch app and an operator-provided HTTPS address",
+      "needs": "A signed companion build, app installed on a near/unlocked paired iPhone and supported Watch, and an approved HTTPS origin the Watch can reach independently (the Watch cannot join Tailscale in this design). The phone discovers OpenCode's remote address via `/api/info` or the server's `watch-address`, redeems a separate server token, and hands it to the Watch. Optional calls need an OpenAI API-billed model with WebSocket, not just WebRTC, and Watch mic access. Provisioning separately; about 5 minutes once signing/routing are ready. Ordinary chat bills the selected provider; no additional Watch UI fee confirmed.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "Open Unbound on Watch → **Connect your Watch** → **Connect**.",
+            "Select a chat → **Message**; tap a **Needs you** row to answer a supported form or use **Allow once** / **Always allow** / **Don’t allow**.",
+            "Some forms say **Answer this one on your iPhone**.",
+            "For voice, use **Talk** on home or **Talk live** in chat, with **Mute** / **Unmute**, **End call**, and **Try again** where shown.",
+            "On an eligible watch face, add Unbound (open) or **Live voice** (call) complications."
+          ]
+        }
+      ],
+      "success": "Recent chat appears, a reply sends, one supported decision can be handled, and Watch networking works when the nearby iPhone is off/dependent network is unavailable; optional call returns audio.",
+      "fixes": [
+        "**Connect again** / **Try again** after unlocking/bringing the phone near or opening its paired app.",
+        "“This server isn’t set up for a Watch yet” → operator checks the Watch-specific public HTTPS origin (not a tailnet-only address).",
+        "No live model → check WebSocket-capable model/catalog and API account."
+      ],
+      "agent": {
+        "check": "Server pairing/session APIs can show the Watch token/session if exposed, but Watch pairing/network is device-local; operator checks the watch origin/service.",
+        "roles": "Person pairs/connects the Watch and approves prompts; operator provisions the reachable HTTPS origin and (if needed) tunnel.",
+        "data": "Watch uses its own server token and reaches the configured HTTPS origin; chats/approvals stay on the server. Exposing a private server publicly is an operator decision and can expose all of OpenCode behind its auth; do not expose an everyday private server casually. Call audio goes to OpenAI.",
+        "unverified": "Physical watch pairing, standalone networking, approvals, calls, and complications; confirm on an actual Watch with a disposable server."
+      },
+      "links": []
+    },
+    {
+      "id": "notifications",
+      "title": "Get alerts on iPhone/iPad when work finishes or needs you",
+      "shortTitle": "Get an alert",
+      "ask": [
+        "notifications",
+        "push alerts",
+        "alert me",
+        "notify me",
+        "Every reply",
+        "Only what needs me",
+        "Quiet Alerts",
+        "APNs"
+      ],
+      "summary": "Sends iPhone and iPad alerts when replies finish or a conversation needs you; tapping an alert opens that conversation.",
+      "devices": "iPhone and iPad receive; Mac can pair/use chats but does not get these push alerts.",
+      "status": [
+        "A few taps",
+        "Needs a server",
+        "Advanced"
+      ],
+      "statusDetail": "Needs a server; Advanced to set up; after a relay is provisioned, A few taps per device.",
+      "needs": "A supported private HTTPS-paired OpenCode server with native push configuration, a private Apple delivery relay with authorized APNs credential/signing topic and correct identity, matching signed APNs entitlement/topic, and iOS notification permission. No hosted relay is included. The user/operator needs their own paid Apple Developer team and own relay deployment (using the private relay setup), or must use a distributor's relay if one is offered. Apple/host/network costs are separate; no separate Unbound per-alert fee is evidenced. About 1–3 minutes per device once deployed; 30–90+ minutes infrastructure.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "On each device: **Settings** → **Notifications** → **On this device** and allow Apple's permission.",
+            "The setup checklist may offer **Enable notifications**; an onboarding card may say **Allow notifications**.",
+            "Choose **Send me** → **Everything** or **Only what needs me**.",
+            "Per project: open its name/icon → **Notifications** → **Notify me about this [project/channel]** → **Every reply** / **Only what needs me**.",
+            "Optional **Unbound Quiet Alerts** suppresses alerts for the conversation already visible/some replies; **Proactive** → **Quiet hours** is separate.",
+            "Test with a disposable project set to **Every reply**, send a prompt, lock the phone, confirm one alert, and tap it to open the same chat."
+          ]
+        }
+      ],
+      "success": "A real alert arrives while the chat is closed and opens the right conversation; toggling off suppresses it.",
+      "fixes": [
+        "No secure connection → pair with correct private `https` URL.",
+        "OS denied → use **Open Settings**, allow notifications, check Focus/preview.",
+        "Device missing/relay failure → retry enrollment, check the selected HTTPS origin/network account, operator checks relay/APNs topic/environment; the checklist may say “This server couldn’t deliver alerts…”.",
+        "No alert while expecting one → check both device and project levels, Quiet Alerts/visible chat, Focus, and Quiet hours.",
+        "Lock screen defaults to generic encrypted payload; don't promise it always immediately clears old alerts."
+      ],
+      "agent": {
+        "check": "App-local permission/enrollment; server side can verify push configuration/paired device if an admin API exists, and `/api/info` shows server health. Agent cannot verify Apple banner delivery.",
+        "roles": "Person taps allow notifications and approves Apple signing/relay provisioning (or distributor); agent/operator can check server/relay logs (without reading payloads).",
+        "data": "Stock OpenCode chooses recipients and encrypts content; the relay/Apple receive a generic notification plus encrypted data; the device extension decrypts title/preview. Apple never gets the plaintext from the app's encrypted payload in this design, but the relay/Apple still see metadata.",
+        "unverified": "Actual APNs delivery, background/force-quit behavior, and any hosted relay on the public release. The server guide's current test build note says push alerts are not yet delivered; code supports private relay. Confirm on a physical iPhone with a disposable server + relay."
+      },
+      "links": [
+        {
+          "label": "Notifications",
+          "url": "unbound://settings/notifications"
+        },
+        {
+          "label": "Project: Notifications",
+          "url": "unbound://settings/project/notifications"
+        }
+      ]
+    },
+    {
+      "id": "lost-device",
+      "title": "Stop alerts and inspect sign-ins for a lost device",
+      "shortTitle": "Handle a lost device",
+      "ask": [
+        "lost iPhone",
+        "lost device",
+        "stop alerts",
+        "sign out devices",
+        "reset sign-ins",
+        "Find My"
+      ],
+      "summary": "Stops server alerts to a lost device and points to the controls for removing its network access or resetting all sign-ins.",
+      "devices": "Mac, iPhone, iPad settings; works with a reachable server and eligible remote push.",
+      "status": [
+        "A few taps",
+        "Advanced"
+      ],
+      "statusDetail": "A few taps if reachable; server-wide sign-out is Advanced admin.",
+      "needs": "Paired server reachable, eligible device enrollment. No fee shown; about 1–3 minutes.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "**Settings** → **Lost device** → [device] → **Stop alerts to this [device]**; use **Refresh devices** and confirm the device no longer gets server alerts.",
+            "For network access: in the Tailscale admin console open Machines → the lost device's menu → Remove → Remove machine; open **Find My** for Apple-side lost mode or erase. Removing the machine from Tailscale blocks the network route but doesn't clear OpenCode sign-in.",
+            "If sign-in may be exposed: **How to reset all sign-ins** / run `sudo unbound-server reset-sign-ins` on the server (it restarts OpenCode and signs out every paired device), then run `sudo unbound-server pair` for each device you still have."
+          ]
+        }
+      ],
+      "success": "The lost device disappears/stops receiving alerts after refresh; removed Tailscale device can't reach the server; reset-sign-ins invalidates old pairing tokens.",
+      "fixes": [
+        "No device listed → check the paired server and **Refresh devices**.",
+        "Still has network access → remove it in Tailscale and rotate server sign-ins; use Find My for Apple controls.",
+        "Remember a paired device previously had full server access; reset sign-ins if you suspect exposure."
+      ],
+      "agent": {
+        "check": "Server admin can list paired/session tokens or run reset-sign-ins only when the person asks; app's Lost device page is app-local. Read-only checks must not revoke anything without consent.",
+        "roles": "Person opens Lost device/Tailscale/Find My and confirms removal; admin runs `reset-sign-ins`.",
+        "data": "Revoking alerts does not wipe the phone or its local app data; reset-sign-ins restarts OpenCode and invalidates all paired tokens. Chats remain on the server.",
+        "unverified": "Live lost-device list/push unregistration and reset on the public server; confirm with a disposable paired device."
+      },
+      "links": [
+        {
+          "label": "Lost device",
+          "url": "unbound://settings/lost-device"
+        },
+        {
+          "label": "Server",
+          "url": "unbound://settings/server"
+        }
+      ]
+    },
+    {
+      "id": "artifacts",
+      "title": "Make pages, decks, documents, and interactive artifacts; comment and send copies",
+      "shortTitle": "Make pages and decks",
+      "ask": [
+        "artifact",
+        "Make",
+        "Make an artifact",
+        "create a page",
+        "slide deck",
+        "document",
+        "interactive page",
+        "review revision",
+        "comment on artifact",
+        "send a copy"
+      ],
+      "summary": "Creates private pages, decks, documents and interactive artifacts in a project, keeps revisions, and sends owner comments back to the chat.",
+      "devices": "Mac, iPhone, iPad.",
+      "status": [
+        "Works right after install",
+        "A few taps"
+      ],
+      "statusDetail": "Works right after install on a fresh Mac workspace (plugin seeded); a paired older server may need Unbound Artifacts installed. Creating/commenting is A few taps; creation time varies.",
+      "needs": "Native OpenCode artifact API and the owning project/server; optional **Settings** → **Connections** → **Plugins** → **Unbound Artifacts** → **Install** for the Make skills and verified revision capture. Chat model provider bills ordinary use; the local artifact feature has no separate fee. About 1–3 minutes to start; generation/render time varies.",
+      "steps": [
+        {
+          "heading": "create",
+          "items": [
+            "Open the owning project → **Artifacts** (the tab/page label; some agent/plugin copy calls it **Make**) → **New artifact** (+) if the idea box isn't showing.",
+            "Choose an **Artifact type** (for example **Web page**, **Document**, **Presentation**, **Spreadsheet**, **Design**, **Whiteboard**, **Motion**, **Data**), enter **Describe your idea**, then **Send** (or **Add to chat draft** and review/send in chat).",
+            "Reopen the result in the chat card or **Artifacts**; **Project files** is separate.",
+            "A normal file written to the project is not a native artifact."
+          ]
+        },
+        {
+          "heading": "owner comments",
+          "items": [
+            "In the artifact preview tap **Comment**, then tap a part or select words; type or dictate **What should change?**, and choose **Add comment** (or **Save** when editing).",
+            "For a whole page where offered, use **Add a note**.",
+            "Tap **Send to chat**; look in the originating chat under Comments on the artifact.",
+            "Interactive answer artifacts have a separate **Send answers** action and report **Answers sent**."
+          ]
+        },
+        {
+          "heading": "send a copy",
+          "items": [
+            "Open an artifact → **Share** (sometimes under **File options**) → **Send a copy** → choose a system share destination.",
+            "Pin an item with **Pin** if you want it handy.",
+            "A copy can be forwarded and is not revocable; it does not give access to the server."
+          ]
+        }
+      ],
+      "success": "The deliverable opens in **Artifacts** with its preview/type, revisions appear where supported, **Send to chat** adds Comments on the artifact to the owning chat, and a shared copy opens outside the app.",
+      "fixes": [
+        "Empty list → check the owning project/workspace and **Refresh**/**Try again**.",
+        "Only a disk file → ask the agent to publish through the native artifact API.",
+        "Plugin says **Configured** rather than **Installed** → use **Check status**; don't reload the server casually.",
+        "Can't mark an exact target → use whole-page **Add a note**; earlier revision → choose **Open version [number]**; destination chat archived/deleted → it can't receive the comment.",
+        "Delivery uncertain → **Retry** the existing review (it checks whether it arrived) and inspect chat before resending.",
+        "Unsupported preview → **File options** → **Share** or open the original in a compatible app."
+      ],
+      "agent": {
+        "check": "Read `GET /api/experimental/artifacts` and `GET /api/plugin` with `location[directory]` set on both to the project’s absolute path. Verify each response’s `location.directory` matches before reporting the artifact library or active `unbound.artifacts`. Don’t edit, delete or share from a check.",
+        "roles": "Agent creates/updates artifacts through native artifact tools and can read comments/revisions; person reviews, taps **Comment**/**Send to chat**, and chooses where a copy goes.",
+        "data": "Artifact payloads and files stay on the paired server/project; revisions are archived under the project's `Artifacts/Versions/<title> - <10 hex>/Revision N/` with a manifest. A **Send a copy** goes wherever the system share sheet sends it; a public link is separate (`public-links`). Captions/comments reference the exact version/snapshot; owner comments are not visible to artifact visitors unless you send them elsewhere.",
+        "unverified": "Real artifact creation/revision/comments on a signed iPhone/iPad and fresh public server; confirm with a disposable page and a comment back to chat."
+      },
+      "links": [
+        {
+          "label": "Connections: Plugins",
+          "url": "unbound://settings/connections/plugins"
+        }
+      ]
+    },
+    {
+      "id": "public-links",
+      "title": "Share an artifact with a link, specific people, or visitor comments",
+      "shortTitle": "Share a page",
+      "ask": [
+        "share link",
+        "public link",
+        "send a page to someone",
+        "guest access",
+        "specific people",
+        "visitor comments",
+        "stop sharing",
+        "Cloudflare"
+      ],
+      "summary": "Publishes a reviewed snapshot of an artifact at a web link, optionally limited to named email recipients, with optional visitor comments.",
+      "devices": "Owner on Mac/iPhone/iPad; visitors in a web browser.",
+      "status": [
+        "A few taps",
+        "Needs a server",
+        "Advanced"
+      ],
+      "statusDetail": "Needs a server; Advanced to set up for setup; then A few taps per artifact. Named sharing and visitor comments are further operator deployments.",
+      "needs": "Optional public hosting plugin (`@unbound/opencode-public-links`; named sharing uses `@unbound/opencode-named-links`) configured on the server, a Cloudflare account/credentials, and hosting setup. The app says a free Cloudflare account is needed; Cloudflare Workers free plan is 100k requests/day and paid usage/domain/DNS may cost. Public links: ~30–90 min operator setup, 1–3 minutes per artifact. Named sharing/visitor route: initial setup hours; each invite 1–3 minutes. Not verified for public rollout.",
+      "steps": [
+        {
+          "heading": "public link",
+          "items": [
+            "**Artifacts** → artifact → **Share** → **Public link** → **Create public link** → **Copy** (or **Send link**).",
+            "Review the snapshot before publishing.",
+            "Check in a signed-out browser; create a new link after selecting another version with **Show them version [number]** / **Show them this version**.",
+            "Stop with **Stop sharing**; if closure is incomplete, use **Retry cleanup**."
+          ]
+        },
+        {
+          "heading": "specific people, where offered/configured",
+          "items": [
+            "**Share** → choose the option for **Specific people** (or change **Who can open** to **Specific people**) → **Add person** → **Email address** → **Add person** → **Send link**.",
+            "Recipients open the link and use an email code.",
+            "**Remove access** removes only that person; switching **Who can open** modes asks **Create new link** and stops the old link.",
+            "A cap of 40 named recipients across artifacts is enforced; removing access does not free a place immediately."
+          ]
+        },
+        {
+          "heading": "visitor comments, guarded/named links",
+          "items": [
+            "**Share** → **Allow comments**; guests leave private-to-owner notes.",
+            "Owner opens **Visitor comments** → **Open** / **Done**, selects notes, then **Send to chat** / **Send [count] comments to chat**.",
+            "Visitor names on public links are unverified; named email can be verified."
+          ]
+        }
+      ],
+      "success": "A signed-out browser opens the intended snapshot; people not on the named list cannot open a named link; stopping sharing makes a fresh open fail; a harmless visitor comment appears only in the owner panel and transfers to the intended chat. Already-open/downloaded copies cannot be revoked.",
+      "fixes": [
+        "“Public links aren’t set up on this server yet” → operator configures hosting, not an OAuth connection.",
+        "Uncertain link state → **Try again** and inspect before recreating; **Retry cleanup** if closure was unfinished.",
+        "Legacy external publication can be delete-only; don't confuse it with guarded publish/stop controls.",
+        "Wrong recipient/no email code → check exact address, resend only if offered; **Specific people** isn’t offered → named sharing isn’t available; don’t make the link public as a fallback.",
+        "At the 40-recipient cap, removing access may not free a slot immediately."
+      ],
+      "agent": {
+        "check": "`GET /api/plugin` for public/named links active; native artifact publication metadata via artifact read; `GET /api/info` server state. Do not create/stop links or send invites as a check.",
+        "roles": "Person reviews the snapshot, chooses public vs named, shares the link, and approves Cloudflare setup/admin; agent can prepare the artifact and explain state. Operator provisions the extra named-sharing authority/visitor route.",
+        "data": "Public link uploads a static subset of referenced files to Cloudflare/hosting; visitors don't access the server. Named-link content goes to the configured authority; guest email goes only to the applicable Access/authority, not the chat unless the owner sends feedback to chat. Once published/downloaded, it is outside app control.",
+        "unverified": "Live Cloudflare publishing, named guest flow, email-code delivery, visitor comments, and exact public/visitor labels; confirm on a disposable server with a harmless page and clean browsers."
+      },
+      "links": []
+    },
+    {
+      "id": "chrome-bridge",
+      "title": "Let a conversation use your signed-in Chrome browser",
+      "shortTitle": "Use signed-in Chrome",
+      "ask": [
+        "Chrome",
+        "browser",
+        "Chrome bridge",
+        "share a tab",
+        "browser extension",
+        "use my logged-in browser"
+      ],
+      "summary": "Lets a conversation read a Chrome tab you share from a Mac, or open tabs on sites you allow, using your existing browser sign-ins.",
+      "devices": "Mac only for setup/browser host; a paired iPhone/iPad or Mac can chat with the same server.",
+      "status": [
+        "A few taps",
+        "Advanced"
+      ],
+      "statusDetail": "A few taps once the prerequisite below is met; Advanced for the first setup for first setup (about 5–12 minutes).",
+      "needs": "Mac build with the bundled extension, a compatible OpenCode Client MCP on the same server, Chrome profile connected, and per-site permission. Optional **Unbound Chrome** plugin adds discovery/skill; it doesn't connect a Mac itself. No bridge fee shown; Chrome profile sites, selected model, and hosting have their own costs. The bridge needs a normal Mac build with the bundled extension.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "On the Mac: **Settings** → **Connections** → **Apps** → **Chrome** → **Chrome Bridge** (also **Computer** → **Chrome Bridge** where supported).",
+            "Choose **Open Chrome** or **Copy Extensions address**; open `chrome://extensions`, turn on Developer mode, drag the **Unbound Chrome** folder from **Show in Finder** or use Load unpacked.",
+            "In Chrome's Extensions menu open **Unbound for Chrome** → **Connect this profile** (or **Try again**).",
+            "For a specific tab: extension Share this tab, then Unbound **Share Chrome Tab…**, paste into the 16-character share code → **Claim Tab**; confirm **Tab linked**.",
+            "**Insert into conversation draft** is optional.",
+            "For sites, use Allow this site in the extension, not all sites.",
+            "Ask the chat to read a benign element on the shared/allowed tab."
+          ]
+        }
+      ],
+      "success": "The tab shows **Tab linked** and the chat can read a benign page element or open an allowed site in a background tab; foreground tab pause behaves as expected.",
+      "fixes": [
+        "Missing extension/profile/wrong Mac → verify the correct build, Chrome profile, and same server; use **Forget Chrome Profile…** → **Forget profile** and reconnect.",
+        "Foreground tab pauses agent access → switch to another Chrome tab.",
+        "Inactive/incorrect chat or offline → reopen the target chat and bridge, use a fresh share code, and never put the code in chat.",
+        "No bridge entry → server/client MCP isn't available on this server/build."
+      ],
+      "agent": {
+        "check": "Read `GET /api/mcp` with `location[directory]` set to the project’s absolute path. Verify the response’s `location.directory` before checking the Chrome MCP server. Check bridge status if exposed, or read a shared/allowed tab. Don’t navigate to sensitive pages as a check.",
+        "roles": "Person installs/loads the extension, connects the profile, allows sites, and shares tabs; agent can read/use the permitted page.",
+        "data": "Browser sign-ins remain in the Mac Chrome profile. Permitted page data can reach the OpenCode server/model. Chrome profile data stays on the Mac; the conversation runs on the paired server.",
+        "unverified": "Clean Mac + paired-device browser flow and public build behavior; confirm with a disposable site/tab."
+      },
+      "links": [
+        {
+          "label": "Connections: Chrome",
+          "url": "unbound://settings/connections/chrome"
+        },
+        {
+          "label": "Connections: Plugins",
+          "url": "unbound://settings/connections/plugins"
+        }
+      ]
+    },
+    {
+      "id": "computer-ssh",
+      "title": "See the server, running jobs, and SSH terminals",
+      "shortTitle": "See jobs and terminals",
+      "ask": [
+        "Computer tab",
+        "terminal",
+        "SSH",
+        "server resources",
+        "running commands",
+        "jobs",
+        "remote shell"
+      ],
+      "summary": "Shows the server’s computers and jobs and lets you open an SSH terminal from the Computer tab.",
+      "devices": "Mac, iPhone, iPad as clients; SSH runs on the OpenCode server/host.",
+      "status": [
+        "A few taps",
+        "Needs a server"
+      ],
+      "statusDetail": "Needs a server; A few taps if an SSH/MCP target is preconfigured.",
+      "needs": "Configured OpenCode/SSH host, SSH account/auth on the server, or a server-configured MCP SSH command. About 1–3 minutes if preconfigured; operator setup longer. No separate Unbound fee shown; host/network provider may bill.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "Open the dock **Computer** (laptop icon) and inspect the inventory/jobs.",
+            "For SSH, open **Terminal** → **SSH**; if asked, use **Connect with SSH** → **Host alias** / **User name (optional)**, then explicitly connect.",
+            "Confirm the hostname with a harmless directory listing.",
+            "If no shortcut exists, ask the server admin to configure an SSH target/MCP command.",
+            "Stop your own running job with **Stop**/**Stop command** if needed."
+          ]
+        }
+      ],
+      "success": "The Computer tab lists the intended host/resources; SSH shows the expected hostname and a harmless `pwd`/`ls`; running jobs show correct state and can be stopped.",
+      "fixes": [
+        "Unreachable → check private network route, known-host key, SSH account, and server connectivity.",
+        "No Terminal shortcut → configure an SSH target; a plain MCP SSH command may not expose a shell.",
+        "Configured MCP but no shell → arbitrary command/script replay is intentionally not added.",
+        "Wrong host → check the selected server and destination."
+      ],
+      "agent": {
+        "check": "`GET /api/info`, computer inventory via app API, and server-side `ssh`/native terminal availability; read-only hostname/`pwd` if authorized. Don't run destructive commands.",
+        "roles": "Person configures SSH/credentials on the server and approves; agent can inspect resources and run commands within permissions.",
+        "data": "SSH runs on/from the OpenCode host, not from the phone; shell commands can change files on that host within permissions. Jobs/output stay in the server/conversation.",
+        "unverified": "Live SSH destination UI and terminal control on public builds; confirm with a disposable host and harmless command."
+      },
+      "links": []
+    },
+    {
+      "id": "mac-access",
+      "title": "Let agents act on your Mac (not just the server)",
+      "shortTitle": "Control your Mac",
+      "ask": [
+        "Mac control",
+        "control my Mac",
+        "Allow Mac access",
+        "Contacts",
+        "Messages",
+        "Screen Recording",
+        "Accessibility",
+        "Full Disk Access",
+        "Peekaboo"
+      ],
+      "summary": "Lets agents see and control a Mac through a desktop tool, using the macOS permissions you grant to Unbound on that Mac.",
+      "devices": "Mac host; agent can be prompted from any paired client.",
+      "status": [
+        "A few taps",
+        "Needs a server",
+        "Advanced"
+      ],
+      "statusDetail": "Needs a server; Advanced to set up and a Mac host; permissions are A few taps once the MCP/helper exists.",
+      "needs": "On the target Mac, **Settings** → **Permissions** → **This Mac** → **Allow Mac access** and explicit macOS permissions for the component actually used: **Screen Recording**, **Accessibility**, **Contacts**, **Messages** automation, and **Full Disk Access** where applicable. A compatible desktop-control MCP must be installed/configured on the server; the permission switch alone does not provision it. About 15–45 minutes for host/MCP/permissions; host/model fees may apply.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "Install/configure the desktop MCP on the OpenCode host and ensure the Mac helper is installed (the ready-made Mac app includes it).",
+            "On the Mac open **Settings** → **Permissions** → **This Mac** → **Allow Mac access**.",
+            "Grant **Screen Recording** and **Accessibility** to the actual binary/component used, plus **Contacts**/**Messages**/**Full Disk Access** only if needed.",
+            "If a chat card says “Allow Unbound to …”, choose **Allow** or **Open System Settings**, then **Try again**.",
+            "Test a visible, harmless app action (for example read a window title or click a non-destructive control)."
+          ]
+        }
+      ],
+      "success": "The Mac permission page shows the required permissions granted, and a harmless visible action works; a denied permission produces a card naming the exact permission and Mac.",
+      "fixes": [
+        "No picture/access → check Screen Recording for the correct binary and login session; macOS can cache old answers, so relaunch/recheck.",
+        "Click/type has no effect → check Accessibility and re-inspect.",
+        "Nothing available → verify the private transport and actual MCP installation, not just the switch.",
+        "Wrong Mac named in the card → open Unbound on that Mac."
+      ],
+      "agent": {
+        "check": "App/helper-only; `GET /api/mcp` shows whether a desktop MCP is configured, but cannot read macOS permissions. A harmless tool call may return `permission_missing: <name> on <mac>`; don't approve on the user's behalf.",
+        "roles": "Person turns on **Allow Mac access** and grants macOS permissions in System Settings and any app card; agent can check MCP presence and use granted tools.",
+        "data": "Screen images, contacts, messages, and actions are read/performed on the Mac and can reach the OpenCode server/model. macOS permission grants belong to the helper/app on that Mac; the server API cannot read them remotely.",
+        "unverified": "Clean Mac host desktop-control flow, macOS prompts, and binary identity matching; confirm with a disposable app action and one permission denial/allow cycle."
+      },
+      "links": [
+        {
+          "label": "Permissions",
+          "url": "unbound://settings/permissions"
+        }
+      ]
+    },
+    {
+      "id": "screen-viewer",
+      "title": "Watch or take over the server's Chrome or a Mac screen",
+      "shortTitle": "Watch or control a screen",
+      "ask": [
+        "screen viewer",
+        "watch screen",
+        "take over",
+        "server Chrome",
+        "remote desktop",
+        "see the server's browser",
+        "X desktop",
+        "noVNC"
+      ],
+      "summary": "Streams the server’s Chrome or X desktop, or a Mac’s screen, into a chat so you can watch or take over.",
+      "devices": "Mac, iPhone, iPad as viewers; operator-configured server Chrome + noVNC + OpenCode plugin; optional remote Mac helper with Screen Recording and SSH.",
+      "status": [
+        "Needs a server",
+        "Advanced"
+      ],
+      "statusDetail": "Needs a server; Advanced to set up; not shipped by default or tested on a fresh server.",
+      "needs": "Operator installs `@unbound/opencode-server-chrome` and its private server Chrome/noVNC transport; optional Mac helper needs Screen Recording and existing SSH. Estimate 30–90 minutes operator setup; about 1 minute to accept a card. Self-host hardware/network costs only unless provider hosting charges; no separate app fee shown. Chrome extension setup alone is not enough.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "When a conversation asks to show/take over, tap the chat card **Take over**; the pane has **Done** to return to the conversation.",
+            "If a watch panel is tucked, its control is **Show window, [name]**; it lists active/queued windows, not a generic always-on remote desktop launcher.",
+            "On failure use **Try again** / **Close**.",
+            "Verify a harmless handoff and a visible picture change; for server Chrome confirm control only if enabled."
+          ]
+        }
+      ],
+      "success": "A picture appears and updates; **Done** returns cleanly; an authorized viewer sees the intended browser/desktop; Mac stream shows picture without pretending to type.",
+      "fixes": [
+        "Empty/blank screen → check host/Screen Recording (Mac), private route, and the actual stream service.",
+        "No request/card → plugin must see a compatible app; verify screen RPC/service is running.",
+        "Stuck after handoff → **Done**, then inspect the current page before retrying.",
+        "Foreground/Chrome focus issues → check server Chrome state."
+      ],
+      "agent": {
+        "check": "`GET /api/plugin` for `unbound.server-chrome` active; server service/socket status read-only; a native screen RPC status if exposed. Don't start a stream or click as a check without consent.",
+        "roles": "Operator provisions the add-on/transport; person taps **Take over**/handles consent and **Done**; agent requests the take-over card when needed.",
+        "data": "The browser profile/desktop stays at the server; authorized viewers can see sensitive screen material, so restrict who can reach the server. The Mac stream sends screen images to the viewer through the private server.",
+        "unverified": "Live stream/control, noVNC, Mac stream, and fresh deployment; confirm on an isolated server with a disposable browser window."
+      },
+      "links": [
+        {
+          "label": "Connections: Plugins",
+          "url": "unbound://settings/connections/plugins"
+        }
+      ]
+    },
+    {
+      "id": "film-tools",
+      "title": "Make videos and motion graphics on the server",
+      "shortTitle": "Make films",
+      "ask": [
+        "film",
+        "video",
+        "animation",
+        "motion graphics",
+        "OpenFilm",
+        "Bloodshot",
+        "Nanolize",
+        "make an MP4",
+        "3D scene"
+      ],
+      "summary": "Makes videos and motion graphics on the server with OpenFilm, Bloodshot or Nanolize, and returns rendered files to the project.",
+      "devices": "Mac, iPhone, iPad can request/inspect outputs; server does rendering.",
+      "status": [
+        "A few taps",
+        "Needs a server",
+        "Advanced"
+      ],
+      "statusDetail": "Needs a server; Advanced to set up for rendering; install is A few taps after the plugin is available.",
+      "needs": "In **Settings** → **Connections** → **Plugins**, install **OpenFilm** and/or **Bloodshot** (wait for **Installed**), or use the **Nanolize** skills. OpenFilm pins OpenFilm 0.6.1, needs Node.js 22.2+, npm, ffmpeg/ffprobe; first film downloads about 600 MB (a few minutes). Bloodshot pins 0.1.1 + Blood compiler, needs Node/ffmpeg/toolchain; first film downloads about 1.1 GB; uses graphics hardware when available, otherwise CPU (3D can be slow on a server; full renders belong on an Apple Silicon Mac). Nanolize registers `nano-code2video` and `nano-coding` skills; rendering uses tools already present (Blender/FFmpeg/browser). OpenFilm/Bloodshot say no account or per-render fee; machine/storage/model costs separate; paid voices/footage/models stay off unless enabled. Estimate 5–20 minutes first provisioning plus render time.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "Install the plugin, then ask in a project, for example: “Make a silent five-second original title animation with OpenFilm; check stills and return a playable MP4.” The agent writes `film.html`/`.blood` in the project, uses `openfilm_run`/`bloodshot_run` (stills, render, verify), and returns a playable MP4. **Artifacts** → **Motion** is a prompt type, not a video model.",
+            "The separate animate-video skill can draw HTML/canvas and render with Chrome + ffmpeg; no video-generation account needed."
+          ]
+        }
+      ],
+      "success": "A playable MP4/MOV opens with the expected duration/frames; stills/contact sheets show the intended look.",
+      "fixes": [
+        "Missing runtime → verify plugin **Installed**, Node/npm/ffmpeg, and pinned browser/toolchain downloads; first run needs network.",
+        "Resource stall → use short stills/previews/ranges and one worker, or an approved Mac with room.",
+        "Missing command/tool/path → keep a relative project folder and use the wrapped `openfilm_run`/`bloodshot_run` rather than raw Studio/cloud commands.",
+        "Nanolize skill absent → confirm `unbound.nanolize` active and skill listed."
+      ],
+      "agent": {
+        "check": "`GET /api/plugin` for `unbound.openfilm`/`unbound.bloodshot`/`unbound.nanolize` active; `GET /api/skill` for Nanolize skills; check server `node --version`, `ffmpeg`, disk read-only. Don't start a long render as a check.",
+        "roles": "Person installs the plugin/approves resource use; agent can write/render films and inspect stills within project permissions.",
+        "data": "Source and renders stay in the project folder/server; first-use downloads live under OpenCode's data directory. Paid voices/stock/video models stay off unless you enable them; an ordinary AI model call may still be billed.",
+        "unverified": "Real OpenFilm/Bloodshot/Nanolize renders and playback on a device; confirm with a 5-second disposable film and inspect the MP4."
+      },
+      "links": [
+        {
+          "label": "Connections: Plugins",
+          "url": "unbound://settings/connections/plugins"
+        }
+      ]
+    },
+    {
+      "id": "goal",
+      "title": "Give a conversation a goal and let it keep working",
+      "shortTitle": "Set a goal",
+      "ask": [
+        "goal",
+        "keep working",
+        "until done",
+        "automatic follow-up",
+        "rounds",
+        "Resume goal"
+      ],
+      "summary": "Gives a conversation an objective that keeps running in rounds until it is complete, paused or cleared.",
+      "devices": "Mac, iPhone, iPad.",
+      "status": [
+        "A few taps"
+      ],
+      "statusDetail": "A few taps on a conversation with a working model.",
+      "needs": "Online conversation and usable model; long runs consume model quota/API usage, so set a clear objective. About 1 minute to set.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "Open the conversation's settings → **Goal**.",
+            "Enter **Goal** (prompt **What should be finished?**), then choose **Start goal** (or **Replace goal** when changing an active/complete goal).",
+            "Watch [completed] of [total] rounds and stalled-round count.",
+            "Use **Pause**, **Resume**, **Change**, or **Clear** (confirm **Clear goal**).",
+            "A goal pauses after 50 rounds, after 3 rounds without progress, after 30 minutes of waiting, when the server restarts, or when you stop the conversation; **Resume** starts a fresh limit.",
+            "Removing the goal stops automatic follow-up and keeps chat history."
+          ]
+        }
+      ],
+      "success": "The goal card shows the objective, rounds increase as it works, and it completes or pauses with a clear reason.",
+      "fixes": [
+        "Goal paused → read the reason and **Resume** if appropriate; a stalled goal may need a narrower objective or human input.",
+        "Server restarted → resume.",
+        "Over-long objective → shorten below the displayed character limit.",
+        "Goal page says **Open a conversation to set its goal** → open a conversation first."
+      ],
+      "agent": {
+        "check": "Read the conversation goal via session API/native goal status if exposed; don't start/pause/clear from a check.",
+        "roles": "Person sets/approves the objective and spending; agent works toward it and reports pauses.",
+        "data": "Goal text/state and follow-up rounds live in OpenCode on the server; prompts and results go to the chosen model. Clearing the goal keeps history.",
+        "unverified": "Live long-running goal and pause/resume boundaries on the signed app; confirm with a small disposable goal and observe **Resume**."
+      },
+      "links": [
+        {
+          "label": "Project: Goal",
+          "url": "unbound://settings/project/goal"
+        }
+      ]
+    },
+    {
+      "id": "small-settings",
+      "title": "Other controls people would miss",
+      "shortTitle": "Find smaller settings",
+      "ask": [
+        "dark mode",
+        "theme",
+        "font",
+        "code size",
+        "chat context",
+        "file changes",
+        "conversation activity",
+        "archive",
+        "pin",
+        "icon"
+      ],
+      "summary": "Covers smaller everyday controls: appearance, code display, chat context, file changes, activity, and sidebar actions.",
+      "devices": "Mac, iPhone, iPad.",
+      "status": [
+        "Works right after install",
+        "A few taps"
+      ],
+      "statusDetail": "Works after install No separate fee.",
+      "needs": "Online server (for project/server views) and the app; no account beyond your existing provider/model. About 1–2 minutes per setting.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "**Settings** → **Appearance** — **Color mode** (**System** / **Light** / **Dark**); app theme picker (public build currently exposing the Unbound/Classic theme choices; a custom theme is exposed in current builds, colors only); **Code** section: **Code size**, **Font**, **Wrap long lines**, **Show + and − in changes**, with preview.",
+            "Chat text follows the device's text size.",
+            "**Settings** → **General** — default start tab / open behavior and device preferences where shown.",
+            "**Project settings** → **Goal** — see `goal`.",
+            "**Project settings** → **Chat context** — how full the chat context is, compaction, token usage. Value: know when a long chat may compact/lose detail; start a new chat when it is full.",
+            "**Project settings** → **File changes** — diff/patch of files changed in the conversation. Value: review what the agent changed before keeping it.",
+            "**Project settings** → **Conversation activity** — tools, steps, reasoning, conversation updates. Value: see what an agent did without reading every raw line.",
+            "**Project settings** → **This coordinator only** — extra instructions only for the root coordinator (see `instructions`).",
+            "Sidebar and project actions — **Pin**, **Name and icon**, **Rename**, **Move to Channels** / **Move to Projects**, **Archive**, **Archived** → **Restore**, **Delete conversation**.",
+            "Archive keeps the chat; delete is permanent for the conversation/tasks, not files."
+          ]
+        }
+      ],
+      "success": "The chosen appearance/controls persist after relaunch; context/activity/diff pages show the current conversation's data.",
+      "fixes": [
+        "Setting not visible in a portable/public build (for example Voice/theme options are hidden) → check the exact build/visibility; older remote servers may lack a project tab.",
+        "Chat context huge → start a new chat or let compaction run; file changes empty → confirm the agent actually edited files in this project."
+      ],
+      "agent": {
+        "check": "Theme/appearance is app-local. Project context/activity/diffs can be read from session APIs/native tools; agent can summarize but shouldn't mutate settings unasked.",
+        "roles": "Person chooses look/archive/delete; agent can read context/diffs/activity and point out risks.",
+        "data": "Appearance/device preferences are local to the device; project/chat context/activity/diffs come from the server and may include file contents.",
+        "unverified": "Public custom-theme exposure and exact hidden settings on the public build; confirm on the final signed build."
+      },
+      "links": [
+        {
+          "label": "Appearance",
+          "url": "unbound://settings/appearance"
+        },
+        {
+          "label": "General",
+          "url": "unbound://settings/general"
+        },
+        {
+          "label": "Project: Chat context",
+          "url": "unbound://settings/project/context"
+        },
+        {
+          "label": "Project: File changes",
+          "url": "unbound://settings/project/changes"
+        },
+        {
+          "label": "Project: Conversation activity",
+          "url": "unbound://settings/project/activity"
+        },
+        {
+          "label": "Project: This coordinator only",
+          "url": "unbound://settings/project/coordinator"
+        }
+      ]
+    },
+    {
+      "id": "backup-removal",
+      "title": "Stop, disconnect, back up, and remove safely",
+      "shortTitle": "Back up or remove",
+      "ask": [
+        "backup",
+        "export",
+        "uninstall",
+        "remove server",
+        "stop server",
+        "disconnect Mac",
+        "forget device",
+        "restore",
+        "delete data"
+      ],
+      "summary": "Explains how to stop a server, disconnect or forget a device, back up data, remove a server service and reset sign-ins.",
+      "devices": "Mac, iPhone, iPad (client actions); server admin (server actions).",
+      "status": [
+        "A few taps",
+        "Advanced"
+      ],
+      "statusDetail": "A few taps for stop/disconnect/forget; Advanced/manual for backup/restore/server removal.",
+      "needs": "Device/server access; backup storage of your own; restore/uninstall not verified. About 3–15 minutes plus copy/restore; storage provider costs if used.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "Stop local Mac server: **Settings** → **Server** → [current server] → **Stop the server on this Mac…** → **Stop** (ends running local work, keeps history).",
+            "Disconnect remote: **Settings** → **Server** → Saved servers → **Server options** → **Disconnect…** (keeps pairing; remote work continues).",
+            "Forget device: Saved servers → **Server options** → **Forget on this device** (removes pairing/local snapshot; may ask about unfinished dictation; attempts push unregistration).",
+            "Back up Mac local data: quit/stop the server first, then copy the app's Application Support workspace (projects under `Files`, and OpenCode state/config under `state/opencode/home`, including hidden directories) to encrypted storage; it does not include Keychain pairing, Claude Code user-home credentials, or user folders outside the workspace.",
+            "Uninstall Mac app only: move `Unbound.app` to Trash; leave Application Support to keep work.",
+            "Remote backup: ask the server administrator to back up the actual `/var/lib/unbound-opencode` data/state and validate a restore in an isolated location.",
+            "Remove server service: `sudo unbound-server remove` stops the service, removes the private route setup created (not Tailscale itself), and removes the `unbound-server` command; it reports that your chats, settings, and files are still in `/var/lib/unbound-opencode`. Rerun setup to reinstall; don't delete that folder.",
+            "Reset sign-ins: `sudo unbound-server reset-sign-ins` restarts OpenCode and signs out every paired device, then pair each remaining device again with `sudo unbound-server pair`."
+          ]
+        }
+      ],
+      "success": "Stopped server frees local work while history remains; disconnected device drops out of saved servers only after Forget; a restored copy opens the test workspace/history with the original untouched.",
+      "fixes": [
+        "Keychain/device locked → unlock and retry.",
+        "Forgotten offline → some push enrollment may linger; ask the admin.",
+        "Missing chats after restore → verify the correct server/profile, hidden state included; missing credentials expected → re-pair/reconnect rather than importing secrets blindly.",
+        "Don't delete `/var/lib/unbound-opencode` to repair a server.",
+        "Don't world-write workspace ownership errors."
+      ],
+      "agent": {
+        "check": "Read-only list servers/sessions, check paths and service status; don't run stop/forget/remove/reset without explicit consent. For a restore check, use an isolated copy.",
+        "roles": "Person confirms stop/forget/uninstall and stores backups; admin runs server remove/reset; agent can prepare commands/checklists and verify a restored isolated copy.",
+        "data": "Local workspace path as above; remote data under the server account's home (`/var/lib/unbound-opencode`); app upgrade/reinstall preserves local Application Support unless you remove it. Forget is not remote credential revocation on a lost device; use `lost-device`/reset.",
+        "unverified": "Full backup restore, uninstall, and server removal on a fresh public install; confirm by restoring into an isolated location and opening history, then removing a disposable server."
+      },
+      "links": [
+        {
+          "label": "Server",
+          "url": "unbound://settings/server"
+        }
+      ]
+    },
+    {
+      "id": "message-delete",
+      "title": "Hide a message or reply from the conversation, with Undo",
+      "shortTitle": "Hide a message",
+      "ask": [
+        "delete a message",
+        "delete a reply",
+        "remove that from the chat",
+        "undo delete",
+        "restore message"
+      ],
+      "summary": "Hides a settled message or reply from the app and later model requests, with Undo, without rewriting the original history.",
+      "devices": "Mac, iPhone, iPad.",
+      "status": [
+        "A few taps",
+        "Needs a server",
+        "Advanced"
+      ],
+      "statusDetail": "Needs a server; Advanced to set up (optional server add-on); once installed, A few taps per message.",
+      "needs": "The optional the `@unbound/opencode-message-delete` server plugin installed and active on the OpenCode host; no extra account. The plugin README pins it to stock OpenCode 2.6.7 while the server guide pins OpenCode 2.7.0, so compatibility with OpenCode 2.7.0 is not verified. About 1 minute to use.",
+      "steps": [
+        {
+          "heading": "",
+          "items": [
+            "In the conversation, right-click a settled message/reply (or use its menu) → **Delete**.",
+            "A notice says **Message deleted** with **Undo**; tap **Undo** immediately, or restore later from the message controls/conversation settings where offered.",
+            "If no Delete action appears, the server plugin is not active for that conversation/version or the turn is still open; refresh the conversation."
+          ]
+        }
+      ],
+      "success": "The message disappears from the app and later ordinary model replies don't use it, and **Undo** brings it back.",
+      "fixes": [
+        "Delete action absent → check `unbound.message-delete` active and version compatibility; don't assume the app alone provides it.",
+        "Couldn’t confirm your Delete request → refresh the conversation before retrying; don't delete twice.",
+        "Busy turn/form/approval → finish or close it first.",
+        "Compaction/provider rewrites or search/notifications/exports may still contain the original; this is not permanent erasure and does not undo tool side effects or change files."
+      ],
+      "agent": {
+        "check": "`GET /api/plugin` for `unbound.message-delete` active; native/RPC list `{sessionID}` reports `available` and removed IDs. Never delete/restore as a check.",
+        "roles": "Person chooses Delete/Undo; agent can inspect availability/status and must not hide messages on its own.",
+        "data": "Originals remain in OpenCode; deleted IDs are filtered from the app and ordinary requests. History search, saved memory, exports, forks, past notifications, summaries, or an older/opaque checkpoint can still contain the text.",
+        "unverified": "Operation on OpenCode 2.7.0/public server, phone menus, and restore UI on a fresh install; confirm with a disposable chat on the public server build."
+      },
+      "links": [
+        {
+          "label": "Connections: Plugins",
+          "url": "unbound://settings/connections/plugins"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,141 @@
+import Foundation
+
+/// Settings for this executable, not the Swift package or its containing app.
+/// A release may give the app and its extensions the same storage namespace.
+struct OCBuildProfile: Sendable {
+    static let current = Self(info: Bundle.main.infoDictionary ?? [:], bundleIdentifier: Bundle.main.bundleIdentifier)
+
+    private let storageNamespace: String
+    let isPortable: Bool
+    let pushTopic: String?
+    let macToolsAgentPlist: String?
+    let macToolsStoragePath: String?
+    let publicRepoURL: URL?
+    let recap: Recap?
+    let recapDocumentationURL: URL?
+    let customTheme: CustomTheme?
+
+    struct Recap: Sendable {
+        let address: String
+        let documentation: URL?
+    }
+
+    struct CustomTheme: Sendable {
+        let storageAlias: String
+        let title: String
+    }
+
+    var storageDirectory: String {
+        #if os(macOS)
+        guard isPortable else { return "Unbound" }
+        let safe = String(storageNamespace.map { character -> Character in
+            guard let ascii = character.asciiValue,
+                  (48...57).contains(ascii) || (65...90).contains(ascii) || (97...122).contains(ascii)
+                  || ascii == 45 || ascii == 46 else {
+                return "-"
+            }
+            return character
+        })
+        return "Unbound-" + (safe.isEmpty ? "portable" : safe)
+        #else
+        return "Unbound"
+        #endif
+    }
+
+    var pairingKeychainService: String { storageNamespace + ".stock-opencode" }
+    var selectedServerKeychainService: String { pairingKeychainService + ".selected" }
+    var pushKeychainService: String { pairingKeychainService + ".push" }
+    var watchKeychainService: String { storageNamespace + ".watch" }
+
+    func queueLabel(_ name: String) -> String { storageNamespace + "." + name }
+
+    func publicRepoFileURL(_ path: String) -> URL? {
+        guard let publicRepoURL else { return nil }
+        return Self.publicRepoFileURL(path, base: publicRepoURL)
+    }
+
+    var issuesURL: URL? {
+        guard let publicRepoURL else { return nil }
+        return URL(string: publicRepoURL.absoluteString + "/issues")
+    }
+
+    var updateFeedURL: URL? {
+        guard let publicRepoURL else { return nil }
+        return URL(string: publicRepoURL.absoluteString + "/releases/latest/download/appcast.xml")
+    }
+
+    private static func publicRepoFileURL(_ path: String, base: URL) -> URL? {
+        let relative = String(path.drop(while: { $0 == "/" }))
+        guard !relative.isEmpty, !relative.contains(where: \.isWhitespace) else { return nil }
+        return URL(string: base.absoluteString + "/blob/main/" + relative)
+    }
+
+    init(info: [String: Any], bundleIdentifier: String?) {
+        isPortable = (info["UnboundPortableBuild"] as? Bool) == true
+        func text(_ key: String) -> String? {
+            guard let value = info[key] as? String, !value.isEmpty,
+                  value == value.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !value.contains("$("), !value.contains("${") else { return nil }
+            return value
+        }
+        func identifier(_ key: String) -> String? {
+            guard let value = text(key), value.utf8.allSatisfy({
+                (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 46
+            }) else { return nil }
+            return value
+        }
+        storageNamespace = identifier("UnboundStorageNamespace")
+            ?? "unbound.client." + (bundleIdentifier ?? "unbundled")
+        let topic = identifier("UnboundPushTopic")
+        // An APNs token belongs to this executable. The topic cannot select another one.
+        pushTopic = topic == bundleIdentifier ? topic : nil
+
+        let agent = identifier("UnboundMacToolsAgentPlist")
+        let path = text("UnboundMacToolsStoragePath")
+        if let agent, agent.hasSuffix(".plist"), let path, !path.contains("\u{0}"),
+           path.split(separator: "/", omittingEmptySubsequences: false)
+            .allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) {
+            macToolsAgentPlist = agent
+            macToolsStoragePath = path
+        } else {
+            macToolsAgentPlist = nil
+            macToolsStoragePath = nil
+        }
+
+        func https(_ value: String) -> URLComponents? {
+            guard let url = URLComponents(string: value), url.scheme == "https",
+                  let host = url.host, !host.isEmpty, url.user == nil, url.password == nil else { return nil }
+            return url
+        }
+        func repository(_ value: String) -> URL? {
+            guard !value.contains(where: \.isWhitespace),
+                  var components = URLComponents(string: value),
+                  components.scheme?.lowercased() == "https",
+                  let host = components.host, !host.isEmpty,
+                  components.user == nil, components.password == nil,
+                  components.query == nil, components.fragment == nil else { return nil }
+            var path = components.path
+            while path.hasSuffix("/") { path.removeLast() }
+            components.path = path
+            return components.url
+        }
+        let repositoryURL = text("UnboundPublicRepoURL").flatMap(repository)
+        publicRepoURL = repositoryURL
+        let documentation = text("UnboundRecapDocumentationURL").flatMap(https)?.url
+            ?? repositoryURL.flatMap { Self.publicRepoFileURL("docs/recap.md", base: $0) }
+        recapDocumentationURL = documentation
+        if let address = text("UnboundRecapMCPAddress"), let endpoint = https(address), endpoint.fragment == nil,
+           let docs = documentation {
+            recap = Recap(address: address, documentation: docs)
+        } else {
+            recap = nil
+        }
+
+        if let alias = identifier("UnboundCustomThemeStorageAlias"), alias != "unbound", alias != "classic",
+           let title = text("UnboundCustomThemeTitle") {
+            customTheme = CustomTheme(storageAlias: alias, title: title)
+        } else {
+            customTheme = nil
+        }
+    }
+}

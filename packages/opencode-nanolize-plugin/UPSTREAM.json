@@ -1,0 +1,47 @@
+{
+  "repository": "https://github.com/NVlabs/nanolize",
+  "revision": "b184db3dbd47c0a0b7ee6bf2fb9164c314239319",
+  "license": "Apache-2.0",
+  "files": {
+    "LICENSE": {
+      "source": "LICENSE",
+      "sha256": "4f321b887d0350e672e06c8a8bc85cff17ee2d1f3c360617079041ceee324c81"
+    },
+    "skills/nano-code2video/SKILL.md": {
+      "source": "nano-skill/nano-code2video/SKILL.md",
+      "sha256": "ebaf2a07c23c33b55f0ab8788e206691d653f07ccf67200c7e72c3d1ced35b9f"
+    },
+    "skills/nano-code2video/assets/capture.cjs": {
+      "source": "nano-skill/nano-code2video/assets/capture.cjs",
+      "sha256": "34292a50d5aba848663ea369d5b355f8a2f725d0c2ac47d282436511878455d5"
+    },
+    "skills/nano-code2video/references/audio.md": {
+      "source": "nano-skill/nano-code2video/references/audio.md",
+      "sha256": "1eb4c5231114b71b96efa40f8861d08d03cbd2e7e8cdd6ea7b9085134afa4ae8"
+    },
+    "skills/nano-code2video/references/blender.md": {
+      "source": "nano-skill/nano-code2video/references/blender.md",
+      "sha256": "a22aef6a7d0dc71fdb8f9286c0198b5b51eb7168d1d51198f97e4988d558f5ff"
+    },
+    "skills/nano-code2video/references/cpp.md": {
+      "source": "nano-skill/nano-code2video/references/cpp.md",
+      "sha256": "416ed12cc1cd8d574d10b46b6560017c766a79ac17170c536450a86b6c590138"
+    },
+    "skills/nano-code2video/references/moderngl.md": {
+      "source": "nano-skill/nano-code2video/references/moderngl.md",
+      "sha256": "dc5b8d031e93ee5af9c1fe05e343d32a5dbad92965f943fd13f23a5c3a425cee"
+    },
+    "skills/nano-code2video/references/python2d.md": {
+      "source": "nano-skill/nano-code2video/references/python2d.md",
+      "sha256": "f296f3557d79e9beb55b1a038755707534ee92b22a05feef2c3067b57eef5f26"
+    },
+    "skills/nano-code2video/references/threejs.md": {
+      "source": "nano-skill/nano-code2video/references/threejs.md",
+      "sha256": "78ec2d2e71212bb1a322449a350e8a1f05a05373f89712b6b6a4a5ed42147094"
+    },
+    "skills/nano-coding/SKILL.md": {
+      "source": "nano-skill/nano-coding/SKILL.md",
+      "sha256": "4cc67a85195972b024d40b2fde6fa2847adefe2f259d5a01ff89e70c0530981b"
+    }
+  }
+}

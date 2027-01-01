@@ -1,0 +1,142 @@
+import Foundation
+
+/// The MCP servers in OpenCode's configuration.
+extension OCGlobalConfig {
+    static func endpoint(_ row: OCValue) -> String? {
+        guard row["type"] == "remote", let string = row["url"].string else { return nil }
+        return string
+    }
+
+    func mcpConfiguration(directory: String) async throws -> OCMCPConfiguration {
+        async let global = entries()
+        async let scoped = entries(directory: directory)
+        let (globalDocuments, scopedDocuments) = try await (global, scoped)
+        let root = try? Self.globalDirectory(in: globalDocuments)
+        let candidates = Self.mcpDefinitions(in: scopedDocuments)
+        let globalRows = Self.mcpDefinitions(in: globalDocuments)
+        let source = if root != nil { try await file() } else { nil as OCFile? }
+        let sourcePath = source.map { $0.directory + "/" + $0.name }
+        let literal = try source?.document.value["mcp"].object ?? [:]
+        let nativeRows = literal["servers"]?.object ?? [:]
+        let visible = candidates.merging(globalRows) { scoped, _ in scoped }
+        var definitions: [String: OCConfiguredMCP] = [:]
+        for (name, occurrences) in visible {
+            guard let active = occurrences.last else { continue }
+            let scope: OCConfiguredMCP.Source
+            if let root, active.path.map({ ($0 as NSString).deletingLastPathComponent == root }) == true {
+                scope = .global
+            } else if active.path != nil, globalRows[name]?.contains(active) != true {
+                scope = .project
+            } else {
+                scope = .managed
+            }
+            let unique = Self.uniqueGlobal(name, path: sourcePath, scoped: candidates, global: globalRows)
+            let removal = if unique, name == "servers" || literal[name] == nil, let path = sourcePath,
+                             let url = nativeRows[name].flatMap(Self.simpleEndpoint) {
+                OCGlobalMCPEntry(name: name, url: url, path: path)
+            } else { nil as OCGlobalMCPEntry? }
+            definitions[name] = .init(name: name, scope: scope, value: active.value, removal: removal)
+        }
+        // A new server may be present on disk before the runtime notices it.
+        // Reserve its name without granting removal based only on a file.
+        for (name, value) in nativeRows where definitions[name] == nil && Self.simpleEndpoint(value) != nil {
+            definitions[name] = .init(name: name, scope: .global, value: value, removal: nil)
+        }
+        return OCMCPConfiguration(definitions: definitions, canSaveGlobally: source != nil, configDirectory: root)
+    }
+
+    func addServer(name: String, url: String, directory: String) async throws {
+        guard let remote = OCMCPRemote(name: name, address: url), remote.name == name, remote.url == url else {
+            throw OCError("Enter a name and a valid HTTPS address for this server.")
+        }
+        let source = try await file()
+        async let global = entries()
+        async let scoped = entries(directory: directory)
+        let occurrences = try await global + scoped
+        let occupied = Self.mcpDefinitions(in: occurrences).keys
+        let literal = try source.document.value["mcp"].object
+        guard !literal.keys.contains(where: { $0 != "servers" && Self.sameName($0, name) }),
+              !(literal["servers"]?.object.keys.contains(where: { Self.sameName($0, name) }) ?? false),
+              !occupied.contains(where: { Self.sameName($0, name) }) else {
+            throw OCError("An OpenCode configuration already uses this server name.", status: 409)
+        }
+        let value: OCValue = ["type": "remote", "url": .string(url)]
+        try await source.edit(["mcp", "servers", name], value: value, api: api)
+        try await confirm(source, name: name, url: url, directory: directory)
+    }
+
+    func removeServer(_ expected: OCGlobalMCPEntry, directory: String) async throws {
+        let source = try await file()
+        let path = source.directory + "/" + source.name
+        async let global = entries()
+        async let scoped = entries(directory: directory)
+        let (globalRows, projectRows) = try await (Self.mcpDefinitions(in: global), Self.mcpDefinitions(in: scoped))
+        let literal = try source.document.value["mcp"].object
+        guard path == expected.path, expected.name == "servers" || literal[expected.name] == nil,
+              literal["servers"]?.object[expected.name].flatMap(Self.simpleEndpoint) == expected.url,
+              Self.uniqueGlobal(expected.name, path: path, scoped: projectRows, global: globalRows) else {
+            throw OCError("The server definition or its scope changed. Refresh before removing it.", status: 409)
+        }
+        try await source.edit(["mcp", "servers", expected.name], value: nil, api: api)
+        try await confirm(source, name: expected.name, url: nil, directory: directory)
+    }
+
+    private struct MCPDefinition: Equatable {
+        let path: String?
+        let value: OCValue
+    }
+
+    private static func mcpDefinitions(in entries: [OCValue]) -> [String: [MCPDefinition]] {
+        var definitions: [String: [MCPDefinition]] = [:]
+        for entry in entries where entry["type"] == "document" {
+            for (name, config) in entry["info"]["mcp"]["servers"].object {
+                definitions[name, default: []].append(.init(path: entry["path"].string, value: config))
+            }
+        }
+        return definitions
+    }
+
+    private static func sameName(_ first: String, _ second: String) -> Bool {
+        first.caseInsensitiveCompare(second) == .orderedSame
+    }
+
+    private static func uniqueGlobal(_ name: String, path: String?,
+                                     scoped: [String: [MCPDefinition]], global: [String: [MCPDefinition]]) -> Bool {
+        guard let path, let source = global[name], source.count == 1, source.first?.path == path,
+              let found = scoped[name], found == source else { return false }
+        return !scoped.keys.contains { $0 != name && sameName($0, name) }
+            && !global.keys.contains { $0 != name && sameName($0, name) }
+    }
+
+    private static func simpleEndpoint(_ row: OCValue) -> String? {
+        guard Set(row.object.keys) == ["type", "url"] else { return nil }
+        return endpoint(row)
+    }
+
+    private func confirm(_ source: OCFile, name: String, url: String?, directory: String) async throws {
+        let path = source.directory + "/" + source.name
+        for delay in [80, 200, 400, 700, 1_000] {
+            try await Task.sleep(for: .milliseconds(delay))
+            do {
+                // The scoped and unscoped configuration views can refresh independently.
+                // Settings uses both to display definitions and authorize their removal.
+                async let global = entries()
+                async let scoped = entries(directory: directory)
+                let (globalRows, scopedRows) = try await (Self.mcpDefinitions(in: global), Self.mcpDefinitions(in: scoped))
+                if let url {
+                    guard Self.uniqueGlobal(name, path: path, scoped: scopedRows, global: globalRows),
+                          globalRows[name]?.first.flatMap({ Self.endpoint($0.value) }) == url else { continue }
+                } else {
+                    guard globalRows[name] == nil, scopedRows[name] == nil else { continue }
+                }
+                let servers = try await OCConnectionInventory(api: api, directory: directory).mcpServers()
+                if servers.contains(where: { $0.name == name }) == (url != nil) { return }
+            } catch {
+                // The file readback already succeeded. Never prompt to repeat the edit.
+                try Task.checkCancellation()
+                throw OCConfigurationPending()
+            }
+        }
+        throw OCConfigurationPending()
+    }
+}

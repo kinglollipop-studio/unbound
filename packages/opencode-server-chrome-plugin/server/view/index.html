@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Chrome on the server</title>
+<style>
+html, body, #screen { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #282828; touch-action: none }
+/* noVNC draws a mouse pointer where a touch was. */
+body > canvas { display: none !important }
+.touch { position: fixed; width: 64px; height: 64px; margin: -32px; border-radius: 50%; pointer-events: none;
+  background: rgb(128 128 128 / 0.4); box-shadow: 0 0 0 2px rgb(255 255 255 / 0.5); opacity: 0; animation: touch 0.35s ease-out }
+.held { width: 120px; height: 120px; margin: -60px; animation-duration: 0.6s }
+@keyframes touch { from { opacity: 1; transform: scale(0.6) } }
+@media (prefers-reduced-motion: reduce) { @keyframes touch { from { opacity: 1 } } }
+</style>
+<div id="screen"></div>
+<script type="module" src="screen.js"></script>
+</html>

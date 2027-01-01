@@ -1,0 +1,21 @@
+[Unit]
+Description=Server Chrome: the browser
+After=unbound-server-chrome-screen.service
+BindsTo=unbound-server-chrome-screen.service
+PartOf=unbound-server-chrome-screen.service
+
+[Service]
+User=unbound
+Group=unbound
+Environment=HOME=/var/lib/unbound/opencode/home SERVER_CHROME_STATE=/var/lib/unbound/opencode/server-chrome
+ExecStart=/opt/unbound/server-chrome/server/server-chrome.sh chrome
+Restart=always
+RestartSec=3
+UMask=0077
+KillMode=mixed
+TimeoutStopSec=15
+MemoryHigh=3G
+MemoryMax=4G
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,20 @@
+{
+  "name": "@unbound/opencode-onscreen",
+  "version": "0.2.29",
+  "description": "Alerts the owner only for answers, questions and finished work, and not for a conversation on screen, on stock OpenCode 2.6.7.",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./server": "./index.mjs"
+  },
+  "files": [
+    "alert-preview.mjs",
+    "index.mjs",
+    "news.mjs",
+    "quiet-suffix.mjs",
+    "README.md",
+    "LICENSE"
+  ],
+  "license": "MIT"
+}

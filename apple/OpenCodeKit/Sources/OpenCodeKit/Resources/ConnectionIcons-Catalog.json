@@ -1,0 +1,1616 @@
+{
+  "notice": "Icon artwork comes from Simple Icons (CC0 1.0) and LobeHub Icons (MIT). All product names, logos and brands are trademarks or registered trademarks of their respective owners; use does not imply endorsement.",
+  "sources": {
+    "simple-icons": {
+      "package": "simple-icons",
+      "version": "16.42.0",
+      "license": "CC0-1.0",
+      "license_url": "https://github.com/simple-icons/simple-icons/blob/develop/LICENSE.md",
+      "license_sha256": "9046848b63a5c92bff14e4accca80bd987e0623b74adf9226ce5198d312b79d5",
+      "commit": "e6811a76857ad0fbd2990117e58cc7039f1fe42a",
+      "tarball": "https://registry.npmjs.org/simple-icons/-/simple-icons-16.42.0.tgz",
+      "url": "https://simpleicons.org"
+    },
+    "lobehub": {
+      "package": "@lobehub/icons-static-svg",
+      "version": "1.107.0",
+      "license": "MIT",
+      "license_url": "https://github.com/lobehub/lobe-icons/blob/979a584b5e04a0354532c3ec296092ce57d9a9c9/LICENSE",
+      "license_sha256": "add9d7531d1b21646317a8958e38fc727506fa39d24bdecb44154d943c82753a",
+      "commit": "979a584b5e04a0354532c3ec296092ce57d9a9c9",
+      "tarball": "https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz",
+      "url": "https://icons.lobehub.com"
+    }
+  },
+  "connections": [
+    {
+      "asset": "connection-airtable",
+      "source": "simple-icons",
+      "icon": "airtable",
+      "file": "icons/airtable.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/airtable.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "airtable"
+    },
+    {
+      "id": "amplitude",
+      "asset": null,
+      "fallback": "monogram",
+      "reason": "No Amplitude icon in Simple Icons 16.42.0 or LobeHub 1.107.0."
+    },
+    {
+      "asset": "connection-anthropic",
+      "source": "lobehub",
+      "icon": "anthropic",
+      "file": "icons/anthropic.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/anthropic.svg",
+      "license": "MIT",
+      "source_title": "Anthropic",
+      "notes": "",
+      "id": "anthropic"
+    },
+    {
+      "asset": "connection-antigravity",
+      "source": "lobehub",
+      "icon": "antigravity",
+      "file": "icons/antigravity.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/antigravity.svg",
+      "license": "MIT",
+      "source_title": "Antigravity",
+      "notes": "Colour variant uses SVG filters; monochrome shape used.",
+      "id": "antigravity"
+    },
+    {
+      "asset": "connection-astro",
+      "source": "simple-icons",
+      "icon": "astro",
+      "file": "icons/astro.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/astro.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "astro"
+    },
+    {
+      "asset": "connection-atlassian",
+      "source": "simple-icons",
+      "icon": "atlassian",
+      "file": "icons/atlassian.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/atlassian.svg",
+      "license": "CC0-1.0",
+      "notes": "Brand guidelines: https://atlassian.design/foundations/logos.",
+      "id": "atlassian"
+    },
+    {
+      "id": "attio",
+      "asset": null,
+      "fallback": "monogram",
+      "reason": "No Attio icon in Simple Icons 16.42.0 or LobeHub 1.107.0."
+    },
+    {
+      "asset": "connection-aws",
+      "source": "lobehub",
+      "icon": "aws-color",
+      "file": "icons/aws-color.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/aws-color.svg",
+      "license": "MIT",
+      "source_title": "AWS",
+      "notes": "Current-colour path rendered in #232F3E for contrast.",
+      "id": "aws"
+    },
+    {
+      "id": "better-design",
+      "asset": null,
+      "fallback": "monogram",
+      "reason": "No Better Design icon in Simple Icons 16.42.0 or LobeHub 1.107.0."
+    },
+    {
+      "asset": "connection-buildkite",
+      "source": "simple-icons",
+      "icon": "buildkite",
+      "file": "icons/buildkite.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/buildkite.svg",
+      "license": "CC0-1.0",
+      "notes": "Brand guidelines: https://buildkite.com/brand-assets.",
+      "id": "buildkite"
+    },
+    {
+      "asset": "connection-claude",
+      "source": "lobehub",
+      "icon": "claude-color",
+      "file": "icons/claude-color.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/claude-color.svg",
+      "license": "MIT",
+      "source_title": "Claude",
+      "notes": "",
+      "id": "claude"
+    },
+    {
+      "asset": "connection-clickup",
+      "source": "simple-icons",
+      "icon": "clickup",
+      "file": "icons/clickup.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/clickup.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "clickup"
+    },
+    {
+      "asset": "connection-cloudflare",
+      "source": "simple-icons",
+      "icon": "cloudflare",
+      "file": "icons/cloudflare.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/cloudflare.svg",
+      "license": "CC0-1.0",
+      "notes": "Brand guidelines: https://www.cloudflare.com/trademark/.",
+      "id": "cloudflare"
+    },
+    {
+      "asset": "connection-cloudinary",
+      "source": "simple-icons",
+      "icon": "cloudinary",
+      "file": "icons/cloudinary.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/cloudinary.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "cloudinary"
+    },
+    {
+      "asset": "connection-coda",
+      "source": "simple-icons",
+      "icon": "coda",
+      "file": "icons/coda.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/coda.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "coda"
+    },
+    {
+      "id": "composio",
+      "asset": null,
+      "fallback": "monogram",
+      "reason": "No Composio icon in Simple Icons 16.42.0 or LobeHub 1.107.0."
+    },
+    {
+      "asset": "connection-contentful",
+      "source": "simple-icons",
+      "icon": "contentful",
+      "file": "icons/contentful.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/contentful.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "contentful"
+    },
+    {
+      "id": "context7",
+      "asset": null,
+      "fallback": "monogram",
+      "reason": "No Context7 icon in Simple Icons 16.42.0 or LobeHub 1.107.0."
+    },
+    {
+      "asset": "connection-datadog",
+      "source": "simple-icons",
+      "icon": "datadog",
+      "file": "icons/datadog.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/datadog.svg",
+      "license": "CC0-1.0",
+      "notes": "Brand guidelines: https://www.datadoghq.com/about/resources/.",
+      "id": "datadog"
+    },
+    {
+      "asset": "connection-drawio",
+      "source": "simple-icons",
+      "icon": "diagramsdotnet",
+      "file": "icons/diagramsdotnet.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/diagramsdotnet.svg",
+      "license": "CC0-1.0",
+      "notes": "Simple Icons slug diagramsdotnet (diagrams.net / draw.io).",
+      "id": "drawio"
+    },
+    {
+      "asset": "connection-elevenlabs",
+      "source": "simple-icons",
+      "icon": "elevenlabs",
+      "file": "icons/elevenlabs.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/elevenlabs.svg",
+      "license": "CC0-1.0",
+      "notes": "Brand guidelines: https://elevenlabs.io/brand.",
+      "id": "elevenlabs"
+    },
+    {
+      "asset": "connection-exa",
+      "source": "lobehub",
+      "icon": "exa-color",
+      "file": "icons/exa-color.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/exa-color.svg",
+      "license": "MIT",
+      "source_title": "Exa",
+      "notes": "",
+      "id": "exa"
+    },
+    {
+      "asset": "connection-expo",
+      "source": "simple-icons",
+      "icon": "expo",
+      "file": "icons/expo.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/expo.svg",
+      "license": "CC0-1.0",
+      "notes": "Brand guidelines: https://expo.dev/brand/.",
+      "id": "expo"
+    },
+    {
+      "id": "fellow",
+      "asset": null,
+      "fallback": "monogram",
+      "reason": "No Fellow icon in Simple Icons 16.42.0 or LobeHub 1.107.0."
+    },
+    {
+      "asset": "connection-figma",
+      "source": "lobehub",
+      "icon": "figma-color",
+      "file": "icons/figma-color.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/figma-color.svg",
+      "license": "MIT",
+      "source_title": "Figma",
+      "notes": "",
+      "id": "figma"
+    },
+    {
+      "asset": "connection-firecrawl",
+      "source": "lobehub",
+      "icon": "firecrawl-color",
+      "file": "icons/firecrawl-color.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/firecrawl-color.svg",
+      "license": "MIT",
+      "source_title": "Firecrawl",
+      "notes": "",
+      "id": "firecrawl"
+    },
+    {
+      "id": "fireflies",
+      "asset": null,
+      "fallback": "monogram",
+      "reason": "No Fireflies icon in Simple Icons 16.42.0 or LobeHub 1.107.0."
+    },
+    {
+      "asset": "connection-framer",
+      "source": "simple-icons",
+      "icon": "framer",
+      "file": "icons/framer.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/framer.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "framer"
+    },
+    {
+      "asset": "connection-github",
+      "source": "simple-icons",
+      "icon": "github",
+      "file": "icons/github.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/github.svg",
+      "license": "CC0-1.0",
+      "notes": "Brand guidelines: https://github.com/logos.",
+      "id": "github"
+    },
+    {
+      "asset": "connection-gitlab",
+      "source": "simple-icons",
+      "icon": "gitlab",
+      "file": "icons/gitlab.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/gitlab.svg",
+      "license": "CC0-1.0",
+      "notes": "Brand guidelines: https://about.gitlab.com/handbook/marketing/corporate-marketing/brand-activation/trademark-guidelines/.",
+      "id": "gitlab"
+    },
+    {
+      "asset": "connection-gmail",
+      "source": "simple-icons",
+      "icon": "gmail",
+      "file": "icons/gmail.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/gmail.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "gmail"
+    },
+    {
+      "asset": "connection-google",
+      "source": "lobehub",
+      "icon": "google-color",
+      "file": "icons/google-color.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/google-color.svg",
+      "license": "MIT",
+      "source_title": "Google",
+      "notes": "",
+      "id": "google"
+    },
+    {
+      "asset": "connection-google-calendar",
+      "source": "simple-icons",
+      "icon": "googlecalendar",
+      "file": "icons/googlecalendar.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/googlecalendar.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "google-calendar"
+    },
+    {
+      "asset": "connection-google-colab",
+      "source": "lobehub",
+      "icon": "colab-color",
+      "file": "icons/colab-color.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/colab-color.svg",
+      "license": "MIT",
+      "source_title": "Colab",
+      "notes": "LobeHub Colab icon used for Google Colab.",
+      "id": "google-colab"
+    },
+    {
+      "id": "google-contacts",
+      "asset": null,
+      "fallback": "monogram",
+      "reason": "No Google Contacts icon in Simple Icons 16.42.0 or LobeHub 1.107.0."
+    },
+    {
+      "asset": "connection-google-drive",
+      "source": "simple-icons",
+      "icon": "googledrive",
+      "file": "icons/googledrive.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/googledrive.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "google-drive"
+    },
+    {
+      "asset": "connection-google-tasks",
+      "source": "simple-icons",
+      "icon": "googletasks",
+      "file": "icons/googletasks.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/googletasks.svg",
+      "license": "CC0-1.0",
+      "notes": "Brand guidelines: https://about.google/brand-resource-center.",
+      "id": "google-tasks"
+    },
+    {
+      "id": "granola",
+      "asset": null,
+      "fallback": "monogram",
+      "reason": "No Granola icon in Simple Icons 16.42.0 or LobeHub 1.107.0."
+    },
+    {
+      "asset": "connection-grok",
+      "source": "lobehub",
+      "icon": "grok",
+      "file": "icons/grok.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/grok.svg",
+      "license": "MIT",
+      "source_title": "Grok",
+      "notes": "",
+      "id": "grok"
+    },
+    {
+      "id": "honeycomb",
+      "asset": null,
+      "fallback": "monogram",
+      "reason": "No Honeycomb icon in Simple Icons 16.42.0 or LobeHub 1.107.0."
+    },
+    {
+      "asset": "connection-huggingface",
+      "source": "lobehub",
+      "icon": "huggingface-color",
+      "file": "icons/huggingface-color.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/huggingface-color.svg",
+      "license": "MIT",
+      "source_title": "HuggingFace",
+      "notes": "",
+      "id": "huggingface"
+    },
+    {
+      "asset": "connection-intercom",
+      "source": "simple-icons",
+      "icon": "intercom",
+      "file": "icons/intercom.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/intercom.svg",
+      "license": "CC0-1.0",
+      "notes": "Brand guidelines: https://www.intercom.com/press. Brand hex #6AFDEF is too light for the white tile; rendered in #111111.",
+      "id": "intercom"
+    },
+    {
+      "asset": "connection-langchain",
+      "source": "lobehub",
+      "icon": "langchain-color",
+      "file": "icons/langchain-color.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/langchain-color.svg",
+      "license": "MIT",
+      "source_title": "LangChain",
+      "notes": "",
+      "id": "langchain"
+    },
+    {
+      "id": "launchdarkly",
+      "asset": null,
+      "fallback": "monogram",
+      "reason": "No LaunchDarkly icon in Simple Icons 16.42.0 or LobeHub 1.107.0."
+    },
+    {
+      "asset": "connection-linear",
+      "source": "simple-icons",
+      "icon": "linear",
+      "file": "icons/linear.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/linear.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "linear"
+    },
+    {
+      "asset": "connection-livekit",
+      "source": "simple-icons",
+      "icon": "livekit",
+      "file": "icons/livekit.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/livekit.svg",
+      "license": "CC0-1.0",
+      "notes": "Brand guidelines: https://livekit.io/brand. Brand hex #FFFFFF is too light for the white tile; rendered in #111111.",
+      "id": "livekit"
+    },
+    {
+      "asset": "connection-lucid",
+      "source": "simple-icons",
+      "icon": "lucid",
+      "file": "icons/lucid.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/lucid.svg",
+      "license": "CC0-1.0",
+      "notes": "Brand guidelines: https://lucid.co/brand.",
+      "id": "lucid"
+    },
+    {
+      "asset": "connection-microsoft",
+      "source": "lobehub",
+      "icon": "microsoft-color",
+      "file": "icons/microsoft-color.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/microsoft-color.svg",
+      "license": "MIT",
+      "source_title": "Azure",
+      "notes": "",
+      "id": "microsoft"
+    },
+    {
+      "asset": "connection-mintlify",
+      "source": "simple-icons",
+      "icon": "mintlify",
+      "file": "icons/mintlify.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/mintlify.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "mintlify"
+    },
+    {
+      "asset": "connection-miro",
+      "source": "simple-icons",
+      "icon": "miro",
+      "file": "icons/miro.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/miro.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "miro"
+    },
+    {
+      "asset": "connection-mixpanel",
+      "source": "simple-icons",
+      "icon": "mixpanel",
+      "file": "icons/mixpanel.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/mixpanel.svg",
+      "license": "CC0-1.0",
+      "notes": "Brand guidelines: https://brand.mixpanel.com.",
+      "id": "mixpanel"
+    },
+    {
+      "id": "monday",
+      "asset": null,
+      "fallback": "monogram",
+      "reason": "No monday.com icon in Simple Icons 16.42.0 or LobeHub 1.107.0."
+    },
+    {
+      "asset": "connection-neon",
+      "source": "simple-icons",
+      "icon": "neon",
+      "file": "icons/neon.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/neon.svg",
+      "license": "CC0-1.0",
+      "notes": "Brand guidelines: https://neon.com/brand.",
+      "id": "neon"
+    },
+    {
+      "asset": "connection-notion",
+      "source": "simple-icons",
+      "icon": "notion",
+      "file": "icons/notion.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/notion.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "notion"
+    },
+    {
+      "asset": "connection-openai",
+      "source": "lobehub",
+      "icon": "openai",
+      "file": "icons/openai.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/openai.svg",
+      "license": "MIT",
+      "source_title": "OpenAI",
+      "notes": "",
+      "id": "openai"
+    },
+    {
+      "asset": "connection-opencode",
+      "source": "simple-icons",
+      "icon": "opencode",
+      "file": "icons/opencode.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/opencode.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "opencode"
+    },
+    {
+      "id": "otter",
+      "asset": null,
+      "fallback": "monogram",
+      "reason": "No Otter.ai icon in Simple Icons 16.42.0 or LobeHub 1.107.0."
+    },
+    {
+      "asset": "connection-penpot",
+      "source": "simple-icons",
+      "icon": "penpot",
+      "file": "icons/penpot.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/penpot.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "penpot"
+    },
+    {
+      "asset": "connection-posthog",
+      "source": "simple-icons",
+      "icon": "posthog",
+      "file": "icons/posthog.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/posthog.svg",
+      "license": "CC0-1.0",
+      "notes": "Brand guidelines: https://posthog.com/handbook/company/brand-assets.",
+      "id": "posthog"
+    },
+    {
+      "asset": "connection-prisma",
+      "source": "simple-icons",
+      "icon": "prisma",
+      "file": "icons/prisma.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/prisma.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "prisma"
+    },
+    {
+      "asset": "connection-railway",
+      "source": "simple-icons",
+      "icon": "railway",
+      "file": "icons/railway.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/railway.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "railway"
+    },
+    {
+      "id": "recap",
+      "asset": null,
+      "fallback": "monogram",
+      "reason": "Recap app icon is not in Simple Icons or LobeHub; the original app icon is omitted from the public copy."
+    },
+    {
+      "asset": "connection-sanity",
+      "source": "simple-icons",
+      "icon": "sanity",
+      "file": "icons/sanity.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/sanity.svg",
+      "license": "MIT",
+      "notes": "Per-icon license entry: MIT.",
+      "id": "sanity"
+    },
+    {
+      "asset": "connection-sentry",
+      "source": "simple-icons",
+      "icon": "sentry",
+      "file": "icons/sentry.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/sentry.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "sentry"
+    },
+    {
+      "id": "slack",
+      "asset": null,
+      "fallback": "monogram",
+      "reason": "Slack was removed from Simple Icons 16.x when Salesforce-owned brands were removed (simple-icons PR #13503, Salesforce trademark guidelines); not in LobeHub 1.107.0."
+    },
+    {
+      "id": "spinach",
+      "asset": null,
+      "fallback": "monogram",
+      "reason": "No Spinach icon in Simple Icons 16.42.0 or LobeHub 1.107.0."
+    },
+    {
+      "asset": "connection-square",
+      "source": "simple-icons",
+      "icon": "square",
+      "file": "icons/square.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/square.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "square"
+    },
+    {
+      "asset": "connection-stripe",
+      "source": "simple-icons",
+      "icon": "stripe",
+      "file": "icons/stripe.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/stripe.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "stripe"
+    },
+    {
+      "asset": "connection-supabase",
+      "source": "simple-icons",
+      "icon": "supabase",
+      "file": "icons/supabase.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/supabase.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "supabase"
+    },
+    {
+      "asset": "connection-svelte",
+      "source": "simple-icons",
+      "icon": "svelte",
+      "file": "icons/svelte.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/svelte.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "svelte"
+    },
+    {
+      "asset": "connection-tavily",
+      "source": "lobehub",
+      "icon": "tavily-color",
+      "file": "icons/tavily-color.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/tavily-color.svg",
+      "license": "MIT",
+      "source_title": "Tavily",
+      "notes": "",
+      "id": "tavily"
+    },
+    {
+      "asset": "connection-todoist",
+      "source": "simple-icons",
+      "icon": "todoist",
+      "file": "icons/todoist.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/todoist.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "todoist"
+    },
+    {
+      "asset": "connection-vercel",
+      "source": "simple-icons",
+      "icon": "vercel",
+      "file": "icons/vercel.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/vercel.svg",
+      "license": "CC0-1.0",
+      "notes": "Brand guidelines: https://vercel.com/geist/brands.",
+      "id": "vercel"
+    },
+    {
+      "id": "voiceflow",
+      "asset": null,
+      "fallback": "monogram",
+      "reason": "No Voiceflow icon in Simple Icons 16.42.0 or LobeHub 1.107.0."
+    },
+    {
+      "asset": "connection-webflow",
+      "source": "simple-icons",
+      "icon": "webflow",
+      "file": "icons/webflow.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/webflow.svg",
+      "license": "CC0-1.0",
+      "notes": "Brand guidelines: https://brand-at.webflow.io.",
+      "id": "webflow"
+    },
+    {
+      "asset": "connection-x",
+      "source": "simple-icons",
+      "icon": "x",
+      "file": "icons/x.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/x.svg",
+      "license": "CC0-1.0",
+      "notes": "Brand guidelines: https://about.x.com/en/who-we-are/brand-toolkit.",
+      "id": "x"
+    }
+  ],
+  "providers": [
+    {
+      "asset": "provider-aihubmix",
+      "source": "lobehub",
+      "icon": "aihubmix",
+      "file": "icons/aihubmix.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/aihubmix.svg",
+      "license": "MIT",
+      "source_title": "AiHubMix",
+      "notes": "",
+      "id": "aihubmix"
+    },
+    {
+      "asset": "provider-aimlapi",
+      "source": "lobehub",
+      "icon": "aimlapi",
+      "file": "icons/aimlapi.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/aimlapi.svg",
+      "license": "MIT",
+      "source_title": "AIMLAPI",
+      "notes": "",
+      "id": "aimlapi"
+    },
+    {
+      "asset": "provider-alibaba",
+      "source": "lobehub",
+      "icon": "alibaba",
+      "file": "icons/alibaba.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/alibaba.svg",
+      "license": "MIT",
+      "source_title": "Alibaba",
+      "notes": "",
+      "id": "alibaba"
+    },
+    {
+      "asset": "provider-alibaba-cn",
+      "source": "lobehub",
+      "icon": "alibaba",
+      "file": "icons/alibaba.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/alibaba.svg",
+      "license": "MIT",
+      "source_title": "Alibaba",
+      "notes": "",
+      "id": "alibaba-cn"
+    },
+    {
+      "asset": "provider-alibaba-coding-plan",
+      "source": "lobehub",
+      "icon": "alibaba",
+      "file": "icons/alibaba.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/alibaba.svg",
+      "license": "MIT",
+      "source_title": "Alibaba",
+      "notes": "",
+      "id": "alibaba-coding-plan"
+    },
+    {
+      "asset": "provider-alibaba-coding-plan-cn",
+      "source": "lobehub",
+      "icon": "alibaba",
+      "file": "icons/alibaba.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/alibaba.svg",
+      "license": "MIT",
+      "source_title": "Alibaba",
+      "notes": "",
+      "id": "alibaba-coding-plan-cn"
+    },
+    {
+      "asset": "provider-amd",
+      "source": "simple-icons",
+      "icon": "amd",
+      "file": "icons/amd.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/amd.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "amd"
+    },
+    {
+      "asset": "provider-arcee",
+      "source": "lobehub",
+      "icon": "arcee",
+      "file": "icons/arcee.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/arcee.svg",
+      "license": "MIT",
+      "source_title": "Arcee",
+      "notes": "",
+      "id": "arcee"
+    },
+    {
+      "asset": "provider-baseten",
+      "source": "lobehub",
+      "icon": "baseten",
+      "file": "icons/baseten.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/baseten.svg",
+      "license": "MIT",
+      "source_title": "Baseten",
+      "notes": "",
+      "id": "baseten"
+    },
+    {
+      "asset": "provider-cerebras",
+      "source": "lobehub",
+      "icon": "cerebras",
+      "file": "icons/cerebras.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/cerebras.svg",
+      "license": "MIT",
+      "source_title": "Cerebras",
+      "notes": "",
+      "id": "cerebras"
+    },
+    {
+      "asset": "provider-chutes",
+      "source": "lobehub",
+      "icon": "chutes",
+      "file": "icons/chutes.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/chutes.svg",
+      "license": "MIT",
+      "source_title": "Chutes",
+      "notes": "",
+      "id": "chutes"
+    },
+    {
+      "asset": "provider-cohere",
+      "source": "lobehub",
+      "icon": "cohere",
+      "file": "icons/cohere.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/cohere.svg",
+      "license": "MIT",
+      "source_title": "Cohere",
+      "notes": "",
+      "id": "cohere"
+    },
+    {
+      "asset": "provider-commandcode",
+      "source": "lobehub",
+      "icon": "commandcode",
+      "file": "icons/commandcode.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/commandcode.svg",
+      "license": "MIT",
+      "source_title": "Command Code",
+      "notes": "",
+      "id": "commandcode"
+    },
+    {
+      "asset": "provider-crusoe",
+      "source": "lobehub",
+      "icon": "crusoe",
+      "file": "icons/crusoe.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/crusoe.svg",
+      "license": "MIT",
+      "source_title": "Crusoe",
+      "notes": "",
+      "id": "crusoe"
+    },
+    {
+      "asset": "provider-databricks",
+      "source": "simple-icons",
+      "icon": "databricks",
+      "file": "icons/databricks.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/databricks.svg",
+      "license": "CC0-1.0",
+      "notes": "Brand guidelines: https://brand.databricks.com/Styleguide/Guide/.",
+      "id": "databricks"
+    },
+    {
+      "asset": "provider-deepinfra",
+      "source": "lobehub",
+      "icon": "deepinfra",
+      "file": "icons/deepinfra.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/deepinfra.svg",
+      "license": "MIT",
+      "source_title": "DeepInfra",
+      "notes": "",
+      "id": "deepinfra"
+    },
+    {
+      "asset": "provider-deepseek",
+      "source": "lobehub",
+      "icon": "deepseek",
+      "file": "icons/deepseek.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/deepseek.svg",
+      "license": "MIT",
+      "source_title": "DeepSeek",
+      "notes": "",
+      "id": "deepseek"
+    },
+    {
+      "asset": "provider-digitalocean",
+      "source": "simple-icons",
+      "icon": "digitalocean",
+      "file": "icons/digitalocean.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/digitalocean.svg",
+      "license": "CC0-1.0",
+      "notes": "Brand guidelines: https://www.digitalocean.com/press/.",
+      "id": "digitalocean"
+    },
+    {
+      "asset": "provider-dothoosh",
+      "source": "lobehub",
+      "icon": "dothoosh",
+      "file": "icons/dothoosh.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/dothoosh.svg",
+      "license": "MIT",
+      "source_title": "DotHoosh",
+      "notes": "",
+      "id": "dothoosh"
+    },
+    {
+      "asset": "provider-empiriolabs",
+      "source": "lobehub",
+      "icon": "empiriolabs",
+      "file": "icons/empiriolabs.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/empiriolabs.svg",
+      "license": "MIT",
+      "source_title": "EmpirioLabs AI",
+      "notes": "",
+      "id": "empiriolabs"
+    },
+    {
+      "asset": "provider-fireworks-ai",
+      "source": "lobehub",
+      "icon": "fireworks",
+      "file": "icons/fireworks.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/fireworks.svg",
+      "license": "MIT",
+      "source_title": "Fireworks",
+      "notes": "LobeHub Fireworks icon used for Fireworks AI.",
+      "id": "fireworks-ai"
+    },
+    {
+      "asset": "provider-friendli",
+      "source": "lobehub",
+      "icon": "friendli",
+      "file": "icons/friendli.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/friendli.svg",
+      "license": "MIT",
+      "source_title": "Friendli",
+      "notes": "",
+      "id": "friendli"
+    },
+    {
+      "asset": "provider-github-copilot",
+      "source": "lobehub",
+      "icon": "githubcopilot",
+      "file": "icons/githubcopilot.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/githubcopilot.svg",
+      "license": "MIT",
+      "source_title": "GithubCopilot",
+      "notes": "",
+      "id": "github-copilot"
+    },
+    {
+      "asset": "provider-gmicloud",
+      "source": "lobehub",
+      "icon": "gmicloud",
+      "file": "icons/gmicloud.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/gmicloud.svg",
+      "license": "MIT",
+      "source_title": "GmiCloud",
+      "notes": "",
+      "id": "gmicloud"
+    },
+    {
+      "asset": "provider-google-vertex",
+      "source": "lobehub",
+      "icon": "vertexai",
+      "file": "icons/vertexai.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/vertexai.svg",
+      "license": "MIT",
+      "source_title": "VertexAI",
+      "notes": "LobeHub VertexAI icon used for Google Vertex AI.",
+      "id": "google-vertex"
+    },
+    {
+      "asset": "provider-greenpt",
+      "source": "lobehub",
+      "icon": "greenpt",
+      "file": "icons/greenpt.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/greenpt.svg",
+      "license": "MIT",
+      "source_title": "GreenPT",
+      "notes": "",
+      "id": "greenpt"
+    },
+    {
+      "asset": "provider-groq",
+      "source": "lobehub",
+      "icon": "groq",
+      "file": "icons/groq.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/groq.svg",
+      "license": "MIT",
+      "source_title": "Groq",
+      "notes": "",
+      "id": "groq"
+    },
+    {
+      "asset": "provider-hetzner",
+      "source": "simple-icons",
+      "icon": "hetzner",
+      "file": "icons/hetzner.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/hetzner.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "hetzner"
+    },
+    {
+      "asset": "provider-inception",
+      "source": "lobehub",
+      "icon": "inception",
+      "file": "icons/inception.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/inception.svg",
+      "license": "MIT",
+      "source_title": "Inception",
+      "notes": "",
+      "id": "inception"
+    },
+    {
+      "asset": "provider-inceptron",
+      "source": "lobehub",
+      "icon": "inceptron",
+      "file": "icons/inceptron.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/inceptron.svg",
+      "license": "MIT",
+      "source_title": "Inceptron",
+      "notes": "",
+      "id": "inceptron"
+    },
+    {
+      "asset": "provider-inference",
+      "source": "lobehub",
+      "icon": "inference",
+      "file": "icons/inference.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/inference.svg",
+      "license": "MIT",
+      "source_title": "Inference",
+      "notes": "",
+      "id": "inference"
+    },
+    {
+      "asset": "provider-infomaniak",
+      "source": "simple-icons",
+      "icon": "infomaniak",
+      "file": "icons/infomaniak.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/infomaniak.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "infomaniak"
+    },
+    {
+      "asset": "provider-io-net",
+      "source": "lobehub",
+      "icon": "ionet",
+      "file": "icons/ionet.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/ionet.svg",
+      "license": "MIT",
+      "source_title": "IoNet",
+      "notes": "",
+      "id": "io-net"
+    },
+    {
+      "asset": "provider-kilo",
+      "source": "lobehub",
+      "icon": "kilocode",
+      "file": "icons/kilocode.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/kilocode.svg",
+      "license": "MIT",
+      "source_title": "Kilo Code",
+      "notes": "LobeHub Kilo Code icon used for the Kilo Gateway provider.",
+      "id": "kilo"
+    },
+    {
+      "asset": "provider-kong",
+      "source": "simple-icons",
+      "icon": "kong",
+      "file": "icons/kong.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/kong.svg",
+      "license": "CC0-1.0",
+      "notes": "Brand guidelines: https://konghq.com/brand/.",
+      "id": "kong"
+    },
+    {
+      "asset": "provider-llmgateway",
+      "source": "lobehub",
+      "icon": "llmgateway",
+      "file": "icons/llmgateway.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/llmgateway.svg",
+      "license": "MIT",
+      "source_title": "LLM Gateway",
+      "notes": "",
+      "id": "llmgateway"
+    },
+    {
+      "asset": "provider-lmstudio",
+      "source": "lobehub",
+      "icon": "lmstudio",
+      "file": "icons/lmstudio.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/lmstudio.svg",
+      "license": "MIT",
+      "source_title": "LM Studio",
+      "notes": "",
+      "id": "lmstudio"
+    },
+    {
+      "asset": "provider-longcat",
+      "source": "lobehub",
+      "icon": "longcat",
+      "file": "icons/longcat.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/longcat.svg",
+      "license": "MIT",
+      "source_title": "LongCat",
+      "notes": "",
+      "id": "longcat"
+    },
+    {
+      "asset": "provider-meta",
+      "source": "lobehub",
+      "icon": "meta",
+      "file": "icons/meta.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/meta.svg",
+      "license": "MIT",
+      "source_title": "Meta",
+      "notes": "",
+      "id": "meta"
+    },
+    {
+      "asset": "provider-minimax",
+      "source": "lobehub",
+      "icon": "minimax",
+      "file": "icons/minimax.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/minimax.svg",
+      "license": "MIT",
+      "source_title": "Minimax",
+      "notes": "LobeHub icon used because Simple Icons minimax has a custom per-icon license.",
+      "id": "minimax"
+    },
+    {
+      "asset": "provider-minimax-cn",
+      "source": "lobehub",
+      "icon": "minimax",
+      "file": "icons/minimax.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/minimax.svg",
+      "license": "MIT",
+      "source_title": "Minimax",
+      "notes": "",
+      "id": "minimax-cn"
+    },
+    {
+      "asset": "provider-mistral",
+      "source": "lobehub",
+      "icon": "mistral",
+      "file": "icons/mistral.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/mistral.svg",
+      "license": "MIT",
+      "source_title": "Mistral",
+      "notes": "",
+      "id": "mistral"
+    },
+    {
+      "asset": "provider-modal",
+      "source": "simple-icons",
+      "icon": "modal",
+      "file": "icons/modal.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/modal.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "modal"
+    },
+    {
+      "asset": "provider-modelscope",
+      "source": "simple-icons",
+      "icon": "modelscope",
+      "file": "icons/modelscope.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/modelscope.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "modelscope"
+    },
+    {
+      "asset": "provider-moonshotai",
+      "source": "lobehub",
+      "icon": "moonshot",
+      "file": "icons/moonshot.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/moonshot.svg",
+      "license": "MIT",
+      "source_title": "MoonshotAI",
+      "notes": "",
+      "id": "moonshotai"
+    },
+    {
+      "asset": "provider-moonshotai-cn",
+      "source": "lobehub",
+      "icon": "moonshot",
+      "file": "icons/moonshot.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/moonshot.svg",
+      "license": "MIT",
+      "source_title": "MoonshotAI",
+      "notes": "",
+      "id": "moonshotai-cn"
+    },
+    {
+      "asset": "provider-morph",
+      "source": "lobehub",
+      "icon": "morph",
+      "file": "icons/morph.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/morph.svg",
+      "license": "MIT",
+      "source_title": "Morph",
+      "notes": "",
+      "id": "morph"
+    },
+    {
+      "asset": "provider-nebius",
+      "source": "lobehub",
+      "icon": "nebius",
+      "file": "icons/nebius.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/nebius.svg",
+      "license": "MIT",
+      "source_title": "Nebius",
+      "notes": "",
+      "id": "nebius"
+    },
+    {
+      "asset": "provider-nvidia",
+      "source": "simple-icons",
+      "icon": "nvidia",
+      "file": "icons/nvidia.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/nvidia.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "nvidia"
+    },
+    {
+      "asset": "provider-ollama",
+      "source": "simple-icons",
+      "icon": "ollama",
+      "file": "icons/ollama.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/ollama.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "ollama"
+    },
+    {
+      "asset": "provider-ollama-cloud",
+      "source": "simple-icons",
+      "icon": "ollama",
+      "file": "icons/ollama.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/ollama.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "ollama-cloud"
+    },
+    {
+      "asset": "provider-openrouter",
+      "source": "simple-icons",
+      "icon": "openrouter",
+      "file": "icons/openrouter.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/openrouter.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "openrouter"
+    },
+    {
+      "asset": "provider-ovhcloud",
+      "source": "simple-icons",
+      "icon": "ovh",
+      "file": "icons/ovh.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/ovh.svg",
+      "license": "CC0-1.0",
+      "notes": "Simple Icons slug ovh (OVH).",
+      "id": "ovhcloud"
+    },
+    {
+      "asset": "provider-perplexity",
+      "source": "simple-icons",
+      "icon": "perplexity",
+      "file": "icons/perplexity.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/perplexity.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "perplexity"
+    },
+    {
+      "asset": "provider-perplexity-agent",
+      "source": "simple-icons",
+      "icon": "perplexity",
+      "file": "icons/perplexity.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/perplexity.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "perplexity-agent"
+    },
+    {
+      "asset": "provider-phala",
+      "source": "lobehub",
+      "icon": "phala",
+      "file": "icons/phala.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/phala.svg",
+      "license": "MIT",
+      "source_title": "Phala",
+      "notes": "",
+      "id": "phala"
+    },
+    {
+      "asset": "provider-poe",
+      "source": "simple-icons",
+      "icon": "poe",
+      "file": "icons/poe.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/poe.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "poe"
+    },
+    {
+      "asset": "provider-qiniu-ai",
+      "source": "lobehub",
+      "icon": "qiniu",
+      "file": "icons/qiniu.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/qiniu.svg",
+      "license": "MIT",
+      "source_title": "Qiniu",
+      "notes": "LobeHub Qiniu icon used for Qiniu.",
+      "id": "qiniu-ai"
+    },
+    {
+      "asset": "provider-reflection",
+      "source": "lobehub",
+      "icon": "reflection",
+      "file": "icons/reflection.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/reflection.svg",
+      "license": "MIT",
+      "source_title": "Reflection",
+      "notes": "",
+      "id": "reflection"
+    },
+    {
+      "asset": "provider-sakana",
+      "source": "lobehub",
+      "icon": "sakana",
+      "file": "icons/sakana.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/sakana.svg",
+      "license": "MIT",
+      "source_title": "sakana.ai",
+      "notes": "",
+      "id": "sakana"
+    },
+    {
+      "asset": "provider-sambanova",
+      "source": "lobehub",
+      "icon": "sambanova",
+      "file": "icons/sambanova.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/sambanova.svg",
+      "license": "MIT",
+      "source_title": "SambaNova",
+      "notes": "",
+      "id": "sambanova"
+    },
+    {
+      "asset": "provider-scaleway",
+      "source": "simple-icons",
+      "icon": "scaleway",
+      "file": "icons/scaleway.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/scaleway.svg",
+      "license": "CC0-1.0",
+      "notes": "Brand guidelines: https://ultraviolet.scaleway.com.",
+      "id": "scaleway"
+    },
+    {
+      "asset": "provider-sensenova",
+      "source": "lobehub",
+      "icon": "sensenova",
+      "file": "icons/sensenova.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/sensenova.svg",
+      "license": "MIT",
+      "source_title": "SenseNova",
+      "notes": "",
+      "id": "sensenova"
+    },
+    {
+      "asset": "provider-siliconflow",
+      "source": "lobehub",
+      "icon": "siliconcloud",
+      "file": "icons/siliconcloud.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/siliconcloud.svg",
+      "license": "MIT",
+      "source_title": "SiliconCloud",
+      "notes": "LobeHub SiliconCloud icon used for SiliconFlow.",
+      "id": "siliconflow"
+    },
+    {
+      "asset": "provider-siliconflow-cn",
+      "source": "lobehub",
+      "icon": "siliconcloud",
+      "file": "icons/siliconcloud.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/siliconcloud.svg",
+      "license": "MIT",
+      "source_title": "SiliconCloud",
+      "notes": "LobeHub SiliconCloud icon used for SiliconFlow.",
+      "id": "siliconflow-cn"
+    },
+    {
+      "asset": "provider-stepfun",
+      "source": "lobehub",
+      "icon": "stepfun",
+      "file": "icons/stepfun.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/stepfun.svg",
+      "license": "MIT",
+      "source_title": "StepFun",
+      "notes": "",
+      "id": "stepfun"
+    },
+    {
+      "asset": "provider-submodel",
+      "source": "lobehub",
+      "icon": "submodel",
+      "file": "icons/submodel.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/submodel.svg",
+      "license": "MIT",
+      "source_title": "SubModel",
+      "notes": "",
+      "id": "submodel"
+    },
+    {
+      "asset": "provider-tencent-coding-plan",
+      "source": "lobehub",
+      "icon": "tencentcloud",
+      "file": "icons/tencentcloud.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/tencentcloud.svg",
+      "license": "MIT",
+      "source_title": "TencentCloud",
+      "notes": "LobeHub TencentCloud icon used for Tencent Coding Plan.",
+      "id": "tencent-coding-plan"
+    },
+    {
+      "asset": "provider-togetherai",
+      "source": "lobehub",
+      "icon": "together",
+      "file": "icons/together.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/together.svg",
+      "license": "MIT",
+      "source_title": "together.ai",
+      "notes": "",
+      "id": "togetherai"
+    },
+    {
+      "asset": "provider-upstage",
+      "source": "lobehub",
+      "icon": "upstage",
+      "file": "icons/upstage.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/upstage.svg",
+      "license": "MIT",
+      "source_title": "Upsate",
+      "notes": "",
+      "id": "upstage"
+    },
+    {
+      "asset": "provider-venice",
+      "source": "lobehub",
+      "icon": "venice",
+      "file": "icons/venice.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/venice.svg",
+      "license": "MIT",
+      "source_title": "Venice",
+      "notes": "",
+      "id": "venice"
+    },
+    {
+      "asset": "provider-vllm",
+      "source": "simple-icons",
+      "icon": "vllm",
+      "file": "icons/vllm.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/vllm.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "vllm"
+    },
+    {
+      "asset": "provider-volcengine",
+      "source": "lobehub",
+      "icon": "volcengine",
+      "file": "icons/volcengine.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/volcengine.svg",
+      "license": "MIT",
+      "source_title": "Volcengine",
+      "notes": "",
+      "id": "volcengine"
+    },
+    {
+      "asset": "provider-vultr",
+      "source": "simple-icons",
+      "icon": "vultr",
+      "file": "icons/vultr.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/vultr.svg",
+      "license": "CC0-1.0",
+      "notes": "Brand guidelines: https://www.vultr.com/company/brand-assets.",
+      "id": "vultr"
+    },
+    {
+      "asset": "provider-xiaomi",
+      "source": "simple-icons",
+      "icon": "xiaomi",
+      "file": "icons/xiaomi.svg",
+      "source_url": "https://raw.githubusercontent.com/simple-icons/simple-icons/e6811a76857ad0fbd2990117e58cc7039f1fe42a/icons/xiaomi.svg",
+      "license": "CC0-1.0",
+      "notes": "",
+      "id": "xiaomi"
+    },
+    {
+      "asset": "provider-zai",
+      "source": "lobehub",
+      "icon": "zai",
+      "file": "icons/zai.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/zai.svg",
+      "license": "MIT",
+      "source_title": "Z.ai",
+      "notes": "",
+      "id": "zai"
+    },
+    {
+      "asset": "provider-zai-coding-plan",
+      "source": "lobehub",
+      "icon": "zai",
+      "file": "icons/zai.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/zai.svg",
+      "license": "MIT",
+      "source_title": "Z.ai",
+      "notes": "",
+      "id": "zai-coding-plan"
+    },
+    {
+      "asset": "provider-zenmux",
+      "source": "lobehub",
+      "icon": "zenmux",
+      "file": "icons/zenmux.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/zenmux.svg",
+      "license": "MIT",
+      "source_title": "ZenMux",
+      "notes": "",
+      "id": "zenmux"
+    },
+    {
+      "asset": "provider-zhipuai",
+      "source": "lobehub",
+      "icon": "zhipu",
+      "file": "icons/zhipu.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/zhipu.svg",
+      "license": "MIT",
+      "source_title": "Zhipu",
+      "notes": "",
+      "id": "zhipuai"
+    }
+  ],
+  "makers": [
+    {
+      "asset": "maker-deepseek",
+      "source": "lobehub",
+      "icon": "deepseek",
+      "file": "icons/deepseek.svg",
+      "source_url": "https://raw.githubusercontent.com/lobehub/lobe-icons/979a584b5e04a0354532c3ec296092ce57d9a9c9/packages/static-svg/icons/deepseek.svg",
+      "license": "MIT",
+      "source_title": "DeepSeek",
+      "notes": "Monochrome DeepSeek mark for task rows (maker-deepseek).",
+      "id": "deepseek",
+      "for": "OCModelMark"
+    }
+  ],
+  "provider_fallbacks": [
+    "abacus",
+    "bailing",
+    "berget",
+    "cloudferro-sherlock",
+    "drun",
+    "fastrouter",
+    "helicone",
+    "jiekou",
+    "moark",
+    "nano-gpt",
+    "nova",
+    "privatemode-ai",
+    "qihang-ai",
+    "stackit",
+    "vivgrid"
+  ]
+}

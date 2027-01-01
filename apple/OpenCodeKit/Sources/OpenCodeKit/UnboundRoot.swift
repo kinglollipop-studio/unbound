@@ -1,0 +1,1955 @@
+import SwiftUI
+#if os(iOS)
+import UIKit.UIGestureRecognizerSubclass
+#endif
+
+@Observable @MainActor
+public final class OpenCodeApplication {
+    let server: OCServerSelection
+    var workspace: OCWorkspace?
+    var tab: DuetTab = .chat {
+        didSet {
+            if tab != .tasks {
+                forgetTaskReturn(ifNot: nil)
+                widgetActivityVisit = nil
+            }
+        }
+    }
+    struct WidgetChatRequest: Equatable {
+        let id = UUID()
+        let focus: String?
+    }
+    var widgetChatRequest: WidgetChatRequest?
+    /// A settings page link that arrived while the Settings sheet was already open.
+    var settingsLinkRequest: OCSettingsLinkRequest?
+    /// The comment a tapped alert opens in its artifact, until the reader has shown it.
+    var visitorFocus: OCVisitorFocus?
+    /// The verified comment scope of an alert, so its inbox starts without another publication read.
+    var visitorScope: OCVisitorScope?
+    var visitorNotice: OCVisitorNotice?
+    /// The connection whose artifact covers an iPhone's screen, until that cover is gone.
+    @ObservationIgnored var artifactCover: UUID?
+    @ObservationIgnored private var waitingNotice: OCVisitorNotice?
+
+    /// The alert can't show over an iPhone's full-screen artifact, so that closes first.
+    func showVisitorNotice(_ notice: OCVisitorNotice) {
+        guard let artifactCover, artifactCover == workspace?.api.scopeID else {
+            visitorNotice = notice
+            return
+        }
+        waitingNotice = notice
+        closeArtifact()
+    }
+
+    func artifactCoverClosed() {
+        artifactCover = nil
+        guard let notice = waitingNotice else { return }
+        waitingNotice = nil
+        visitorNotice = notice
+    }
+    var widgetNeedsChannel: String?
+    private(set) var widgetActivityVisit: UUID?
+    private(set) var sheet: OCPanel?
+    private(set) var sheetThread: OCThread?
+    // Keep the server list open after “Use another link”, even on a cold launch.
+    // The discarded review holds no code and cannot be presented again.
+    private(set) var incomingLink: OCPairingReview?
+    var link: OCPairingReview? { server.currentReview(incomingLink) }
+    private(set) var linkRevision = 0
+    private var queuedLink: OCPairingReview?
+    private var queuedPanel: (destination: OCPanel, thread: OCThread?)?
+
+    /// What is open beside the conversation, or over it on a screen without room for both.
+    private(set) var pane: OCPane?
+    private var paneOrigin: OCThread?
+    var paneThread: OCThread? { pane == nil ? nil : paneOrigin ?? workspace?.thread }
+    /// Counts what asked for the list of tasks, which then shows all of this chat's again.
+    private(set) var taskRequests = 0
+    /// Counts returns to the list, without asking it to reset its filters.
+    private(set) var taskListReturns = 0
+    /// Counts what asked the open conversation for its newest message.
+    private(set) var latestRequests = 0
+    /// The task whose page is open in the list of tasks.
+    var taskPage: String? {
+        didSet { if taskPage != nil { cancelTaskChannelLookup() } }
+    }
+    /// The list can be shown without the child chat while its parent is looked up.
+    private var returningDirectTask: String?
+    @ObservationIgnored private(set) var taskChannelLookup: Task<Void, Never>?
+    /// Computer shows a page opened from its first one.
+    var showsInnerPage = false
+    var paneExpanded = false
+    /// What is open on the right: an artifact, pictures or a drawing. It fills the window when that has no room beside it.
+    private(set) var artifact: OCOpened?
+    var artifactExpanded = false {
+        didSet { if artifactExpanded != oldValue { checkpointArtifact() } }
+    }
+    @ObservationIgnored private(set) var artifactReading: OCArtifactReading?
+    @ObservationIgnored private var artifactOpenedIn: String?
+    @ObservationIgnored private(set) var artifactOpening: UUID?
+    @ObservationIgnored private var pendingArtifact: OCArtifactReturn?
+    @ObservationIgnored private var allowsArtifactRestore = true
+    /// The window has room for a pane beside the chat.
+    var hasPaneRoom = false
+    /// The window has room for an artifact or a task beside the conversation.
+    var hasSideRoom = false
+    @ObservationIgnored private var tasksBehindPane = false
+    @ObservationIgnored private var foregroundScenes: Set<UUID> = []
+    @ObservationIgnored private var appInBackground = false
+
+    /// Keeps the shared workspace live while any window is outside the background.
+    func scenePhase(_ id: UUID, _ phase: ScenePhase) {
+        let wasForeground = !foregroundScenes.isEmpty
+        if phase == .background { foregroundScenes.remove(id) } else { foregroundScenes.insert(id) }
+        let isForeground = !foregroundScenes.isEmpty
+        if isForeground {
+            appInBackground = false
+            // Returning to .active must run the light foreground work even after a short
+            // inactive spell (unlocking a phone, a call banner) with no background phase.
+            if !wasForeground || phase == .active { workspace?.enterForeground() }
+        } else {
+            appInBackground = true
+            if let workspace, !workspace.sceneInBackground { enterBackground(workspace) }
+        }
+    }
+
+    /// A window can close without reporting .background first, especially on macOS.
+    func sceneClosed(_ id: UUID) {
+        let wasForeground = !foregroundScenes.isEmpty
+        foregroundScenes.remove(id)
+        guard wasForeground, foregroundScenes.isEmpty else { return }
+        appInBackground = true
+        if let workspace, !workspace.sceneInBackground { enterBackground(workspace) }
+    }
+
+    private func enterBackground(_ workspace: OCWorkspace) {
+        #if os(iOS)
+        workspace.enterBackground(requiresVoiceStopControl: true)
+        #else
+        workspace.enterBackground(requiresVoiceStopControl: false)
+        #endif
+    }
+
+    /// Something on top hides the conversation, so a reply that arrives there wasn't seen.
+    var coversChat: Bool {
+        sheet != nil || paneExpanded || (artifact != nil && (artifactExpanded || !hasSideRoom))
+    }
+    var panelThread: OCThread? { sheetThread ?? workspace?.thread }
+
+    func dismissPanel() {
+        if sheet == .setupChecklist {
+            server.setupChecklist.finish(for: server.selectedKey)
+        }
+        sheet = nil
+    }
+
+    var canOfferSetupChecklist: Bool {
+        guard let workspace else { return false }
+        return workspace.api.scopeID == server.api?.scopeID && server.setupChecklist.shouldOffer(for: server.selectedKey)
+            && !server.isSettingUp && sheet == nil && link == nil && queuedLink == nil && queuedPanel == nil
+    }
+
+    func presentBoardSettings() {
+        present(.channel, in: workspace?.boardThread)
+    }
+
+    func openSearchResult(_ session: OCSession, in workspace: OCWorkspace) {
+        guard self.workspace === workspace else { return }
+        closeArtifact()
+        workspace.select(session)
+        uncoverChat()
+        tab = .chat
+        dismissPanel()
+    }
+
+    /// Shows a task among the others of the chat it belongs to.
+    func showTask(_ id: String) {
+        openTasks()
+        taskPage = id
+    }
+
+    /// A pane, an artifact or an open task beside the chat takes the place of the tasks.
+    var showsTasks: Bool {
+        tab == .tasks && !(hasPaneRoom && pane != nil) && !(hasSideRoom && artifact != nil) && workspace?.shownOrigin == nil
+    }
+
+    func openTasks(fromActivityWidget: Bool = false) {
+        hidePane()
+        closeArtifact()
+        if workspace?.shownOrigin != nil { workspace?.closeTask() }
+        taskPage = nil
+        widgetActivityVisit = fromActivityWidget ? UUID() : nil
+        if !fromActivityWidget { taskRequests += 1 }
+        tab = .tasks
+    }
+
+    func presentChannelSettings(for session: OCSession) {
+        guard let workspace else { return }
+        workspace.select(session, clearingUnread: false)
+        guard let thread = workspace.openThread(session.id) else { return }
+        present(.channel, in: thread)
+    }
+
+    func toggleTasks() {
+        if returnFromTask() { return }
+        if showsTasks { tab = .chat } else { openTasks() }
+    }
+
+    var canReturnToTasks: Bool {
+        (tab == .chat || tab == .tasks) &&
+            (taskPage != nil || workspace?.taskVisit != nil ||
+             workspace?.thread?.session.parentID != nil && !showsTaskListWithoutChat)
+    }
+
+    var showsTaskListWithoutChat: Bool {
+        tab == .tasks && workspace?.taskVisit == nil &&
+            returningDirectTask != nil && workspace?.activeID == returningDirectTask
+    }
+
+    /// Returning to the list is not a fresh request for tasks: keep its filters and position.
+    private func returnFromTask() -> Bool {
+        guard let workspace, canReturnToTasks else { return false }
+        hidePane()
+        closeArtifact()
+        taskPage = nil
+        var uncached: (child: String, parent: String)?
+        if workspace.taskVisit != nil {
+            workspace.closeTask()
+        } else if !showsTaskListWithoutChat, let child = workspace.thread?.session, let parent = child.parentID {
+            // Search, a pin or a notification can select a child without an originating visit.
+            if let channel = workspace.taskDirectory?.channel(for: child.id) ??
+                workspace.sessions.first(where: { $0.id == parent && $0.parentID == nil }) {
+                workspace.select(channel, clearingUnread: false)
+            } else {
+                uncached = (child.id, parent)
+            }
+        }
+        workspace.boardThread?.taskBoardFilters?.plan = false
+        taskListReturns += 1
+        tab = .tasks
+        if let uncached { lookUpTaskChannel(in: workspace, child: uncached.child, parent: uncached.parent) }
+        return true
+    }
+
+    private func lookUpTaskChannel(in workspace: OCWorkspace, child: String, parent: String) {
+        cancelTaskChannelLookup()
+        returningDirectTask = child
+        let requests = taskRequests
+        let listReturn = taskListReturns
+        let origin = workspace.boardThread
+        let startingFilters = OCTaskBoardFilters.opening(saved: origin?.taskBoardFilters, requests: requests, showsToday: false)
+        taskChannelLookup = Task {
+            let channel = await workspace.openTaskChannel(parent, while: {
+                // Applying a late resolution would replace the board the owner is now using.
+                self.workspace === workspace && self.returningDirectTask == child && self.showsTaskListWithoutChat &&
+                    self.taskPage == nil && self.sheet == nil && self.taskListReturns == listReturn && self.taskRequests == requests &&
+                    workspace.boardThread === origin &&
+                    OCTaskBoardFilters.opening(saved: origin?.taskBoardFilters, requests: requests, showsToday: false) == startingFilters
+            })
+            if let channel, self.workspace === workspace, self.tab == .tasks, workspace.activeID == channel {
+                workspace.boardThread?.taskBoardFilters?.plan = false
+            }
+        }
+    }
+
+    private func cancelTaskChannelLookup() {
+        taskChannelLookup?.cancel()
+        taskChannelLookup = nil
+    }
+
+    func forgetTaskReturn(ifNot id: String?) {
+        if let child = returningDirectTask, id != child {
+            returningDirectTask = nil
+            cancelTaskChannelLookup()
+        }
+    }
+
+    /// What a button of the dock does. Chat always means the main conversation, also from a task of it.
+    func choose(_ next: DuetTab) {
+        guard let workspace else { return }
+        cancelArtifactReturn()
+        if next == .tasks, returnFromTask() { return }
+        if next == .chat, returnToConversation() {
+            workspace.clearSelectedUnreadMark()
+            return
+        }
+        let visiting = next == .chat && workspace.taskVisit != nil
+        if next == tab, !visiting {
+            // Like any tab that is already open, it goes to the newest message.
+            if next == .chat { workspace.clearSelectedUnreadMark(); latestRequests += 1 }
+            return
+        }
+        workspace.saveDrafts()
+        if visiting { workspace.closeTask() }
+        if next == .tasks { closeArtifact() }
+        tab = next
+        if next == .chat { workspace.clearSelectedUnreadMark() }
+        if next == .sessions { workspace.saveArtifact(nil) }
+    }
+
+    /// A sidebar row chooses its conversation. The row of the conversation already open also
+    /// leaves what is open over or beside it.
+    func chooseSession(_ session: OCSession, in workspace: OCWorkspace, openingSettings: Bool,
+                       keepsTasksOpen: Bool, split: Bool) {
+        guard self.workspace === workspace else { return }
+        if openingSettings {
+            presentChannelSettings(for: session)
+            return
+        }
+        let selected = (!tab.isSidebarPlace || !split) &&
+            (workspace.showArchived ? workspace.activeID == session.id : workspace.selectedChannelID == session.id)
+        let exposesChat = OCReadPresentation.sidebarExposesChat(keepingTasksOpen: keepsTasksOpen, split: split)
+        workspace.select(session, clearingUnread: exposesChat)
+        if selected { returnToConversation() }
+    }
+
+    /// The conversation pill opens its settings, unless something covers the chat, which it
+    /// leaves first. A pane, artifact or task beside the visible chat leaves it alone.
+    func chooseChannelPill(in thread: OCThread, split: Bool) {
+        if conversationIsCovered(split: split) {
+            returnToConversation()
+            return
+        }
+        present(.channel, in: thread)
+    }
+
+    /// Whether the chat is hidden behind a sheet, a full-window panel or another place, so the
+    /// pill must return to it first rather than open the visible conversation's settings.
+    private func conversationIsCovered(split: Bool) -> Bool {
+        if sheet != nil { return true }
+        guard tab == .chat || tab == .tasks else { return true }
+        if artifact != nil && (artifactExpanded || !hasSideRoom) { return true }
+        if pane != nil && (paneExpanded || !hasPaneRoom) { return true }
+        if let visit = workspace?.taskVisit {
+            let taskBeside = hasSideRoom && !visit.isOwnChat && (tab == .chat || split)
+            return !taskBeside
+        }
+        return tab == .tasks && !(split && workspace?.thread != nil && !showsTaskListWithoutChat)
+    }
+
+    /// Leaves what is open over or beside the conversation, using the same close paths as
+    /// its Back, Close and Escape controls and keeping the chat where it was left.
+    /// Returns true when it had something to leave, so the button can keep its usual job.
+    @discardableResult
+    func returnToConversation() -> Bool {
+        guard let workspace else { return false }
+        var left = false
+        if sheet != nil {
+            dismissPanel()
+            left = true
+        }
+        if workspace.taskVisit != nil {
+            workspace.saveDrafts()
+            workspace.closeTask()
+            left = true
+        }
+        if taskPage != nil {
+            taskPage = nil
+            left = true
+        }
+        if tab == .chat || tab == .tasks {
+            if artifact != nil {
+                closeArtifact()
+                left = true
+            }
+            if pane != nil {
+                hidePane()
+                left = true
+            }
+        }
+        if tab != .chat {
+            workspace.saveDrafts()
+            tab = .chat
+            left = true
+        }
+        return left
+    }
+
+    /// Shows the end of the open conversation, where its question is.
+    func showLatest() {
+        tab = .chat
+        latestRequests += 1
+    }
+
+    private func open(_ next: OCPane, in thread: OCThread?) {
+        // Beside the chat, a pane takes the place of the tasks.
+        if hasPaneRoom, tab == .tasks {
+            tasksBehindPane = true
+            tab = .chat
+        } else if tab != .tasks {
+            tab = .chat
+        }
+        closeArtifact()
+        paneExpanded = false
+        paneOrigin = thread
+        pane = next
+    }
+
+    /// Every artifact opens here: from a chat, a link, a task or the Artifacts page.
+    func open(_ item: OCOpened, publication: OCValue? = nil) {
+        cancelArtifactReturn()
+        visitorFocus = nil
+        visitorScope = nil
+        hidePane()
+        if case .artifact(let incoming) = item, case .artifact(let existing)? = artifact,
+           incoming.id == existing.id, incoming.presentingChat == existing.presentingChat,
+           incoming.changingReview == existing.changingReview,
+           incoming.reviewFromQuestion == existing.reviewFromQuestion,
+           incoming.openingQuestion == existing.openingQuestion,
+           incoming.delivery == existing.delivery,
+           artifactOpenedIn == workspace?.activeID { return }
+        artifactOpening = UUID()
+        artifactOpenedIn = workspace?.activeID
+        setArtifactReading(ifArtifact: item, publication: publication)
+        if case .pictures(let items, _) = item, items.count > 1 {
+            artifactExpanded = true
+        } else if case .pictures? = artifact {
+            artifactExpanded = false
+        }
+        artifact = item
+        if artifactReading == nil { workspace?.saveArtifact(nil) } else { checkpointArtifact() }
+    }
+
+    /// Escape first gives the conversation its place back.
+    func leaveArtifact() {
+        if artifactExpanded, hasSideRoom { artifactExpanded = false } else { closeArtifact() }
+    }
+
+    func closeArtifact() {
+        cancelArtifactReturn()
+        visitorFocus = nil
+        visitorScope = nil
+        artifact = nil
+        artifactReading = nil
+        artifactOpenedIn = nil
+        artifactOpening = nil
+        artifactExpanded = false
+        workspace?.saveArtifact(nil)
+    }
+
+    func artifactBelongs(to conversationID: String?) -> Bool {
+        artifact != nil && artifactOpenedIn == conversationID
+    }
+
+    private func setArtifactReading(ifArtifact item: OCOpened, saved: OCArtifactReturn.Reading = .init(),
+                                    publication: OCValue? = nil) {
+        guard case .artifact = item else { artifactReading = nil; return }
+        let reading = OCArtifactReading(saved, publication: publication)
+        reading.changed = { [weak self, weak reading] in
+            if let reading, self?.artifactReading === reading { self?.checkpointArtifact() }
+        }
+        artifactReading = reading
+    }
+
+    func checkpointArtifact() {
+        guard let workspace, let opened = artifact, case .artifact(let item) = opened,
+              let origin = workspace.boardThread?.session, origin.archivedAt == nil, !workspace.showArchived,
+              artifactOpenedIn == workspace.activeID, tab != .sessions,
+              let reading = artifactReading else { return }
+        guard item.openingQuestion == nil || reading.questionTarget != nil else {
+            workspace.saveArtifact(nil)
+            return
+        }
+        var visit = workspace.taskVisit.map { OCArtifactReturn.Visit(id: $0.item.id, channelID: $0.item.channel.id, fromBoard: $0.fromBoard) }
+        if visit == nil, origin.parentID != nil, let channel = workspace.selectedChannelID {
+            visit = .init(id: origin.id, channelID: channel, fromBoard: false, direct: true)
+        }
+        let originID = visit?.direct == true ? visit?.channelID ?? origin.id : origin.id
+        workspace.saveArtifact(OCArtifactReturn(item: .init(item), originID: originID, tab: tab.rawValue,
+                                                task: visit, taskPage: taskPage, lastRootID: visit?.direct == true ? workspace.lastSelectedRootID : nil,
+                                                expanded: artifactExpanded, reading: reading.saved,
+                                                presentingChat: item.presentingChat,
+                                                reviewFromQuestion: reading.leftQuestionVersion ? nil : reading.questionTarget ?? item.reviewFromQuestion,
+                                                delivery: item.delivery))
+    }
+
+    /// A new destination (including a notification for the already visible chat) wins over launch.
+    func cancelArtifactReturn() {
+        allowsArtifactRestore = false
+        guard pendingArtifact != nil else { return }
+        pendingArtifact = nil
+        workspace?.saveArtifact(nil)
+    }
+
+    func restoreArtifact(in workspace: OCWorkspace) async {
+        guard let saved = pendingArtifact, self.workspace === workspace, workspace.hasDirectorySnapshot else { return }
+        #if os(iOS)
+        if OCNotificationDelegate.hasPendingNavigation { cancelArtifactReturn(); return }
+        #endif
+        guard let selected = workspace.activeID,
+              selected == saved.originID || selected == saved.task?.id
+                  || (saved.task?.direct == true && selected == saved.lastRootID),
+              let tab = DuetTab(rawValue: saved.tab), tab != .sessions else { cancelArtifactReturn(); return }
+        func isCurrent() -> Bool {
+            #if os(iOS)
+            if OCNotificationDelegate.hasPendingNavigation { return false }
+            #endif
+            return !Task.isCancelled && self.workspace === workspace && workspace.hasDirectorySnapshot
+                && workspace.activeID == selected && pendingArtifact == saved
+        }
+        func unavailable() {
+            guard isCurrent() else { return }
+            cancelArtifactReturn()
+            self.tab = .chat
+        }
+        do {
+            let library = OCArtifactLibrary(api: workspace.api)
+            guard let (item, publication) = try await saved.item.resolve(using: library) else {
+                unavailable()
+                return
+            }
+            guard isCurrent() else { return }
+            let makeOwner: String?
+            if tab == .make, let publisher = item.session {
+                guard let owner = try await library.activeRoot(of: publisher, sessions: workspace.sessions) else {
+                    unavailable()
+                    return
+                }
+                makeOwner = owner.id
+            } else { makeOwner = nil }
+            guard isCurrent() else { return }
+            var taskSession: OCSession?
+            if let visit = saved.task {
+                if let known = workspace.sessions.first(where: { $0.id == visit.id }) { taskSession = known }
+                else { taskSession = try await workspace.client.session(visit.id) }
+            }
+            guard isCurrent() else { return }
+            let live = workspace.sessions.filter { $0.archivedAt == nil }
+            guard let origin = live.first(where: { $0.id == saved.originID }) else { unavailable(); return }
+            if tab == .make {
+                if case .file(let directory, _) = item.source {
+                    let channel = live.first { $0.id == saved.task?.channelID } ?? origin
+                    let places = OCArtifactWorkspace.library(sessions: live, selected: channel, directory: channel.directory ?? "")
+                    guard places.contains(where: { $0.directory == directory }) else { unavailable(); return }
+                }
+                if let makeOwner, !live.contains(where: { $0.id == makeOwner && $0.isSidebarRoot }) { unavailable(); return }
+            }
+            if let visit = saved.task, let session = taskSession {
+                guard session.archivedAt == nil, session.parentID != nil || live.contains(where: { $0.id == session.id }),
+                      let channel = live.first(where: { $0.id == visit.channelID }) else { unavailable(); return }
+                let task = OCTaskRecord(session: session, channel: channel, status: .idle, decision: nil)
+                if visit.direct { workspace.select(task.session, clearingUnread: false) }
+                else {
+                    if workspace.activeID != origin.id { workspace.select(origin, clearingUnread: false) }
+                    workspace.openTask(task, fromBoard: visit.fromBoard, clearingUnread: false)
+                }
+            }
+            pendingArtifact = nil
+            self.tab = tab
+            taskPage = saved.taskPage
+            // A split window can open an artifact from a chat other than the focused conversation.
+            let shown = saved.presentingChat.map { item.shown(in: $0) } ?? item
+            let fromMessage = saved.delivery.map { shown.delivered(in: $0.session, by: $0.message) } ?? shown
+            let restoredItem = saved.reviewFromQuestion.map { fromMessage.answeringReview($0) } ?? fromMessage
+            let opened = OCOpened.artifact(restoredItem)
+            artifactOpening = UUID()
+            artifactOpenedIn = workspace.activeID
+            visitorScope = nil
+            setArtifactReading(ifArtifact: opened, saved: saved.reading, publication: publication)
+            artifact = opened
+            artifactExpanded = saved.expanded
+        } catch let error as OCError where [403, 404, 410].contains(error.status ?? 0) {
+            unavailable()
+        } catch {
+            // The chat is already up. A later reconnect gets another chance.
+        }
+    }
+
+    func hidePane() {
+        pane = nil
+        paneOrigin = nil
+        paneExpanded = false
+        // Turned upright since, the window would show the tasks in place of the chat.
+        if tasksBehindPane, hasPaneRoom, tab == .chat { tab = .tasks }
+        tasksBehindPane = false
+    }
+
+    /// Goes back to the chat where a pane would cover it.
+    func uncoverChat() {
+        if !hasPaneRoom { hidePane() }
+        paneExpanded = false
+        artifactExpanded = false
+    }
+
+    /// A Live Activity opens only its current capture and can't dismiss sheets or bypass pairing.
+    func openMicrophoneActivity(_ id: String) {
+        guard sheet == nil, link == nil, queuedLink == nil, queuedPanel == nil,
+              !server.isSettingUp, let workspace else { return }
+        if workspace.voice?.ownsActivity(id) == true {
+            if !hasSideRoom { closeArtifact() }
+            openVoice(split: false)
+        } else if workspace.spokenDraft?.dictation.ownsActivity(id) == true {
+            if !hasSideRoom { closeArtifact() }
+            openSpokenDraft(split: false)
+        }
+    }
+
+    /// Opens connections, and leaves them open if they already are.
+    func openConnections() {
+        if pane != .connections { present(.connections) }
+    }
+
+    /// Another conversation was chosen, so an open pane goes along with it.
+    func paneFollowsChat() { paneOrigin = nil }
+
+    func isPaneOpen(_ next: OCPane, in thread: OCThread?) -> Bool {
+        pane == next && paneThread?.id == (thread ?? workspace?.thread)?.id
+    }
+
+    private var canPresentPanel: Bool { workspace != nil && queuedLink == nil }
+
+    // A full-screen cover must finish closing before a sheet can be presented.
+    func present(_ destination: OCPanel, in thread: OCThread? = nil,
+                 settingsPage: OCSettingsPage? = nil, settingsLink: OCSettingsLink? = nil) {
+        guard canPresentPanel else { return }
+        // The rest works in a conversation, and there is none before the setup is finished.
+        guard !server.isSettingUp || [.settings, .server].contains(destination) else { return }
+        if destination == .settings {
+            initialSettingsPage = settingsPage
+            initialSettingsLink = settingsLink ?? settingsPage.map { .page($0) }
+        }
+        let next = workspace?.thread == nil ? nil : OCPane(destination)
+        let changesPresentation = next != nil || sheet?.coversPhone != destination.coversPhone
+        if queuedPanel != nil || (sheet != nil && changesPresentation) {
+            queuedPanel = (destination, thread)
+            sheet = nil
+        } else if let next {
+            if isPaneOpen(next, in: thread) { hidePane() } else { open(next, in: thread) }
+        } else {
+            sheetThread = thread
+            sheet = destination
+        }
+    }
+
+    func openPairingLink(_ url: URL) -> Bool {
+        guard let pairing = OCPairing.invitationLink(from: url) else { return false }
+        closeArtifact()
+        reviewPairing(OCPairingReview(pairing))
+        return true
+    }
+
+    func restoreServer() async {
+        if incomingLink == nil { await server.restore() }
+    }
+
+    #if os(macOS)
+    func showsMacWelcome(choosesComputer: Bool) -> Bool {
+        incomingLink == nil && !choosesComputer && server.showsWelcome
+    }
+    #endif
+
+    // Present the native pairing preview once the previous modal is gone.
+    func reviewPairing(_ address: OCPairingReview) {
+        guard server.currentReview(address) != nil else { return }
+        if incomingLink !== address { incomingLink?.discard() }
+        if queuedPanel != nil || (sheet != nil && sheet != .server) {
+            queuedPanel = nil
+            queuedLink = address
+            sheet = nil
+        } else if queuedLink != nil {
+            queuedLink = address
+        } else {
+            incomingLink = address
+            linkRevision &+= 1
+            sheetThread = nil
+            if workspace != nil { sheet = .server }
+        }
+    }
+
+    func panelClosed(in scope: UUID? = nil) {
+        if let scope, scope != workspace?.api.scopeID { return }
+        if sheet == nil { sheetThread = nil }
+        if let address = queuedLink {
+            queuedLink = nil
+            reviewPairing(address)
+        } else if let pending = queuedPanel {
+            queuedPanel = nil
+            if let next = OCPane(pending.destination), workspace?.thread != nil { open(next, in: pending.thread) }
+            else if workspace != nil && sheet == nil {
+                sheetThread = pending.thread
+                sheet = pending.destination
+            }
+        } else if sheet == nil {
+            incomingLink = nil
+        }
+    }
+
+    // A window can close and reopen while the same OpenCode session is still running.
+    func synchronizeWorkspace(api: OCAPI?, profile: String?, restoredScope: UUID?,
+                              snapshot: OCLaunchSnapshot? = nil) {
+        guard workspace?.api.scopeID != api?.scopeID else { return }
+        let restoring = workspace == nil && restoredScope == api?.scopeID
+        let pending = queuedLink ?? (restoring ? link : nil)
+        let artifactToRestore = restoring && pending == nil && allowsArtifactRestore ? snapshot?.artifact : nil
+        let wasReading = artifact != nil || pendingArtifact != nil || artifactToRestore != nil
+        queuedLink = nil
+        queuedPanel = nil
+        if workspace != nil { closeArtifact() }
+        workspace?.deactivate()
+        // The workspace could save again between disconnecting and closing.
+        if api == nil, let workspace { OCLaunchSnapshot.remove(profile: workspace.profile) }
+        workspace = nil
+        taskPage = nil
+        tab = wasReading ? .chat : DuetTab(rawValue: UserDefaults.standard.string(forKey:"duet.app.defaultTab") ?? "") ?? .chat
+        incomingLink = nil
+        sheet = nil
+        sheetThread = nil
+        pane = nil
+        paneOrigin = nil
+        paneExpanded = false
+        tasksBehindPane = false
+        if let api, let profile {
+            let next = OCWorkspace(api:api, profile:profile, snapshot:snapshot, voiceSettings: .shared)
+            workspace = next
+            if appInBackground { enterBackground(next) }
+            pendingArtifact = artifactToRestore
+            if artifactToRestore == nil { workspace?.saveArtifact(nil) }
+        }
+        if let pending { reviewPairing(pending) }
+        workspace?.microphoneSign = microphoneSign
+    }
+
+    @ObservationIgnored let makeVoicePeer: (@MainActor () -> any OCLiveAudioPeer)?
+    @ObservationIgnored private let microphoneSign: (any OCMicrophoneSign)?
+    public convenience init(makeVoicePeer: (@MainActor () -> any OCLiveAudioPeer)? = nil,
+                            microphoneSign: (any OCMicrophoneSign)? = nil) {
+        self.init(server: OCServerSelection(), makeVoicePeer: makeVoicePeer, microphoneSign: microphoneSign)
+    }
+
+    init(server: OCServerSelection, makeVoicePeer: (@MainActor () -> any OCLiveAudioPeer)? = nil,
+         microphoneSign: (any OCMicrophoneSign)? = nil) {
+        self.server = server
+        self.makeVoicePeer = makeVoicePeer
+        self.microphoneSign = microphoneSign
+    }
+    /// The shortcuts work everywhere, and what is open can hold changes that aren't saved.
+    private func presentIfFree(_ panel: OCPanel) { if sheet == nil { present(panel) } }
+    public var canOpenSettings: Bool { canPresentPanel && sheet == nil }
+    private(set) var initialSettingsPage: OCSettingsPage?
+    private(set) var initialSettingsLink: OCSettingsLink?
+    public func settings() { if canOpenSettings { present(.settings) } }
+    func openDictationSettings() { present(.settings, settingsPage: .dictation) }
+
+    /// Opens a settings page or connection destination from a link. Navigation
+    /// only: if Settings is already open it forwards the request to that view,
+    /// which asks before dropping unsaved edits.
+    func requestSettingsLink(_ link: OCSettingsLink) {
+        closeArtifact()
+        if sheet == .settings {
+            settingsLinkRequest = OCSettingsLinkRequest(link: link)
+            return
+        }
+        guard sheet == nil, self.link == nil else { return }
+        present(.settings, settingsLink: link)
+    }
+    public func newProject() { presentIfFree(.project) }
+    public func newChannel() { presentIfFree(.newChannel) }
+    public func terminal() { present(.terminal) }
+    public func search() { present(.search) }
+
+    /// The places the menu bar and keyboard can reach.
+    public enum Place: String, CaseIterable, Identifiable {
+        case chat = "Chat", tasks = "Tasks", make = "Artifacts", computer = "Computer"
+        public var id: Self { self }
+    }
+
+    /// Connections has a search of its own on the same shortcut.
+    public var canSearchChat: Bool { canNavigate && pane != .connections }
+    public var canCreate: Bool { workspace != nil && !server.isSettingUp && sheet == nil }
+    public var canNavigate: Bool { workspace?.thread != nil && sheet == nil }
+    public var canToggleSidebar: Bool {
+        guard let workspace, workspace.api.scopeID == server.api?.scopeID else { return false }
+        return !server.isSettingUp && sheet == nil
+    }
+    private(set) var sidebarRequests = 0
+    public func toggleSidebar() { if canToggleSidebar { sidebarRequests += 1 } }
+
+    public func show(_ place: Place) {
+        guard canNavigate else { return }
+        workspace?.saveDrafts()
+        switch place {
+        case .chat:
+            uncoverChat()
+            choose(.chat)
+        case .tasks: openTasks()
+        case .make: tab = .make
+        case .computer: tab = .sessions
+        }
+    }
+
+    /// Moves through the channels in the order the sidebar lists them.
+    public func changeChannel(by offset: Int) {
+        guard canNavigate, let workspace else { return }
+        let sections = OCSidebarSections(workspace.sessions)
+        let rows = [sections.primary].compactMap { $0 } + sections.channels
+        guard !rows.isEmpty else { return }
+        let id = workspace.selectedChannelID ?? workspace.activeID
+        let current = rows.firstIndex { $0.id == id }
+        let next = current.map { ($0 + offset + rows.count) % rows.count } ?? 0
+        guard rows[next].id != id else { return }
+        workspace.select(rows[next])
+    }
+    func checkpointDraftsForInactivity() {
+        workspace?.saveDrafts()
+        // A checkpoint belongs to its original draft path even after switching or disconnecting.
+        OCDraftWriter.retryFailed()
+    }
+
+    func otherDraftSaveNotice(than chat: OCThread) -> String? {
+        let profiles = OCDraftWriter.failedDraftProfiles(excluding: chat.draftFile)
+        guard !profiles.isEmpty else { return nil }
+        let names = profiles.map { profile in
+            if profile == OCServerSelection.localID { return String(localized: "This Mac") }
+            guard let origin = URL(string: profile), origin.host != nil else { return String(localized: "Another server") }
+            return server.title(of: origin)
+        }.sorted().formatted(.list(type: .and))
+        if profiles.count == 1 { return String(localized: "This device couldn’t save an unsent draft on \(names).") }
+        return String(localized: "This device couldn’t save unsent drafts on \(names).")
+    }
+
+    public func stop() {
+        workspace?.saveDrafts(beforeClosing: true)
+        checkpointArtifact()
+        workspace?.finishArtifactCheckpoint()
+        workspace?.saveSnapshot(waiting: true)
+        OCDraftWriter.finishWrites()
+        #if os(macOS)
+        server.stopMac()
+        #endif
+    }
+}
+
+/// Pages that open beside the conversation, or in its place on a smaller screen.
+enum OCPane {
+    case terminal, connections
+
+    init?(_ panel: OCPanel) {
+        switch panel {
+        case .terminal: self = .terminal
+        case .connections: self = .connections
+        default: return nil
+        }
+    }
+}
+
+enum OCPanel: String, Identifiable {
+    case schedules, settings, setupChecklist, server, project, newChannel, channel, terminal, connections, files, commands, search, changes
+    #if os(iOS)
+    case notifications
+    #endif
+    var id: String { rawValue }
+    var coversPhone: Bool { self == .connections || self == .setupChecklist }
+    #if os(iOS)
+    /// Panels a notification tap may close. The others can hold unsaved text.
+    var yieldsToNotification: Bool {
+        switch self {
+        case .notifications, .search, .files, .changes: true
+        case .settings, .setupChecklist, .schedules, .server, .project, .newChannel, .channel, .terminal, .connections, .commands: false
+        }
+    }
+    #endif
+    var usesSession: Bool {
+        switch self {
+        #if os(iOS)
+        case .notifications: false
+        #endif
+        case .server, .settings, .setupChecklist, .project, .newChannel: false
+        case .schedules, .channel, .terminal, .connections, .files, .commands, .search, .changes: true
+        }
+    }
+}
+
+public struct UnboundRoot: View {
+    @Bindable private var app: OpenCodeApplication
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.scenePhase) private var phase
+    @State private var sceneID = UUID()
+    @State private var pendingSettingsLink: OCSettingsLink?
+    #if os(macOS)
+    @State private var choosesComputer = false
+    #else
+    @Environment(\.horizontalSizeClass) private var width
+    @State private var homeWidgetLaunch: OCHomeWidgetLaunch?
+    @State private var watchKeyboardVisible = false
+    #endif
+    @AppStorage("duet.visualTheme") private var theme: DuetVisualTheme = .unbound
+    @AppStorage("unbound.appearance") private var appearance = 0
+    private var forcedScheme: ColorScheme? { appearance == 0 ? nil : appearance == 2 ? .dark : .light }
+    private var palette: DuetPalette {
+        .resolved(for: forcedScheme ?? scheme, theme:theme)
+    }
+
+    private var displayedSheet: Binding<OCPanel?> {
+        Binding(get: {
+            #if os(iOS)
+            if app.sheet?.coversPhone == true { return nil }
+            #endif
+            return app.sheet
+        }, set: { value in
+            #if os(iOS)
+            if value == nil && app.sheet?.coversPhone == true { return }
+            #endif
+            if let value { app.present(value) } else { app.dismissPanel() }
+        })
+    }
+
+    #if os(iOS)
+    private var displayedCover: Binding<OCPanel?> {
+        Binding(get: { app.sheet?.coversPhone == true ? app.sheet : nil },
+                set: { if $0 == nil && app.sheet?.coversPhone == true { app.dismissPanel() } })
+    }
+    #endif
+
+    public init(app: OpenCodeApplication) {
+        self.app = app
+        #if os(iOS)
+        OCOpenMenu.staysStill
+        #endif
+    }
+
+    private var serverChoice: some View {
+        OCServerView(selection:app.server, connecting:app.link)
+            .id(app.linkRevision)
+    }
+
+    public var body: some View {
+        Group {
+            if let workspace = app.workspace, workspace.api.scopeID == app.server.api?.scopeID,
+               app.server.isSettingUp {
+                #if os(macOS)
+                OCWelcomeSignIn(selection: app.server, workspace: workspace) {
+                    choosesComputer = true
+                    app.server.disconnect()
+                }
+                    .sheet(item: displayedSheet, onDismiss: { app.panelClosed(in: workspace.api.scopeID) }) { panel in
+                        OCPanelView(app: app, workspace: workspace, panel: panel)
+                            .preferredColorScheme(forcedScheme)
+                    }
+                    .environment(workspace.catalogs)
+                    .id(workspace.api.scopeID)
+                #endif
+            } else if let workspace = app.workspace, workspace.api.scopeID == app.server.api?.scopeID {
+                let eventReaderID = workspace.eventReaderID(sceneOutsideBackground: phase != .background)
+                let snooze = phase == .active && workspace.isOnline ? workspace.suggestions.nextSnooze : nil
+                OCWorkbench(app: app, workspace: workspace)
+                    .environment(\.ocDecisionApp, app)
+                    .modifier(OCWorkspaceTaskReader(workspace: workspace))
+                    .task(id: snooze) {
+                        guard let snooze else { return }
+                        await workspace.suggestions.finishSnoozes(at: snooze, in: workspace)
+                    }
+                    .onChange(of: phase, initial: true) { _, phase in
+                        workspace.replySpeech.sceneChanged(active: phase == .active, background: phase == .background)
+                        if phase == .active {
+                            #if os(iOS)
+                            let legacy = OCCompanionFeatures.included
+                                ? UserDefaults.standard.string(forKey: OCVoiceShortcutChoice.key) : nil
+                            workspace.voiceSettings?.refresh(api: workspace.api, migratingStartIn: legacy)
+                            #else
+                            workspace.voiceSettings?.refresh(api: workspace.api)
+                            #endif
+                        }
+                    }
+                    .onChange(of: phase, initial: true) { _, phase in
+                        if phase != .active {
+                            app.checkpointArtifact()
+                            workspace.finishArtifactCheckpoint()
+                        }
+                        if phase == .background {
+                            workspace.leaveAppDictations()
+                            app.scenePhase(sceneID, phase)
+                        } else {
+                            app.scenePhase(sceneID, phase)
+                            workspace.returnToAppDictations()
+                        }
+                    }
+                    .task(id: eventReaderID) {
+                        // Control Center, the screenshot editor and a system
+                        // permission sheet can all briefly make us inactive.
+                        if eventReaderID != nil { await workspace.follow() }
+                    }
+                    .task(id: phase == .active && workspace.hasDirectorySnapshot) {
+                        if phase == .active { await app.restoreArtifact(in: workspace) }
+                    }
+                    .sheet(item:displayedSheet, onDismiss:{ app.panelClosed(in:workspace.api.scopeID) }) { panel in
+                        OCPanelView(app:app, workspace:workspace, panel:panel)
+                            .id(panel.usesSession ? app.sheetThread?.id ?? workspace.activeID : nil)
+                            #if os(iOS)
+                            .modifier(OCSettingsSheetSize(wide: panel == .settings))
+                            .modifier(OCSheetEdge(floats: width == .regular))
+                            #endif
+                            .preferredColorScheme(forcedScheme)
+                    }
+                    .alert(app.visitorNotice?.title ?? "", isPresented: Binding {
+                        app.visitorNotice != nil
+                    } set: { if !$0 { app.visitorNotice = nil } }, presenting: app.visitorNotice) { _ in
+                        Button("OK") {}
+                    } message: { notice in
+                        // A visitor's words are shown as written, never as markup.
+                        if let message = notice.message { Text(verbatim: message) }
+                    }
+                    #if os(iOS)
+                    .ocNotificationLifecycle(api: workspace.api, isOnline: workspace.isOnline,
+                                             conversationID: workspace.thread != nil && (app.tab == .chat || app.tab == .tasks)
+                                                ? workspace.activeID : nil,
+                                             canOpen: app.sheet == nil,
+                                             makeRoom: { if app.sheet?.yieldsToNotification == true { app.dismissPanel() } },
+                                             openServer: { origin in
+                        guard let server = app.server.servers.first(where: {
+                            (try? OCPushClient.origin(of: $0)) == origin
+                        }) else { return false }
+                        app.cancelArtifactReturn()
+                        let current = workspace
+                        // Connecting replaces this workspace, so it must outlive this view's task.
+                        Task {
+                            let connected = await app.server.connect(server)
+                            if !connected {
+                                let message = app.server.loading
+                                    ? String(localized: "Another server is still opening. Try again in a moment.")
+                                    : (app.server.error ?? String(localized: "Couldn’t reach that server to open this notification."))
+                                if app.workspace === current { current.error = message }
+                                OCNotificationDelegate.resetOtherOrigin()
+                            }
+                        }
+                        return true
+                    }) { sessionID, alert in
+                        guard app.workspace === workspace, app.sheet == nil,
+                              app.server.api?.scopeID == workspace.api.scopeID,
+                              // A listed conversation opens before the connection is ready.
+                              workspace.isOnline || workspace.sessions.contains(where: { $0.id == sessionID })
+                        else { return .notReady }
+                        if let alert {
+                            // Like a widget's chat request, this keeps a split visit from bouncing to Tasks.
+                            app.widgetChatRequest = .init(focus: nil)
+                            return await app.openVisitorAlert(alert, in: workspace) ? .opened : .notReady
+                        }
+                        app.cancelArtifactReturn()
+                        await workspace.open(sessionID)
+                        guard !Task.isCancelled, app.workspace === workspace,
+                              app.server.api?.scopeID == workspace.api.scopeID else { return .notReady }
+                        guard workspace.activeID == sessionID else { return .failed }
+                        // The chat may have been open already, behind a pane.
+                        app.widgetChatRequest = .init(focus: nil)
+                        app.closeArtifact()
+                        app.uncoverChat()
+                        app.tab = .chat
+                        return .opened
+                    }
+                    .fullScreenCover(item: displayedCover, onDismiss: { app.panelClosed(in:workspace.api.scopeID) }) { panel in
+                        OCPanelView(app: app, workspace: workspace, panel: panel)
+                            .id(panel.usesSession ? workspace.activeID : nil)
+                            .preferredColorScheme(forcedScheme)
+                    }
+                    #endif
+                    .environment(workspace.catalogs)
+                    .environment(\.ocPullRequests, workspace.pullRequests)
+                    .environment(workspace)
+                    .modifier(OCNoticesCoveredWindow())
+                    .id(workspace.api.scopeID)
+            } else if app.server.opening && app.incomingLink == nil {
+                UnboundEmblemMedallion(size:70)
+                    .frame(maxWidth:.infinity, maxHeight:.infinity)
+                    .background(palette.background.ignoresSafeArea())
+                    .accessibilityElement(children:.ignore).accessibilityLabel("Opening Unbound")
+            } else {
+                #if os(macOS)
+                if app.showsMacWelcome(choosesComputer: choosesComputer) {
+                    OCWelcome(selection: app.server) { choosesComputer = true }
+                } else {
+                    serverChoice
+                }
+                #else
+                serverChoice
+                #endif
+            }
+        }
+        .tint(palette.accentInk)
+        .environment(\.duetPalette, palette)
+        .environment(\.colorScheme, forcedScheme ?? scheme)
+        .preferredColorScheme(forcedScheme)
+        .onChange(of: phase) { _, phase in
+            if phase != .active { app.checkpointDraftsForInactivity() }
+        }
+        #if os(iOS)
+        .modifier(OCHomeWidgetNavigation(app: app, launch: $homeWidgetLaunch))
+        // Observe before the workbench mounts, and only release its keyboard
+        // tuck once the keyboard has actually left the screen.
+        .environment(\.ocWatchKeyboardVisible, watchKeyboardVisible)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            watchKeyboardVisible = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+            watchKeyboardVisible = false
+        }
+        #endif
+        .onChange(of: app.server.api?.scopeID, initial:true) { _, _ in
+            app.synchronizeWorkspace(api: app.server.api, profile: app.server.selectedKey,
+                                     restoredScope: app.server.restoredScope,
+                                     snapshot: app.server.takeLaunchSnapshot())
+            if let pending = pendingSettingsLink, app.workspace != nil {
+                pendingSettingsLink = nil
+                app.requestSettingsLink(pending)
+            }
+        }
+        .onChange(of: phase == .active && app.canOfferSetupChecklist, initial: true) { _, offer in
+            if offer { app.present(.setupChecklist) }
+        }
+        .task { await app.restoreServer() }
+        // Started while the device was locked, the app opens its server once it can.
+        .onChange(of: phase) { _, phase in
+            if phase == .active { Task { await app.restoreServer() } }
+        }
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+            Task { await app.restoreServer() }
+        }
+        #endif
+        .onOpenURL { url in
+            #if os(iOS)
+            if url.scheme == "unbound", url.host == "home-widget" {
+                guard OCCompanionFeatures.included else { return }
+                homeWidgetLaunch = OCHomeWidgetRoute(url: url).map { OCHomeWidgetLaunch(route: $0) }
+                return
+            }
+            if url.scheme == "unbound", url.host == "microphone" {
+                if app.workspace?.api.scopeID == app.server.api?.scopeID,
+                   url.path.isEmpty, url.user == nil, url.password == nil, url.port == nil, url.fragment == nil,
+                   let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+                   query.count == 1, query[0].name == "activity", let id = query[0].value {
+                    app.openMicrophoneActivity(id)
+                }
+                return
+            }
+            #endif
+            // Navigation only. Enrollment and every other change always requires
+            // the button on the destination page.
+            if let link = OCSettingsLink(url: url) {
+                app.closeArtifact()
+                guard app.sheet == nil || app.sheet == .settings, app.link == nil else { return }
+                if app.workspace == nil { pendingSettingsLink = link }
+                else { app.requestSettingsLink(link) }
+                return
+            }
+            if app.openPairingLink(url) { pendingSettingsLink = nil }
+        }
+        .onDisappear { app.sceneClosed(sceneID) }
+    }
+}
+
+/// How far the drawer is pulled out, from 0 to 1. Nothing while no finger holds it.
+@Observable @MainActor
+final class OCDrawerPull {
+    static let commitProgress: CGFloat = 0.5
+    var open: CGFloat?
+    #if os(iOS)
+    @ObservationIgnored var didSignalOpen = false
+    #endif
+
+    func settlesOpen(startedOpen: Bool, projectedDistance: CGFloat?, width: CGFloat) -> Bool {
+        // Only a release can commit. UIKit sends no projection when it cancels a drag.
+        guard let projectedDistance, open != nil else { return startedOpen }
+        return (startedOpen ? 1 : 0) + projectedDistance / width > Self.commitProgress
+    }
+}
+
+private struct OCDrawerShift: ViewModifier {
+    let pull: OCDrawerPull
+    let width: CGFloat
+    let reduceMotion: Bool
+
+    func body(content: Content) -> some View {
+        let progress = pull.open ?? 1
+        #if os(iOS)
+        content
+            .offset(x: reduceMotion ? 0 : (progress - 1) * width)
+            .opacity(reduceMotion ? progress : 1)
+        #else
+        content.offset(x: (progress - 1) * width)
+        #endif
+    }
+}
+
+#if os(iOS)
+/// Pulls the sidebar out from the leading edge, and pushes it back from anywhere. A SwiftUI drag leaves the button
+/// under the finger pressed, so lifting the finger would also open that row or picture. This one takes the touch away
+/// from it once the swipe begins.
+private struct OCDrawerSwipe: UIGestureRecognizerRepresentable {
+    let isOpen: Bool
+    let canBegin: () -> Bool
+    let moved: (CGFloat) -> Void
+    /// How far the finger was going, or nothing when the system took the touch away.
+    let ended: (CGFloat?) -> Void
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var isOpen = false
+        var canBegin: () -> Bool = { false }
+
+        // While the sidebar is closed, touches that start elsewhere are never held up here.
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            (isOpen || (0...OCDrawerEdge.width).contains(touch.location(in: touch.window).x)) && canBegin()
+        }
+
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = recognizer as? OCWindowPan else { return false }
+            let distance = pan.displacement
+            return (isOpen ? -distance.x : distance.x) > 1.8 * abs(distance.y) && canBegin()
+        }
+    }
+
+    /// The button's own gesture can recognize in the same instant and would otherwise stop the swipe from starting.
+    private final class Pan: OCWindowPan {
+        override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = Pan()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        context.coordinator.isOpen = isOpen
+        context.coordinator.canBegin = canBegin
+        return pan
+    }
+
+    func updateUIGestureRecognizer(_ pan: UIPanGestureRecognizer, context: Context) {
+        context.coordinator.isOpen = isOpen
+        context.coordinator.canBegin = canBegin
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        guard let pan = pan as? OCWindowPan else { return }
+        let distance = pan.displacement.x
+        switch pan.state {
+        case .began, .changed: moved(distance)
+        case .ended: ended(distance + pan.velocity(in: pan.view?.window).x * 0.2)
+        case .cancelled, .failed: ended(nil)
+        default: break
+        }
+    }
+}
+#endif
+
+private struct OCDrawerDim: ViewModifier {
+    let pull: OCDrawerPull
+
+    func body(content: Content) -> some View {
+        content.opacity(pull.open ?? 1)
+    }
+}
+
+/// The dock in the status column. On a closed iPhone Duo the front camera sits in that column's lower corner.
+private struct OCColumnDock: View {
+    @Binding var selection: DuetTab
+    let badge: (DuetTab) -> Int
+    /// How far below the content the dock reaches where nothing is in its way.
+    let drop: CGFloat
+
+    var body: some View {
+        GeometryReader { column in
+            let limit = camera(in: column)
+            DuetVerticalFloatingDock(selection: $selection, badge: badge, compact: limit != nil)
+                .frame(width: column.size.width, height: column.size.height, alignment: .bottom)
+                .offset(y: limit.map { $0 - column.size.height } ?? drop)
+        }
+    }
+
+    /// Where the camera begins, when it is low enough to meet the dock.
+    private func camera(in column: GeometryProxy) -> CGFloat? {
+        #if os(iOS)
+        guard #available(iOS 27.1, *) else { return nil }
+        return column.reservedRegions(kind: .occlusion).map(\.frame.minY).filter { $0 > column.size.height / 2 }.min()
+        #else
+        nil
+        #endif
+    }
+}
+
+struct OCWorkbench: View {
+
+    let app: OpenCodeApplication
+    @Bindable var workspace: OCWorkspace
+    @Environment(\.duetPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.scenePhase) private var phase
+    #if os(iOS)
+    @Environment(\.verticalSizeClass) private var verticalSize
+    private var compactHeight: Bool { verticalSize == .compact }
+    #else
+    private let compactHeight = false
+    @State private var macLasso = OCMacLasso()
+    #endif
+    @AppStorage("unbound.tablet.taskPanel") private var showsTasks = true
+    @AppStorage("unbound.appearance") private var appearance = 0
+    private var forcedScheme: ColorScheme? { appearance == 0 ? nil : appearance == 2 ? .dark : .light }
+    private var tablet: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .pad
+        #else
+        false
+        #endif
+    }
+
+    @State private var collapsed = false
+    /// The task panel was open before a visit to Make or Computer.
+    @State private var tasksBehindVisit = false
+    @State private var drawer = false
+    /// Follows a finger that is pulling the drawer. Only the drawer itself reads how far.
+    @State private var pull = OCDrawerPull()
+    @State private var pulling = false
+    @GestureState private var touching = false
+    @State private var editorFocused = false
+    /// The keyboard belongs to a task's chat on the right, beside the list of tasks or the main conversation.
+    @State private var typesBeside = false
+    /// How wide the owner made an open artifact, or zero.
+    @AppStorage("unbound.artifacts.width") private var artifactWidth = 0.0
+    @Namespace private var zooms
+
+    private var animation: Animation? { reduceMotion ? nil : .snappy(duration:0.22) }
+
+    var body: some View {
+        GeometryReader { geo in
+            // An open Duo reserves a status column outside the usable content width.
+            // Put the dock there so the keyboard and tabs never squeeze the transcript.
+            let sideStatus = geo.safeAreaInsets.trailing >= 64
+            // Closed and held sideways, the same iPhone has that column too, but only about 600 points beside it.
+            let wide = OCSidePane.isWide(geo.size.width, sideStatus: sideStatus, largeText: size.isAccessibilitySize)
+            let split = !sideStatus && geo.size.width >= (size.isAccessibilitySize ? 1160 : 870) &&
+                !compactHeight
+            let paneRoom = split && geo.size.width >= 900 && workspace.thread != nil
+            let inChat = workspace.thread != nil && (app.tab == .chat || app.tab == .tasks)
+            #if os(iOS)
+            let compactChatEditing = OCChatEditingLayout.usesCompactChrome(
+                phone: UIDevice.current.userInterfaceIdiom == .phone, compactHeight: compactHeight,
+                focused: editorFocused && inChat && (app.tab == .chat || workspace.taskVisit != nil),
+                room: geo.size.height)
+            #else
+            let compactChatEditing = false
+            #endif
+            let openPane = paneRoom ? app.pane : nil
+            // Without room beside the chat, the pane takes its place under the same header.
+            let cover = !paneRoom && inChat ? app.pane : nil
+            // An artifact or a task opens on the right of its conversation, which stays on the left. A closed iPhone has no room for both.
+            let sideRoom = OCSidePane.hasRoom(geo.size.width, sideStatus: sideStatus, isLow: compactHeight, largeText: size.isAccessibilitySize)
+            let showsArtifact = openPane == nil && app.artifact != nil && workspace.thread != nil && app.tab != .sessions
+            #if os(iOS)
+            let presentedArtifact = showsArtifact && !sideRoom ? app.artifact : nil
+            let opening = presentedArtifact == nil ? nil : app.artifactOpening
+            #endif
+            let artifactBeside = sideRoom && showsArtifact
+            let artifactFills = showsArtifact && (!sideRoom || app.artifactExpanded)
+            let paneBeside = openPane != nil || artifactBeside
+            let paneWidth = artifactBeside ? OCSidePane.width(artifactWidth, in: geo.size.width) : OCSidePane.usual(in: geo.size.width)
+            // The artifact takes the right half of an open Duo, so the list or the task's chat gets the whole left one.
+            let showProgress = sideStatus && wide && app.tab == .tasks && !artifactBeside
+            // The upright dock would be under the artifact. The one below the chat takes over.
+            let rail = !split && (sideStatus || !artifactBeside) && (wide || (geo.safeAreaInsets.trailing >= 40 && geo.size.height >= 350))
+            let insideTask = workspace.taskVisit != nil && (app.tab == .chat || app.tab == .tasks)
+            // A task that is the conversation itself has nothing to stand beside.
+            let taskBeside = insideTask && sideRoom && workspace.taskVisit?.isOwnChat != true && (app.tab == .chat || split)
+            let besideChat = split && app.tab == .tasks && workspace.thread != nil && !paneBeside && !taskBeside &&
+                !app.showsTaskListWithoutChat
+            let onTaskPage = app.tab == .tasks && app.taskPage != nil && !showProgress
+            // The keyboard leaves no room beside it, so the dock steps aside while writing on an open Duo.
+            let showRail = rail && !artifactFills && (!insideTask || showProgress || taskBeside) && !onTaskPage && cover == nil && workspace.thread != nil &&
+                !((editorFocused || typesBeside) && (sideStatus || geo.size.height < 360))
+            let showDock = workspace.thread != nil && !insideTask && !onTaskPage && cover == nil && !split && !rail && !editorFocused
+            let panelWidth = min(410, max(size.isAccessibilitySize ? 380 : 320, (geo.size.width * 0.262).rounded()))
+            let sidebarWidth = sideStatus ? min(326, max(218, (geo.size.width * 0.37).rounded()))
+                                          : Self.sidebarWidth(in: geo.size.width)
+            // On an open Duo a task opens beside the list, and the two of them need the sidebar's place.
+            // The list alone leaves the sidebar where it is.
+            let taskBesideList = showProgress && (app.taskPage != nil || insideTask)
+            let takesRight = paneBeside || (split && taskBeside)
+            // Beside its conversation, only a large window keeps the sidebar too.
+            // On a short phone, give the reply all the width while the keyboard is open.
+            // The channel drawer is still available, and the saved sidebar choice stays put.
+            let canShowSidebarBeside = wide && !taskBesideList && (split || !taskBeside) &&
+                (!besideChat || geo.size.width >= (size.isAccessibilitySize ? 1290 : 1030)) &&
+                (!takesRight || geo.size.width - sidebarWidth - paneWidth >= 400)
+            let tuckedSidebar = canShowSidebarBeside && compactChatEditing
+            let fitsSidebar = canShowSidebarBeside && !tuckedSidebar
+            let visible = fitsSidebar && !collapsed
+            let drawerWidth = min(352, geo.size.width * 0.88)
+            ZStack(alignment:.leading) {
+                HStack(spacing:0) {
+                    if visible {
+                        sidebarBeside(split: split)
+                            .frame(width:sidebarWidth)
+                            .transition(.move(edge:.leading))
+                        divider
+                    }
+                    VStack(spacing:0) {
+                        detail(wide:fitsSidebar, showMenu:!visible, tuckedSidebar: tuckedSidebar,
+                               split:split, progressSplit: showProgress,
+                               taskBeside: taskBeside, taskWidth: split || artifactBeside ? paneWidth : nil,
+                               taskCovered: paneBeside, cover: cover, hasTasksDock: showRail || showDock)
+                            .frame(maxWidth:.infinity,maxHeight:.infinity)
+                        // Chats and the task list show it above their message box.
+                        // A task's own page and an empty chat have no message box to end live voice or dictation from.
+                        if app.tab == .make || app.tab == .sessions || cover != nil ||
+                            ((workspace.voice != nil || workspace.spokenDraft != nil) && (workspace.thread == nil || (onTaskPage && !insideTask && !split))) {
+                            OCMicrophoneBar(workspace: workspace,
+                                            openDraft: { app.openSpokenDraft(split: split) },
+                                            openVoice: { app.openVoice(split: split) },
+                                            openConnections: { app.openConnections() })
+                                .padding(.horizontal, 14).padding(.vertical, 8).frame(maxWidth: 760)
+                        }
+                        if showDock {
+                            DuetFloatingTabBar(selection:dockSelection,badge:badge)
+                                .frame(maxWidth:530)
+                        }
+                    }
+                    if besideChat, let thread = workspace.boardThread {
+                        divider
+                        NavigationStack {
+                            OCProjectWork(workspace: workspace, thread: thread, panel: true,
+                                          page: Bindable(app).taskPage, requests: app.taskRequests, listReturns: app.taskListReturns,
+                                          widgetActivityVisit: app.widgetActivityVisit,
+                                          onSettings: { app.presentBoardSettings() }, onClose: { closeTasks(split: true) },
+                                          onOpenThread: {}, onOpenArtifact: { app.open(.artifact($0)) }, editorFocused: $editorFocused)
+                        }
+                        // Follow a child into chat without losing this channel’s
+                        // search, preview, or selected grouping in the task pane.
+                        .id(thread.id)
+                        .frame(width: panelWidth, alignment: .leading)
+                        .transition(.move(edge: .trailing))
+                        .accessibilityIdentifier("tasks.panel")
+                    }
+                    // Over an open task, a pane has its place already.
+                    if paneBeside && !taskBeside { Color.clear.frame(width: paneWidth) }
+                    if showRail && !sideStatus {
+                        VStack {
+                            Spacer()
+                            DuetVerticalFloatingDock(selection:dockSelection,badge:badge)
+                                .padding(.bottom,14).padding(.trailing,12)
+                        }
+                    }
+                }
+                .environment(\.ocCovered, artifactFills || (drawer || pulling) && !fitsSidebar)
+                .environment(\.ocUnderArtifact, artifactFills)
+                .ocCoversQuestionEditors(app.sheet != nil || (openPane != nil && app.paneExpanded && app.paneThread != nil))
+                .accessibilityHidden(artifactFills)
+                .overlay(alignment: .trailing) {
+                    if let openPane, let thread = app.paneThread {
+                        // An overlay can grow over the conversation without laying out its transcript again.
+                        HStack(spacing: 0) {
+                            divider
+                            paneContent(openPane, thread: thread, expanded: Bindable(app).paneExpanded)
+                        }
+                        .frame(width: app.paneExpanded ? geo.size.width - (visible ? sidebarWidth + 0.65 : 0) : paneWidth)
+                        .background(palette.background.ignoresSafeArea())
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier(openPane == .terminal ? "terminal.panel" : "connections.panel")
+                        .transition(.move(edge: .trailing))
+                    } else if artifactBeside || Self.onMac && showsArtifact, let artifact = app.artifact {
+                        OCOpenedItem(app: app, workspace: workspace, item: artifact, beside: sideRoom)
+                            .id(artifact.id)
+                            .environment(\.ocArtifactToolbarInHeader,
+                                          sideStatus && !tablet && !artifactFills && app.tab == .chat && cover == nil)
+                            .modifier(OCArtifactPanel(width: paneWidth, window: geo.size.width, fills: artifactFills,
+                                                      chosen: $artifactWidth))
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("artifact.panel")
+                            .transition(.move(edge: .trailing))
+                    }
+                }
+                .animation(animation, value: app.pane)
+                .animation(animation, value: app.paneExpanded)
+                .animation(animation, value: showsArtifact)
+                .animation(animation, value: app.artifactExpanded)
+                .animation(animation, value: taskBeside)
+                #if os(iOS)
+                .fullScreenCover(item: Binding {
+                    presentedArtifact
+                } set: {
+                    guard $0 == nil, phase == .active, let opening else { return }
+                    // UIKit can finish the old compact cover after the panel has moved beside chat.
+                    Task { @MainActor in
+                        if phase == .active, !app.hasSideRoom, app.artifactOpening == opening { app.closeArtifact() }
+                    }
+                }, onDismiss: { app.artifactCoverClosed() }) { item in
+                    OCOpenedItem(app: app, workspace: workspace, item: item, beside: false)
+                        .id(item.id)
+                        .onAppear { app.artifactCover = workspace.api.scopeID }
+                        // Also brings the system's swipes that close it.
+                        .ocZooms(from: item.id, in: zooms)
+                        .preferredColorScheme(forcedScheme)
+                }
+                #endif
+                .onChange(of: paneRoom, initial: true) { _, room in app.hasPaneRoom = room }
+                .onChange(of: sideRoom, initial: true) { _, room in app.hasSideRoom = room }
+                .onChange(of: taskBeside, initial: true) { _, beside in workspace.showsOrigin = beside }
+                .onChange(of: app.taskRequests) { _, _ in if tablet && split { showsTasks = true } }
+                .onChange(of: cover) { _, cover in
+                    guard cover != nil else { return }
+                    editorFocused = false
+                    typesBeside = false
+                }
+                .overlay(alignment: .trailing) {
+                    if showRail && sideStatus {
+                        OCColumnDock(selection: dockSelection, badge: badge, drop: min(14, geo.safeAreaInsets.bottom - 21))
+                            .frame(width: geo.safeAreaInsets.trailing)
+                            .offset(x: geo.safeAreaInsets.trailing)
+                    }
+                }
+                .environment(\.ocSplitWorkbench, split)
+                .environment(\.ocCompactChatEditing, compactChatEditing)
+                .environment(\.ocHasTasksDock, showRail || showDock)
+                .environment(\.ocCovered, (drawer || pulling) && !fitsSidebar)
+                .environment(\.ocZoomSpace, zooms)
+                .allowsHitTesting(!drawer || fitsSidebar)
+                .accessibilityHidden(drawer && !fitsSidebar)
+                if (drawer || pulling) && !fitsSidebar {
+                    Color.black.opacity(0.28).ignoresSafeArea()
+                        .modifier(OCDrawerDim(pull: pull))
+                        .onTapGesture { withAnimation(animation) { drawer = false } }
+                        .ocOnEscape { withAnimation(animation) { drawer = false } }
+                        .transition(.opacity)
+                    sidebar(wide:false, split:split)
+                        .frame(width: drawerWidth)
+                        // Only its edge casts the shadow, not every row on it.
+                        .background { palette.sidebar.shadow(color:.black.opacity(0.13),radius:24,x:4).ignoresSafeArea() }
+                        .modifier(OCDrawerShift(pull: pull, width: drawerWidth, reduceMotion: reduceMotion))
+                        .accessibilityAddTraits(.isModal)
+                        .accessibilityAction(.escape) { drawer = false }
+                        .transition(.move(edge:.leading))
+                }
+                #if os(macOS)
+                if besideChat {
+                    OCMacLassoOverlay(lasso: macLasso)
+                        .background { OCMacLassoFrame { _, frame in macLasso.overlayArea = frame } }
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+                #endif
+            }
+            #if os(macOS)
+            .environment(\.ocMacLasso, macLasso)
+            .onChange(of: workspace.thread?.id, initial: true) { _, id in
+                macLasso.scope(chat: id, pane: besideChat && !reduceMotion && app.sheet == nil)
+            }
+            .onChange(of: besideChat && !reduceMotion && app.sheet == nil, initial: true) { _, pane in
+                macLasso.scope(chat: workspace.thread?.id, pane: pane)
+            }
+            #endif
+            .background(palette.background.ignoresSafeArea())
+            #if os(macOS)
+            .simultaneousGesture(edgePan(drawerWidth), including: fitsSidebar ? .subviews : .all)
+            #else
+            .gesture(OCDrawerSwipe(isOpen: drawer) {
+                !canShowSidebarBeside && (drawer || opensSidebar)
+            } moved: { distance in
+                if !pulling {
+                    editorFocused = false
+                    typesBeside = false
+                    pull.didSignalOpen = false
+                    pulling = true
+                }
+                let progress = min(1, max(0, (drawer ? 1 : 0) + distance / drawerWidth))
+                pull.open = progress
+                signalDrawerOpen(when: progress > OCDrawerPull.commitProgress)
+            } ended: { going in
+                guard pulling else { return }
+                let opens = pull.settlesOpen(startedOpen: drawer, projectedDistance: going, width: drawerWidth)
+                // A flick can commit on momentum without crossing the halfway mark under the finger.
+                if going != nil { signalDrawerOpen(when: opens) }
+                settleDrawer(open: opens)
+            })
+            #endif
+            // Outside the edge swipe, so moving the window never opens the sidebar.
+            .ocWatchWindow(app: app, workspace: workspace)
+            .onChange(of: touching) { _, touching in
+                // The system can end a touch without telling the gesture.
+                if !touching && pulling { settleDrawer(open: (pull.open ?? 0) > OCDrawerPull.commitProgress) }
+            }
+            .onChange(of: workspace.proposals.selected?.id) { _, value in
+                if value != nil { editorFocused = false; drawer = false }
+            }
+            .overlayPreferenceValue(OCInlineRequestIDs.self, alignment: .top) { requests in
+                if requests.isEmpty, let notice = workspace.proposals.notice {
+                    Label(notice, systemImage: "checkmark.circle")
+                        .foregroundStyle(palette.ink)
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .glassEffect(.regular, in: .capsule)
+                        .padding(.top, 68).padding(.horizontal)
+                        .allowsHitTesting(false)
+                        .accessibilityIdentifier("proposal.notice")
+                }
+            }
+            .task(id: workspace.proposals.notice) {
+                guard workspace.proposals.notice != nil else { return }
+                try? await Task.sleep(for: .seconds(4))
+                if !Task.isCancelled { workspace.proposals.clearNotice() }
+            }
+            .onChange(of: tablet && split && geo.size.width >= (size.isAccessibilitySize ? 1290 : 1030) &&
+                        workspace.boardThread != nil, initial: true) { wasWide, isWide in
+                guard tablet, showsTasks, app.pane == nil else { return }
+                if isWide, app.tab == .chat, workspace.taskVisit == nil { app.tab = .tasks }
+                if wasWide, !isWide, app.tab == .tasks, workspace.thread != nil { app.tab = .chat }
+            }
+            .onChange(of:fitsSidebar) { _,_ in drawer = false }
+            .onChange(of: app.sidebarRequests) { _, _ in toggleSidebar(wide: fitsSidebar, tucked: tuckedSidebar) }
+            .onChange(of: app.widgetChatRequest, initial: true) { _, request in
+                guard let request else { return }
+                app.cancelArtifactReturn()
+                tasksBehindVisit = false
+                pull.open = nil
+                drawer = false
+                workspace.typing = request.focus
+                app.widgetChatRequest = nil
+            }
+            .onChange(of: editorFocused) { _, focused in if focused { app.cancelArtifactReturn() } }
+            .onChange(of:drawer) { _, value in
+                guard value else { return }
+                editorFocused = false
+                typesBeside = false
+                #if os(iOS)
+                // A question's answer field has its own focus, and its keyboard would cover the sidebar.
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                #endif
+            }
+            .onChange(of: showProgress && insideTask || taskBeside) { _, beside in if !beside { typesBeside = false } }
+            .onChange(of:app.tab) { previous, tab in
+                let visits: [DuetTab] = [.make, .sessions]
+                if visits.contains(tab) {
+                    if !visits.contains(previous) { tasksBehindVisit = split && previous == .tasks }
+                } else if visits.contains(previous) {
+                    if tasksBehindVisit, tab == .chat, split, app.pane == nil, app.widgetChatRequest == nil { app.tab = .tasks }
+                    tasksBehindVisit = false
+                }
+                if !workspace.proposals.busy { workspace.proposals.close() }
+                editorFocused = false
+                drawer = false
+                if tab != .tasks { app.taskPage = nil }
+                // Shown again beside a task's chat, the panel returns to that task.
+                else if split, app.taskPage == nil, let visit = workspace.taskVisit, visit.fromBoard { app.taskPage = visit.item.id }
+                if tab != .chat { app.hidePane() }
+                if tab != .chat && tab != .tasks && split { collapsed = false }
+            }
+            .onChange(of: workspace.boardThread?.id) { _, _ in
+                if !app.artifactBelongs(to: workspace.activeID) { app.taskPage = nil }
+            }
+            .onChange(of:workspace.activeID) { previous, current in
+                app.forgetTaskReturn(ifNot: current)
+                // Restoring a task selects its conversation and opens the artifact together.
+                if app.artifactBelongs(to: workspace.activeID) { return }
+                if app.artifact != nil { app.closeArtifact() }
+                else if previous != nil { app.cancelArtifactReturn() }
+                app.uncoverChat()
+                app.paneFollowsChat()
+                // Beside the chat, a task that opens takes the place of the pane.
+                if workspace.taskVisit != nil { app.hidePane() }
+                workspace.proposals.close()
+                drawer = false
+                editorFocused = false
+                typesBeside = false
+                if previous != nil && app.tab != .tasks && workspace.taskVisit == nil { app.tab = .chat }
+                if workspace.thread == nil { collapsed = false }
+            }
+        }
+    }
+
+    #if os(macOS)
+    /// A Mac has no full-screen cover, so the panel itself fills a narrow window.
+    private static let onMac = true
+    #else
+    private static let onMac = false
+    #endif
+
+    private static func sidebarWidth(in width: CGFloat) -> CGFloat {
+        #if os(macOS)
+        min(290, max(264, (width * 0.22).rounded()))
+        #else
+        min(320, max(268, (width * 0.28).rounded()))
+        #endif
+    }
+
+    /// Only the panel beside the chat is remembered as hidden, not the page in its place.
+    private func closeTasks(split: Bool) {
+        if tablet && split && app.widgetActivityVisit == nil { showsTasks = false }
+        // Beside the chat, a task's own chat stays. The list in its place takes the task with it.
+        withAnimation(animation) { if split { app.tab = .chat } else { app.choose(.chat) } }
+    }
+
+    /// `expanded` is left out where the pane already has the whole place of the chat.
+    @ViewBuilder private func paneContent(_ pane: OCPane, thread: OCThread, expanded: Binding<Bool>? = nil) -> some View {
+        switch pane {
+        case .terminal:
+            OCTerminal(workspace: workspace, directory: thread.directory, hostName: app.server.name,
+                       beside: .init(expanded: expanded, close: { app.hidePane() }))
+        case .connections:
+            OCConnections(api: workspace.api, directory: thread.directory, close: { app.hidePane() })
+                .id(thread.directory)
+        }
+    }
+
+    private var divider: some View {
+        Rectangle().fill(palette.border.opacity(0.8)).frame(width:0.65).ignoresSafeArea()
+    }
+
+    /// On a page that was opened from another, the same swipe goes back.
+    private var opensSidebar: Bool {
+        if app.artifact != nil, app.artifactExpanded || !app.hasSideRoom { return false }
+        return switch app.tab {
+        case .chat, .make: true
+        case .tasks: workspace.shownOrigin != nil || app.taskPage == nil && workspace.taskVisit == nil
+        case .sessions: !app.showsInnerPage
+        }
+    }
+
+    #if os(macOS)
+    /// iPhone and iPad use `OCDrawerSwipe`.
+    private func edgePan(_ width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 24)
+            .updating($touching) { _, state, _ in state = drawer || opensSidebar }
+            .onChanged { value in
+                let across = value.translation.width
+                if !pulling {
+                    guard abs(across) > 1.8 * abs(value.translation.height),
+                          drawer ? across < 0 : opensSidebar && value.startLocation.x <= 24 && across > 0 else { return }
+                    editorFocused = false
+                    pulling = true
+                }
+                pull.open = min(1, max(0, (drawer ? 1 : 0) + across / width))
+            }
+            .onEnded { value in
+                guard pulling else { return }
+                settleDrawer(open: (drawer ? 1 : 0) + value.predictedEndTranslation.width / width > OCDrawerPull.commitProgress)
+            }
+    }
+    #endif
+
+    #if os(iOS)
+    private func signalDrawerOpen(when ready: Bool) {
+        guard ready, !drawer, !pull.didSignalOpen else { return }
+        pull.didSignalOpen = true
+        OCTap.light()
+    }
+    #endif
+
+    private func settleDrawer(open: Bool) {
+        withAnimation(animation) {
+            pull.open = open ? 1 : 0
+            drawer = open
+            pulling = false
+        } completion: {
+            if !pulling { pull.open = nil }
+        }
+    }
+
+    /// Its rows can be dragged. In the chat's own view, that would add Ask Siri to every message's menu.
+    @ViewBuilder private func sidebarBeside(split: Bool) -> some View {
+        #if os(iOS)
+        NavigationStack { sidebar(wide: true, split: split).toolbar(.hidden, for: .navigationBar) }
+        #else
+        sidebar(wide: true, split: split)
+        #endif
+    }
+
+    private func sidebar(wide:Bool, split: Bool = false) -> some View {
+        OCChannelSidebar(app:app,workspace:workspace,showsPlaces:split,openedTask:{ withAnimation(animation) { drawer = false } }) {
+            withAnimation(animation) {
+                if !wide { drawer = false }
+                else { collapsed = true }
+            }
+        } choose: { session, openingSettings in
+            let keepsTasksOpen = (split || wide) && app.tab == .tasks
+            app.chooseSession(session, in: workspace, openingSettings: openingSettings,
+                              keepsTasksOpen: keepsTasksOpen, split: split)
+            withAnimation(animation) {
+                app.uncoverChat()
+                // Beside the sidebar, the tasks stay open and follow the chosen channel.
+                if !keepsTasksOpen { app.tab = .chat }
+                drawer = false
+            }
+        }
+    }
+
+    /// Keeps the place of what is on the left, under a layer that only covers the right.
+    private var leftHalf: some View {
+        Color.clear.frame(maxWidth:.infinity).allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    private func rightHalf(_ width: CGFloat?) -> some View {
+        Color.clear.frame(minWidth:width ?? 0, maxWidth:width ?? .infinity).allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    private var dockSelection: Binding<DuetTab> {
+        Binding(get: { app.tab }, set: { app.choose($0) })
+    }
+
+    private func toggleSidebar(wide: Bool, tucked: Bool) {
+        withAnimation(animation) {
+            if tucked {
+                // Opening Channels is intentional. Close the keyboard, as the drawer does,
+                // then open the sidebar even if it was already collapsed before typing.
+                editorFocused = false
+                collapsed = false
+            } else if !wide { pull.open = nil; drawer.toggle() }
+            else { collapsed.toggle() }
+        }
+    }
+
+    private func badge(_ tab:DuetTab) -> Int {
+        guard tab == .tasks, let thread = workspace.boardThread else { return 0 }
+        return workspace.openTaskCount(for: thread.session)
+    }
+
+    @ViewBuilder private func detail(wide:Bool,showMenu:Bool,tuckedSidebar:Bool,split:Bool,progressSplit:Bool,
+                                     taskBeside:Bool,taskWidth:CGFloat?,taskCovered:Bool,cover:OCPane?,hasTasksDock:Bool) -> some View {
+        let menu: (() -> Void)? = showMenu ? { toggleSidebar(wide:wide, tucked: tuckedSidebar) } : nil
+        if let thread = workspace.thread {
+            let visiting = workspace.taskVisit != nil && (app.tab == .chat || app.tab == .tasks)
+            // With a task or a pane on the right half, the main conversation stays in use on the left.
+            let chatVisible = taskBeside || !visiting && cover == nil &&
+                (app.tab == .chat || (split && app.tab == .tasks && !app.showsTaskListWithoutChat))
+            let original = workspace.taskVisit?.origin ?? thread
+            // An open iPhone keeps the list of tasks on the left and the task's chat on the right.
+            let beside = visiting && progressSplit
+            let behind = visiting || cover != nil
+            let rightWidth = taskBeside ? taskWidth : nil
+            let taskVisible = cover == nil && !(taskBeside && taskCovered)
+            // Keep the open transcript mounted. Returning from a dock tab must not
+            // collapse a long answer, move the reading position, or discard a draft.
+            ZStack {
+                // Keep a real layout behind the opaque front surface. Setting
+                // a lazy scroll view to zero opacity can evict every visible
+                // row while its separate safe-area bars are still mounted.
+                HStack(spacing:1) {
+                    OCChat(app:app, workspace:workspace, thread:original, showMenu:showMenu,
+                           toggleSidebar:{ menu?() }, editorFocused:$editorFocused, isVisible: chatVisible,
+                           neighborTypes: taskBeside && typesBeside)
+                        .frame(minWidth:0, maxWidth:.infinity)
+                        .id(original.id)
+                        .allowsHitTesting(chatVisible)
+                        .accessibilityHidden(!chatVisible)
+                        .disabled(!chatVisible)
+                        // The keyboard of the conversation on the right leaves this one where it is.
+                        .ignoresSafeArea(taskBeside && typesBeside ? .keyboard : [], edges:.bottom)
+                    if taskBeside { rightHalf(taskWidth) }
+                }
+                switch app.tab {
+                case .chat: EmptyView()
+                case .tasks where split && !app.showsTaskListWithoutChat: EmptyView()
+                case .tasks:
+                    let origin = workspace.boardThread ?? thread
+                    NavigationStack {
+                        OCProjectWork(workspace:workspace, thread:origin, progressSplit:progressSplit,
+                                      besideChat:beside, typesBeside:beside && typesBeside, page:Bindable(app).taskPage, requests:app.taskRequests,
+                                      listReturns:app.taskListReturns, widgetActivityVisit:app.widgetActivityVisit, onSettings:{ app.presentBoardSettings() },
+                                      onClose:{ closeTasks(split:split) }, onOpenThread:{ app.tab = .chat },
+                                      onOpenConnections:{ app.openConnections() }, onOpenArtifact:{ app.open(.artifact($0)) }, editorFocused:$editorFocused,
+                                      taskPageApplication: hasTasksDock ? nil : app)
+                    }
+                    .id(origin.id)
+                    .allowsHitTesting(!behind || beside)
+                    .accessibilityHidden(behind && !beside)
+                    .disabled(behind && !beside)
+                    .environment(\.ocOutOfSight, behind && !beside)
+                case .make, .sessions:
+                    place(app.tab, thread: thread, menu: menu)
+                }
+                if visiting {
+                    HStack(spacing:1) {
+                        if beside || taskBeside { leftHalf }
+                        OCChat(app:app, workspace:workspace, thread:thread, showMenu:showMenu && !taskBeside,
+                               toggleSidebar:{ menu?() }, editorFocused:beside || taskBeside ? $typesBeside : $editorFocused, isVisible:taskVisible,
+                               neighborTypes: (beside || taskBeside) && editorFocused)
+                            .frame(minWidth:rightWidth ?? 0, maxWidth:rightWidth ?? .infinity)
+                            .background(palette.background.ignoresSafeArea())
+                            .overlay(alignment:.leading) { if taskBeside { divider } }
+                            .id(thread.id)
+                            .allowsHitTesting(taskVisible)
+                            .accessibilityHidden(!taskVisible)
+                            .disabled(!taskVisible)
+                            .ignoresSafeArea(taskBeside && editorFocused ? .keyboard : [], edges:.bottom)
+                    }
+                    .transition(taskBeside ? .move(edge:.trailing) : .identity)
+                }
+                if let cover, let thread = app.paneThread {
+                    HStack(spacing:1) {
+                        if beside || taskBeside { leftHalf }
+                        VStack(spacing:0) {
+                            OCChatHeader(app:app, thread:thread, showMenu:showMenu, toggleSidebar:{ menu?() })
+                            paneContent(cover, thread:thread)
+                                .frame(maxWidth:.infinity, maxHeight:.infinity)
+                        }
+                        .frame(minWidth:rightWidth ?? 0, maxWidth:rightWidth ?? .infinity)
+                        .background(palette.background.ignoresSafeArea())
+                        .accessibilityElement(children:.contain)
+                        .accessibilityIdentifier("pane.cover")
+                    }
+                    .id(thread.id)
+                    .transition(.opacity)
+                }
+            }
+        } else if app.tab.isSidebarPlace {
+            place(app.tab, thread: nil, menu: menu)
+        } else {
+            ScrollView {
+                VStack(spacing:21) {
+                    if workspace.checking {
+                        ProgressView("Opening OpenCode…")
+                    } else if let error = workspace.error {
+                        Label("Server unavailable", systemImage:"wifi.exclamationmark")
+                            .font(.title2.weight(.semibold))
+                        Text(error).foregroundStyle(palette.muted)
+                        Button("Reconnect") { Task { await workspace.refresh() } }
+                            .ocProminent().controlSize(.large)
+                    } else {
+                        UnboundEmblemMedallion(size:70)
+                        Text("What are we working on?").font(.title2.weight(.semibold))
+                        Button("New channel", systemImage:"plus") { app.present(.newChannel) }
+                            .ocProminent().controlSize(.large)
+                        Button("Connections", systemImage:"square.grid.2x2") { app.present(.connections) }
+                        Button("Settings", systemImage:"gearshape") { app.settings() }
+                    }
+                    if showMenu {
+                        Button("Channels",systemImage:"line.3.horizontal") {
+                            withAnimation(animation) { if wide { collapsed = false } else { pull.open = nil; drawer = true } }
+                        }
+                        .accessibilityIdentifier("conversation.sidebar")
+                    }
+                    Button("Servers", systemImage:"server.rack") { app.present(.server) }
+                }
+                .multilineTextAlignment(.center)
+                .padding(28).frame(maxWidth:.infinity)
+            }
+            .defaultScrollAnchor(.center, for:.alignment)
+            .scrollBounceBehavior(.basedOnSize)
+            .background(palette.background)
+        }
+    }
+
+    @ViewBuilder private func place(_ tab: DuetTab, thread: OCThread?, menu: (() -> Void)?) -> some View {
+        switch tab {
+        case .make:
+            let draft = thread.map { Bindable($0).artifactDraft } ?? .constant(.init())
+            let action = thread?.artifactIdeaAction ?? .send
+            OCArtifacts(workspace:workspace, app:app, directory:thread?.directory ?? "", onOpenChannel:menu,
+                        onOpenFiles:{ app.present(.files) }, prompt:draft.prompt, format:draft.format, ideaAction:action,
+                        ideaDraftIssue:action == .addToDraft ? thread?.artifactIdeaDraftIssue : nil,
+                        draftIsUnreadable: thread?.draftReadFailed == true,
+                        onCreate:submitIdea(in:thread, action:action))
+                .id(thread?.id)
+        case .sessions:
+            NavigationStack {
+                OCComputer(app:app, workspace:workspace, onOpenChannel:menu)
+            }
+            .ocServerChromePage(app: app, workspace: workspace)
+            .id(thread?.id)
+        case .chat, .tasks: EmptyView()
+        }
+    }
+
+    private func submitIdea(in thread: OCThread?, action: OCThread.ArtifactIdeaAction) -> (@MainActor () -> Bool)? {
+        guard let thread else { return nil }
+        return {
+            guard workspace.thread === thread, thread.submitArtifactIdea(action) else { return false }
+            app.tab = .chat
+            return true
+        }
+    }
+}

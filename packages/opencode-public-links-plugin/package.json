@@ -1,0 +1,12 @@
+{
+  "name": "@unbound/opencode-public-links",
+  "version": "0.2.15",
+  "private": true,
+  "description": "Publishes static OpenCode artifacts as public links on Cloudflare Workers, optionally with guarded comments and named sharing.",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./server": "./index.ts"
+  },
+  "license": "AGPL-3.0-only"
+}

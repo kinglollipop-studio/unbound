@@ -1,0 +1,26 @@
+name = "example-public-links-stable"
+main = "stable-router.mjs"
+compatibility_date = "2026-11-01"
+workers_dev = false
+preview_urls = false
+
+# Add the separately reviewed, fail-closed suffix route only after checking
+# every hostname it matches. No per-publication routes are managed by this Worker.
+[vars]
+SHARE_DOMAIN = "example.com"
+
+[cache]
+enabled = false
+
+# Publication hostnames are bearer URLs. Monitor aggregate counters instead of
+# retaining invocation URLs or enabling request tracing by default.
+[observability]
+enabled = false
+
+[[durable_objects.bindings]]
+name = "LINKS"
+class_name = "PublicLinks"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PublicLinks"]

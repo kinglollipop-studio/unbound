@@ -1,0 +1,100 @@
+# `@unbound/opencode-fallback` 0.2.15
+
+An opt-in plugin for stock OpenCode. When an agent's model fails, the conversation moves to that agent's fallback model and answers the same message. When a plan runs out, the conversation pauses and asks first.
+
+OpenCode does the work. The plugin's `retry` hook calls OpenCode's own `switchModel`, then asks OpenCode to repeat the step. The transcript shows OpenCode's usual model change.
+
+## When it moves
+
+- **The model fails.** For example, it can't be reached, is out of memory, needs a sign-in, is missing, or has too many requests. A brief error gets one of OpenCode's own quick retries first. A hosted service gets two, also for a lost connection.
+- **The model failed recently.** Other conversations skip it for 10 minutes. After a lost connection, an overloaded service or too many requests it's 2 minutes, and after a used-up plan 60. An error about what one conversation sent makes only that conversation skip it. The first message after that goes back to the chosen model.
+- **Unless the owner picks it.** A picked model is always tried. If it fails again, the fallback takes over again. A good answer from the model in any conversation, a new sign-in or another account also ends the wait.
+- **The computer is asleep.** Models on a private network get a 3-second connection check. When it fails and a fallback is available, the fallback takes over without a second connection check.
+
+It never moves when the model declined the content, when the conversation is too long (OpenCode compacts it), or when both models fail. Finished commands don't run again. The `proactive` agent skips a run rather than use the default fallback, so it needs its own choice.
+
+### OpenScale DeepSeek capacity
+
+Set `"waitForOpenScaleCapacity": true` in this plugin's options to keep `openscale-plan/deepseek/…` on the plan when its stream reports `model_at_capacity`. OpenCode keeps the turn open and retries the failed step; the plugin only lengthens the native retry delays. Ten retries span about 15 minutes of waiting, plus time spent on the requests. This error never switches models or marks the model unavailable to other conversations. If the retries run out, OpenCode shows the failure; the plugin does not send a new prompt or reopen a stopped turn. Other errors keep their existing behavior. Remove the option to restore the previous policy.
+
+Matching context-compaction requests use the same retry policy. OpenCode 2.6.7 and 2.7.0 do not pass the `Retry-After` response header through to this HTTP 200 stream error; if OpenCode supplies a longer delay, the plugin keeps it.
+
+## When a plan runs out
+
+With Unbound Limits 0.1.4 or later and a Claude model pinned to the second account, limits and saved choices apply to that account only. For two Claude models, Fallback checks the provider, model, and selected variant settings. It skips the switch if their configured account directories or endpoints differ, the account can rotate, or credential overrides make the account uncertain.
+
+At 100%, the conversation pauses before its next request and asks with OpenCode's own question card, which also alerts the owner's phone. This covers every provider that [Unbound Limits](../opencode-limits-plugin/README.md) can read, and any provider that refuses a request because the plan is used up. A Google refusal only counts when it says that the monthly allowance is used up, because OpenCode reports a model outside the plan the same way.
+
+- **Switch** moves the conversation to its fallback. It returns after the reset.
+- **Wait** stops the turn. It carries on by itself after the reset, also after a server restart. A new message asks again.
+- **Use credits** is offered only when the provider reports credits. It covers the limit the question named. When another limit of the same provider runs out, it asks again.
+
+### When credit runs out
+
+A provider that refuses because its pay-as-you-go credit is empty has no reset time. Its question says it is out of credits and offers **I've topped up, try again**, **Switch** (when a fallback is available), and **Wait until I top up**. It never says to wait for a reset or offers purchased credits.
+
+- **A new message tries once.** Sending a new message to a waiting chat, including a paused subagent (or any chat on that provider), lets one real request through. If it works, the hold ends for every conversation on that provider and paused chats and subagents carry on by themselves; a pending card in another chat is released so its request goes through instead of being cancelled into stop. For a second Claude account, a success clears only that account's waits. If it is refused again, the card says it is still out of credits and keeps the work paused.
+- **The card's retry sends once.** **I've topped up, try again** sends the held message. If it is refused again, the same "still out of credits" card appears.
+- **A readable balance ends it too.** Unbound Limits reporting a balance above zero also clears the hold. Subscriptions with a known reset time keep their usual behaviour, and nothing spends purchased ChatGPT credits by itself.
+- **Waits don't outlive a refill.** A successful request clears the old wait choice and waiting pause, so the next time credit runs out the owner is asked again. If some sessions in a waiting group have worked since, only the still-waiting ones keep their resume record, including the parent of a paused child; only a successful finished turn counts as having worked, not viewing or changing metadata. After installing this version, leftover waits whose conversation has worked since, or that were left behind while `planLimit` was `"continue"`, are cleared quietly by themselves.
+
+The answer covers the whole project until the plan is available again. Folders without a repository share no project, so each conversation there asks for itself. A subagent's question appears in its main conversation. An agent without a usable fallback can't follow a project's switch, so it asks for itself, and that answer leaves the others switching. Skip or Stop ends the turn without choosing.
+
+A request already running at 100% finishes, and may use credits. A plan that can't be read is never paused. The `proactive` agent never asks: it moves to its own fallback, or skips its run without one. If the plugin itself has an error, the message goes out on its current model. Only when the plan is known to be used up is it held and tried again, so it never spends credits by accident.
+
+## Settings
+
+Settings live on the server. An agent without its own choice uses the default.
+
+```
+getFallbacks {}                                 -> { revision, settings }
+updateFallbacks { settings, expectedRevision? } -> { ok: true, revision, settings } | { ok: false, error }
+getChanges { sessionID }                        -> { changes: [{ at, from, to, fromName, toName, reason }] }
+getPauses {}                                    -> { pauses: [{ sessionID, provider, model, project, state, since, resetAt }] }
+event "pause"                                   -> { sessionID, provider, state }
+
+settings: { fallback: "provider/model#variant" | null, agents: { [agent]: model | "off" | null }, planLimit: "ask" | "fallback" | "continue" }
+reason:   limit | sign_in | unreachable | memory | failed | resting | recovered
+state:    asking | waiting, and in the event also cleared
+```
+
+In an update, `null` removes an agent's own choice. `#variant` is optional.
+
+### Project backup models
+
+A project can override the backup for each visible agent except Proactive. A project model replaces only that agent's server choice; `"off"` disables its backup in this project, and `null` removes the override so the server choice applies again. The server's plan-limit and account rules still apply.
+
+Changing a backup affects future failover. A conversation already on a backup stays there until its original model recovers or the owner picks another model or effort.
+
+```
+getProjectFallbacks { projectSessionID }
+updateProjectFallbacks { projectSessionID, expectedRevision?, settings: { agents: { [agent]: model | "off" | null } } }
+```
+
+Both return `{ projectSessionID, revision, settings, projectAgents }`. The revision belongs to this project, `settings` is still server-wide, and `projectAgents` includes only explicit overrides. Updates also return `ok: true`. A rejected request returns `{ ok: false, projectSessionID?, error }`, including `settings_conflict` for a stale revision. Use `getFallbacks` to display server defaults if the project method isn't supported; never retry a project write with `updateFallbacks`.
+
+Use the native root session ID, not a folder or Git project ID. Children and forks follow their native parent or fork origin, including a worker moved to another worktree. An independent worktree session with no native link does not pick up the original project's backup.
+
+To let one project keep going into credits without a question, list its OpenCode project ID or folder in the plugin's options. Its worktrees and subagents count when they share the project ID.
+
+```json
+{ "package": "file:///path/to/opencode-fallback-plugin", "options": { "keepGoing": ["/srv/projects/example"] } }
+```
+
+## Known limits
+
+- A conversation that followed the default model is pinned to it after it returns from a fallback.
+- Claude Agent models retry a rejected key inside Claude Code for more than a minute before OpenCode sees the failure.
+- A fallback with a smaller context window can make a long conversation compact.
+
+## Verification
+
+```sh
+node --test pause.test.mjs
+python3 -B test_fallback.py --opencode /path/to/opencode-2.6.7
+python3 -B test_fallback.py --only refill --opencode /path/to/opencode-2.7.0
+python3 -B test_fallback.py --only capacity --opencode /path/to/opencode-2.7.0
+python3 -B test_claude.py --opencode /path/to/opencode-2.6.7 --claude /path/to/claude
+```
+
+The test starts a temporary OpenCode with scripted models. It makes no outside requests.

@@ -1,0 +1,180 @@
+#if os(iOS) || os(macOS)
+import Foundation
+import Testing
+@testable import OpenCodeKit
+
+@MainActor
+struct OCArtifactDictationTests {
+    private let model = OCModelReference(providerID: "fixture", modelID: "fixture")
+    private let first = OCArtifactPart(kind: .spot, quote: "", path: "photo.png", anchor: "0.2,0.3")
+    private let second = OCArtifactPart.wholePage("index.html")
+
+    @Test(arguments: ["", "Please"])
+    func addingWhileRecordingWaitsForTheLastWordsAndOnlyAddsOnce(_ typed: String) async throws {
+        let recorder = StubDictationRecorder()
+        let dictation = OCArtifactDraftDictation(recording: OCDictation(control: .init(recorder: recorder)))
+        let comments = draft(dictation)
+        comments.choose(first)
+        comments.text = typed
+        start(dictation, to: try #require(comments.dictationDestination))
+        await dictation.recording.control.operation?.value
+
+        #expect(comments.canCommitComment)
+        comments.add()
+        comments.add()
+        #expect(comments.notes.isEmpty)
+        #expect(recorder.stops == 1)
+        try complete(recorder)
+        await dictation.recording.settled()
+        let expected = typed.isEmpty ? "brighten the picture" : "Please brighten the picture"
+        #expect(comments.notes.map(\.text) == [expected])
+        #expect(comments.notes.first?.part == first)
+        #expect(comments.part == nil)
+    }
+
+    @Test func switchingPartsNeverWritesLateWordsIntoTheNewNote() async throws {
+        let recorder = StubDictationRecorder()
+        let dictation = OCArtifactDraftDictation(recording: OCDictation(control: .init(recorder: recorder)))
+        let comments = draft(dictation)
+        comments.choose(first)
+        comments.text = "Please"
+        start(dictation, to: try #require(comments.dictationDestination))
+        await dictation.recording.control.operation?.value
+
+        comments.choose(second)
+        #expect(comments.part == first)
+        try complete(recorder)
+        await dictation.recording.settled()
+        #expect(comments.notes.isEmpty)
+        #expect(comments.text == "Please brighten the picture")
+        comments.choose(second)
+        #expect(comments.part == second)
+        #expect(comments.text.isEmpty)
+        #expect(comments.notes.first?.text == "Please brighten the picture")
+    }
+
+    @Test func failedFinalWordsKeepTheDraftAndTheRecordingWithoutAdding() async throws {
+        let recorder = StubDictationRecorder()
+        let dictation = OCArtifactDraftDictation(recording: OCDictation(control: .init(recorder: recorder)))
+        let comments = draft(dictation)
+        comments.choose(first)
+        comments.text = "Please"
+        start(dictation, to: try #require(comments.dictationDestination),
+              transcribe: { _, _ in throw OCTranscriptionError.modelUnavailable })
+        await dictation.recording.control.operation?.value
+
+        comments.add()
+        try complete(recorder)
+        await dictation.recording.settled()
+        #expect(comments.notes.isEmpty)
+        #expect(comments.text == "Please")
+        #expect(dictation.recording.control.canRetry)
+        comments.add()
+        #expect(comments.notes.isEmpty)
+        dictation.recording.discardRecording()
+        comments.add()
+        #expect(comments.notes.map(\.text) == ["Please"])
+    }
+
+    @Test func cancellingDuringAnAddDoesNotAddOrWriteIntoAReplacement() async throws {
+        let recorder = StubDictationRecorder()
+        let dictation = OCArtifactDraftDictation(recording: OCDictation(control: .init(recorder: recorder)))
+        let comments = draft(dictation)
+        comments.choose(first)
+        comments.text = "Please"
+        start(dictation, to: try #require(comments.dictationDestination))
+        await dictation.recording.control.operation?.value
+        comments.add()
+
+        comments.cancel()
+        comments.choose(second)
+        comments.text = "A different note"
+        try complete(recorder)
+        await dictation.recording.settled()
+        #expect(comments.notes.isEmpty)
+        #expect(comments.text == "A different note")
+    }
+
+    @Test func visitorNotesKeepLateWordsWithTheOriginalComment() async throws {
+        let review = OCVisitorReview()
+        review.open("first", done: false)
+        review.notes["first"] = "Please"
+        let recorder = StubDictationRecorder()
+        let dictation = OCArtifactDraftDictation(recording: OCDictation(control: .init(recorder: recorder)))
+        start(dictation, to: review.dictationDestination(.comment("first"), dictation: dictation))
+        await dictation.recording.control.operation?.value
+
+        var sends = 0
+        let pending = try #require(dictation.commit.afterDictation(.send, using: dictation.recording) { sends += 1 })
+        review.open("second", done: false)
+        #expect(review.blocksGroupSend("first"))
+        review.notes["second"] = "Different note"
+        try complete(recorder)
+        await pending.value
+        #expect(sends == 0)
+        #expect(!review.blocksGroupSend("first"))
+        #expect(review.notes["first"] == "Please brighten the picture")
+        #expect(review.notes["second"] == "Different note")
+    }
+
+    @Test func visitorSelectionDoesNotCarryDictatedWordsIntoADifferentGroup() async throws {
+        let review = OCVisitorReview()
+        review.toggle("first")
+        review.selectionNote = "Please"
+        let recorder = StubDictationRecorder()
+        let dictation = OCArtifactDraftDictation(recording: OCDictation(control: .init(recorder: recorder)))
+        start(dictation, to: review.dictationDestination(.selection(["first"]), dictation: dictation))
+        await dictation.recording.control.operation?.value
+
+        review.toggle("second")
+        review.selectionNote = "A note for both"
+        try complete(recorder)
+        await dictation.recording.settled()
+        #expect(review.selectionNote == "A note for both")
+        review.toggle("second")
+        #expect(review.selectionNote == "Please brighten the picture")
+        review.toggle("second")
+        #expect(review.selectionNote == "A note for both")
+    }
+
+    @Test func finishedVisitorWordsStayInTheDraftAfterClosingTheArtifact() async throws {
+        let key = OCVisitorReview.DictationKey(profile: "test", artifact: UUID().uuidString)
+        let review = OCVisitorReview()
+        review.open("first", done: false)
+        review.retainDictation(key)
+        defer { OCUnsent.keep(nil as OCVisitorReview?, for: key) }
+        let recorder = StubDictationRecorder()
+        let dictation = OCArtifactDraftDictation(recording: OCDictation(control: .init(recorder: recorder)))
+        start(dictation, to: review.dictationDestination(.comment("first"), dictation: dictation))
+        await dictation.recording.control.operation?.value
+
+        review.leaveNote()
+        try complete(recorder)
+        await dictation.recording.settled()
+        review.releaseDictation(key)
+        let reopened = try #require(OCUnsent.value(key, as: OCVisitorReview.self))
+        #expect(reopened.notes["first"] == "brighten the picture")
+
+        reopened.sent(["first"], isSelection: false)
+        reopened.releaseDictation(key)
+        #expect(OCUnsent.value(key, as: OCVisitorReview.self) == nil)
+    }
+
+    private func draft(_ dictation: OCArtifactDraftDictation) -> OCArtifactComments {
+        let item = OCArtifactItem(location: .init(directory: "/Fixture/\(UUID())", title: "Fixture"),
+                                  file: .init(path: "Artifacts/photo.png", isDirectory: false))
+        return OCArtifactComments(item, profile: "test-artifact-dictation", dictation: dictation)
+    }
+
+    private func start(_ dictation: OCArtifactDraftDictation, to destination: OCDictation.Destination,
+                       transcribe: @escaping OCDictationControl.Transcribe = { _, _ in "brighten the picture" }) {
+        dictation.recording.start(scope: .init(server: UUID(), directory: "/Fixture", context: "artifact-fixture"),
+                                  to: destination, resolve: { model }, transcribe: transcribe)
+    }
+
+    private func complete(_ recorder: StubDictationRecorder) throws {
+        let finished = try #require(recorder.completion)
+        finished(.success(.init(pcm: Data([1]))))
+    }
+}
+#endif

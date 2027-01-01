@@ -1,0 +1,81 @@
+name: Public source gate
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: privacy-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  privacy:
+    name: Source privacy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install pinned secret scanner
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl --fail --silent --show-error --location --retry 2 \
+            "https://github.com/gitleaks/gitleaks/releases/download/v$GITLEAKS_VERSION/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            --output "$archive"
+          printf '%s  %s\n' "$GITLEAKS_SHA256" "$archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
+      - name: Check tracked changes and pull request metadata
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          # A PR cannot grant itself exemptions by editing the scanner/config.
+          # This step never runs a program from the proposed checkout.
+          base="${PR_BASE:-$PUSH_BEFORE}"
+          head=$(git rev-parse HEAD)
+          scan_from="$head"
+          log_range="$head"
+          range_args=(--head "$head")
+          if [[ -n "$base" && "$base" != 0000000000000000000000000000000000000000 ]]; then
+            [[ "$base" =~ ^[0-9a-f]{40}$ ]]
+            scan_from="$base"
+            log_range="$base..$head"
+            range_args+=(--base "$base")
+          fi
+          scan_dir=$(mktemp -d "$RUNNER_TEMP/privacy.XXXXXX")
+          trap 'rm -rf -- "$scan_dir"' EXIT
+          git show "$scan_from:scripts/check_public_details.py" > "$scan_dir/details.py"
+          git show "$scan_from:.github/public-gitleaks.toml" > "$scan_dir/gitleaks.toml"
+          mkdir "$scan_dir/empty"
+          python3 -IB "$scan_dir/details.py" "${range_args[@]}"
+          scanner=("$RUNNER_TEMP/gitleaks" --config "$scan_dir/gitleaks.toml"
+            --gitleaks-ignore-path "$scan_dir/empty" --ignore-gitleaks-allow
+            --redact=100 --no-banner --max-archive-depth 2)
+          if ! "${scanner[@]}" git --log-opts="$log_range --diff-merges=first-parent --no-textconv" . \
+                > "$scan_dir/git.log" 2>&1 ||
+             ! "${scanner[@]}" dir . > "$scan_dir/tree.log" 2>&1; then
+            echo "::error::Secret scan failed. Review the proposed commits locally; do not copy matches into this PR."
+            exit 1
+          fi
+          {
+            git log --format='%an%n%cn%n%B' "$log_range"
+            jq -r '.pull_request // empty | .title, (.body // ""), .head.ref' "$GITHUB_EVENT_PATH"
+          } > "$scan_dir/metadata"
+          if ! "${scanner[@]}" stdin < "$scan_dir/metadata" \
+                > "$scan_dir/metadata.log" 2>&1; then
+            echo "::error::Secret scan failed on commit or pull request text. Review it locally."
+            exit 1
+          fi

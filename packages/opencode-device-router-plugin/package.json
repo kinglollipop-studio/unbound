@@ -1,0 +1,18 @@
+{
+  "name": "@unbound/opencode-device-router",
+  "version": "0.1.0",
+  "description": "DeviceRouter sign-in and remote iOS/Android simulator rentals for Unbound, pinned to agent-device 0.22.21.",
+  "type": "module",
+  "main": "./index.mjs",
+  "exports": {
+    ".": "./index.mjs",
+    "./server": "./index.mjs"
+  },
+  "files": [
+    "index.mjs",
+    "device-router.mjs",
+    "watchdog.mjs",
+    "README.md"
+  ],
+  "license": "AGPL-3.0-only"
+}

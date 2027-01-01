@@ -1,0 +1,9 @@
+{
+  "home_memory": true,
+  "sqlite_fts": true,
+  "session_asset": true,
+  "media_blob": true,
+  "compaction_jobs": true,
+  "todo": true,
+  "artifacts": true
+}

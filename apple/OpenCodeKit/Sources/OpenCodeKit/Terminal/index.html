@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-src 'none'">
+<link rel="stylesheet" href="xterm.css">
+<style>
+html,body { margin:0; height:100%; overflow:hidden; background:var(--terminal-background, Canvas) }
+#terminal { position:absolute; inset:8px 6px 8px 16px; overflow:hidden; touch-action:none; -webkit-user-select:none; -webkit-touch-callout:none }
+#marks { position:absolute; inset:0; pointer-events:none; z-index:20 }
+#marks i { position:absolute; height:1px; background:currentColor; opacity:.55 }
+#marks b { position:absolute; width:2px; background:var(--terminal-cursor) }
+#marks b::after { content:''; position:absolute; left:-5px; width:12px; height:12px; border-radius:50%; background:var(--terminal-cursor) }
+#marks b.start::after { top:-10px }
+#marks b.end::after { bottom:-10px }
+.xterm { height:100% }
+.xterm .xterm-viewport { background-color:var(--terminal-background, Canvas) }
+.xterm .composition-view { background-color:var(--terminal-background, Canvas); color:var(--terminal-foreground, CanvasText) }
+</style>
+<title>OpenCode terminal</title>
+<script defer src="xterm.js"></script>
+<script defer src="addon-fit.js"></script>
+<script defer src="touch.js"></script>
+<script defer src="terminal.js"></script>
+</head>
+<body><div id="terminal" role="region" aria-label="Terminal"></div><div id="marks" aria-hidden="true"></div></body>
+</html>

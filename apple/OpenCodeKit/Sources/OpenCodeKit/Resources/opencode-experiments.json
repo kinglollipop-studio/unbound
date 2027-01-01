@@ -1,0 +1,148 @@
+{
+  "portable_shell_scanner": {
+    "title": "Portable shell scanner",
+    "description": "The schema accepts this switch. This release does not describe its effect."
+  },
+  "codemode_vm": {
+    "title": "Code Mode VM",
+    "description": "The schema accepts this switch. This release does not describe its effect."
+  },
+  "session_tools": {
+    "title": "Session tools",
+    "description": "The schema accepts this switch. This release does not describe its effect."
+  },
+  "all_flags": {
+    "title": "All experimental flags",
+    "description": "Controls several experiments together. Some features still require individual opt-in."
+  },
+  "todo": {
+    "title": "Todo list tool",
+    "description": "Give agents the experimental tool for maintaining a to-do list."
+  },
+  "media_blob": {
+    "title": "Deduplicated media storage",
+    "description": "Store one copy of each new media file used in session messages."
+  },
+  "session_asset": {
+    "title": "Session asset index",
+    "description": "Index media and documents so OpenCode can list the files shown in a session."
+  },
+  "artifacts": {
+    "title": "Artifacts",
+    "description": "Enable experimental artifact storage through a configured provider."
+  },
+  "console_watches": {
+    "title": "Console watches",
+    "description": "Use OpenCode Console to wake sessions for Slack, GitHub and MCP events."
+  },
+  "model_promotions": {
+    "title": "Model promotions",
+    "description": "Include temporary pricing offers from models.dev in the model directory."
+  },
+  "model_speeds": {
+    "title": "Model speed selector",
+    "description": "Offer different service speeds under one model name."
+  },
+  "full_codemode": {
+    "title": "Full Code Mode",
+    "description": "Try OpenCode’s full Code Mode implementation."
+  },
+  "subagent_join": {
+    "title": "Subagent join",
+    "description": "Let workers finish related jobs before reporting back. Replaces the wait tool."
+  },
+  "codemode_repl": {
+    "title": "Code Mode persistent state",
+    "description": "Keep variables across execute calls in a session. Requires full Code Mode."
+  },
+  "codemode_shell_timeout": {
+    "title": "Code Mode shell timeout",
+    "description": "Limit how long shell commands run in Code Mode. The default is ten minutes."
+  },
+  "codemode_agents": {
+    "title": "Code Mode subagents",
+    "description": "Let a Code Mode script start subagents and request structured responses."
+  },
+  "machines": {
+    "title": "Remote machine paths",
+    "description": "Use paired machines for files and commands. Each machine needs an OpenCode worker."
+  },
+  "home_memory": {
+    "title": "Shared home memory",
+    "description": "Share memory across projects. Daily maintenance reads recent conversations in other projects."
+  },
+  "project_overlay": {
+    "title": "Personal project overlay",
+    "description": "Apply a personal settings directory after each repository’s own settings."
+  },
+  "opencode_api": {
+    "title": "In-process OpenCode API",
+    "description": "Only available in local and development builds of OpenCode.",
+    "readOnly": true
+  },
+  "compaction_jobs": {
+    "title": "Compaction job tracking",
+    "description": "Include active workers and background jobs in session summaries."
+  },
+  "sqlite_fts": {
+    "title": "Session full-text search",
+    "description": "Index session text in SQLite so OpenCode can search older conversations."
+  },
+  "portkey": {
+    "title": "Portkey provider",
+    "description": "Offer the Portkey gateway as a provider."
+  },
+  "bifrost": {
+    "title": "Bifrost provider",
+    "description": "Offer the Bifrost gateway as a provider."
+  },
+  "browser_stream_tunnel": {
+    "title": "Browser stream tunnel",
+    "description": "Use a single WebSocket for attached OpenCode desktop browser traffic."
+  },
+  "rich_media": {
+    "title": "Terminal video support",
+    "description": "Show and attach videos in the OpenCode terminal interface."
+  },
+  "mcp_apps": {
+    "title": "MCP interactive apps",
+    "description": "Display interactive MCP tools in the OpenCode desktop app."
+  },
+  "no_project": {
+    "title": "Projectless sessions",
+    "description": "Let OpenCode desktop open sessions without selecting a project."
+  },
+  "sidebar_multi_select": {
+    "title": "Sidebar multi-select",
+    "description": "Select multiple sessions in the OpenCode desktop or web sidebar."
+  },
+  "video_generate": {
+    "title": "Video generation",
+    "description": "Configure video generation, including model and duration."
+  },
+  "part_rows": {
+    "title": "Part rows",
+    "description": "The schema accepts this switch. This release does not describe its effect."
+  },
+  "image_generate": {
+    "title": "Image generation",
+    "description": "Configure image generation and the model it uses."
+  },
+  "subagent_depth": {
+    "title": "Subagent depth",
+    "description": "Set the maximum nesting depth for subagents."
+  },
+  "location_idle_timeout": {
+    "title": "Location idle timeout",
+    "description": "Set how long an idle location stays loaded, or disable the timeout."
+  },
+  "machine_relays": {
+    "title": "Machine relays",
+    "description": "Choose relays for machine connections. False disables relays. Restart OpenCode after a change.",
+    "x-reload": "restart"
+  },
+  "policies": {
+    "title": "Action policies",
+    "description": "Define experimental rules for actions and resources."
+  }
+}

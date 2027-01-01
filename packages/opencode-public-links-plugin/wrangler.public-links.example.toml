@@ -1,0 +1,14 @@
+name = "example-public-link-control"
+main = "public-control.mjs"
+compatibility_date = "2026-11-01"
+workers_dev = false
+preview_urls = false
+
+# No routes or secrets in this example. Review any production setup separately.
+[[durable_objects.bindings]]
+name = "LINKS"
+class_name = "PublicLinks"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PublicLinks"]

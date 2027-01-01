@@ -1,0 +1,287 @@
+name: Unbound
+include:
+  - BuildAudience.json
+options:
+  bundleIdPrefix: org.example
+  createIntermediateGroups: true
+  xcodeVersion: "16.0"
+  postGenCommand: >-
+    mkdir -p Unbound.xcodeproj/project.xcworkspace/xcshareddata/swiftpm &&
+    cp Package.resolved Unbound.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+settings:
+  base:
+    # Set these values here for signed iPhone, iPad and Watch builds. The defaults build unsigned.
+    DEVELOPMENT_TEAM: ""
+    UNBOUND_APP_BUNDLE_ID: org.example.unbound
+    UNBOUND_WIDGET_APP_GROUP: group.$(UNBOUND_APP_BUNDLE_ID).widgets
+    UNBOUND_KEYCHAIN_GROUP: $(AppIdentifierPrefix)$(UNBOUND_APP_BUNDLE_ID)
+    # Set to the public repository base URL, e.g. https://github.com/<org>/<repo>, before publishing.
+    UNBOUND_PUBLIC_REPO_URL: "https://github.com/kinglollipop-studio/unbound"
+packages:
+  OpenCodeKit:
+    path: ../OpenCodeKit
+  LiveKitWebRTC:
+    url: https://github.com/livekit/webrtc-xcframework.git
+    exactVersion: "150.7871.10"
+targets:
+  Unbound:
+    type: application
+    supportedDestinations:
+      - iOS
+      - macOS
+    deploymentTarget:
+      iOS: "27.0"
+      macOS: "27.0"
+    sources:
+      - path: Direct
+        excludes:
+          - "*.entitlements"
+      - path: Microphone
+        excludes:
+          - StartUnboundVoice.swift
+        destinationFilters: [iOS]
+      - path: Assets.xcassets
+      - path: Resources/LiveKitWebRTC-LICENSE.txt
+        buildPhase: resources
+      - path: Resources/LiveKitWebRTC-THIRD_PARTY_NOTICES.txt
+        buildPhase: resources
+      - path: Resources/CallFeedback
+        type: folder
+        buildPhase: resources
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Unbound
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        CFBundleURLTypes:
+          - CFBundleURLName: OpenCode pairing
+            CFBundleURLSchemes:
+              - unbound
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSCameraUsageDescription: Scan a pairing code from your OpenCode server.
+        # Push notifications are delivered only for this build's own bundle ID.
+        UnboundPushTopic: $(PRODUCT_BUNDLE_IDENTIFIER)
+        # Public repository links, such as the Recap setup guide in docs/recap.md.
+        UnboundPublicRepoURL: $(UNBOUND_PUBLIC_REPO_URL)
+        NSMicrophoneUsageDescription: Unbound uses your microphone for dictation and live calls.
+        NSSpeechRecognitionUsageDescription: Unbound uses Apple speech recognition to turn your recordings into text on this device.
+        # macOS shows these two when Unbound's Mac tools first need them. The iPhone and iPad app never asks.
+        NSAppleEventsUsageDescription: Unbound sends the texts you approve through Messages.
+        NSContactsUsageDescription: Unbound looks up the people you ask it to text or find.
+        NSLocalNetworkUsageDescription: Connect to a private OpenCode server you choose.
+        NSDesktopFolderUsageDescription: Access the project folder you choose in OpenCode.
+        NSDocumentsFolderUsageDescription: Access the project folder you choose in OpenCode.
+        NSDownloadsFolderUsageDescription: Access the project folder you choose in OpenCode.
+        UILaunchScreen: {}
+        UIBackgroundModes:
+          - remote-notification
+          # Dictation and live calls can continue outside the app, with a Live Activity to stop them.
+          - audio
+        NSSupportsLiveActivities: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    dependencies:
+      - package: OpenCodeKit
+        product: OpenCodeKit
+      - package: LiveKitWebRTC
+        product: LiveKitWebRTC
+      - target: UnboundNotifications
+        platformFilter: iOS
+      - target: UnboundShare
+        platformFilter: iOS
+      - target: UnboundLive
+        platformFilter: iOS
+      - target: UnboundTools
+        destinationFilters: [macOS]
+        embed: true
+        codeSign: true
+        copy:
+          destination: executables
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        PRODUCT_BUNDLE_IDENTIFIER: $(UNBOUND_APP_BUNDLE_ID)
+        PRODUCT_NAME: "Unbound"
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "103"
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]": Direct/UnboundPush$(UNBOUND_COMPANION_ENTITLEMENTS_SUFFIX).entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_APP_SANDBOX: NO
+        CODE_SIGN_STYLE: Automatic
+        "LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]": "$(inherited) @executable_path/../Frameworks"
+  # The background part that runs tools on this Mac, so macOS asks for their access in Unbound's name.
+  UnboundTools:
+    type: tool
+    platform: macOS
+    deploymentTarget: "27.0"
+    sources:
+      - path: MacTools
+        includes:
+          - main.swift
+          - MacPassword.swift
+          - Permission.swift
+          - ScreenCheck.swift
+          - ScreenShare.swift
+          - StatusServer.swift
+      # The app reads what this part sends, and seals what it gets.
+      - path: ../OpenCodeKit/Sources/OpenCodeKit
+        includes:
+          - OCMacPasswordSeal.swift
+          - OCScreenWire.swift
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        PRODUCT_NAME: unbound-tools
+        PRODUCT_BUNDLE_IDENTIFIER: $(UNBOUND_APP_BUNDLE_ID).tools
+        OTHER_CODE_SIGN_FLAGS: "$(inherited) --identifier $(PRODUCT_BUNDLE_IDENTIFIER)"
+        CODE_SIGN_ENTITLEMENTS: MacTools/unbound-tools.entitlements
+        ENABLE_HARDENED_RUNTIME: YES
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
+  UnboundNotifications:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "27.0"
+    sources:
+      - path: NotificationService
+        excludes:
+          - "*.entitlements"
+      # Only what opening a notification needs. The full package would exceed
+      # the memory a notification extension is allowed.
+      - path: ../OpenCodeKit/Sources/OpenCodeKit
+        includes:
+          - OCError.swift
+          - OCValue.swift
+          - OCPushEnvelope.swift
+          - OCBuildProfile.swift
+          - OCPushIdentity.swift
+          - OCPushMessage.swift
+          - OCPushSummary.swift
+          - OCReplyMarkup.swift
+    info:
+      path: NotificationService/Info.plist
+      properties:
+        CFBundleDisplayName: Unbound
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        PRODUCT_BUNDLE_IDENTIFIER: $(UNBOUND_APP_BUNDLE_ID).notifications
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "103"
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]": NotificationService/NotificationService.entitlements
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
+  UnboundShare:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "27.0"
+    sources:
+      - path: ShareExtension
+        excludes:
+          - "*.entitlements"
+    dependencies:
+      - package: OpenCodeKit
+        product: OpenCodeKit
+    info:
+      path: ShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: Unbound
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: Connect to a private OpenCode server you choose.
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            # Up to ten files, photos, links or passages of text. Models can't
+            # watch video, so Unbound stays out of the menu for it. A Live Photo
+            # may offer a video beside its picture.
+            NSExtensionActivationRule: >-
+              SUBQUERY(extensionItems, $item, $item.attachments.@count >= 1).@count >= 1 AND
+              SUBQUERY(extensionItems, $item,
+              $item.attachments.@count > 10 OR
+              SUBQUERY($item.attachments, $file,
+              NOT (ANY $file.registeredTypeIdentifiers UTI-CONFORMS-TO "public.data") OR
+              (ANY $file.registeredTypeIdentifiers UTI-CONFORMS-TO "public.movie" AND
+              NOT (ANY $file.registeredTypeIdentifiers UTI-CONFORMS-TO "public.image"))
+              ).@count > 0).@count == 0
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        PRODUCT_BUNDLE_IDENTIFIER: $(UNBOUND_APP_BUNDLE_ID).share
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "103"
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]": ShareExtension/ShareExtension.entitlements
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
+  UnboundLive:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "27.0"
+    sources:
+      - path: LiveActivity
+        excludes:
+          - UnboundVoiceWidget.swift
+      # The app starts the Live Activity and runs its Stop button.
+      - path: Microphone
+        includes:
+          - MicrophoneActivity.swift
+    info:
+      path: LiveActivity/Info.plist
+      properties:
+        CFBundleDisplayName: Unbound
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        PRODUCT_BUNDLE_IDENTIFIER: $(UNBOUND_APP_BUNDLE_ID).live
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "103"
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
+  UnboundUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "27.0"
+    sources:
+      - path: DirectUITests
+    dependencies:
+      - target: Unbound
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        PRODUCT_BUNDLE_IDENTIFIER: $(UNBOUND_APP_BUNDLE_ID).uitests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO
+schemes:
+  Unbound:
+    build:
+      targets:
+        Unbound: all
+        UnboundUITests: [test]
+    test:
+      targets:
+        - UnboundUITests

@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDisplayName</key>
+	<string>Unbound</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>OpenCode pairing</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>unbound</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Unbound sends the texts you approve through Messages.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Scan a pairing code from your OpenCode server.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Unbound looks up the people you ask it to text or find.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Access the project folder you choose in OpenCode.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Access the project folder you choose in OpenCode.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Access the project folder you choose in OpenCode.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Connect to a private OpenCode server you choose.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Unbound uses your microphone for dictation and live calls.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Unbound uses Apple speech recognition to turn your recordings into text on this device.</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+		<string>audio</string>
+	</array>
+	<key>UILaunchScreen</key>
+	<dict/>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UnboundMacToolsAgentPlist</key>
+	<string>org.example.unbound.tools.plist</string>
+	<key>UnboundMacToolsStoragePath</key>
+	<string>Unbound/Tools</string>
+	<key>UnboundPublicRepoURL</key>
+	<string>$(UNBOUND_PUBLIC_REPO_URL)</string>
+	<key>UnboundPushTopic</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>UnboundStorageNamespace</key>
+	<string>$(UNBOUND_APP_BUNDLE_ID)</string>
+</dict>
+</plist>
