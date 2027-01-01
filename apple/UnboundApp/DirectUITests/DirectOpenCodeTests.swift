@@ -237,6 +237,34 @@ final class DirectOpenCodeTests: XCTestCase {
 
     enum Failure: Error { case missing }
 
+    func testSimulatorTrialLaunchesApp() throws {
+        continueAfterFailure = false
+        app.launchArguments = ["-unbound.openCode.selected", "isolated-fixture", "-unbound.openCode.origins", "()"]
+        app.launch()
+        if ProcessInfo.processInfo.environment["OC_TEST_DUO_UNFOLDED"] == "1" {
+            let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                let frame = self.app.frame
+                return abs(min(frame.width, frame.height) - 669) <= 3 && abs(max(frame.width, frame.height) - 951) <= 3
+            }, object: app)
+            XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 8), .completed,
+                           "The unfolded Duo window should be the 951x669 point inner display, got \(app.frame).")
+            print("Unfolded Duo window: \(app.frame)")
+        }
+        let link = app.secureTextFields["server.link"].firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 20))
+        XCTAssertTrue(link.isHittable)
+        link.tap()
+        let synthetic = "https://fixture.invalid/auth/connect/pairing_trial"
+        link.typeText(synthetic)
+        XCTAssertEqual((link.value as? String)?.count, synthetic.count)
+        let next = app.buttons["server.confirm"].firstMatch
+        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        next.tap()
+        let review = app.staticTexts["server.review-address"].firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        XCTAssertEqual(review.label, "https://fixture.invalid")
+    }
+
     func testFirstDayPairingFieldStaysAboveTheKeyboard() throws {
         continueAfterFailure = false
         let mode = ProcessInfo.processInfo.environment["OC_TEST_FIRST_DAY_LAYOUT"]
