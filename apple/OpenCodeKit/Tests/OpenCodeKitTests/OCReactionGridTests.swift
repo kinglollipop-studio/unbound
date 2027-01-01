@@ -28,5 +28,17 @@ import Testing
         #expect(short.contentSize.height <= 100)
         #expect(abs((short.documentView?.frame.height ?? 0) - whole.height) < 1, "The rest can be reached by scrolling.")
     }
+
+    /// A narrow popover takes fewer columns so no emoji is cut off at the sides.
+    @Test func theGridUsesFewerColumnsWhenNarrow() throws {
+        let host = NSHostingView(rootView: OCReactionGrid(current: nil) { _ in })
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 150, height: 800), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        let narrow = try #require(scroller(host))
+        #expect(narrow.frame.width <= 150, "The grid fits the narrow width instead of overflowing: \(narrow.frame.width).")
+        #expect(narrow.frame.width >= 46, "At least one column remains: \(narrow.frame.width).")
+    }
 }
 #endif

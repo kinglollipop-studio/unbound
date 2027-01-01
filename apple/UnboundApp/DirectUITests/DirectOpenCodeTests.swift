@@ -1670,6 +1670,64 @@ final class DirectOpenCodeTests: XCTestCase {
         }
     }
 
+    /// A long message fills the screen. Every emoji in the full grid still shows whole in light and dark, with no column cut.
+    func testEmojiGridShowsEveryEmojiOnALongMessage() throws {
+        let fixture = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(fixture["OC_TEST_MENU_PAIR"] != nil, "Use the isolated --message-menu emoji fixture.")
+        continueAfterFailure = false
+        let orientation = fixture["OC_TEST_WIDE"]
+        if let orientation { XCUIDevice.shared.orientation = orientation == "2" ? .landscapeRight : .landscapeLeft }
+        defer { if orientation != nil { XCUIDevice.shared.orientation = .portrait } }
+        let words = try XCTUnwrap(fixture["OC_TEST_LONG_WORDS"])
+        let choices = ["👍", "👎", "❤️", "😂", "🎉", "👀", "🙏", "🔥", "👏", "🤔", "😮", "😢",
+                       "✅", "❌", "💯", "🚀", "😍", "😅", "🙌", "💡", "👌", "🤯", "😴", "☕️"]
+        let light = ["-unbound.appearance", "<integer>1</integer>"]
+        let dark = ["-unbound.appearance", "<integer>2</integer>"]
+
+        func check(_ appearance: String) throws {
+            let held = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", String(words.prefix(60)))).firstMatch
+            XCTAssertTrue(held.waitForExistence(timeout: 20), "\(appearance): the long message shows.")
+            try openMenu(of: held, named: "long \(appearance)")
+            app.buttons["More emoji"].firstMatch.tap()
+            XCTAssertTrue(app.buttons["message.react.👍"].firstMatch.waitForExistence(timeout: 5), "\(appearance): the grid opens.")
+            let window = layoutWindow.frame
+            capture("emoji grid long " + appearance)
+            // Moving only up and down must reach every emoji; a column cut sideways never becomes tappable.
+            var reached = Set<String>()
+            for _ in 0..<12 {
+                for emoji in choices {
+                    let button = app.buttons["message.react." + emoji].firstMatch
+                    guard button.exists else { continue }
+                    let frame = button.frame
+                    guard !frame.isEmpty, frame.midY > window.minY, frame.midY < window.maxY else { continue }
+                    XCTAssertGreaterThanOrEqual(frame.width, 40, "\(appearance): \(emoji) is whole, not cut off: \(frame).")
+                    XCTAssertGreaterThanOrEqual(frame.minX, window.minX - 0.5, "\(appearance): \(emoji) starts inside the screen: \(frame).")
+                    XCTAssertLessThanOrEqual(frame.maxX, window.maxX + 0.5, "\(appearance): \(emoji) ends inside the screen: \(frame).")
+                    if button.isHittable { reached.insert(emoji) }
+                }
+                if reached.count == choices.count { break }
+                let anchor = choices.compactMap { name -> XCUIElement? in
+                    let button = app.buttons["message.react." + name].firstMatch
+                    return button.exists && button.isHittable ? button : nil
+                }.max { $0.frame.midY < $1.frame.midY }
+                guard let anchor else { break }
+                let from = anchor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                let to = from.withOffset(CGVector(dx: 0, dy: -min(160, window.height * 0.25)))
+                from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.1)
+                Thread.sleep(forTimeInterval: 0.4)
+            }
+            XCTAssertEqual(reached, Set(choices), "\(appearance): every emoji can be tapped and no column is cut off.")
+        }
+
+        try launchAndPair("OC_TEST_MENU_PAIR", arguments: light, verifyDisplayedAddress: true)
+        try check("light")
+        app.terminate()
+        app.launchArguments = dark
+        app.launch()
+        if ProcessInfo.processInfo.environment["OC_TEST_DUO_UNFOLDED"] == "1" { try requireUnfoldedDuo() }
+        try check("dark")
+    }
+
     /// The short Undo restores the original, and the conversation can still restore it after the notice is gone.
     func testDeleteAndUndoSettledMessage() async throws {
         let fixture = ProcessInfo.processInfo.environment
