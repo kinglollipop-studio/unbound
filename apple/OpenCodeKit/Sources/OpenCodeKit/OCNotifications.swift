@@ -1,3 +1,48 @@
+import Foundation
+
+/// Copy for alerts that depends on how this build is signed. A self-built
+/// app has no Apple push topic and cannot ask for delivery; builds with a
+/// push topic keep the ordinary wording and can point at their server.
+enum OCAlertSetupCopy {
+    static let requirement = String(localized: "If you build Unbound yourself, iPhone and iPad alerts need a paid Apple Developer account and Apple push delivery set up on your server.")
+    static let without = String(localized: "Without alerts, open Unbound to check for replies and approvals.")
+    static let friendly = String(localized: "Get a notification when a task finishes or asks a question.")
+    static let serverUnavailable = String(localized: "This server couldn’t deliver alerts; ask whoever set it up to check notifications.")
+    static let otherDevices = String(localized: "Unbound push notifications are available on iPhone and iPad.")
+    static let notOnMac = String(localized: "Push alerts are available on iPhone and iPad.")
+
+    enum Device { case phone, pad, mac }
+
+    static func needsSetup(_ pushTopic: String?) -> Bool { pushTopic == nil }
+
+    /// A build that can deliver alerts keeps the friendly purpose sentence;
+    /// a self-built build says what it needs and what still works.
+    static func offerDetails(pushTopic: String?) -> [String] {
+        needsSetup(pushTopic) ? [requirement, without] : [friendly]
+    }
+
+    /// The settings page only explains the requirement where this build
+    /// cannot ask for delivery.
+    static func settingsExplanation(pushTopic: String?) -> [String]? {
+        needsSetup(pushTopic) ? [requirement, without] : nil
+    }
+
+    static func relayDetails(pushTopic: String?) -> [String] {
+        needsSetup(pushTopic) ? [requirement, without] : [serverUnavailable]
+    }
+
+    static func notEnabledDetails(pushTopic: String?, device: Device) -> [String] {
+        guard needsSetup(pushTopic) else {
+            switch device {
+            case .phone: return [String(localized: "Alerts aren’t enabled on this iPhone.")]
+            case .pad: return [String(localized: "Alerts aren’t enabled on this iPad.")]
+            case .mac: return [String(localized: "Alerts aren’t enabled.")]
+            }
+        }
+        return [requirement, without]
+    }
+}
+
 #if os(iOS)
 import CryptoKit
 import Observation
@@ -763,8 +808,7 @@ struct OCNotificationOffer: View {
                     }
                     Text("Know when something needs you").font(.headline).accessibilityAddTraits(.isHeader)
                 }
-                Text("Get a notification when a task finishes or asks a question.")
-                    .font(.subheadline).foregroundStyle(palette.muted)
+                offerDescription
                 if let issue = status.issue {
                     Text(verbatim: issue).font(.footnote).foregroundStyle(palette.warn)
                 }
@@ -783,13 +827,24 @@ struct OCNotificationOffer: View {
         }
     }
 
+    @ViewBuilder private var offerDescription: some View {
+        let lines = OCAlertSetupCopy.offerDetails(pushTopic: OCBuildProfile.current.pushTopic)
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(lines, id: \.self) { text in
+                Text(verbatim: text)
+            }
+        }
+        .font(lines.count > 1 ? Font.footnote : Font.subheadline)
+        .foregroundStyle(palette.muted)
+    }
+
     private var notNow: some View {
         OCCardButton("Not now", .quiet) { declined = true }
-            .accessibilityHint("You can turn notifications on later in Settings")
+            .accessibilityHint("You can turn on alerts later in Settings")
     }
 
     private func allow(busy: Bool) -> some View {
-        OCCardButton("Allow notifications", .main, busy: busy) { Task { await state.perform(.enable, api: api) } }
+        OCCardButton("Turn on alerts", .main, busy: busy) { Task { await state.perform(.enable, api: api) } }
             .accessibilityIdentifier("notifications.offer.allow")
     }
 }
@@ -804,6 +859,7 @@ struct OCNotifications: View {
 
     var body: some View {
         OCSettingsScroll(title: String(localized: "Notifications"), anchorReady: anchorReady) {
+            if !status.enrolled { explanation }
             if api.baseURL.scheme != "https" {
                 words("Notifications need a secure connection. Pair again with the server address that starts with https.")
                     .accessibilityIdentifier("notifications.requires-https")
@@ -840,6 +896,19 @@ struct OCNotifications: View {
     /// Trying again only helps a device that is meant to get them.
     @ViewBuilder private func problem(_ text: String) -> some View {
         OCSettingsProblem(text: text, retry: status.enrolled && status.authorization != .denied ? { perform(.enable) } : nil)
+    }
+
+    @ViewBuilder private var explanation: some View {
+        if let lines = OCAlertSetupCopy.settingsExplanation(pushTopic: OCBuildProfile.current.pushTopic) {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(lines, id: \.self) { text in
+                    Text(verbatim: text)
+                }
+            }
+            .font(.footnote).foregroundStyle(palette.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 16)
+        }
     }
 
     private func words(_ text: LocalizedStringKey) -> some View {

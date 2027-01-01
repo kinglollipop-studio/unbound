@@ -742,7 +742,7 @@ struct OCSettingsHome: View {
         OCNotifications(api: api)
         #else
         OCSettingsScroll(title: OCSettingsPage.notifications.title) {
-            Text("Unbound push notifications are available on iPhone and iPad.")
+            Text(verbatim: OCAlertSetupCopy.otherDevices)
                 .foregroundStyle(palette.muted).padding(.horizontal, 16)
                 .id("notifications.availability")
         }

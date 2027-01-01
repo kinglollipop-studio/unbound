@@ -458,8 +458,36 @@ private struct OCPluginListRow<Mark: View>: View {
     }
 }
 
+private struct OCPluginRequirementRow: View {
+    let title: LocalizedStringKey
+    let symbol: String
+    let text: String
+    @Environment(\.duetPalette) private var palette
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: symbol)
+                .font(.subheadline)
+                .foregroundStyle(palette.accentInk)
+                .frame(width: 20)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.caption.weight(.semibold)).foregroundStyle(palette.muted)
+                Text(verbatim: text).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 struct OCPluginDetail: View {
     static let removalMessage: LocalizedStringKey = "This removes the plugin from the server’s global settings. Projects that add it themselves can still use it."
+
+    static func requirementsHeading(status: OCPlugin.Status?, canOffer: Bool) -> String {
+        status == .available && canOffer
+            ? String(localized: "Before you install")
+            : String(localized: "Requirements")
+    }
 
     let api: OCAPI
     let directory: String
@@ -494,6 +522,21 @@ struct OCPluginDetail: View {
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
                 Text(verbatim: item.guide?.overview ?? item.summary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if let requirements = item.requirements {
+                Section(Self.requirementsHeading(status: status, canOffer: state.snapshot?.canOffer(item) == true)) {
+                    OCPluginRequirementRow(title: "Where it runs", symbol: "server.rack", text: requirements.runsOn)
+                    if let account = requirements.account {
+                        OCPluginRequirementRow(title: "Account", symbol: "person.crop.circle", text: account)
+                    }
+                    if let key = requirements.key {
+                        OCPluginRequirementRow(title: "Key", symbol: "key", text: key)
+                    }
+                    if let cost = requirements.cost {
+                        OCPluginRequirementRow(title: "Cost", symbol: "creditcard", text: cost)
+                    }
+                }
+                .accessibilityIdentifier("plugin.requirements")
             }
             if state.change == nil, state.snapshot?.canReload(item) == true {
                 Section {
@@ -533,7 +576,6 @@ struct OCPluginDetail: View {
                 }
             }
             Section("What to know") {
-                Label("Runs on your OpenCode server", systemImage: "server.rack").font(.subheadline.weight(.medium))
                 Text(verbatim: item.guide?.considerations ?? item.notice).font(.subheadline)
                 if let url = item.guide?.link { Link("Read the author’s guide", destination: url) }
                 if !item.isBundled, let url = URL(string: item.source) {

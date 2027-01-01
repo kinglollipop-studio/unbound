@@ -280,7 +280,7 @@ struct OCPushClient: Sendable {
         let origin = try origin()
         return try await Self.mutations.withOrigin(origin) {
             guard let identity = try store.load(origin), identity.serverPublicKey != nil else {
-                throw OCError("Enable notifications for this device first.")
+                throw OCError("Turn on alerts for this device first.")
             }
             let result = try await api.send("PATCH", devicePath(identity.id), body: patch)
             return try OCPushDevice(result["data"], id: identity.id)

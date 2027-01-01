@@ -69,6 +69,16 @@ struct OCSetupChecklistStatus {
         if let attention = models.first(where: \.needsAttention) { return .needsSignIn(attention.name) }
         return .notConnected
     }
+
+    /// A failed enable attempt on a server or build without alert delivery
+    /// reads as a relay limitation, not as a reason to check Notifications settings.
+    static func resolvedNotifications(_ current: Notifications, relayReady: Bool?) -> Notifications {
+        guard relayReady == false else { return current }
+        switch current {
+        case .notEnabled, .unavailable: return .relayUnavailable
+        default: return current
+        }
+    }
 }
 
 enum OCSetupChecklistRoute: String, Identifiable {
@@ -99,8 +109,7 @@ struct OCSetupChecklist<Destination: View>: View {
             else { .failed }
         #if os(iOS)
         let current = OCNotificationSummary.checklistStatus(for: workspace.api)
-        let notifications: OCSetupChecklistStatus.Notifications =
-            current == .notEnabled && checks.relayReady == false ? .relayUnavailable : current
+        let notifications = OCSetupChecklistStatus.resolvedNotifications(current, relayReady: checks.relayReady)
         #else
         let notifications: OCSetupChecklistStatus.Notifications = .notOnMac
         #endif
@@ -307,20 +316,20 @@ struct OCSetupChecklist<Destination: View>: View {
             case .checking: detail("Checking notifications…")
             case .ready: badge("Ready")
             case .notEnabled:
-                #if os(iOS)
-                if UIDevice.current.userInterfaceIdiom == .pad { detail("Alerts aren’t enabled on this iPad.") }
-                else { detail("Alerts aren’t enabled on this iPhone.") }
-                #else
-                detail("Alerts aren’t enabled.")
-                #endif
-            case .notOnMac: detail("Push alerts are available on iPhone and iPad.")
+                ForEach(OCAlertSetupCopy.notEnabledDetails(pushTopic: OCBuildProfile.current.pushTopic, device: notificationDevice), id: \.self) { text in
+                    detail(verbatim: text)
+                }
+            case .notOnMac: detail(verbatim: OCAlertSetupCopy.notOnMac)
             case .needsSecureConnection: detail("Alerts need a secure server address; see Notifications settings.")
             case .denied: detail("Alerts are off for Unbound; turn them on in Notifications settings.")
             case .paused: detail("Alerts are paused; turn them back on in Notifications settings.")
             case .unavailable: detail("Alerts couldn’t connect; check Notifications settings.")
-            case .relayUnavailable: detail("This server couldn’t deliver alerts; ask whoever set it up to check notifications.")
+            case .relayUnavailable:
+                ForEach(OCAlertSetupCopy.relayDetails(pushTopic: OCBuildProfile.current.pushTopic), id: \.self) { text in
+                    detail(verbatim: text)
+                }
             }
-            action(status.notifications == .notEnabled ? "Enable notifications" : "Open Notifications settings",
+            action(status.notifications == .notEnabled ? "Set up alerts" : "Open Notifications settings",
                    id: "notifications", tint: actionInk) { open(.notifications) }
         }
     }
@@ -350,6 +359,19 @@ struct OCSetupChecklist<Destination: View>: View {
 
     private func detail(_ value: LocalizedStringKey) -> some View {
         Text(value).font(.subheadline).foregroundStyle(palette.muted)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var notificationDevice: OCAlertSetupCopy.Device {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .pad ? .pad : .phone
+        #else
+        .mac
+        #endif
+    }
+
+    private func detail(verbatim value: String) -> some View {
+        Text(verbatim: value).font(.subheadline).foregroundStyle(palette.muted)
             .fixedSize(horizontal: false, vertical: true)
     }
 
