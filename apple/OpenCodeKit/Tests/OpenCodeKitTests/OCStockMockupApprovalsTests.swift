@@ -448,9 +448,9 @@ private struct VisitorCoverReader: View {
     let host = try MacMockupHost(dark: false, output: output, size: NSSize(width: 390, height: 600))
     defer { host.close() }
     try host.showCoverProbe(workspace: workspace, item: item, session: session)
-    try await host.until("the open visitor panel covers the owner editor") { host.has("Owner editor covered") }
+    try await host.marker("Owner editor covered")
     session.showing = false
-    try await host.until("the owner editor returns when the visitor panel closes") { host.has("Owner editor clear") }
+    try await host.marker("Owner editor clear")
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["OC_DIRECT_VISITOR_TABLET_HOST"] == "1"))
