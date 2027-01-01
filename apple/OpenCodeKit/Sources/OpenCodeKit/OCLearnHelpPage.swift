@@ -26,7 +26,7 @@ enum OCLearnChat {
     /// Asking only works in a normal chat, never during setup or Replay.
     @MainActor
     static func canAsk(hasWorkspace: Bool, visit: OCLearnVisit) -> Bool {
-        hasWorkspace && (visit.progress.finished || visit.progress.phase != .setup)
+        hasWorkspace && (visit.progress.finished || visit.progress.phase != .setup || visit.progress.paused)
     }
 
     /// Sends the question as a normal message in General and shows the chat.
@@ -171,7 +171,7 @@ struct OCSettingsHelpPage: View {
 
     private func start(_ id: String) {
         let destination = OCLearnHelpRouter.destination(for: id)
-        if OCLearnHelpRouter.isSettingUp(visit: visit, app: app) {
+        if OCLearnHelpRouter.isSettingUp(visit: visit, app: app, connected: true) {
             if destination == .sample {
                 showsSample = true
             } else {
@@ -251,7 +251,7 @@ struct OCLearnHelpSheet: View {
                 if canAsk {
                     question = ""
                     ask = true
-                } else if OCLearnHelpRouter.isSettingUp(visit: visit, app: app) {
+                } else if OCLearnHelpRouter.isSettingUp(visit: visit, app: app, connected: workspace != nil) {
                     note = String(localized: "Finish setting up first, then ask in chat. Your draft is kept.")
                 } else {
                     note = String(localized: "Connect your computer before asking in chat. Your draft is kept.")
@@ -299,7 +299,7 @@ struct OCLearnHelpSheet: View {
             onOpen(.sample)
             return
         }
-        if OCLearnHelpRouter.isSettingUp(visit: visit, app: app) {
+        if OCLearnHelpRouter.isSettingUp(visit: visit, app: app, connected: workspace != nil) {
             note = String(localized: "Finish setting up first, then open this from Help. Your draft is kept.")
             return
         }

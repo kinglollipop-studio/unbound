@@ -342,14 +342,20 @@ enum OCLearnHelpRouter {
         visit.showsSetup || (visit.canResume && visit.progress.phase == .setup)
     }
 
-    static func isSettingUp(finished: Bool, phase: OCLearnPhase, serverSettingUp: Bool) -> Bool {
-        (!finished && phase == .setup) || serverSettingUp
+    static func isSettingUp(finished: Bool, phase: OCLearnPhase, serverSettingUp: Bool,
+                            paused: Bool = false, connected: Bool = false) -> Bool {
+        if serverSettingUp { return true }
+        guard !finished, phase == .setup else { return false }
+        // Someone who paused the tutorial and already has a live connection
+        // finished setup outside it; Help must not claim they still must.
+        return !(paused && connected)
     }
 
     @MainActor
-    static func isSettingUp(visit: OCLearnVisit, app: OpenCodeApplication) -> Bool {
+    static func isSettingUp(visit: OCLearnVisit, app: OpenCodeApplication, connected: Bool = false) -> Bool {
         isSettingUp(finished: visit.progress.finished, phase: visit.progress.phase,
-                    serverSettingUp: app.server.isSettingUp)
+                    serverSettingUp: app.server.isSettingUp, paused: visit.progress.paused,
+                    connected: connected)
     }
 
     @MainActor

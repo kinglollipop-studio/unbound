@@ -53,7 +53,16 @@ struct OCLearnFlow: View {
         self.app = app
         self.visit = visit
         _draft = State(initialValue: visit.currentDraft)
-        let restored = visit.progress.setupPage.flatMap(Step.init(rawValue:)) ?? .start
+        #if os(macOS)
+        let fallback = OCLearnFlowDecision.resumedSetupPage(
+            isMac: true, local: app.server.local, serversEmpty: app.server.servers.isEmpty,
+            showsWelcome: app.server.showsWelcome, isSettingUp: app.server.isSettingUp)
+        #else
+        let fallback = "pair"
+        #endif
+        let page = OCLearnFlowDecision.initialSetupPage(
+            saved: visit.progress.setupPage, hasConnection: app.server.api != nil, fallback: fallback)
+        let restored = Step(rawValue: page) ?? .start
         #if os(iOS)
         let saved: Step = restored == .whereToWork ? .pair : restored
         #else
@@ -111,6 +120,12 @@ struct OCLearnFlow: View {
             }
             .onChange(of: localSheetOpen, initial: true) { _, open in
                 app.learnSheetOpen = open
+            }
+            .onChange(of: hasConnection) { _, connected in
+                if !connected {
+                    signInEntry = nil
+                    showOtherProviders = false
+                }
             }
             .onDisappear {
                 sendTask?.cancel()
@@ -257,7 +272,10 @@ struct OCLearnFlow: View {
                 onLocal: { startLocalModel() },
                 onOther: { showOtherProviders = true },
                 onLater: { pause(label: "Choose your AI") },
-                onHelp: { showsHelp = true })
+                onHelp: { showsHelp = true },
+                failed: providerList.state == .failed,
+                canChoose: hasConnection,
+                onRetry: { requestProviderReload() })
         case .sample:
             OCLearnSampleChecklistScreen(
                 place: visit.progress.place,
@@ -292,7 +310,10 @@ struct OCLearnFlow: View {
     }
 
     private func loadProviders() async {
-        guard let workspace, isReady(workspace) else { return }
+        guard let workspace, isReady(workspace) else {
+            providerList.reset()
+            return
+        }
         let api = workspace.api
         let scope = api.scopeID
         let directory = directory
@@ -506,12 +527,21 @@ struct OCLearnFlow: View {
     private func chooseProvider(_ id: String) {
         guard let entry = providerList.providers.first(where: { $0.id == id }) else { return }
         if entry.hasReadyConnection {
-            guard let workspace else { return }
+            guard let workspace, hasConnection else {
+                issue = String(localized: "Your computer isn’t connected. Reconnect to choose an AI provider.")
+                requestProviderReload()
+                return
+            }
             visit.update { $0.provider = entry.name }
             guard !sending else { return }
             sendTask?.cancel()
             sendTask = Task { await sendFirstMessage(workspace, provider: entry.name) }
         } else {
+            guard (workspace?.api ?? app.server.api) != nil else {
+                issue = String(localized: "Your computer isn’t connected. Reconnect to sign in.")
+                requestProviderReload()
+                return
+            }
             signInEntry = entry
         }
     }

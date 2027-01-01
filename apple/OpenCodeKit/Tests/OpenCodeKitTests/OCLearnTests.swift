@@ -107,6 +107,29 @@ struct OCLearnTests {
         #expect(!again.showsOnLaunch)
     }
 
+    @Test func skippedTutorialDoesNotLockHelpAfterSetupCompletesOutsideIt() {
+        // A paused setup with a live connection is no longer "setting up".
+        #expect(!OCLearnHelpRouter.isSettingUp(
+            finished: false, phase: .setup, serverSettingUp: false, paused: true, connected: true))
+        #expect(OCLearnHelpRouter.isSettingUp(
+            finished: false, phase: .setup, serverSettingUp: false, paused: false, connected: true))
+        #expect(OCLearnHelpRouter.isSettingUp(
+            finished: false, phase: .setup, serverSettingUp: false, paused: true, connected: false))
+        let skipped = OCLearnVisit(defaults: defaults(), alreadyPaired: false)
+        skipped.pause(label: "Your first message")
+        #expect(OCLearnChat.canAsk(hasWorkspace: true, visit: skipped))
+        #expect(!OCLearnChat.canAsk(hasWorkspace: false, visit: skipped))
+        // Finishing setup outside the tutorial ends the skipped tutorial.
+        skipped.setupCompletedOutsideTutorial()
+        #expect(skipped.progress.finished)
+        #expect(!skipped.canResume)
+        // An active tutorial stays active when its own first message saves setup.
+        let active = OCLearnVisit(defaults: defaults(), alreadyPaired: false)
+        active.setupCompletedOutsideTutorial()
+        #expect(!active.progress.finished)
+        #expect(active.showsSetup)
+    }
+
     @Test func existingPairedUsersKeepHelpAndAskEvenWithLegacySetupPhase() {
         let legacy = OCLearnVisit(defaults: defaults(), alreadyPaired: false)
         legacy.update { $0.finished = true }
@@ -569,9 +592,11 @@ struct OCLearnTests {
         // Paired device: the same rule returns to Choose your AI, not pairing.
         #expect(OCLearnFlowDecision.sampleConnectPage(
             remembered: "provider", hasConnection: true, fallback: "pair") == "provider")
-        // Connection drops briefly after reaching Choose your AI: still return there.
+        // Offline: never return to an empty Choose your AI screen.
         #expect(OCLearnFlowDecision.sampleConnectPage(
-            remembered: "provider", hasConnection: false, fallback: "whereToWork") == "provider")
+            remembered: "provider", hasConnection: false, fallback: "whereToWork") == "whereToWork")
+        #expect(OCLearnFlowDecision.sampleConnectPage(
+            remembered: "provider", hasConnection: false, fallback: "pair") == "pair")
         // A connect step whose connection became ready continues to Choose your AI.
         #expect(OCLearnFlowDecision.sampleConnectPage(
             remembered: "pair", hasConnection: true, fallback: "pair") == "provider")
@@ -698,6 +723,59 @@ struct OCLearnTests {
         #expect(notEnabled.contains("Apple Developer account"))
         let relay = OCLearnAlerts.failureMessage(for: .unavailable, pushTopic: "com.example.app", relayReady: false)
         #expect(relay.contains("couldn’t deliver alerts"))
+    }
+
+    @Test func offlineRelaunchNeverRestoresChooseYourAIWithoutAConnection() {
+        #expect(OCLearnFlowDecision.initialSetupPage(
+            saved: "provider", hasConnection: false, fallback: "whereToWork") == "whereToWork")
+        #expect(OCLearnFlowDecision.initialSetupPage(
+            saved: "provider", hasConnection: false, fallback: "pair") == "pair")
+        #expect(OCLearnFlowDecision.initialSetupPage(
+            saved: "provider", hasConnection: true, fallback: "pair") == "provider")
+        #expect(OCLearnFlowDecision.initialSetupPage(
+            saved: nil, hasConnection: false, fallback: "pair") == "start")
+        #expect(OCLearnFlowDecision.initialSetupPage(
+            saved: "start", hasConnection: false, fallback: "pair") == "start")
+    }
+
+    @Test func guideActionStateRejectsDoubleFireAndLateResultsAfterSkip() throws {
+        let state = OCLearnGuideActionState()
+        let first = try #require(state.begin(guide: "alerts", step: 0))
+        #expect(state.busy)
+        // A second tap while the first action is still running is ignored.
+        #expect(state.begin(guide: "alerts", step: 0) == nil)
+        #expect(state.isCurrent(first))
+        // Skip cancels the action; its late result can't touch the next guide.
+        state.cancel()
+        #expect(!state.busy)
+        #expect(!state.isCurrent(first))
+        let next = try #require(state.begin(guide: "mic", step: 0))
+        #expect(!state.isCurrent(first))
+        #expect(state.isCurrent(next))
+        // A stale finish doesn't clear the new guide's busy state.
+        #expect(!state.finish(first))
+        #expect(state.busy)
+        #expect(state.isCurrent(next))
+        #expect(state.finish(next))
+        #expect(!state.busy)
+    }
+
+    @Test func resettingTheProviderListClearsStaleRowsAndRetryLoadsFreshOnes() async {
+        let list = OCLearnProviderList()
+        await list.load { [OCProviderEntry(id: "old", name: "Old", integration: nil, available: true)] }
+        #expect(list.state == .loaded)
+        list.reset()
+        #expect(list.state == .idle)
+        #expect(list.providers.isEmpty)
+        await list.load { [OCProviderEntry(id: "new", name: "New", integration: nil, available: true)] }
+        #expect(list.state == .loaded)
+        #expect(list.providers.map(\.id) == ["new"])
+        await list.load { throw URLError(.cannotConnectToHost) }
+        #expect(list.state == .failed)
+        #expect(list.providers.isEmpty)
+        await list.load { [OCProviderEntry(id: "again", name: "Again", integration: nil, available: true)] }
+        #expect(list.state == .loaded)
+        #expect(list.providers.map(\.id) == ["again"])
     }
 
     @Test func sampleBackToConnectingOnFreshMacOpensWhereToWork() {

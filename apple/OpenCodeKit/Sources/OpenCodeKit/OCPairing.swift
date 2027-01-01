@@ -408,6 +408,7 @@ final class OCServerSelection {
                 #endif
             }
             review?.discard()
+            learn.setupCompletedOutsideTutorial()
             return true
         } catch {
             // Even a lost or malformed reply can follow a consumed code.
@@ -471,6 +472,7 @@ final class OCServerSelection {
     func finishSetup() {
         if isSettingUp { setupChecklist.begin(for: Self.localID) }
         settingUp = false
+        learn.setupCompletedOutsideTutorial()
     }
 
     /// A setup left halfway stays unfinished, so running on this Mac again goes back to it.

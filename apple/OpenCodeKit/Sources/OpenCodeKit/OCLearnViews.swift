@@ -872,8 +872,13 @@ struct OCLearnProviderScreen: View {
     let onOther: () -> Void
     let onLater: () -> Void
     let onHelp: () -> Void
+    var failed: Bool = false
+    var canChoose: Bool = true
+    var onRetry: (() -> Void)? = nil
 
     @Environment(\.duetPalette) private var palette
+
+    private var rowsEnabled: Bool { !busy && canChoose }
 
     var body: some View {
         OCLearnSetupScaffold(
@@ -888,12 +893,19 @@ struct OCLearnProviderScreen: View {
             } else if busy {
                 OCLearnSpinner()
             }
+            if providers.isEmpty && !checking && !busy && !failed {
+                if canChoose {
+                    OCLearnMutedCopy(String(localized: "This server doesn’t list an AI provider yet. Open connections to add one."))
+                } else {
+                    OCLearnMutedCopy(String(localized: "Connect your computer to choose your AI."))
+                }
+            }
             OCLearnCard {
                 OCLearnListRow(
                     title: String(localized: "Use a local model"), detail: String(localized: "No AI account needed"),
                     icon: "desktopcomputer", chevron: true, identifier: "learn.local-model", action: onLocal
                 )
-                .disabled(busy)
+                .disabled(!rowsEnabled).opacity(rowsEnabled ? 1 : 0.45)
                 ForEach(providers) { row in
                     OCLearnListRow(
                         title: row.name, detail: row.detail.isEmpty ? nil : row.detail,
@@ -902,15 +914,18 @@ struct OCLearnProviderScreen: View {
                         showDivider: true, identifier: "learn.provider." + row.id,
                         action: { onChoose(row.id) }
                     )
-                    .disabled(busy).opacity(busy ? 0.45 : 1)
+                    .disabled(!rowsEnabled).opacity(rowsEnabled ? 1 : 0.45)
                 }
                 OCLearnListRow(
                     title: String(localized: "Other providers"),
                     chevron: true, showDivider: true, identifier: "learn.otherProviders", action: onOther
                 )
-                .disabled(busy).opacity(busy ? 0.45 : 1)
+                .disabled(!rowsEnabled).opacity(rowsEnabled ? 1 : 0.45)
             }
             if let issue, !issue.isEmpty { OCLearnIssueLabel(message: issue) }
+            if failed, let onRetry {
+                OCLearnLinkButton(String(localized: "Try again"), identifier: "learn.providerRetry", action: onRetry)
+            }
             OCLearnMutedCopy(
                 String(localized: "Online providers may charge for usage. Check their rates before sending."),
                 font: .footnote

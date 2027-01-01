@@ -100,7 +100,8 @@ struct OCLearnGuidesFlow: View {
     let workspace: OCWorkspace
 
     @Environment(\.duetPalette) private var palette
-    @State private var busy = false
+    @State private var action = OCLearnGuideActionState()
+    @State private var actionTask: Task<Void, Never>?
     @State private var issue: String?
     @State private var showsHelp = false
     @State private var showsAsk = false
@@ -113,7 +114,6 @@ struct OCLearnGuidesFlow: View {
     @State private var yieldingForChat = false
     @State private var sockets = OCLearnRealState()
     @State private var pageSupport: PageSupport?
-    @State private var workerTask: Task<Void, Never>?
     @State private var liveVoiceSeen = false
     @State private var heardAssistantReply = false
 
@@ -122,6 +122,8 @@ struct OCLearnGuidesFlow: View {
     }
 
     private var progress: OCLearnProgress { visit.progress }
+
+    private var busy: Bool { action.busy }
 
     private var localSheetOpen: Bool { showsHelp || showsAsk || showsSample }
 
@@ -166,13 +168,14 @@ struct OCLearnGuidesFlow: View {
             if yieldingForChat { yieldingForChat = false }
         }
         .onChange(of: visit.guideLaunchRevision) { _, _ in
+            cancelGuideAction()
             if yieldingForChat { yieldingForChat = false }
         }
         .onChange(of: localSheetOpen, initial: true) { _, open in
             app.learnSheetOpen = open
         }
         .onDisappear {
-            workerTask?.cancel()
+            cancelGuideAction()
             app.learnGuideYieldingForChat = false
             app.learnSheetOpen = false
         }
@@ -188,8 +191,9 @@ struct OCLearnGuidesFlow: View {
             guard yieldingForChat, currentID == "mic", progress.phase == .guide, !isDone else { return }
             if (arrivals ?? 0) > 0 {
                 yieldingForChat = false
-                markDone()
-                setStep(1)
+                let id = currentID
+                markDone(id)
+                setStep(1, for: id)
             }
         }
         .alert(askNote ?? "", isPresented: Binding(get: { askNote != nil }, set: { if !$0 { askNote = nil } })) {
@@ -222,8 +226,8 @@ struct OCLearnGuidesFlow: View {
         pendingAsk = nil
         Task {
             if await OCLearnChat.ask(text, in: workspace, visit: visit, app: app) {
+                cancelGuideAction()
                 fail(nil)
-                busy = false
             } else {
                 askNote = String(localized: "Couldn’t send your question. Another message is still sending. Try again in a moment.")
             }
@@ -373,6 +377,7 @@ struct OCLearnGuidesFlow: View {
     }
 
     private func skipGuide() {
+        cancelGuideAction()
         fail(nil)
         yieldingForChat = false
         advance()
@@ -392,14 +397,37 @@ struct OCLearnGuidesFlow: View {
         issue = message
     }
 
-    private func setStep(_ value: Int) {
-        visit.update { p in p.steps[currentID] = value }
+    private func setStep(_ value: Int, for id: String) {
+        visit.update { p in
+            guard p.phase == .guide, p.queue.indices.contains(p.guideStep),
+                  p.queue[p.guideStep] == id else { return }
+            p.steps[id] = value
+        }
     }
 
-    private func markDone() {
+    private func markDone(_ id: String) {
         visit.update { p in
-            if !p.done.contains(currentID) { p.done.append(currentID) }
+            guard p.phase == .guide, p.queue.indices.contains(p.guideStep),
+                  p.queue[p.guideStep] == id else { return }
+            if !p.done.contains(id) { p.done.append(id) }
         }
+    }
+
+    /// Runs one async guide action for the guide and step that started it.
+    /// A second tap is ignored while it runs; Skip or leaving cancels it.
+    private func startGuideAction(_ operation: @escaping @MainActor (OCLearnGuideActionTicket) async -> Void) {
+        guard let ticket = action.begin(guide: currentID, step: currentStep) else { return }
+        actionTask?.cancel()
+        actionTask = Task { @MainActor in
+            await operation(ticket)
+            _ = action.finish(ticket)
+        }
+    }
+
+    private func cancelGuideAction() {
+        actionTask?.cancel()
+        actionTask = nil
+        action.cancel()
     }
 
     private func guideAction() {
@@ -410,11 +438,23 @@ struct OCLearnGuidesFlow: View {
         case "worker":
             if step == 0 { startWorker() } else { openArtifact() }
         case "voice":
-            if step == 0 { Task { await checkOpenAI() } } else { startLiveVoice() }
+            if step == 0 {
+                startGuideAction { ticket in await checkOpenAI(ticket) }
+            } else {
+                startLiveVoice()
+            }
         case "alerts":
-            if step == 0 { Task { await allowAlerts() } } else { Task { await checkAlertDelivered() } }
+            if step == 0 {
+                startGuideAction { ticket in await allowAlerts(ticket) }
+            } else {
+                startGuideAction { ticket in await checkAlertDelivered(ticket) }
+            }
         case "mic":
-            if step == 0 { Task { await allowMicrophone() } } else { checkDictated() }
+            if step == 0 {
+                startGuideAction { ticket in await allowMicrophone(ticket) }
+            } else {
+                checkDictated()
+            }
         case "phone":
             app.present(.settings, settingsPage: .server)
             fail(String(localized: "Follow the steps in Settings, then come back. You can skip this guide when you are done."))
@@ -443,13 +483,10 @@ struct OCLearnGuidesFlow: View {
             fail(String(localized: "Your computer isn’t connected. Reconnect before asking for a packing list."))
             return
         }
-        busy = true
-        workerTask?.cancel()
-        workerTask = Task { await runWorker() }
+        startGuideAction { ticket in await runWorker(ticket) }
     }
 
-    private func runWorker() async {
-        defer { busy = false }
+    private func runWorker(_ ticket: OCLearnGuideActionTicket) async {
         do {
             let attempt: OCLearnWorkerAttempt
             if let saved = workerAttempt {
@@ -458,12 +495,16 @@ struct OCLearnGuidesFlow: View {
                 guard let server = app.server.selectedKey, let thread = await OCLearnChat.general(in: workspace),
                       app.server.selectedKey == server, app.server.api?.scopeID == workspace.api.scopeID,
                       let folder = thread.session.directory, !folder.isEmpty else {
-                    fail(String(localized: "Couldn’t open General, the chat for this guide. Try again."))
+                    if action.isCurrent(ticket), !Task.isCancelled {
+                        fail(String(localized: "Couldn’t open General, the chat for this guide. Try again."))
+                    }
                     return
                 }
                 let starterPath = "Artifacts/.day-plan-starter.html"
                 guard let starterURL = OCLearnCatalog.packingListStarterURL else {
-                    fail(String(localized: "This version of Unbound is missing the sample page. Try the guide after updating."))
+                    if action.isCurrent(ticket), !Task.isCancelled {
+                        fail(String(localized: "This version of Unbound is missing the sample page. Try the guide after updating."))
+                    }
                     return
                 }
                 // Don't send a paid request if this computer can't keep the page.
@@ -478,6 +519,7 @@ struct OCLearnGuidesFlow: View {
                 attempt = OCLearnWorkerAttempt(server: server, directory: folder, output: output,
                                                launch: .init(parentID: thread.id, text: request))
                 try Task.checkCancellation()
+                guard action.isCurrent(ticket) else { return }
                 visit.update { $0.workerAttempt = attempt }
             }
 
@@ -491,7 +533,9 @@ struct OCLearnGuidesFlow: View {
             }
             if let receipt {
                 guard receipt == attempt.launch.text else {
-                    fail(String(localized: "This helper has a different job. Open Tasks to see what it’s doing."))
+                    if action.isCurrent(ticket), !Task.isCancelled {
+                        fail(String(localized: "This helper has a different job. Open Tasks to see what it’s doing."))
+                    }
                     return
                 }
             } else {
@@ -504,8 +548,10 @@ struct OCLearnGuidesFlow: View {
                    !html.contains("\"one shared item\""), html.contains("PLAN"),
                    html.contains("All packed."), html.contains("messageHandlers?.unboundAnswers") {
                     let publication = try await keepPackingList(html, madeBy: attempt)
-                    if !Task.isCancelled {
+                    if !Task.isCancelled, action.isCurrent(ticket) {
                         visit.update { p in
+                            guard p.phase == .guide, p.queue.indices.contains(p.guideStep),
+                                  p.queue[p.guideStep] == ticket.guide else { return }
                             p.steps["worker"] = 1
                             p.artifact = publication
                             if !p.done.contains("worker") { p.done.append("worker") }
@@ -515,13 +561,19 @@ struct OCLearnGuidesFlow: View {
                 }
                 try await Task.sleep(for: .seconds(2))
             }
-            fail(String(localized: "The page hasn’t appeared yet. Check the helper in Tasks, or come back and check again."))
+            if action.isCurrent(ticket), !Task.isCancelled {
+                fail(String(localized: "The page hasn’t appeared yet. Check the helper in Tasks, or come back and check again."))
+            }
         } catch is CancellationError {
             // Leaving the guide stops checking, not the task on the computer.
         } catch let error as OCError where error.status == 403 {
-            fail(String(localized: "This computer isn’t letting Unbound save pages. Check that Artifacts is on under Settings → Server → Advanced → Experiments."))
+            if action.isCurrent(ticket), !Task.isCancelled {
+                fail(String(localized: "This computer isn’t letting Unbound save pages. Check that Artifacts is on under Settings → Server → Advanced → Experiments."))
+            }
         } catch {
-            fail(String(localized: "Couldn’t get the packing list. Check that your computer is connected, then try again."))
+            if action.isCurrent(ticket), !Task.isCancelled {
+                fail(String(localized: "Couldn’t get the packing list. Check that your computer is connected, then try again."))
+            }
         }
     }
 
@@ -561,25 +613,26 @@ struct OCLearnGuidesFlow: View {
         app.open(.artifact(item))
     }
 
-    private func checkOpenAI() async {
-        busy = true
+    private func checkOpenAI(_ ticket: OCLearnGuideActionTicket) async {
         do {
             let entries = try await OCIntegrationAuth(api: workspace.api, directory: directory).providers()
+            guard !Task.isCancelled, action.isCurrent(ticket) else { return }
             let ready = entries.contains { entry in
                 entry.isModelAccount && entry.hasReadyConnection
                     && (entry.id.lowercased().contains("openai") || entry.name.lowercased().contains("openai"))
             }
             await MainActor.run {
-                busy = false
+                guard action.isCurrent(ticket) else { return }
                 if ready {
-                    setStep(1)
+                    setStep(1, for: ticket.guide)
                 } else {
                     fail(String(localized: "Open Connections and look for OpenAI API, the connection that uses your pay-as-you-go account. Add it, then try again."))
                 }
             }
         } catch {
+            guard !Task.isCancelled else { return }
             await MainActor.run {
-                busy = false
+                guard action.isCurrent(ticket) else { return }
                 fail(OCServerSelection.explain(error))
             }
         }
@@ -592,11 +645,13 @@ struct OCLearnGuidesFlow: View {
         }
         liveVoiceSeen = false
         heardAssistantReply = false
-        Task {
+        startGuideAction { ticket in
             guard let target = await OCLearnChat.general(in: workspace) else { return }
+            guard !Task.isCancelled, action.isCurrent(ticket) else { return }
             let started = workspace.startVoice(in: target, makePeer: makePeer)
+            guard action.isCurrent(ticket) else { return }
             if started == nil {
-                await MainActor.run { fail(String(localized: "Couldn’t start live voice. Close any call that is open and try again.")) }
+                fail(String(localized: "Couldn’t start live voice. Close any call that is open and try again."))
             }
         }
     }
@@ -623,8 +678,8 @@ struct OCLearnGuidesFlow: View {
                 heardAssistantReply = false
                 workspace.dismissVoice()
                 if replied {
-                    markDone()
-                    setStep(1)
+                    markDone("voice")
+                    setStep(1, for: "voice")
                 } else {
                     fail(String(localized: "The call ended before an answer. Tap the sound-wave button and say “What should I pack?”"))
                 }
@@ -635,55 +690,60 @@ struct OCLearnGuidesFlow: View {
             liveVoiceSeen = false
             heardAssistantReply = false
             if replied {
-                markDone()
-                setStep(1)
+                markDone("voice")
+                setStep(1, for: "voice")
             } else {
                 fail(String(localized: "The call ended before an answer. Tap the sound-wave button and say “What should I pack?”"))
             }
         }
     }
 
-    private func allowAlerts() async {
+    private func allowAlerts(_ ticket: OCLearnGuideActionTicket) async {
         #if os(iOS)
         await OCLearnAlerts.enable(for: workspace.api)
+        guard !Task.isCancelled, action.isCurrent(ticket) else { return }
         let status = OCNotificationSummary.checklistStatus(for: workspace.api)
         let relay = try? await OCPushClient(api: workspace.api).info()
         let relayReady = relay?.topic == Bundle.main.bundleIdentifier && relay != nil
         let device: OCAlertSetupCopy.Device = UIDevice.current.userInterfaceIdiom == .pad ? .pad : .phone
         let state = await OCLearnRealState.read()
         await MainActor.run {
+            guard action.isCurrent(ticket) else { return }
             sockets = state
             if OCLearnAlerts.isReady(status) {
-                setStep(1)
+                setStep(1, for: ticket.guide)
             } else {
                 fail(OCLearnAlerts.failureMessage(for: status, relayReady: relayReady, device: device))
             }
         }
         #else
         await MainActor.run {
+            guard action.isCurrent(ticket) else { return }
             fail(String(localized: "Alerts arrive on an iPhone or iPad. Finish this guide there."))
         }
         #endif
     }
 
-    private func checkAlertDelivered() async {
+    private func checkAlertDelivered(_ ticket: OCLearnGuideActionTicket) async {
         #if os(iOS)
         let delivered = await OCLearnAlertEvidence.anyDelivered()
         let recent = OCLearnAlertEvidence.sawRecent()
         await MainActor.run {
+            guard action.isCurrent(ticket) else { return }
             if delivered || recent {
-                markDone()
-                setStep(1)
+                markDone(ticket.guide)
+                setStep(1, for: ticket.guide)
             } else {
                 fail(String(localized: "No alert has arrived yet. Ask Unbound for something that finishes later, close the chat, and wait for one."))
             }
         }
         #else
+        guard action.isCurrent(ticket) else { return }
         fail(String(localized: "Alerts arrive on an iPhone or iPad. Finish this guide there."))
         #endif
     }
 
-    private func allowMicrophone() async {
+    private func allowMicrophone(_ ticket: OCLearnGuideActionTicket) async {
         #if os(iOS)
         let granted: Bool
         if AVAudioApplication.shared.recordPermission == .granted {
@@ -694,9 +754,10 @@ struct OCLearnGuidesFlow: View {
             }
         }
         await MainActor.run {
+            guard action.isCurrent(ticket) else { return }
             sockets.microphoneAllowed = granted
             if granted {
-                setStep(1)
+                setStep(1, for: ticket.guide)
             } else {
                 fail(String(localized: "Microphone access is off. Allow it for Unbound in the device’s privacy settings."))
             }
@@ -704,9 +765,10 @@ struct OCLearnGuidesFlow: View {
         #else
         let granted = await AVCaptureDevice.requestAccess(for: .audio)
         await MainActor.run {
+            guard action.isCurrent(ticket) else { return }
             sockets.microphoneAllowed = granted
             if granted {
-                setStep(1)
+                setStep(1, for: ticket.guide)
             } else {
                 fail(String(localized: "Microphone access is off. Allow it for Unbound in System Settings."))
             }
@@ -718,8 +780,9 @@ struct OCLearnGuidesFlow: View {
         let arrived = (workspace.thread?.dictation.arrivals ?? 0) > 0
         if arrived {
             yieldingForChat = false
-            markDone()
-            setStep(1)
+            let id = currentID
+            markDone(id)
+            setStep(1, for: id)
         } else {
             // The next step uses the real chat. Step aside until words reach
             // the draft, then come back by ourselves with the result.
@@ -773,7 +836,7 @@ struct OCLearnGuidesFlow: View {
 
     private func goToChat() {
         fail(nil)
-        busy = false
+        cancelGuideAction()
         yieldingForChat = false
         visit.update { p in p.phase = .goals }
         visit.pause(label: String(localized: "Try another guide"))
@@ -821,6 +884,7 @@ struct OCLearnGuidesFlow: View {
         case .sample:
             showsSample = true
         case .guide(let guide):
+            cancelGuideAction()
             yieldingForChat = false
             liveVoiceSeen = false
             heardAssistantReply = false

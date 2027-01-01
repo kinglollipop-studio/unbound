@@ -144,6 +144,17 @@ enum OCLearnFlowDecision {
         alreadyConnected ? .goToProvider : .startMac
     }
 
+    /// A saved setup page is restored only when its screen can do something:
+    /// Choose your AI needs a connection, while a fresh install opens on start.
+    static func initialSetupPage(saved: String?, hasConnection: Bool, fallback: String) -> String {
+        guard let saved, !saved.isEmpty else { return "start" }
+        if saved == "provider" {
+            if hasConnection { return "provider" }
+            return fallback == "provider" ? "whereToWork" : fallback
+        }
+        return saved
+    }
+
     /// Leaving the sample returns to the step it was opened from. A connection
     /// step that has become ready moves on to Choose your AI; an unknown or
     /// stale saved page (or a relaunch on the sample) falls back to the
@@ -152,7 +163,7 @@ enum OCLearnFlowDecision {
                                   fallback: String) -> String {
         let connectSteps: Set<String> = ["pair", "review", "newServer", "whereToWork"]
         if let remembered {
-            if remembered == "provider" { return "provider" }
+            if remembered == "provider" { return hasConnection ? "provider" : fallback }
             if connectSteps.contains(remembered) {
                 return hasConnection ? "provider" : remembered
             }
@@ -193,6 +204,7 @@ final class OCLearnProviderList {
             let entries = try await fetch()
             guard mine == generation else { return }
             guard !Task.isCancelled else {
+                providers = []
                 state = .failed
                 return
             }
@@ -200,6 +212,7 @@ final class OCLearnProviderList {
             state = .loaded
         } catch {
             guard mine == generation else { return }
+            providers = []
             state = .failed
             if !Task.isCancelled, !(error is CancellationError) {
                 failure = OCServerSelection.explain(error)
@@ -210,7 +223,10 @@ final class OCLearnProviderList {
     /// Ends an active load when the view goes away or a newer owner takes over.
     func cancel() {
         generation += 1
-        if state == .loading { state = .failed }
+        if state == .loading {
+            providers = []
+            state = .failed
+        }
     }
 
     func reset() {
@@ -218,6 +234,49 @@ final class OCLearnProviderList {
         providers = []
         failure = nil
         state = .idle
+    }
+}
+
+/// One running async guide action, tied to the guide and step that started it.
+struct OCLearnGuideActionTicket: Equatable, Sendable {
+    let guide: String
+    let step: Int
+    let revision: Int
+}
+
+/// Owns the single async action of the guide screen. A second tap is ignored
+/// while one runs, and cancelling (Skip, leaving, launching another guide)
+/// makes any later result stale.
+@MainActor @Observable
+final class OCLearnGuideActionState {
+    private(set) var busy = false
+    private(set) var ticket: OCLearnGuideActionTicket?
+    private var revision = 0
+
+    func begin(guide: String, step: Int) -> OCLearnGuideActionTicket? {
+        guard !busy else { return nil }
+        revision &+= 1
+        let ticket = OCLearnGuideActionTicket(guide: guide, step: step, revision: revision)
+        self.ticket = ticket
+        busy = true
+        return ticket
+    }
+
+    func isCurrent(_ ticket: OCLearnGuideActionTicket) -> Bool {
+        self.ticket == ticket
+    }
+
+    func finish(_ ticket: OCLearnGuideActionTicket) -> Bool {
+        guard self.ticket == ticket else { return false }
+        self.ticket = nil
+        busy = false
+        return true
+    }
+
+    func cancel() {
+        revision &+= 1
+        ticket = nil
+        busy = false
     }
 }
 
@@ -453,5 +512,13 @@ final class OCLearnVisit {
         progress.phase = .done
         revision &+= 1
         save()
+    }
+
+    /// Pairing or finishing setup through the normal app ends a tutorial the
+    /// person skipped or paused during setup, so Help isn't left locked.
+    /// An active tutorial keeps going; its own send finishes setup separately.
+    func setupCompletedOutsideTutorial() {
+        guard !progress.finished, progress.phase == .setup, progress.paused else { return }
+        finish()
     }
 }
