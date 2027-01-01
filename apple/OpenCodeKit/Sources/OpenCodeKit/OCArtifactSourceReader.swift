@@ -39,6 +39,7 @@ struct OCArtifactSourceReader: OCArtifactRepresentable {
         view.textContainer?.widthTracksTextView = true
         view.textContainer?.heightTracksTextView = false
         view.textContainer?.lineFragmentPadding = 0
+        view.textContainer?.containerSize = NSSize(width: OCArtifactSourcePosition.columnWidth, height: .greatestFiniteMagnitude)
         view.string = text
         view.font = .monospacedSystemFont(ofSize: NSFont.preferredFont(forTextStyle: .callout).pointSize, weight: .regular)
         view.setAccessibilityIdentifier("artifacts.preview.source")
@@ -81,6 +82,7 @@ struct OCArtifactSourceReader: OCArtifactRepresentable {
         view.showsHorizontalScrollIndicator = false
         view.textContainer.widthTracksTextView = true
         view.textContainer.lineFragmentPadding = 0
+        view.textContainer.size = CGSize(width: OCArtifactSourcePosition.columnWidth, height: .greatestFiniteMagnitude)
         view.font = .monospacedSystemFont(ofSize: 16, weight: .regular)
         view.text = text
         view.accessibilityIdentifier = "artifacts.preview.source"
@@ -131,11 +133,12 @@ struct OCArtifactSourceReader: OCArtifactRepresentable {
 
 @MainActor
 private final class OCArtifactSourcePosition {
+    static let columnWidth: CGFloat = 660
     static let margin: CGFloat = 24
     static let noticeGap: CGFloat = 12
 
     static func sideInset(_ width: CGFloat) -> CGFloat {
-        max(0, min(max(margin, (width - 660) / 2), (width - 1) / 2))
+        max(0, min(max(margin, (width - columnWidth) / 2), (width - 1) / 2))
     }
 
     private let place: OCPagePlace
@@ -210,10 +213,10 @@ final class OCArtifactSourceScrollView: NSScrollView {
             top += notice.frame.height + OCArtifactSourcePosition.noticeGap
         }
         let inset = NSSize(width: side, height: top)
-        if view.textContainerInset != inset { view.textContainerInset = inset }
         if view.frame.width != contentSize.width {
             view.setFrameSize(NSSize(width: contentSize.width, height: view.frame.height))
         }
+        if view.textContainerInset != inset { view.textContainerInset = inset }
         position?.restore { offset in
             // Establish the native viewport before applying the saved pixel offset.
             view.textLayoutManager?.textViewportLayoutController.layoutViewport()
