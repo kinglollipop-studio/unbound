@@ -1,4 +1,4 @@
-# `@unbound/opencode-secret` 0.1.15
+# `@unbound/opencode-secret` 0.1.16
 
 ## Accounts and setup
 
@@ -9,7 +9,7 @@ Lets conversations sign in to sites and create accounts without sending the pass
 A conversation calls `fill_password` with the boxes to fill in. The value comes from:
 
 1. **1Password**, if a vault is connected: the login saved for that site, its one-time code, or a new password that is saved before it is used. Nobody is asked.
-2. **The owner's texts and mail**, for a code, if `texts` or `mail` is set: one from the last three minutes or a new one, for that site. Nobody is asked.
+2. **The owner's texts and mail**, for a code, if `texts` or `mail` is set: the newest matching code from the last ten minutes, or a new one for that site. Nobody is asked.
 3. **A private card in Unbound** otherwise. For a code it appears after 45 seconds. The lookup continues beside the card and clears it if a matching text or mail fills the form. The owner can still answer from any device.
 
 `fill_mac_password` does the same for a macOS window that asks for the Mac's own password, such as Safari's passkey window. It always asks the owner. A small program on that Mac reads the window, checks who owns it and fills it in. macOS closes such a window after about two minutes; the card then says so, and asks the conversation to open it again.
@@ -41,8 +41,9 @@ disconnectVault -> the same
 ## Security
 
 - The site on the card comes from Chrome, not the page's scripts or the model. Filling is tied to the tab and the document of the selected form. If a fill finds that the page or frame was replaced, it closes the old card and asks the conversation to inspect the page and call again. The kind and visibility of each box are checked as the value goes in.
+- In server Chrome, use the current tab address. If there's no exact match, a single tab with the same origin and path can match without its query, fragment or trailing slash. A redirect to a different origin or path requires the new address. When no unique tab matches, the error lists open web tabs without queries or fragments. In the owner's Chrome, use the tab ID as before.
 - For an embedded form, what matters is the form's own site, not the page around it. A non-sandboxed `srcdoc` or `about:blank` frame can use its parent's origin when Chrome confirms that it inherited it. If two embedded forms match, neither is filled in.
-- A code can match the form's HTTPS site by an email address under the same registered domain, a site or brand named in the message or email display name, or a line like `@example.com #123456` for `login.example.com`. A line with two hosts must name the page and form or their parent domains; Apple's `@apple.com #123456 %apple.com` also works in the Apple sign-in frame inside iCloud. An unnamed text works on the top page or in a frame with the exact same origin, while the request is open or up to a minute before it, and only if there is one distinct fresh code. A matching sender address and a complete code in a mail preview can count if the full message is unavailable. Each matched message is used once.
+- A code can match the form's HTTPS site by an email address under the same registered domain, a site or brand named in the message or email display name, or a line like `@example.com #123456` for `login.example.com`. A line with two hosts must name the page and form or their parent domains; Apple's `@apple.com #123456 %apple.com` also works in the Apple sign-in frame inside iCloud. An unnamed text works on the top page or in a frame with the exact same origin, while the request is open or up to a minute before it, and only if there is one distinct fresh code. A matching sender address and a complete code in a mail preview can count if the full message is unavailable. A code already filled from a message isn't tried again, even if the same value is sent again. A retry looks for a newer code.
 - A hosted verifier can send a code for a different domain: Cloudflare Access mail must identify the exact tenant and protected app from the checked form. Other sites, siblings, and arbitrary redirect URLs do not count.
 - A saved website without an explicit port can fill on any HTTPS port for its matching host, including subdomains if allowed by the vault entry. An explicit port must match. An HTTP page needs an explicitly saved HTTP login at that exact host and effective port, including for a code stored in that login; a new password is saved for that exact origin. For `idmsa.apple.com` inside iCloud, an iCloud login is a fallback only when no Apple login matches directly.
 - The tool fills web forms. It doesn't return the password or code or accept a file or command as a destination.
@@ -74,10 +75,10 @@ What it doesn't stop:
 
 ## Install
 
-On an x64 Ubuntu server, run `npm ci --ignore-scripts` in this package directory first so `node_modules/` has the bundled `tldts` dependency, then run `vault/install.sh` as root. It brings its own Node. Edit `/etc/unbound-passwords.json` for your installed Browse path, and copy your Browse relay token to the unit's `LoadCredential` path (default `/etc/unbound-passwords/relay-token`) or change that path in `/etc/systemd/system/unbound-passwords.service`; set `Group=` to your OpenCode user's group if it is not `unbound`, then run `systemctl daemon-reload && systemctl restart unbound-passwords`. Then add the plugin to OpenCode's settings, with the same browsers. When updating from 0.1.14, keep its immutable release directory. In the same quiet maintenance window, run the 0.1.15 installer, update OpenCode's package pin, and reload OpenCode. A mismatch between the versions falls back to cards for saved logins. Pin the new plugin by its versioned directory, not the `/opt/unbound/secret` link: OpenCode 2.6.7 drops a plugin loaded through a link when the link moves.
+On an x64 Ubuntu server, run `npm ci --ignore-scripts` in this package directory first so `node_modules/` has the bundled `tldts` dependency, then run `vault/install.sh` as root. It brings its own Node. Edit `/etc/unbound-passwords.json` for your installed Browse path, and copy your Browse relay token to the unit's `LoadCredential` path (default `/etc/unbound-passwords/relay-token`) or change that path in `/etc/systemd/system/unbound-passwords.service`; set `Group=` to your OpenCode user's group if it is not `unbound`, then run `systemctl daemon-reload && systemctl restart unbound-passwords`. Then add the plugin to OpenCode's settings, with the same browsers. When updating from 0.1.15, keep its immutable release directory. In the same quiet maintenance window, run the 0.1.16 installer, update OpenCode's package pin, and reload OpenCode. A mismatch between the versions falls back to cards for saved logins. Pin the new plugin by its versioned directory, not the `/opt/unbound/secret` link: OpenCode 2.6.7 drops a plugin loaded through a link when the link moves.
 
 ```jsonc
-{ "package": "/opt/unbound/releases/secret-0.1.15", "options": {
+{ "package": "/opt/unbound/releases/secret-0.1.16", "options": {
   "serverChrome": "http://127.0.0.1:9229",
   "ownerChrome": { "name": "Chrome on the owner's Mac", "command": "…/browse", "environment": { "OPENCODE_BROWSER_HOME": "…", "OPENCODE_BROWSER_PORT": "19988" } },
   "passwordsSocket": "/run/unbound-passwords/socket",
@@ -89,7 +90,7 @@ On an x64 Ubuntu server, run `npm ci --ignore-scripts` in this package directory
 
 To connect 1Password, the owner makes a [service account](https://www.1password.dev/service-accounts/get-started) that can read and write one vault, and enters its key on Unbound's card. Leave out `passwordsSocket` to do without saved logins. `texts.command` is the same as the `imessage` server's command in OpenCode's settings; leave it out to keep Messages out of this. `mail` names the MCP server that reads Gmail. The plugin uses OpenCode's own tool for it, so OpenCode renews the sign-in and its permission rules apply. `codeWaitMs` changes the 45 seconds before the card. `mac` fills in the Mac's own password window; leave it out to do without. Its `command` runs [`MacPassword.swift`](../../apple/UnboundApp/MacTools/MacPassword.swift) on that Mac, either as a program of its own over SSH, as here, or in Unbound for Mac through `nc -U "$HOME/Library/Application Support/Unbound/Tools/password.sock"`. Whichever starts it needs Accessibility there. Set `mac.sealed` to `true` once every device has an app that knows `mac_password`; an older one would show no card.
 
-**Roll back both parts together:** Restore OpenCode's pin to `/opt/unbound/releases/secret-0.1.14`. Point `/opt/unbound/secret` back to that release, restart `unbound-passwords.service`, and reload OpenCode. Keep the vault state, key, and browser settings in place.
+**Roll back both parts together:** Restore OpenCode's pin to `/opt/unbound/releases/secret-0.1.15`. Point `/opt/unbound/secret` back to that release, restart `unbound-passwords.service`, and reload OpenCode. Keep the vault state, key, and browser settings in place.
 
 To remove it: take out the plugin, run `systemctl disable --now unbound-passwords`, delete `/var/lib/private/unbound-passwords`, and revoke the service account at 1Password.
 

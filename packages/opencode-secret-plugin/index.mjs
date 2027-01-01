@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto"
 import { inspect } from "node:util"
 import { ownerChrome, PageChangedError, PageError, serverChrome } from "./browsers.mjs"
-import { mail, searchCodes, siteOf, texts } from "./codes.mjs"
+import { codeLife, mail, searchCodes, siteOf, texts } from "./codes.mjs"
 import { hide, isHiding, mapText, redact } from "./hide.mjs"
 import { macWindow, seal } from "./mac.mjs"
 import { ownerRequests, rememberOwnerText } from "./owner.mjs"
@@ -11,10 +11,9 @@ import { shared } from "./shared.mjs"
 import { passwordsService } from "./vault-client.mjs"
 
 const id = "unbound.secret"
-const codeLife = 10 * 60_000
 const longest = 5000
-// A code may have been sent a little before it is asked for. After `alone` the owner gets a card too, and either can answer.
-const sent = { before: 3 * 60_000, alone: 45_000 }
+// After this the owner gets a card too, and either the owner or a message can answer.
+const codeWait = 45_000
 // How long the service may take to check texts, and about how many characters it gets at once.
 const patience = 10_000
 const batch = 1_000_000
@@ -199,33 +198,55 @@ export default {
 
     /** Looks for a code in texts and mail, first alone and then beside the card. `use` types it. */
     const fillFromMessages = async (call, browser, site, details, use, started) => {
-      const watch = searchCodes(sources(call), site, { since: started - sent.before, started, used: shared.usedTexts })
+      const host = site.hosts[0]
+      const fingerprint = (code) => createHash("sha256").update(host).update("\0").update(code.replace(/[\s-]/g, "")).digest("hex")
+      const isUsed = (code) => shared.codeAttempts.has(fingerprint(code))
+      const watch = searchCodes(sources(call), site, { since: started - codeLife, started, used: shared.usedTexts, isUsed })
       const answered = new AbortController()
       const enter = async ({ code, at }) => {
         if (await taken(browser)) throw new Error(takenOver)
-        // A message may show it in two halves.
-        const half = code.length / 2
-        for (const gap of ["", " ", "-"]) hide(code.slice(0, half) + gap + code.slice(half), codeLife)
-        await use(code, site.mailFlow?.pathname)
-        shared.usedTexts.set(site.hosts[0], at)
+        if (call.signal.aborted || answered.signal.aborted || at <= Math.max(Date.now() - codeLife, shared.usedTexts.get(host) ?? 0)) return false
+        // Reserve it before typing: another conversation can see the same mail or text at the same time.
+        const key = fingerprint(code)
+        if (shared.codeAttempts.has(key)) return false
+        shared.codeAttempts.add(key)
+        try {
+          // A message may show it in two halves.
+          const half = code.length / 2
+          for (const gap of ["", " ", "-"]) hide(code.slice(0, half) + gap + code.slice(half), codeLife)
+          await use(code, site.mailFlow?.pathname)
+        } catch (error) {
+          shared.codeAttempts.delete(key)
+          throw error
+        }
+        shared.usedTexts.set(host, Math.max(at, shared.usedTexts.get(host) ?? 0))
+        // A copy sent near the end of the code's life can itself be visible for another full search window.
+        setTimeout(() => shared.codeAttempts.delete(key), 2 * codeLife).unref()
+        return true
+      }
+      const next = async (signal, entry) => {
+        while (!signal.aborted) {
+          const found = await watch.next(signal)
+          if (!found?.code || entry?.busy) return found?.ambiguous ? "ambiguous" : undefined
+          if (entry) entry.busy = true
+          try {
+            if (await enter(found)) return "found"
+          } catch (error) {
+            if (entry) entry.busy = false
+            throw error
+          }
+          if (entry) entry.busy = false
+        }
       }
       try {
-        const found = await watch.next(AbortSignal.any([call.signal, AbortSignal.timeout(options.codeWaitMs ?? sent.alone)]))
+        const found = await next(AbortSignal.any([call.signal, AbortSignal.timeout(options.codeWaitMs ?? codeWait)]))
         if (call.signal.aborted) throw new Error("This was stopped before a code was found.")
-        if (found?.code) {
-          await enter(found)
-          return "found"
-        }
-        return await ask(call, details, use, found?.ambiguous ? undefined : async (entry) => {
-          const late = await watch.next(answered.signal)
-          if (!late?.code || entry.busy) return
-          entry.busy = true
+        if (found === "found") return found
+        return await ask(call, details, use, found === "ambiguous" ? undefined : async (entry) => {
           try {
-            await enter(late)
-            entry.finish("found")
+            if (await next(answered.signal, entry) === "found") entry.finish("found")
           } catch (error) {
             if (isPageChanged(error)) entry.fail(error)
-            else entry.busy = false
           }
         })
       } finally {

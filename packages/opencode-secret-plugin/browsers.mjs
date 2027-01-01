@@ -132,26 +132,52 @@ const share = (kind, selectors, value) => {
   return characters
 }
 
+const tabAddress = (address) => {
+  if (typeof address !== "string") return
+  try {
+    const url = new URL(address)
+    if (url.protocol === "http:" || url.protocol === "https:") return url
+  } catch {}
+}
+const tabPath = (path) => path?.replace(/\/$/, "")
+const sameRoute = (address, origin, path) =>
+  address?.origin === origin && tabPath(address?.pathname) === tabPath(path)
+
 /** Chrome on this server, through its debugging port on 127.0.0.1. */
 export function serverChrome(endpoint, timeout = patience) {
   const open = async (tab, filling = false) => {
     const pages = await fetch(`${endpoint}/json`, { signal: AbortSignal.timeout(timeout) })
       .then((reply) => reply.json())
       .catch(() => { throw new PageError("Chrome on the server isn't running.") })
-    const matches = pages.filter((page) => page.type === "page" && page.url === tab)
-    if (filling && !matches.length) throw new PageChangedError()
-    if (matches.length !== 1) throw new PageError(matches.length
-      ? "Two tabs show that page. Close one of them first."
-      : "No tab shows that page. Pass the tab's full current address.")
-    return connect(matches[0].webSocketDebuggerUrl, timeout)
+    const tabs = pages.filter((page) => page.type === "page").map((page) => ({ page, address: tabAddress(page.url) }))
+    const exact = tabs.filter(({ page }) => page.url === tab)
+    const wanted = tabAddress(tab)
+    const matches = exact.length || !wanted || wanted.username || wanted.password ? exact
+      : tabs.filter(({ address }) => address && !address.username && !address.password && sameRoute(address, wanted.origin, wanted.pathname))
+    if (matches.length !== 1) {
+      if (filling) throw new PageChangedError()
+      const addresses = [...new Set(tabs.flatMap(({ address }) => address ? [`${address.origin}${address.pathname}`] : []))]
+      const problem = matches.length
+        ? "More than one tab matches that page. Close the other matching tabs, or use the exact current address from Chrome's tab list."
+        : "No tab matches that address. Check which tab shows the sign-in page, then call again with its current address."
+      const listed = addresses.length
+        ? ` Open web tabs (without queries or fragments):\n${addresses.join("\n")}`
+        : " No web tabs are open."
+      throw new PageError(problem + listed)
+    }
+    const { page, address } = matches[0]
+    if (!address) throw new PageError("Only web pages can be filled in.")
+    return { page: await connect(page.webSocketDebuggerUrl, timeout), address }
   }
-  const find = async ({ page, selectors, kind }, expected) => {
+  const find = async ({ page, address, selectors, kind }, expected) => {
     const form = (frame) => ({
       ...frame,
       inspect: async () => ({ ...await frame.run(inspect, selectors, kind), origin: frame.origin }),
     })
     const main = await page.main()
-    if (expected && !matchesTop(expected, main)) throw new PageChangedError()
+    if (!sameRoute(address, main.origin, main.pathname) || (expected && !matchesTop(expected, main))) {
+      throw new PageChangedError()
+    }
     let seen
     const embedded = async () => seen ??= await page.embedded()
     const selected = await locate(form(main), async () => (await embedded()).frames.map(form))
@@ -165,9 +191,9 @@ export function serverChrome(endpoint, timeout = patience) {
   }
   return {
     inspect: async ({ tab, selectors, kind, destination }) => {
-      const page = await open(tab, Boolean(destination))
+      const { page, address } = await open(tab, Boolean(destination))
       try {
-        const { main, form, found } = await find({ page, selectors, kind }, destination)
+        const { main, form, found } = await find({ page, address, selectors, kind }, destination)
         check(found)
         return { ...destinationOf(main, form), pathname: form.pathname }
       } finally {
@@ -177,9 +203,9 @@ export function serverChrome(endpoint, timeout = patience) {
     fill: async ({ tab, selectors, kind, destination, value, pathname }) => {
       const values = share(kind, selectors, value)
       if (!destination) throw new PageChangedError()
-      const page = await open(tab, true)
+      const { page, address } = await open(tab, true)
       try {
-        const { form, found } = await find({ page, selectors, kind }, destination)
+        const { form, found } = await find({ page, address, selectors, kind }, destination)
         check(found)
         for (const [index, selector] of selectors.entries()) {
           check(await form.run(enter, inspect, selector, kind, values[index], pathname ?? null))

@@ -13,5 +13,7 @@ export const shared = (globalThis[Symbol.for("unbound.secret")] ??= {
 })
 // When the last text or mail was sent whose code was used, for each site. An older one is never tried again.
 shared.usedTexts ??= new Map()
+// Fingerprints of codes being entered or just entered, including identical codes redelivered later.
+shared.codeAttempts ??= new Set()
 // When the Mac refused a password, whichever conversation asked.
 shared.macRefused ??= []

@@ -203,7 +203,7 @@ test("generic texts are accepted only on the top origin and only while fresh", (
 })
 
 test("one fresh text fills before or after the request; two different fresh texts do not", async () => {
-  const started = 1760000000000
+  const started = Date.now()
   const origin = "https://login.example.net"
   const top = siteOf(origin, "", origin, true)
   const sms = (code, ms) => ({ text: `Your code is ${code}`, at: started + ms, sender: "74454" })
@@ -226,8 +226,46 @@ test("one fresh text fills before or after the request; two different fresh text
   }]), { ambiguous: true })
 })
 
+test("selects the newest site-identified message across mail and texts", async () => {
+  const started = Date.now()
+  const origin = "https://login.example.net"
+  const site = siteOf(origin, "", origin)
+  const previous = { at: started - 550_000, text: "Your example.net login code is 482913", sender: "74454" }
+  const newest = { at: started - 1000, text: "Your code is 821349", sender: "login@login.example.net", fromMail: true }
+  const recent = { ...previous, at: started - 2000 }
+  const other = { ...newest, at: started, text: "Your elsewhere.test code is 437625" }
+  const source = (...messages) => () => ({ look: async () => messages, pause: 30, close() {} })
+  const search = searchCodes([source(recent, previous), source(other, newest)], site,
+    { since: started - 600_000, started, used: new Map() })
+  try {
+    const found = await search.next(AbortSignal.timeout(80))
+    assert.ok(found?.at === newest.at && !found.ambiguous, "selected the newest message for this site")
+  } finally {
+    search.close()
+  }
+})
+
+test("an identified text before the upper age limit can fill; an expired mail cannot", async () => {
+  const started = Date.now()
+  const origin = "https://login.example.net"
+  const site = siteOf(origin, "", origin)
+  const previous = { at: started - 590_000, text: "Your example.net login code is 482913", sender: "74454" }
+  const expired = { at: started - 600_001, text: "Your code is 821349", sender: "login@login.example.net", fromMail: true }
+  const lookup = async (...messages) => {
+    const source = () => ({ look: async () => messages, pause: 5, close() {} })
+    const search = searchCodes([source], site, { since: started - 601_000, started, used: new Map() })
+    try {
+      return await search.next(AbortSignal.timeout(40))
+    } finally {
+      search.close()
+    }
+  }
+  assert.ok((await lookup(previous, expired))?.at === previous.at, "a service-identified older text was eligible")
+  assert.ok(!(await lookup(expired)), "expired mail was not eligible")
+})
+
 test("a text and an email with different fresh codes are not decided by which source answers first", async () => {
-  const started = 1760000000000
+  const started = Date.now()
   const origin = "https://login.example.net"
   const top = siteOf(origin, "", origin, true)
   const source = (message) => () => ({ look: async () => [message], pause: 5, close() {} })
@@ -242,7 +280,7 @@ test("a text and an email with different fresh codes are not decided by which so
 })
 
 test("a slower mail read does not let a stale SMS snapshot miss a second code", async () => {
-  const started = 1760000000000
+  const started = Date.now()
   const origin = "https://login.example.net"
   const top = siteOf(origin, "", origin, true)
   const first = { at: started, text: "Your code is 482913", sender: "74454" }

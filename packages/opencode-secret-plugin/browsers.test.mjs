@@ -23,11 +23,10 @@ const unmask = (data) => {
 }
 
 /** `onMessage` gets the number of the step and ways to answer it. */
-async function chrome(t, onMessage, accept = true) {
+async function chrome(t, onMessage, accept = true, tabs = () => [tab]) {
   const sockets = new Set()
-  const server = createServer((_, response) => response.end(JSON.stringify([
-    { type: "page", url: tab, webSocketDebuggerUrl: `ws://127.0.0.1:${server.address().port}/page` },
-  ])))
+  const server = createServer((_, response) => response.end(JSON.stringify(tabs().map((url) =>
+    ({ type: "page", url, webSocketDebuggerUrl: `ws://127.0.0.1:${server.address().port}/page` })))))
   server.on("upgrade", (request, socket) => {
     sockets.add(socket)
     socket.on("error", () => {})
@@ -66,6 +65,48 @@ test("fills a box", async (t) => {
   await fill(browser)
   assert.ok(steps > 2)
 })
+test("checks and fills a uniquely matching tab despite a slash, query or fragment", async (t) => {
+  let wrote = false
+  const browser = await chrome(t, (_, { method, params, reply, socket }) => {
+    if (method === "Runtime.callFunctionOn" && params.arguments.some(({ value }) => value === "fixture")) wrote = true
+    socket.write(reply)
+  }, true, () => [tab + "?discard=fixture-value#fixture-fragment"])
+  const request = { ...input, tab: tab + "/#stale" }
+  const destination = await browser.inspect(request).catch(() => null)
+  assert.ok(destination, "the intended tab was checked")
+  await browser.fill({ ...request, destination, value: "fixture" })
+  assert.ok(wrote, "the checked document received the fill")
+})
+
+test("a redirect to another path requires the caller to pick an address without secrets", async (t) => {
+  const redirected = origin + "/redirected"
+  const other = "https://other.invalid/login"
+  const browser = await chrome(t, () => assert.fail("the wrong page was contacted"), true,
+    () => [redirected + "?private=fixture-query#fixture-hash", other.replace("://", "://fixture-user:fixture-pass@")])
+  const error = await browser.inspect({ ...input, tab: tab + "?private=fixture-request" }).catch((error) => error)
+  assert.ok(error instanceof Error && error.message.includes(redirected) && error.message.includes(other),
+    "the error lists open page addresses as retry choices")
+  assert.ok(!error.message.includes("fixture-"), "no query or fragment is reported")
+})
+
+test("several tabs with the same origin and path cannot be picked by an inexact address", async (t) => {
+  const browser = await chrome(t, () => assert.fail("an ambiguous tab was contacted"), true,
+    () => [tab + "?account=first", tab + "?account=second"])
+  const error = await browser.inspect(input).catch((error) => error)
+  assert.ok(error instanceof Error && /more than one|several/i.test(error.message) && error.message.includes(tab),
+    "the retry explains the ambiguity and identifies the shared path")
+  assert.ok(!error.message.includes("account="), "no query is reported")
+})
+
+test("an inexact match can't bind a tab that navigated after it was listed", async (t) => {
+  const browser = await chrome(t, (_, { method, reply, message, socket }) => {
+    if (method !== "Page.getFrameTree") return socket.write(reply)
+    const frame = { ...answers[method].frameTree.frame, url: origin + "/redirected" }
+    socket.write(message({ result: { frameTree: { frame } } }))
+  }, true, () => [tab + "?stale-listing"])
+  await assert.rejects(browser.inspect(input), { name: "PageChangedError" })
+})
+
 test("fails when Chrome closes the page between two steps", async (t) => {
   const browser = await chrome(t, (_, { reply, socket }) => socket.end(Buffer.concat([reply, closing])))
   await assert.rejects(fill(browser), /Chrome closed the page/)

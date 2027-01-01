@@ -4,6 +4,7 @@ import { createInterface } from "node:readline"
 import { setTimeout as sleep } from "node:timers/promises"
 import { getDomain } from "tldts"
 
+export const codeLife = 10 * 60_000
 const chats = 10
 const mails = 10
 
@@ -312,14 +313,15 @@ export const mail = (execute) => () => {
   }
 }
 
-/** Looks in all `sources` from `since` on. `used` remembers, for each site, when the last message was sent whose code was used. */
-export function searchCodes(sources, site, { since, started = Date.now(), used }) {
+/** Compares recent snapshots; `used` is the newest used timestamp for the site, and `isUsed` also rejects redeliveries. */
+export function searchCodes(sources, site, { since, started = Date.now(), used, isUsed = () => false }) {
   const open = sources.map((make) => {
     const reader = make()
     return { make, reader, pause: reader.pause, messages: [], nextAt: 0, failed: 0 }
   })
   const key = site.hosts[0]
   const fresh = started - 60_000
+  const earliest = () => Math.max(since, Date.now() - codeLife, used.get(key) ?? 0)
   const read = (source, from) => source.pending ??= Promise.resolve().then(async () => {
     // A stalled reader must not leave every other snapshot waiting forever.
     const deadline = AbortSignal.timeout(30_000)
@@ -345,17 +347,25 @@ export function searchCodes(sources, site, { since, started = Date.now(), used }
   const watch = async (stop) => {
     const refreshed = new Set()
     while (!stop.aborted) {
-      const from = Math.max(since, used.get(key) ?? 0)
       const now = Date.now()
       // Compare the current snapshots before choosing a code. An SMS and a mail should not race
       // each other just because one source's first read was faster.
       await Promise.all(open.filter((source) => source.pending || source.nextAt <= now)
-        .map((source) => read(source, from)))
+        .map((source) => read(source, earliest())))
       if (stop.aborted) return
+      const from = earliest()
       const found = open.flatMap(({ messages }) => messages).filter(({ at }) => at > from).sort((a, b) => b.at - a.at)
-        .flatMap((message) => valuesFor({ ...message, isNew: message.at >= fresh }, site).map((code) => ({ at: message.at, code })))
+        .flatMap((message) => {
+          const named = valuesFor({ ...message, isNew: false }, site)
+          const codes = named.length || message.at < fresh ? named : valuesFor({ ...message, isNew: true }, site)
+          // Keep all competing values from an ambiguous message; a replay must not make it look unambiguous.
+          return codes.some((code) => !isUsed(code))
+            ? codes.map((code) => ({ at: message.at, code, unnamed: !named.length })) : []
+        })
       const recent = found.filter(({ at }) => at >= fresh)
-      if (new Set(recent.map(({ code }) => code)).size > 1) return { ambiguous: true }
+      if (recent.some(({ unnamed }) => unnamed) && new Set(recent.map(({ code }) => code)).size > 1) {
+        return { ambiguous: true }
+      }
       if (found.length) {
         // A slower source can leave another snapshot due for its next read before we use the code.
         const due = open.filter((source) => source.nextAt <= Date.now() && !refreshed.has(source))
@@ -363,9 +373,10 @@ export function searchCodes(sources, site, { since, started = Date.now(), used }
           due.forEach((source) => refreshed.add(source))
           continue
         }
-        // An older named message can still match, but not when that very message has competing codes.
-        return new Set(found.filter(({ at }) => at === found[0].at).map(({ code }) => code)).size === 1
-          ? found[0] : { ambiguous: true }
+        const { at, code } = found[0]
+        // Site-identified messages can be ordered by time, but don't guess between equal timestamps.
+        return new Set(found.filter((message) => message.at === at).map(({ code }) => code)).size === 1
+          ? { at, code } : { ambiguous: true }
       }
       const nextAt = Math.min(...open.map((source) => source.nextAt))
       if (nextAt === Infinity) return
