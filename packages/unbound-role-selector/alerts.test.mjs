@@ -1,12 +1,34 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test as nodeTest } from "node:test";
 
 import { nativeTurn, preview, setupAlerts } from "./alerts.mjs";
 import { alertText } from "./news.mjs";
 import { failureProse, marker, mixedQuietOrders, protectedSuffixes, quietReplyCases } from "./quiet-suffix-cases.mjs";
 import { workerPagesFixture } from "./worker-cases.mjs";
+import { SERVER_STARTED } from "./workers.mjs";
 
-const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+let clock;
+const stopsOnExit = new Set();
+const test = (name, run) => nodeTest(name, async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Math.ceil(SERVER_STARTED) + 1 });
+  clock = t.mock.timers;
+  try {
+    await run(t);
+  } finally {
+    for (const stop of stopsOnExit) stop();
+    stopsOnExit.clear();
+  }
+});
+
+async function pause(ms) {
+  // Flush async hook work before advancing again: it can schedule a timer
+  // relative to the current time. Never let runner load advance the clock.
+  for (let remaining = ms; remaining > 0; remaining--) {
+    clock.tick(1);
+    await flush();
+  }
+}
 const clone = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
 
 /** One main chat with a worker. A turn takes the same events and hooks as in OpenCode; `settle` is 40 ms and the group 400 ms. */
@@ -41,7 +63,11 @@ async function world({ copies = 1, store = new Map(), quiet, quietLines = true, 
       send: async (input) => { if (broken-- > 0) throw new Error("closed"); await fire({ type: "plugin", title: chat.title, attention: false, data: {}, skip: false, ...input }); },
     } },
   });
-  for (let n = 0; n < copies; n++) stops.push(await setupAlerts(context(), { settleSeconds: 0.04, everyMinutes: 0.4 / 60, quiet, quietLines, quietReceipt }));
+  for (let n = 0; n < copies; n++) {
+    const stop = await setupAlerts(context(), { settleSeconds: 0.04, everyMinutes: 0.4 / 60, quiet, quietLines, quietReceipt });
+    stopsOnExit.add(stop);
+    stops.push(stop);
+  }
   await pause(1);
   const emit = async (type, data, id) => { for (const send of streams) send({ type, data, id, created: Date.now() }); await pause(3); };
   const add = (type, fields) => void messages.push({ type, time: { created: Date.now() }, ...fields });
@@ -498,8 +524,10 @@ test("a reply that arrives as the waiting alert is due alerts once, with that re
     const w = await world();
     await w.turn(report, "One."); await pause(60);
     await w.turn(report, "Two.");
-    await pause(w.store.get("alert:main").due - Date.now() - 12);
+    const due = w.store.get("alert:main").due;
+    await pause(due - Date.now() - 12);
     await w.turn(report, "Three.", { native, background: !native });
+    assert.ok(Date.now() < due, "the newer turn ended before the old alert was due");
     await pause(500);
     assert.deepEqual(w.bodies(), ["One.", native ? "Finished" : "Three."]);
     w.stop();
@@ -515,7 +543,11 @@ test("a restart keeps the wait, and a copy that closes or fails leaves the alert
   await pause(400); assert.deepEqual(after.bodies(), ["Two."]); after.stop();
 
   const w = await world({ copies: 2 });
-  await w.turn(mine, "One."); w.breakNext(); await pause(80); assert.deepEqual(w.bodies(), ["One."]);
+  await w.turn(mine, "One."); w.breakNext();
+  // If both listeners wake before the failed send restores the record, the
+  // surviving copy picks it up on the five-second retry instead.
+  await pause(5_100);
+  assert.deepEqual(w.bodies(), ["One."]);
   await w.turn(mine, "Two."); w.stopFirst(); await pause(80); assert.deepEqual(w.bodies(), ["One.", "Two."]); w.stop();
 });
 
@@ -811,9 +843,8 @@ test("cross-session Claude tool preambles stay quiet, but the owner's own input 
   assert.equal(classify([{ type: "user", metadata: { "unbound.from": {} } }]), false);
 });
 
-test("temporary errors reading a queued alert or its conversation retry; a deleted chat does not", async (t) => {
+nodeTest("temporary errors reading a queued alert or its conversation retry; a deleted chat does not", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 100000 });
-  const settle = () => new Promise(resolve => setImmediate(resolve));
   for (const fault of ["chat", "storage", "deleted", "send"]) {
     delete globalThis[Symbol.for("unbound.alerts")];
     const pending = { sessionID: "main", at: 1, due: Date.now(), owner: true, body: "Ready." };
@@ -838,12 +869,12 @@ test("temporary errors reading a queued alert or its conversation retry; a delet
       } } },
     });
     try {
-      for (let tick = 0; tick < 6; tick++) { t.mock.timers.tick(10); await settle(); }
+      for (let tick = 0; tick < 6; tick++) { t.mock.timers.tick(10); await flush(); }
       assert.deepEqual(sent, []);
       assert.equal(attempts, fault === "send" ? 1 : 0, "no retry loop");
       assert.equal(item?.body, fault === "deleted" ? undefined : pending.body, fault);
       failed = false;
-      for (let tick = 0; tick < 2; tick++) { t.mock.timers.tick(60000); await settle(); }
+      for (let tick = 0; tick < 2; tick++) { t.mock.timers.tick(60000); await flush(); }
       assert.deepEqual(sent, fault === "deleted" ? [] : ["Ready."], fault);
       assert.equal(item, undefined);
     } finally { stop(); }
