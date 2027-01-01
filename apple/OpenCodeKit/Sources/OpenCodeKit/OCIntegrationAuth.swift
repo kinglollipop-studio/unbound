@@ -111,6 +111,7 @@ struct OCProviderEntry: Identifiable, Sendable {
     var keyCheck: OCKeyCheckState = .unchecked
     var keyPrefixNote: String? = nil
     var webAddress: String? = nil
+    var hasLocalModels = false
 
     /// Everything is a model account unless its integration is a known app service.
     var isModelAccount: Bool { !OCIntegration.appServiceIDs.contains(id) }
@@ -295,10 +296,21 @@ struct OCIntegrationAuth: Sendable {
         let inventory = try await providerInventory()
         let (accounts, available) = (inventory.accounts, inventory.providers)
         let entries = OCProviderEntry.directory(integrations: accounts, providers: available)
+        let localIDs: Set<String>
+        if inventory.scoped, entries.contains(where: { $0.available && OCProviderName.isLocal($0.id) }),
+           let reply = try? await OCAPI.$readTimeout.withValue(6, operation: {
+               try await api.get("/api/model", query: location)
+           }),
+           reply["location"]["directory"].string == directory {
+            localIDs = Set(OCLocalModels.options(reply["data"].array, providers: available).map(\.reference.providerID))
+        } else {
+            localIDs = []
+        }
         let server = api.pendingTaskScope
         return entries.map { entry in
-            guard let active = entry.activeKeyConnection else { return entry }
             var checked = entry
+            checked.hasLocalModels = localIDs.contains(entry.id)
+            guard let active = entry.activeKeyConnection else { return checked }
             let record = OCProviderKeyChecks.shared.record(server: server, integrationID: entry.id, credentialID: active.id)
             checked.keyCheck = record?.state ?? .unchecked
             checked.keyPrefixNote = record?.prefixNote

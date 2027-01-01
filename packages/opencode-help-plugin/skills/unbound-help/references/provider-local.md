@@ -10,7 +10,7 @@ You need: Installed runtime, downloaded/loaded chat model, enough RAM/storage, w
 
 ## Steps
 - Install and start Ollama, LM Studio or oMLX, and load a chat-capable model on or for the **OpenCode host**.
-- In Unbound open **Settings** → **Connections** → **Models**, find the runtime (for example **Ollama**, **LM Studio** or **oMLX**) under **Model providers**, and connect it; the runtime address is set in OpenCode’s configuration on the host. Then pick one of its models in **Choose a model**.
+- In Unbound choose **Use a local model** (from **Choose your AI** on first open or Mac Welcome, or **Settings** → **Connections** → **Models**). Pick a found model, or enter the runtime address and click **Check and save address**.
 - Send a short prompt and confirm the reply comes from that model.
 
 ## Check that it worked

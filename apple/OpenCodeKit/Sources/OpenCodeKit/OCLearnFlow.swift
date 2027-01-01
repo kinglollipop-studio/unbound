@@ -32,9 +32,18 @@ struct OCLearnFlow: View {
     @State private var sendTask: Task<Void, Never>?
     @State private var signInEntry: OCProviderEntry?
     @State private var showOtherProviders = false
+    @State private var localSetup: LocalModelSetup?
+    @State private var pickedLocalModel: (model: OCModelOption, scope: UUID)?
     @State private var pendingProvider: OCProviderEntry?
     @State private var localBusy = false
     @State private var scanOwner = UUID()
+
+    private struct LocalModelSetup: Identifiable {
+        let id = UUID()
+        let api: OCAPI
+        let directory: String
+        let scope: UUID
+    }
 
     private enum Step: String {
         case start, pair, review, newServer, whereToWork, provider, sample
@@ -63,10 +72,9 @@ struct OCLearnFlow: View {
     private var directory: String {
         if let home = workspace?.home, !home.isEmpty { return home }
         #if os(macOS)
-        return app.server.macDirectory
-        #else
-        return ""
+        if app.server.local { return app.server.macDirectory }
         #endif
+        return ""
     }
 
     private var deviceLabel: String {
@@ -143,6 +151,12 @@ struct OCLearnFlow: View {
                     .environment(\.duetPalette, palette)
                 }
             }
+            .sheet(item: $localSetup, onDismiss: useLocalModel) { setup in
+                OCLocalModelSetup(models: .init(api: setup.api, directory: setup.directory)) {
+                    pickedLocalModel = ($0, setup.scope)
+                }
+                .environment(\.duetPalette, palette)
+            }
             .sheet(isPresented: $showOtherProviders, onDismiss: {
                 if let entry = pendingProvider {
                     pendingProvider = nil
@@ -159,11 +173,11 @@ struct OCLearnFlow: View {
     }
 
     private var localSheetOpen: Bool {
-        scanning || showsHelp || signInEntry != nil || showOtherProviders
+        scanning || showsHelp || signInEntry != nil || showOtherProviders || localSetup != nil
     }
 
     private var allProviderEntries: [OCProviderEntry] {
-        providerList.providers.filter { $0.isModelAccount }
+        providerList.providers.filter { $0.isModelAccount && !OCProviderName.isLocal($0.id) }
     }
 
     private var connectionKey: String {
@@ -240,6 +254,7 @@ struct OCLearnFlow: View {
                     || (providerList.state == .idle && hasConnection),
                 issue: issue ?? providerList.failure,
                 onChoose: { id in chooseProvider(id) },
+                onLocal: { startLocalModel() },
                 onOther: { showOtherProviders = true },
                 onLater: { pause(label: "Choose your AI") },
                 onHelp: { showsHelp = true })
@@ -316,12 +331,15 @@ struct OCLearnFlow: View {
 
     private var connectedNote: String? {
         if workspace != nil && app.server.local { return String(localized: "Running on this Mac.") }
-        if workspace != nil { return String(localized: "Private server connected.") }
+        if workspace != nil { return String(localized: "Your computer is connected.") }
         return nil
     }
 
     private var providerRows: [OCLearnProviderRow] {
-        allProviderEntries.map { entry in
+        let entries = allProviderEntries
+        let ready = entries.filter(\.hasReadyConnection)
+        let featured = entries.filter { !$0.hasReadyConnection && ["openai", "claude-agent"].contains($0.id) }
+        return (ready + featured).prefix(4).map { entry in
             OCLearnProviderRow(id: entry.id, name: entry.name,
                                detail: entry.hasReadyConnection ? String(localized: "Ready to use")
                                    : (entry.needsAttention ? String(localized: "Finish signing in")
@@ -372,6 +390,8 @@ struct OCLearnFlow: View {
             step = serverStep()
             return
         }
+        guard !sending else { return }
+        sendTask?.cancel()
         sendTask = Task { await continueAfterServer() }
     }
 
@@ -488,9 +508,38 @@ struct OCLearnFlow: View {
         if entry.hasReadyConnection {
             guard let workspace else { return }
             visit.update { $0.provider = entry.name }
-            sendTask = Task { await sendFirstMessage(workspace) }
+            guard !sending else { return }
+            sendTask?.cancel()
+            sendTask = Task { await sendFirstMessage(workspace, provider: entry.name) }
         } else {
             signInEntry = entry
+        }
+    }
+
+    private func startLocalModel() {
+        issue = nil
+        guard let workspace else {
+            step = serverStep()
+            return
+        }
+        guard !directory.isEmpty else {
+            issue = String(localized: "Waiting for your computer to finish connecting. Check your connection and try again. Your draft is still here.")
+            return
+        }
+        localSetup = LocalModelSetup(api: workspace.api, directory: directory, scope: workspace.api.scopeID)
+    }
+
+    private func useLocalModel() {
+        guard let selection = pickedLocalModel else { return }
+        pickedLocalModel = nil
+        guard let workspace, workspace.api.scopeID == selection.scope else {
+            issue = String(localized: "The connection changed. Check for local models again. Your draft is still here.")
+            return
+        }
+        guard !sending else { return }
+        sendTask?.cancel()
+        sendTask = Task {
+            await sendFirstMessage(workspace, provider: selection.model.providerName, model: selection.model.reference)
         }
     }
 
@@ -498,8 +547,8 @@ struct OCLearnFlow: View {
         !Task.isCancelled && visit.showsSetup && !visit.progress.paused
     }
 
-    private func sendFirstMessage(_ workspace: OCWorkspace) async {
-        guard !sending, sendStillActive else { return }
+    private func sendFirstMessage(_ workspace: OCWorkspace, provider: String?, model: OCModelReference? = nil) async {
+        guard !sending, sendStillActive, workspace.api.scopeID == app.server.api?.scopeID else { return }
         sending = true
         issue = nil
         defer { sending = false }
@@ -525,8 +574,22 @@ struct OCLearnFlow: View {
                 return
             }
             await thread.appear()
-            guard sendStillActive else { return }
-            guard let messageID = thread.submitTutorialMessage(text) else {
+            guard sendStillActive, workspace.api.scopeID == app.server.api?.scopeID else { return }
+            if let model, OCModelReference(native: thread.session.model) != model {
+                guard let sessionDirectory = thread.session.directory ?? target.directory else {
+                    throw OCError("That local model isn’t available in this workspace yet.")
+                }
+                let models = OCLocalModels(api: workspace.api, directory: sessionDirectory)
+                guard try await models.waitFor(model) else {
+                    throw OCError("That local model isn’t available in this workspace yet.")
+                }
+                guard sendStillActive, workspace.api.scopeID == app.server.api?.scopeID else { return }
+                let updated = try await OCModelClient(api: workspace.api).setSessionModel(model, session: thread.session)
+                guard sendStillActive, workspace.api.scopeID == app.server.api?.scopeID else { return }
+                workspace.acceptSession(updated)
+            }
+            guard sendStillActive, workspace.api.scopeID == app.server.api?.scopeID else { return }
+            guard let messageID = thread.submitTutorialMessage(text, requiring: model) else {
                 issue = thread.hasPendingDelivery
                     ? String(localized: "Another message is waiting to send. Choose Later to check it in General, then resume from Help. Your draft is saved.")
                     : String(localized: "Couldn’t send your message. Your draft is still here. Check your connection and try again.")
@@ -546,13 +609,13 @@ struct OCLearnFlow: View {
                 progress.draft = ""
                 progress.draftEdited = true
                 progress.paused = false
-                if let provider = providerList.providers.first(where: { $0.isModelAccount && $0.hasReadyConnection }) {
-                    progress.provider = provider.name
-                }
+                progress.provider = provider
             }
         } catch {
             guard sendStillActive else { return }
-            issue = String(localized: "Couldn’t open the chat. Your draft is still here. Check your connection and try again.")
+            issue = model == nil
+                ? String(localized: "Couldn’t open the chat. Your draft is still here. Check your connection and try again.")
+                : String(localized: "Couldn’t use that local model. Your draft is still here. Check that the model is running and try again.")
         }
     }
 

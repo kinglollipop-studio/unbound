@@ -258,7 +258,7 @@
             "Download the official Mac build (extract the ZIP) when its public download link is available, move **Unbound** to **Applications**, and open it.",
             "On **Welcome to Unbound**, click **Get started** (the big button; **Run on this Mac** is the button in the server chooser, not this screen).",
             "Unbound starts its bundled server and shows **Choose your AI**.",
-            "Choose **ChatGPT** → **Sign in**, **Claude** → **Sign in** (or **Install and sign in** / **Update and sign in** if Claude Code needs it), or **Use a different provider** and finish that provider's method. Or connect a local runtime such as Ollama, LM Studio or oMLX under **Model providers** if you already run one on the computer.",
+            "Choose **ChatGPT** → **Sign in**, **Claude** → **Sign in** (or **Install and sign in** / **Update and sign in** if Claude Code needs it), or **Use a different provider** and finish that provider's method. Or choose **Use a local model** if you already run Ollama, LM Studio or oMLX on the computer.",
             "Return and click **Continue**; if there is no chat yet, Unbound creates **General**.",
             "Type a short prompt (for example, “Reply with: first-day check complete.”) and wait for a reply."
           ]
@@ -657,7 +657,7 @@
           "heading": "",
           "items": [
             "Install and start Ollama, LM Studio or oMLX, and load a chat-capable model on or for the **OpenCode host**.",
-            "In Unbound open **Settings** → **Connections** → **Models**, find the runtime (for example **Ollama**, **LM Studio** or **oMLX**) under **Model providers**, and connect it; the runtime address is set in OpenCode’s configuration on the host. Then pick one of its models in **Choose a model**.",
+            "In Unbound choose **Use a local model** (from **Choose your AI** on first open or Mac Welcome, or **Settings** → **Connections** → **Models**). Pick a found model, or enter the runtime address and click **Check and save address**.",
             "Send a short prompt and confirm the reply comes from that model."
           ]
         }

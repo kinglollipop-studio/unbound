@@ -1309,6 +1309,28 @@ struct OCThreadTests {
         }
     }
 
+    @Test @MainActor func firstLocalMessageDoesNotUseAnotherModelOrReplaceADraft() async throws {
+        let fixture = try makeFixture()
+        defer { cleanup(fixture) }
+        let thread = fixture.thread
+        let chosen = OCModelReference(providerID: "ollama", modelID: "local")
+        let other = OCModelReference(providerID: "fixture", modelID: "other")
+        OCThreadProtocol.wire.withLock { $0.selectedModel = other.native }
+        thread.composer.text = "Keep my existing draft"
+
+        let id = try #require(thread.submitTutorialMessage("First local reply", requiring: chosen))
+        try await waitForDeliveryFixture { thread.deliveryError != nil && !thread.sending }
+        #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs }.isEmpty)
+        #expect(thread.composer.pending?.id == id)
+        #expect(thread.composer.pending?.requiredModel == chosen.native)
+        #expect(thread.composer.text == "Keep my existing draft")
+
+        OCThreadProtocol.wire.withLock { $0.selectedModel = chosen.native }
+        await thread.retry()
+        #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs } == [id])
+        #expect(OCThreadProtocol.wire.withLock { $0.modelsAtPrompt } == [chosen.native])
+    }
+
     @Test @MainActor func leavingTheServerDoesNotWriteAnotherModelToIt() async throws {
         let fixture = try makeFixture()
         defer { cleanup(fixture) }

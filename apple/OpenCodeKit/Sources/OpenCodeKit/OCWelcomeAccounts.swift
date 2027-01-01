@@ -55,8 +55,15 @@ final class OCWelcomeAccounts {
             if row.isConnected { claude = .signedIn } else if claude == .signedIn { claude = .signedOut }
         }
         if let list = found.2, load == loadChanges {
-            hasOther = list.contains { !["openai", "claude-agent"].contains($0.id) && $0.hasReadyConnection }
+            hasOther = Self.hasOtherAccount(in: list)
         }
+    }
+
+    /// A downloaded model is a choice, not a signed-in account or a reason to
+    /// continue with whatever model happens to be the server default.
+    static func hasOtherAccount(in providers: [OCProviderEntry]) -> Bool {
+        providers.contains { !["openai", "claude-agent"].contains($0.id) &&
+            !OCProviderName.isLocal($0.id) && $0.hasReadyConnection }
     }
 
     // MARK: ChatGPT

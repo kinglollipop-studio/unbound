@@ -15,6 +15,10 @@ enum OCAlertSetupCopy {
 
     static func needsSetup(_ pushTopic: String?) -> Bool { pushTopic == nil }
 
+    /// Only a build with a push topic shows the in-chat offer. A self-built
+    /// build cannot deliver alerts; Settings and the checklist explain it.
+    static func showsOffer(pushTopic: String?) -> Bool { pushTopic != nil }
+
     /// A build that can deliver alerts keeps the friendly purpose sentence;
     /// a self-built build says what it needs and what still works.
     static func offerDetails(pushTopic: String?) -> [String] {
@@ -816,7 +820,8 @@ struct OCNotificationOffer: View {
 
     var body: some View {
         let status = state.status(for: api)
-        if !declined, api.baseURL.scheme == "https", status.authorization == .notDetermined, !status.enrolled {
+        if OCAlertSetupCopy.showsOffer(pushTopic: OCBuildProfile.current.pushTopic),
+           !declined, api.baseURL.scheme == "https", status.authorization == .notDetermined, !status.enrolled {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     if !typeSize.isAccessibilitySize {

@@ -28,6 +28,63 @@ struct OCMCPConfigurationConfirmationTests {
         #expect(saved["mcp"]["servers"]["servers"]["url"].string == fixture.endpoint)
     }
 
+    @Test func checkingANewLocalAddressDoesNotReplaceAConfiguredProvider() async throws {
+        let fixture = ConfigurationWire.self
+        let original = Data(#"{"providers":{"ollama":{"settings":{"baseURL":"http://studio.example:11434/v1"}}}}"#.utf8)
+        try fixture.state.withLock {
+            $0 = try .init()
+            $0.contents = original
+        }
+        let api = try makeAPI()
+        let models = OCLocalModels(api: api, directory: fixture.project)
+        do {
+            _ = try await models.checkAddress(OCLocalRuntime.ollama.defaultAddress, runtime: .ollama)
+            Issue.record("An explicitly configured provider must not be replaced.")
+        } catch let error as OCError {
+            #expect(error.localizedDescription.contains("Nothing was changed"))
+        }
+        fixture.state.withLock {
+            #expect($0.writes == 0)
+            #expect($0.contents == original)
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func checkingAnUnavailableLocalAddressRestoresTheOldSettings(fileExists: Bool) async throws {
+        let fixture = ConfigurationWire.self
+        let original = Data("""
+            {
+              // Keep this comment and the rest of the owner’s settings.
+              "mcp": {}
+            }
+            """.utf8)
+        try fixture.state.withLock {
+            $0 = try .init()
+            $0.contents = fileExists ? original : Data()
+            $0.missingFile = !fileExists
+        }
+        let api = try makeAPI()
+        let models = OCLocalModels(api: api, directory: fixture.project)
+        let found = try await models.checkAddress(OCLocalRuntime.omlx.defaultAddress, runtime: .omlx)
+        #expect(found.isEmpty)
+        try fixture.state.withLock {
+            #expect($0.writes == 2)
+            if fileExists {
+                #expect($0.contents == original)
+            } else {
+                let restored = try OCJSONDocument($0.contents).value
+                #expect(restored == [:])
+            }
+        }
+    }
+
+    private func makeAPI() throws -> OCAPI {
+        let session = URLSessionConfiguration.ephemeral
+        session.protocolClasses = [ConfigurationWire.self]
+        return try OCAPI(baseURL: #require(URL(string: "https://fixture.invalid")), token: "fixture-only",
+                         transport: URLSession(configuration: session))
+    }
+
     @Test(arguments: [true, false])
     func waitsForTheUnscopedConfigToReflectAMutation(adding: Bool) async throws {
         let fixture = ConfigurationWire.self
@@ -59,6 +116,7 @@ private final class ConfigurationWire: URLProtocol {
         var contents: Data
         var previous: OCValue?
         var writes = 0
+        var missingFile = false
         let keepsPrevious: Bool
 
         init(hasServer: Bool = false, keepsPrevious: Bool = false) throws {
@@ -68,6 +126,7 @@ private final class ConfigurationWire: URLProtocol {
         }
 
         mutating func configuration(scoped: Bool) throws -> OCValue {
+            if missingFile { return [["type": "directory", "path": .string(ConfigurationWire.root)]] }
             let current = try OCJSONDocument(contents).value
             let snapshot: OCValue
             if !scoped, let previous {
@@ -104,14 +163,18 @@ private final class ConfigurationWire: URLProtocol {
                 case ("GET", "/api/config", nil), ("GET", "/api/config", Self.project):
                     return (200, try JSONEncoder().encode(state.configuration(scoped: directory != nil)))
                 case ("GET", "/api/fs/read/opencode.jsonc", Self.root):
-                    return (200, state.contents)
+                    return state.missingFile ? (404, Data()) : (200, state.contents)
                 case ("POST", "/api/experimental/fs/write", Self.root):
                     guard query.contains(URLQueryItem(name: "path", value: "opencode.jsonc")),
                           let newContents = try requestBody() else { return (400, Data()) }
                     state.previous = try OCJSONDocument(state.contents).value
                     state.contents = newContents
+                    state.missingFile = false
                     state.writes += 1
                     return (204, Data())
+                case ("GET", "/api/model", Self.project), ("GET", "/api/provider", Self.project):
+                    let value: OCValue = ["data": [], "location": ["directory": .string(Self.project)]]
+                    return (200, try JSONEncoder().encode(value))
                 case ("GET", "/api/mcp", Self.project):
                     let servers = try OCJSONDocument(state.contents).value["mcp"]["servers"].object
                     let rows: [OCValue] = servers.keys.map { ["name": .string($0), "status": ["status": "disabled"]] }

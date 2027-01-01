@@ -155,6 +155,7 @@ private struct OCConnectionDirectory: View {
     @State private var refresh = UUID()
     @State private var pluginRefresh = UUID()
     @State private var pluginState = OCPluginCatalogState()
+    @State private var showsLocalModels = false
     @State private var skillFilter = SkillFilter.all
 
     private enum SkillFilter: String, CaseIterable {
@@ -178,7 +179,8 @@ private struct OCConnectionDirectory: View {
     @State private var keyChecks = OCProviderKeyChecks.shared
     /// A page opened from here hides this one, but its work goes on.
     private var covered: Bool {
-        addDraft != nil || details != nil || skillDetails != nil || provider != nil || plugin != nil || serverPlugin != nil || drivePage != nil
+        addDraft != nil || details != nil || skillDetails != nil || provider != nil || plugin != nil || serverPlugin != nil ||
+            drivePage != nil || showsLocalModels
     }
 
     private var inventory: OCConnectionInventory { .init(api: api, directory: directory) }
@@ -250,6 +252,10 @@ private struct OCConnectionDirectory: View {
             .ocPage($skillDetails, onClose: requestRefresh) { skill in
                 OCConnectionSkillDetails(inventory: inventory, opened: skill, configDirectory: saved.value?.configDirectory)
                     .ocEscapeGoesBack()
+            }
+            .sheet(isPresented: $showsLocalModels, onDismiss: requestRefresh) {
+                OCLocalModelSetup(models: .init(api: api, directory: directory))
+                    .environment(\.duetPalette, palette)
             }
             .ocPage($provider, onClose: requestRefresh) { entry in
                 OCSignIn(isPage: true, api: api, directory: directory, integrationID: entry.id,
@@ -551,6 +557,11 @@ private struct OCConnectionDirectory: View {
                 ProgressView("Checking if you need to sign in…").controlSize(.small)
             }
             if category == .all || category == .providers {
+                if !installedOnly, Self.matchesLocalModels(search) {
+                    Button("Use a local model", systemImage: "desktopcomputer") { showsLocalModels = true }
+                        .buttonStyle(OCConnectionActionStyle())
+                        .accessibilityIdentifier("connections.local-model")
+                }
                 OCProviders(query: search, installedOnly: installedOnly, columns: columns, result: providers,
                             refresh: retryProviders) { provider = $0 }
             }
@@ -871,6 +882,13 @@ private struct OCConnectionDirectory: View {
         issue = nil
         pluginRefresh = UUID()
         refresh = UUID()
+    }
+
+    private static func matchesLocalModels(_ search: String) -> Bool {
+        let words = "local model own computer no account Ollama LM Studio oMLX"
+        return search.split(whereSeparator: \.isWhitespace).allSatisfy {
+            words.localizedStandardContains(String($0))
+        }
     }
 
     private func retryProviders() {

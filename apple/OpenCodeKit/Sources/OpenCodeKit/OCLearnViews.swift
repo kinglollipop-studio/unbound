@@ -868,6 +868,7 @@ struct OCLearnProviderScreen: View {
     let checking: Bool
     var issue: String? = nil
     let onChoose: (String) -> Void
+    let onLocal: () -> Void
     let onOther: () -> Void
     let onLater: () -> Void
     let onHelp: () -> Void
@@ -881,35 +882,37 @@ struct OCLearnProviderScreen: View {
             OCLearnHeroIcon("sparkles")
             OCLearnHeading(String(localized: "Choose your AI"))
             if let connectedNote, !connectedNote.isEmpty { OCLearnSuccess(connectedNote) }
-            OCLearnMutedCopy(String(localized: "One provider is enough. Use an existing plan, or pay by usage. Check your rates before sending."))
+            OCLearnMutedCopy(String(localized: "Run a model on your own computer or sign in to a provider."))
             if checking {
                 OCLearnSpinner(String(localized: "Checking your AI providers…"))
             } else if busy {
                 OCLearnSpinner()
             }
-            if providers.isEmpty && !checking && !busy {
-                OCLearnMutedCopy(String(localized: "This server doesn’t list an AI provider yet. Open connections to add one."))
-            }
             OCLearnCard {
-                ForEach(Array(providers.enumerated()), id: \.element.id) { index, row in
+                OCLearnListRow(
+                    title: String(localized: "Use a local model"), detail: String(localized: "No AI account needed"),
+                    icon: "desktopcomputer", chevron: true, identifier: "learn.local-model", action: onLocal
+                )
+                .disabled(busy)
+                ForEach(providers) { row in
                     OCLearnListRow(
                         title: row.name, detail: row.detail.isEmpty ? nil : row.detail,
                         endLabel: row.ready ? String(localized: "Ready") : String(localized: "Sign in"),
                         endColor: row.ready ? palette.ok : palette.accent,
-                        showDivider: index > 0, identifier: "learn.provider." + row.id,
+                        showDivider: true, identifier: "learn.provider." + row.id,
                         action: { onChoose(row.id) }
                     )
                     .disabled(busy).opacity(busy ? 0.45 : 1)
                 }
                 OCLearnListRow(
-                    title: String(localized: "Use a different provider"), detail: String(localized: "See available connections"),
-                    chevron: true, showDivider: !providers.isEmpty, identifier: "learn.otherProviders", action: onOther
+                    title: String(localized: "Other providers"),
+                    chevron: true, showDivider: true, identifier: "learn.otherProviders", action: onOther
                 )
                 .disabled(busy).opacity(busy ? 0.45 : 1)
             }
             if let issue, !issue.isEmpty { OCLearnIssueLabel(message: issue) }
             OCLearnMutedCopy(
-                String(localized: "Sign-in happens through OpenCode on your private server. Your provider’s plan limits and usage charges apply."),
+                String(localized: "Online providers may charge for usage. Check their rates before sending."),
                 font: .footnote
             )
             OCLearnLinkButton(String(localized: "Not now · keep my draft"), identifier: "learn.notNow", action: onLater)

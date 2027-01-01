@@ -52,6 +52,13 @@ struct OCNotificationWordingTests {
         #expect(OCAlertSetupCopy.relayDetails(pushTopic: distributed.pushTopic) == [OCAlertSetupCopy.serverUnavailable])
     }
 
+    @Test func inChatOfferOnlyShowsOnBuildsWithPushTopic() {
+        let selfBuilt = OCBuildProfile(info: [:], bundleIdentifier: "net.fixture.App")
+        let distributed = OCBuildProfile(info: ["UnboundPushTopic": "net.fixture.App"], bundleIdentifier: "net.fixture.App")
+        #expect(!OCAlertSetupCopy.showsOffer(pushTopic: selfBuilt.pushTopic))
+        #expect(OCAlertSetupCopy.showsOffer(pushTopic: distributed.pushTopic))
+    }
+
     @Test func checklistKeepsPreviousWordingOnBuildsThatCanDeliverAlerts() {
         #expect(OCAlertSetupCopy.notEnabledDetails(pushTopic: "net.fixture.App", device: .phone) == ["Alerts aren’t enabled on this iPhone."])
         #expect(OCAlertSetupCopy.notEnabledDetails(pushTopic: "net.fixture.App", device: .pad) == ["Alerts aren’t enabled on this iPad."])

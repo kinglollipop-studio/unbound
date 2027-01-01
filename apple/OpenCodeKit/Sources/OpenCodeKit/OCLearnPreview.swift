@@ -54,13 +54,13 @@ struct OCLearnPreviewHost: View {
         #endif
         case "provider":
             OCLearnProviderScreen(
-                connectedNote: String(localized: "Private server connected."),
+                connectedNote: String(localized: "Your computer is connected."),
                 providers: [
                     .init(id: "openai", name: "ChatGPT", detail: "Sign in to use this provider", ready: false),
                     .init(id: "claude-agent", name: "Claude", detail: "Sign in to use this provider", ready: false),
                 ],
                 busy: false, checking: false,
-                onChoose: { _ in }, onOther: {}, onLater: {}, onHelp: {})
+                onChoose: { _ in }, onLocal: {}, onOther: {}, onLater: {}, onHelp: {})
         case "sample":
             OCLearnSampleChecklistScreen(place: place, people: $people, checks: checks,
                                          onToggle: { index in

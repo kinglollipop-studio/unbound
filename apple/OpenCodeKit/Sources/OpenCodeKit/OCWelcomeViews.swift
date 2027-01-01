@@ -73,17 +73,26 @@ struct OCWelcomeSignIn: View {
     @Environment(\.openURL) private var openURL
     @State private var accounts: OCWelcomeAccounts?
     @State private var showsProviders = false
+    @State private var showsLocalModels = false
+    @State private var localModel: OCModelOption?
+    @State private var localAfterAccount = false
     @State private var starting = false
     @State private var issue: String?
     @State private var keyChecks = OCProviderKeyChecks.shared
 
     private var auth: OCIntegrationAuth { .init(api: workspace.api, directory: selection.macDirectory) }
 
+    /// A local model picked after signing in is a deliberate override; one
+    /// picked earlier gives way when an account signs in.
+    static func usesLocalModel(_ local: OCModelOption?, chosenAfterAccount: Bool, accountReady: Bool) -> Bool {
+        local != nil && (!accountReady || chosenAfterAccount)
+    }
+
     var body: some View {
         ScrollView {
             VStack(spacing: 28) {
-                OCWelcomeTitle("Sign in to your AI",
-                               detail: "Use the plan you already pay for. One is enough, and you can add more later.")
+                OCWelcomeTitle("Choose your AI",
+                               detail: "Use a model on your own computer or sign in to an AI provider.")
                 if let accounts {
                     VStack(spacing: 0) {
                         OCChatGPTRow(accounts: accounts)
@@ -95,6 +104,22 @@ struct OCWelcomeSignIn: View {
                 }
                 VStack(spacing: 8) {
                     proceed
+                    if let chosen = localModel {
+                        HStack(spacing: 0) {
+                            Button(String(localized: "Local model: \(chosen.name)")) { showsLocalModels = true }
+                                .accessibilityIdentifier("welcome.local-model")
+                            Button("Clear") {
+                                localModel = nil
+                                localAfterAccount = false
+                            }
+                            .accessibilityIdentifier("welcome.local-model.clear")
+                        }
+                        .buttonStyle(OCWelcomeLinkStyle()).disabled(starting)
+                    } else {
+                        Button("Use a local model") { showsLocalModels = true }
+                            .buttonStyle(OCWelcomeLinkStyle()).disabled(starting)
+                            .accessibilityIdentifier("welcome.local-model")
+                    }
                     Button("Use a different provider") { showsProviders = true }
                         .buttonStyle(OCWelcomeLinkStyle()).disabled(starting)
                         .accessibilityIdentifier("welcome.providers")
@@ -119,9 +144,22 @@ struct OCWelcomeSignIn: View {
         }
         .task { await workspace.follow() }
         .onChange(of: keyChecks.revision) { _, _ in reload() }
+        .onChange(of: accounts?.isReady) { _, ready in
+            if ready == true {
+                localModel = nil
+                localAfterAccount = false
+            }
+        }
         .onDisappear {
             accounts?.cancelChatGPT()
             accounts?.cancelClaude()
+        }
+        .sheet(isPresented: $showsLocalModels, onDismiss: reload) {
+            OCLocalModelSetup(models: .init(api: auth.api, directory: auth.directory)) { model in
+                localModel = model
+                localAfterAccount = accounts?.isReady == true
+            }
+            .environment(\.duetPalette, palette)
         }
         .sheet(isPresented: $showsProviders, onDismiss: reload) {
             OCWelcomeProviders(auth: auth).environment(\.duetPalette, palette)
@@ -138,7 +176,7 @@ struct OCWelcomeSignIn: View {
             Text(starting ? "Opening…" : "Continue").frame(width: 240)
         }
         .buttonBorderShape(.capsule).controlSize(.extraLarge)
-        .disabled(starting || accounts?.isReady != true)
+        .disabled(starting || (accounts?.isReady != true && localModel == nil))
         .accessibilityIdentifier("welcome.continue")
         if accounts?.claudeLeads == true { button.buttonStyle(.bordered) } else { button.ocProminent() }
     }
@@ -155,6 +193,32 @@ struct OCWelcomeSignIn: View {
             // Someone who left in the middle may already have the conversation.
             if workspace.sessions.isEmpty {
                 try await workspace.create(title: "General", appearance: .init(icon: "house", color: "blue"))
+            }
+            // A signed-in provider wins over a local choice made before it.
+            let accountReady = accounts?.isReady == true
+            let useLocal = Self.usesLocalModel(localModel, chosenAfterAccount: localAfterAccount, accountReady: accountReady)
+            let local = useLocal ? localModel : nil
+            if localModel != nil, !useLocal {
+                localModel = nil
+                localAfterAccount = false
+            }
+            if let model = local?.reference {
+                let roots = workspace.sessions.filter { $0.parentID == nil && $0.archivedAt == nil }
+                guard let target = roots.first(where: { $0.appearance.primary }) ?? roots.first else {
+                    throw OCError("OpenCode didn’t list a first conversation. Try again.")
+                }
+                if OCModelReference(native: target.model) != model {
+                    let unavailable = String(localized: "Couldn’t use that local model. Check that the model is running, or clear it and choose another.")
+                    guard let sessionDirectory = target.directory else { throw OCError(unavailable) }
+                    let models = OCLocalModels(api: workspace.api, directory: sessionDirectory)
+                    guard try await models.waitFor(model) else { throw OCError(unavailable) }
+                    do {
+                        let updated = try await OCModelClient(api: workspace.api).setSessionModel(model, session: target)
+                        workspace.acceptSession(updated)
+                    } catch {
+                        throw OCError(unavailable)
+                    }
+                }
             }
             selection.finishSetup()
         } catch { issue = OCServerSelection.explain(error) }
