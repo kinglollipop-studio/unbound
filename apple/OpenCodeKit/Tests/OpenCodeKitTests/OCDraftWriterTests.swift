@@ -185,6 +185,52 @@ struct OCDraftWriterTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func aPendingHeldRecoveryKeepsTheFirstObservation(reopensAfterMove: Bool) async throws {
+        let folder = try scratchFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let path = folder.appending(path: "profile/Unsent/draft.json")
+        let started = Mutex(false)
+        let release = DispatchSemaphore(value: 0)
+        let gateExpired = Mutex(false)
+        let writer = OCDraftWriter(path: path) { draft, path in
+            if draft.text == "blocker" {
+                started.withLock { $0 = true }
+                if release.wait(timeout: .now() + .seconds(10)) == .timedOut {
+                    gateExpired.withLock { $0 = true }
+                }
+            }
+            try draft.store(at: path)
+        }
+        defer { release.signal(); writer.drain() }
+        writer.enqueue(.init(text: "blocker"))
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !started.withLock({ $0 }) {
+            try #require(ContinuousClock.now < deadline)
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let held = OCOutgoing(id: "msg_parked", text: "Held words.", files: [])
+        let draft = OCDraftFile(text: "Ordinary draft.", heldReturn: held)
+        let original = OCParkedTakeBack(sessionID: "session-source", observedProjectID: "project_source",
+                                        observedLocation: ["directory": "/fixture/source"], draft: held)
+        let moved = OCParkedTakeBack(sessionID: "session-source", observedProjectID: nil,
+                                     observedLocation: ["directory": "/fixture/destination"], draft: held)
+        let latest = OCDraftFile(text: "Latest ordinary draft.", heldReturn: reopensAfterMove ? held : nil)
+        writer.enqueue(draft, recovery: original)
+        writer.enqueue(latest, recovery: reopensAfterMove ? moved : nil)
+        release.signal()
+        writer.drain()
+        try #require(!gateExpired.withLock { $0 })
+        #expect(try writer.load() == latest)
+        let copies = try OCParkedTakeBack.load(for: path)
+        #expect(copies.count == 1)
+        let recovery = try #require(copies.first)
+        #expect(recovery.sessionID == original.sessionID)
+        #expect(recovery.observedProjectID == original.observedProjectID)
+        #expect(recovery.observedLocation == original.observedLocation)
+        #expect(recovery.draft == original.draft)
+    }
+
     @Test func inactiveRetryDoesNotReplaceANewerAcceptedSnapshot() throws {
         try inScratch { root in
             let blocked = root.appending(path: "blocked")
