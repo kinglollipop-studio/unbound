@@ -186,6 +186,7 @@ final class DirectOpenCodeTests: XCTestCase {
         app.launchArguments = ["-unbound.openCode.selected", "isolated-fixture", "-unbound.openCode.origins", "()"] + arguments
         if !showsFirstDay { app.launchArguments += ["-unbound.setupChecklist.profile", "finished"] }
         app.launch()
+        if ProcessInfo.processInfo.environment["OC_TEST_DUO_UNFOLDED"] == "1" { try requireUnfoldedDuo() }
         if reviewingSettingsOnPad {
             try requireSettingsPortrait("before pairing")
             print("Verified the disposable iPad is in portrait before pairing.")
@@ -238,18 +239,31 @@ final class DirectOpenCodeTests: XCTestCase {
     enum Failure: Error { case missing }
 
     func testSimulatorTrialLaunchesApp() throws {
+        try simulatorTrial(unfolded: false)
+    }
+
+    func testSimulatorTrialLaunchesUnfoldedDuo() throws {
+        try simulatorTrial(unfolded: true)
+    }
+
+    private func requireUnfoldedDuo() throws {
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let frame = self.app.frame
+            return abs(min(frame.width, frame.height) - 669) <= 3 && abs(max(frame.width, frame.height) - 951) <= 3
+        }, object: app)
+        guard XCTWaiter.wait(for: [settled], timeout: 8) == .completed else {
+            capture("duo-window-not-unfolded")
+            XCTFail("The unfolded Duo window should be the 951x669 point inner display, got \(app.frame).")
+            throw Failure.missing
+        }
+        print("Unfolded Duo window: \(app.frame)")
+    }
+
+    private func simulatorTrial(unfolded: Bool) throws {
         continueAfterFailure = false
         app.launchArguments = ["-unbound.openCode.selected", "isolated-fixture", "-unbound.openCode.origins", "()"]
         app.launch()
-        if ProcessInfo.processInfo.environment["OC_TEST_DUO_UNFOLDED"] == "1" {
-            let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                let frame = self.app.frame
-                return abs(min(frame.width, frame.height) - 669) <= 3 && abs(max(frame.width, frame.height) - 951) <= 3
-            }, object: app)
-            XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 8), .completed,
-                           "The unfolded Duo window should be the 951x669 point inner display, got \(app.frame).")
-            print("Unfolded Duo window: \(app.frame)")
-        }
+        if unfolded { try requireUnfoldedDuo() }
         let link = app.secureTextFields["server.link"].firstMatch
         XCTAssertTrue(link.waitForExistence(timeout: 20))
         XCTAssertTrue(link.isHittable)
@@ -446,6 +460,7 @@ final class DirectOpenCodeTests: XCTestCase {
     func testComingBackShowsTheSameLine() async throws {
         let fixture = ProcessInfo.processInfo.environment
         try XCTSkipUnless(fixture["OC_TEST_CHAT_RETURN_PAIR"] != nil, "Use the isolated --chat-return fixture.")
+        let unfolded = fixture["OC_TEST_DUO_UNFOLDED"] == "1"
         // Report every way back, not only the first that fails.
         continueAfterFailure = true
         let log = try XCTUnwrap(fixture["OC_TEST_CHAT_RETURN_LOG"]), other = try XCTUnwrap(fixture["OC_TEST_CHAT_RETURN_OTHER"])
@@ -527,7 +542,15 @@ final class DirectOpenCodeTests: XCTestCase {
             // Nothing happens here. A difference means the measuring itself is off.
             try await check(place + "-control", still, atEnd: atEnd) { try await Task.sleep(for: .seconds(1)) }
             try await check(place + "-left-the-app", still, atEnd: atEnd) {
-                XCUIDevice.shared.press(.home)
+                if unfolded {
+                    // The Duo may ignore a simulated Home press. Open another app and prove it took focus.
+                    let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+                    settings.activate()
+                    XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 8))
+                    XCTAssertNotEqual(app.state, .runningForeground)
+                } else {
+                    XCUIDevice.shared.press(.home)
+                }
                 try await Task.sleep(for: .seconds(3))
                 app.activate()
                 _ = header.waitForExistence(timeout: 10)
@@ -543,6 +566,7 @@ final class DirectOpenCodeTests: XCTestCase {
                 try await Task.sleep(for: .seconds(1))
                 let sideways = try await settled(place + "-sideways")
                 XCTAssertGreaterThan(sideways.size.width, sideways.size.height, "The screen must really turn.")
+                if unfolded { XCTAssertNotEqual(sideways.size, still.size, "The inner window must really turn.") }
                 let line = try atEnd ? XCTUnwrap(still.lines.last) : top(still)
                 let edge = header.frame.maxY + 8, found = sideways.lines.first { $0.marker == line.marker }
                 let result = "RETURN \(place)-sideways: \(line.marker) y=\(found?.y ?? -1) height=\(found?.height ?? -1) edge=\(edge)"

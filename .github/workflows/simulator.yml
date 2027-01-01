@@ -64,7 +64,7 @@ jobs:
     needs: unfold-duo
     if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-simulators'
     runs-on: xcode-27
-    timeout-minutes: 50
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -124,7 +124,22 @@ jobs:
           echo "Selected $PREFIX simulator: $UDID"
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b
+      - name: Build simulator test products
+        id: build
+        working-directory: apple/UnboundApp
+        run: |
+          set -euo pipefail
+          xcodebuild build-for-testing -project Unbound.xcodeproj -scheme Unbound -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -packageCachePath "$RUNNER_TEMP/PackageCache" \
+            -disableAutomaticPackageResolution -jobs 3 CODE_SIGN_IDENTITY=-
+          manifests=("$RUNNER_TEMP"/DerivedData/Build/Products/Unbound_*.xctestrun)
+          test "${#manifests[@]}" -eq 1 && test -f "${manifests[0]}"
+          printf 'SIM_TEST_MANIFEST=%s\n' "${manifests[0]}" >> "$GITHUB_ENV"
       - name: Unfold the iPhone Duo onto its inner display
+        id: unfold
         if: matrix.kind == 'Duo'
         run: |
           set -euo pipefail
@@ -132,17 +147,35 @@ jobs:
           bash .github/scripts/duo_unfold.sh "$UDID" \
             "$RUNNER_TEMP/duo-unfolded-app.png" "$RUNNER_TEMP/displays-app.json" "$RUNNER_TEMP/screenshot-app.txt"
       - name: Run simulator smoke test
-        working-directory: apple/UnboundApp
         env:
-          OC_TEST_DUO_UNFOLDED: ${{ matrix.kind == 'Duo' && '1' || '' }}
+          SMOKE_TEST: ${{ matrix.kind == 'Duo' && 'testSimulatorTrialLaunchesUnfoldedDuo' || 'testSimulatorTrialLaunchesApp' }}
         run: |
+          set -euo pipefail
           UDID=$(cat "$RUNNER_TEMP/device-id")
-          xcodebuild -project Unbound.xcodeproj -scheme Unbound -configuration Debug \
+          xcodebuild test-without-building -xctestrun "$SIM_TEST_MANIFEST" \
             -destination "platform=iOS Simulator,id=$UDID" \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
-            -packageCachePath "$RUNNER_TEMP/PackageCache" \
-            -disableAutomaticPackageResolution -jobs 3 \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            -only-testing:UnboundUITests/DirectOpenCodeTests/testSimulatorTrialLaunchesApp \
-            test
+            -parallel-testing-enabled NO \
+            "-only-testing:UnboundUITests/DirectOpenCodeTests/$SMOKE_TEST"
+      - name: Fetch pinned stock OpenCode for the Duo fixtures
+        id: stock
+        if: matrix.kind == 'Duo' && !cancelled() && steps.unfold.outcome == 'success'
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/opencode-darwin-arm64.zip"
+          curl --fail --silent --show-error --location --retry 2 \
+            https://github.com/anomalyco/opencode/releases/download/v2.6.7/opencode-darwin-arm64.zip \
+            --output "$archive"
+          printf '%s  %s\n' d9e33dc8611784f98bfdf290a43fa3cd08c6c3da81e241bea583fe09c728ce51 "$archive" | shasum -a 256 --check
+          unzip -q "$archive" -d "$RUNNER_TEMP/stock-opencode"
+      - name: Run question choice on the unfolded Duo
+        if: matrix.kind == 'Duo' && !cancelled() && steps.stock.outcome == 'success'
+        run: |
+          python3 -IB .github/scripts/run_simulator_flow.py question-choice \
+            "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$(cat "$RUNNER_TEMP/device-id")" \
+            "$RUNNER_TEMP/question-choice"
+      - name: Run chat return on the unfolded Duo
+        if: matrix.kind == 'Duo' && !cancelled() && steps.stock.outcome == 'success'
+        run: |
+          python3 -IB .github/scripts/run_simulator_flow.py chat-return \
+            "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$(cat "$RUNNER_TEMP/device-id")" \
+            "$RUNNER_TEMP/chat-return"
