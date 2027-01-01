@@ -1246,14 +1246,37 @@ private struct OCColumnDock: View {
     let badge: (DuetTab) -> Int
     /// How far below the content the dock reaches where nothing is in its way.
     let drop: CGFloat
+    /// The conversation whose overlay must keep clear of these buttons and the camera.
+    let chat: String
 
     var body: some View {
         GeometryReader { column in
             let limit = camera(in: column)
+            let regions = occlusions(in: column)
             DuetVerticalFloatingDock(selection: $selection, badge: badge, compact: limit != nil)
+                .ocWatchBounds(.rail, in: chat, when: !chat.isEmpty)
                 .frame(width: column.size.width, height: column.size.height, alignment: .bottom)
                 .offset(y: limit.map { $0 - column.size.height } ?? drop)
+                .overlay(alignment: .topLeading) {
+                    ForEach(Array(regions.enumerated()), id: \.offset) { _, frame in
+                        Color.clear
+                            .frame(width: frame.width, height: frame.height)
+                            .ocWatchBounds(.occlusion, in: chat, when: !chat.isEmpty)
+                            .position(x: frame.midX, y: frame.midY)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
         }
+    }
+
+    private func occlusions(in column: GeometryProxy) -> [CGRect] {
+        #if os(iOS)
+        guard #available(iOS 27.1, *) else { return [] }
+        return column.reservedRegions(kind: .occlusion).map(\.frame)
+        #else
+        return []
+        #endif
     }
 
     /// Where the camera begins, when it is low enough to meet the dock.
@@ -1375,6 +1398,8 @@ struct OCWorkbench: View {
             let tuckedSidebar = canShowSidebarBeside && compactChatEditing
             let fitsSidebar = canShowSidebarBeside && !tuckedSidebar
             let visible = fitsSidebar && !collapsed
+            let chatDockEdges = (visible || (showProgress && insideTask) ? HorizontalEdge.Set.leading : [])
+                .union(paneBeside || taskBeside || (besideChat && workspace.boardThread != nil) ? .trailing : [])
             let drawerWidth = min(352, geo.size.width * 0.88)
             ZStack(alignment:.leading) {
                 HStack(spacing:0) {
@@ -1403,6 +1428,7 @@ struct OCWorkbench: View {
                         if showDock {
                             DuetFloatingTabBar(selection:dockSelection,badge:badge)
                                 .frame(maxWidth:530)
+                                .ocWatchBounds(.dock, in: workspace.activeID ?? "", when: workspace.activeID != nil)
                         }
                     }
                     if besideChat, let thread = workspace.boardThread {
@@ -1428,6 +1454,7 @@ struct OCWorkbench: View {
                             Spacer()
                             DuetVerticalFloatingDock(selection:dockSelection,badge:badge)
                                 .padding(.bottom,14).padding(.trailing,12)
+                                .ocWatchBounds(.rail, in: workspace.activeID ?? "", when: workspace.activeID != nil)
                         }
                     }
                 }
@@ -1493,7 +1520,8 @@ struct OCWorkbench: View {
                 }
                 .overlay(alignment: .trailing) {
                     if showRail && sideStatus {
-                        OCColumnDock(selection: dockSelection, badge: badge, drop: min(14, geo.safeAreaInsets.bottom - 21))
+                        OCColumnDock(selection: dockSelection, badge: badge, drop: min(14, geo.safeAreaInsets.bottom - 21),
+                                     chat: workspace.activeID ?? "")
                             .frame(width: geo.safeAreaInsets.trailing)
                             .offset(x: geo.safeAreaInsets.trailing)
                     }
@@ -1562,7 +1590,8 @@ struct OCWorkbench: View {
             })
             #endif
             // Outside the edge swipe, so moving the window never opens the sidebar.
-            .ocWatchWindow(app: app, workspace: workspace)
+            .ocWatchWindow(app: app, workspace: workspace, edgeInsets: geo.safeAreaInsets,
+                           chatDockEdges: chatDockEdges, dockChatID: taskBeside ? workspace.taskVisit?.origin.id : nil)
             .onChange(of: touching) { _, touching in
                 // The system can end a touch without telling the gesture.
                 if !touching && pulling { settleDrawer(open: (pull.open ?? 0) > OCDrawerPull.commitProgress) }

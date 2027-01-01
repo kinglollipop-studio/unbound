@@ -25,7 +25,41 @@ private let geometry = OCWatchMotionGeometry(room: CGSize(width: 390, height: 76
     #expect(release(-20, 625) == nil)
     #expect(release(-20, -625) == .left)
     let quiet = geometry.release(at: CGPoint(x: 174, y: 150), velocity: CGSize(width: 625, height: 0), reduceMotion: true)
-    #expect(quiet.edge == .right && quiet.point.x == 358)
+    #expect(quiet.edge == .right && quiet.point.x == 390 - OCWatchMotionGeometry.strip)
+}
+
+@Test func inwardFlightStartsAtThePhysicalTabEvenOutsideTheChat() {
+    let bounds = CGRect(x: -42, y: 0, width: 544, height: 550)
+    let geometry = OCWatchMotionGeometry(room: CGSize(width: 460, height: 550),
+                                         window: CGSize(width: 280, height: 175), edgeBounds: bounds)
+    let tab = CGRect(x: bounds.maxX - OCWatchMotionGeometry.strip, y: 120,
+                     width: OCWatchMotionGeometry.strip, height: 68)
+    let parked = geometry.edgeOrigin(.right, tab: tab)
+    let sliver = geometry.visiblePortion(of: parked, tabHeight: tab.height)
+    #expect(sliver == tab)
+
+    let left = CGRect(x: bounds.minX, y: 245, width: OCWatchMotionGeometry.strip, height: 68)
+    #expect(geometry.visiblePortion(of: geometry.edgeOrigin(.left, tab: left), tabHeight: left.height) == left)
+    #expect(geometry.visiblePortion(of: CGPoint(x: 8, y: 8), tabHeight: tab.height)
+            == CGRect(x: 8, y: 8, width: 280, height: 175))
+}
+
+@Test func verticalDockDragDoesNotBecomeAPicturePullAndCrossingCancelsIt() {
+    let dock = OCWatchDockGeometry(room: CGSize(width: 420, height: 500))
+    #expect(dock.pull(from: .right, by: CGSize(width: -30, height: 19)) == nil)
+    #expect(dock.pull(from: .right, by: CGSize(width: -420, height: 0)) == nil)
+    #expect(dock.pull(from: .left, by: CGSize(width: 20, height: 5)) == 20)
+    #expect(dock.restorePull(from: .right, by: CGSize(width: -27, height: 0)) == false)
+    #expect(dock.restorePull(from: .right, by: CGSize(width: -28, height: 0)))
+}
+
+@Test func thePictureFillsAvailableRoomWithoutSquashingItsSource() {
+    #expect(OCWatchPictureSize.fit(aspect: 2, preferredWidth: 350, room: CGSize(width: 580, height: 500))
+            == CGSize(width: 350, height: 175))
+    #expect(OCWatchPictureSize.fit(aspect: 2, preferredWidth: 350, room: CGSize(width: 480, height: 170))
+            == CGSize(width: 308, height: 154))
+    // Keep a useful target rather than making a tiny window jump out above a keyboard.
+    #expect(OCWatchPictureSize.fit(aspect: 1.6, preferredWidth: 286, room: CGSize(width: 390, height: 60)).width == 236)
 }
 
 enum WatchTabViewport: CaseIterable, Sendable {
@@ -76,6 +110,8 @@ func aTuckedWatchCrossesToTheOtherEdgeWithoutPullingOpen(_ viewport: WatchTabVie
     let first = spring.point(at: 10.0001)
     #expect(abs((first.x - origin.x) / 0.0001 - 500) < 2)
     #expect(abs((first.y - origin.y) / 0.0001 + 200) < 2)
+    #expect(spring.velocity(at: 10) == CGSize(width: 500, height: -200))
+    #expect(spring.velocity(at: 11) == .zero)
     #expect(spring.point(at: 11) == CGPoint(x: 138, y: 127))
 }
 

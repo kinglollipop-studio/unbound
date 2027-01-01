@@ -3,12 +3,16 @@ import SwiftUI
 
 extension EnvironmentValues {
     @Entry var ocWatchKeyboardVisible = false
+    /// Lets hosted tests exercise assistive controls without changing system settings.
+    @Entry var ocWatchAssistiveControls: Bool? = nil
 }
 
 extension View {
     /// Float a current picture above the chat without changing its layout.
-    func ocWatchWindow(app: OpenCodeApplication, workspace: OCWorkspace) -> some View {
-        OCWatchWindow(app: app, workspace: workspace, content: self)
+    func ocWatchWindow(app: OpenCodeApplication, workspace: OCWorkspace, edgeInsets: EdgeInsets = .init(),
+                       chatDockEdges: HorizontalEdge.Set = [], dockChatID: String? = nil) -> some View {
+        OCWatchWindow(app: app, workspace: workspace, edgeInsets: edgeInsets, chatDockEdges: chatDockEdges,
+                      dockChatID: dockChatID, content: self)
     }
 
     /// The Mac shows the server's Chrome inside the Computer page, beside the sidebar.
@@ -37,6 +41,9 @@ private struct OCWatchPreviewID: Hashable {
 private struct OCWatchWindow<Content: View>: View {
     let app: OpenCodeApplication
     let workspace: OCWorkspace
+    let edgeInsets: EdgeInsets
+    let chatDockEdges: HorizontalEdge.Set
+    let dockChatID: String?
     let content: Content
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.ocWatchKeyboardVisible) private var keyboardVisible
@@ -55,7 +62,11 @@ private struct OCWatchWindow<Content: View>: View {
     @State private var retry = 0
     @State private var mountGeneration = UUID()
     @State private var picked: OCWatchPreviewID?
-    @State private var pickedDirection: Int?
+    @State private var cycleHandoff: CycleHandoff?
+    @State private var displayedFrame: CycleFrame?
+    @State private var cycleArrival: CycleFrame?
+    @State private var cycleControlsUntil: Date?
+    @State private var cyclePanelAspect: CGFloat?
     @State private var picking: OCWatchPickerPresentation?
     @State private var afterPicker: OCWatchRoster.Entry?
     @State private var openShared: OCWatchRoster.Entry?
@@ -154,6 +165,16 @@ private struct OCWatchWindow<Content: View>: View {
 
     private var candidate: OCWatchRoster.Entry? {
         guard showsOverlay else { return nil }
+        if !putAway, let handoff = cycleHandoff, handoff.chat == chat, handoff.originID.scope == workspace.api.scopeID,
+           !cycleOriginWasDeleted(handoff) {
+            if let origin = availableEntries.first(where: { previewID($0) == handoff.originID }) { return origin }
+            if handoff.image != nil {
+                var last = handoff.origin
+                last.broadcasting = false
+                last.mayOpen = false
+                return last
+            }
+        }
         if !putAway, let restored, restored.chat == chat {
             if let entry = availableEntries.first(where: { restored.matches(previewID($0)) }) { return entry }
             if let held = heldPicture, restored.matches(held.id) { return held.entry }
@@ -212,11 +233,21 @@ private struct OCWatchWindow<Content: View>: View {
         return failures[previewID(entry)] ?? (canPreview(entry) ? nil : "No current picture of this screen.")
     }
 
-    private var width: CGFloat {
+    private func preferredWidth(in room: OCWatchOverlayRoom, landscape: Bool) -> CGFloat {
         #if os(iOS)
-        UIDevice.current.userInterfaceIdiom == .pad ? 320 : 236
+        if UIDevice.current.userInterfaceIdiom == .pad { return 388 }
+        return landscape && room.messageArea.width >= 520 ? 350 : 286
         #else
-        340
+        return 400
+        #endif
+    }
+
+    private func minimumWidth(in room: OCWatchOverlayRoom) -> CGFloat {
+        guard room.messageArea.width >= 500 else { return 236 }
+        #if os(iOS)
+        return UIDevice.current.userInterfaceIdiom == .pad ? 320 : 236
+        #else
+        return 340
         #endif
     }
 
@@ -225,9 +256,10 @@ private struct OCWatchWindow<Content: View>: View {
             GeometryReader { geometry in
                 let viewport = CGRect(origin: .zero, size: geometry.size)
                 let active = allBounds[chat]
-                let origin = workspace.shownOrigin.flatMap { allBounds[$0.id] }
-                if showsOverlay, let bounds = active?[.chat] != nil ? active : origin, bounds[.chat] != nil {
-                    let room = OCWatchOverlayRoom(in: viewport, parts: bounds, geometry: geometry)
+                let origin = (dockChatID ?? workspace.shownOrigin?.id).flatMap { allBounds[$0] }
+                if showsOverlay, let bounds = previewBounds(active: active, origin: origin) {
+                    let room = OCWatchOverlayRoom(in: viewport, parts: bounds, geometry: geometry,
+                                                  edgeInsets: edgeInsets, chatDockEdges: chatDockEdges)
                     previews(in: room, landscape: viewport.width > viewport.height)
                 }
             }
@@ -236,15 +268,25 @@ private struct OCWatchWindow<Content: View>: View {
             if !visible { keyboardSpace = KeyboardSpace() }
         }
         .background { loadStills }
+        .background { cycleLoader }
         .onChange(of: input, initial: true) { _, input in
             previous = input
             selection.update(entries.map(\.id), requests: input.requests)
+            if let handoff = cycleHandoff {
+                if cycleOriginWasDeleted(handoff) {
+                    cycleHandoff = nil
+                } else if cycleTarget == nil {
+                    cycle(handoff.direction)
+                }
+            }
         }
         .onChange(of: availableEntries, initial: true) { _, available in
             let active = Set(available.map(previewID))
             failures = failures.filter { active.contains($0.key) }
             if let picked, !active.contains(picked) { clearChoice() }
             if let resumeLive, !active.contains(resumeLive) { self.resumeLive = nil }
+            if let cycleArrival, !hasCurrentBroadcast(cycleArrival, in: available) { self.cycleArrival = nil }
+            if let displayedFrame, !hasCurrentBroadcast(displayedFrame, in: available) { self.displayedFrame = nil }
             pictures = pictures.filter { active.contains($0.key) }
             failedStills.formIntersection(Set(available.compactMap(stillID)))
         }
@@ -263,12 +305,25 @@ private struct OCWatchWindow<Content: View>: View {
             mountGeneration = UUID()
             if live != id { live = nil }
             if reconnecting != id { reconnecting = nil }
+            if displayedFrame?.id != id { displayedFrame = nil }
+            if cycleArrival?.id != id { cycleArrival = nil }
         }
         .onChange(of: chat) { _, _ in
             restored = nil
             queuedRestore = false
             live = nil
             reconnecting = nil
+            cycleHandoff = nil
+            displayedFrame = nil
+            cycleArrival = nil
+            cycleControlsUntil = nil
+            cyclePanelAspect = nil
+        }
+        .onChange(of: showsOverlay) { _, showing in
+            if !showing { stopCycling() }
+        }
+        .onChange(of: putAway) { _, hidden in
+            if hidden { stopCycling() }
         }
         .onChange(of: workspace.takeoverAsks, initial: true) { _, asks in
             for ask in asks { watch.readOwner(ask.sessionID) }
@@ -317,12 +372,30 @@ private struct OCWatchWindow<Content: View>: View {
         var tucked = false
     }
 
+    private func previewBounds(active: OCWatchChatBounds.Parts?, origin: OCWatchChatBounds.Parts?) -> OCWatchChatBounds.Parts? {
+        // A task in the right pane may be the active conversation, but the
+        // floating window and its tuck motion still belong to the chat beside it.
+        if dockChatID == nil, active?[.chat] != nil { return active }
+        guard var origin, origin[.chat] != nil else { return active?[.chat] != nil ? active : nil }
+        let obstructions: [OCWatchChatBounds.Part] = [.rail, .dock, .occlusion]
+        for part in obstructions where origin[part] == nil { origin[part] = active?[part] }
+        if dockChatID != nil, origin[.pendingDecision] == nil {
+            origin[.pendingDecision] = active?[.pendingDecision]
+        }
+        return origin
+    }
+
     private func previews(in room: OCWatchOverlayRoom, landscape: Bool) -> some View {
         let entry = candidate
         let id = entry.map(previewID)
-        let width = min(width, room.messageArea.width < 500 ? 236 : width)
         let measured = room.pictureArea
-        let picture = CGSize(width: width, height: (width * 0.625).rounded())
+        // Keep the panel's footprint through a cycle, even if the next frame
+        // has a different aspect. The image fits inside it without stretching.
+        let aspect = cyclePanelAspect ?? pictureAspect(id)
+        let availableHeight = keyboardVisible ? min(measured.height, keyboardSpace.height ?? measured.height) : measured.height
+        let picture = OCWatchPictureSize.fit(aspect: aspect, preferredWidth: preferredWidth(in: room, landscape: landscape),
+                                             minimumWidth: minimumWidth(in: room),
+                                             room: CGSize(width: measured.width, height: availableHeight))
         let spaceFits = room.fits(picture)
         let keyboardTuck = keyboardVisible && keyboardSpace.tucked
         let fits = spaceFits && !room.hasDecision && !keyboardTuck
@@ -332,7 +405,7 @@ private struct OCWatchWindow<Content: View>: View {
         let heldHeight = max(keyboardSpace.height ?? measured.height, picture.height + 2 * OCWatchSpot.margin)
         let area = CGRect(x: measured.minX, y: measured.minY, width: measured.width,
                           height: keyboardVisible ? min(measured.height, heldHeight) : measured.height)
-        let ownerOpened = id.map { restored?.matches($0, in: chat) == true } == true
+        let ownerOpened = id.map { restored?.matches($0, in: chat) == true || cycleHandoff?.originID == $0 } == true
         let hasPicture = workspace.isOnline && entry.map(ready) == true
         let visible = !tucked && (hasPicture || ownerOpened)
         let target = tabTarget
@@ -344,19 +417,32 @@ private struct OCWatchWindow<Content: View>: View {
         let preferredEdge = dockEdge(landscape: landscape)
         let otherEdge: OCWatchEdge = preferredEdge.right ? .left : .right
         let edge = room.tabLane(on: preferredEdge) != nil ? preferredEdge : otherEdge
+        let lane = room.tabLane(on: edge)
+        let dockFrame = lane.map {
+            dockGeometry(in: $0, width: room.tabBounds.width)
+                .face(in: $0, edge: edge, heightFraction: dockHeight(landscape: landscape))
+                .offsetBy(dx: -area.minX, dy: -area.minY)
+        }
         let waitingForRoom = queuedRestore && !fits && target != nil
+        let needsAttention = needsYou
+        let readyCount = entries.count(where: ready)
+        let edges = CGRect(x: room.tabBounds.minX, y: room.messageArea.minY,
+                           width: room.tabBounds.width, height: room.messageArea.height)
         return ZStack(alignment: .topLeading) {
             if let entry, room.messageArea.width >= OCWatchMotionGeometry.target {
                 let mount = PreviewMount(id: previewID(entry), chat: chat, retry: retry, generation: mountGeneration)
                 // Keep the same selected player mounted through a temporary tuck.
                 // Its completion can qualify a picture for the tab before there's room to show it.
                 float(entry, mount: mount, visible: visible, ownerOpened: ownerOpened, tucked: tucked, dockEdge: edge,
-                      landscape: landscape, width: width)
-                    .frame(width: area.width, height: area.height)
-                    .clipped()
-                    .offset(x: area.minX, y: area.minY)
-                    .allowsHitTesting(visible)
-                    .accessibilityHidden(!visible)
+                      landscape: landscape, size: picture, placement: area, dockFrame: dockFrame,
+                      edgeBounds: edges.offsetBy(dx: -area.minX, dy: -area.minY), showsTab: showTab,
+                      readyCount: readyCount, needsAttention: needsAttention) { actions in
+                    if let lane {
+                        dockTab(target, lane: lane, width: room.tabBounds.width, edge: edge, landscape: landscape,
+                                fits: fits, hasDecision: room.hasDecision, waitingForRoom: waitingForRoom,
+                                faceOpacity: actions.faceOpacity, pullChanged: actions.changed, pullReleased: actions.released)
+                    }
+                }
                     .task(id: PreviewDeadline(mount: mount, reconnecting: reconnecting == mount.id,
                                                ownerOpened: ownerOpened, online: workspace.isOnline)) {
                         let timeout = ownerOpened ? 5 : reconnecting == previewID(entry) ? 12 : 7
@@ -367,9 +453,8 @@ private struct OCWatchWindow<Content: View>: View {
                         failed(entry, reconnecting == previewID(entry) ? "Lost contact with the screen."
                                : "Couldn’t connect to the screen.")
                     }
-            }
-            if showTab, let lane = room.tabLane(on: edge) {
-                dockTab(target, lane: lane, width: room.messageArea.width, edge: edge, landscape: landscape,
+            } else if showTab, let lane {
+                dockTab(target, lane: lane, width: room.tabBounds.width, edge: edge, landscape: landscape,
                         fits: fits, hasDecision: room.hasDecision, waitingForRoom: waitingForRoom)
             }
         }
@@ -401,9 +486,11 @@ private struct OCWatchWindow<Content: View>: View {
                         pictures[previewID(entry)] = DecodedStill(id: identity, image: image)
                         remember(image, of: entry, received: identity.received)
                         if picked == previewID(entry) { clearChoice() }
+                        if cycleTarget.map(previewID) == previewID(entry) { finishCycle(at: entry) }
                     } else {
                         failedStills.insert(identity)
                         failedChoice(entry)
+                        if let handoff = cycleHandoff, handoff.target == previewID(entry) { cycle(handoff.direction) }
                     }
                 }
                 .id(identity)
@@ -429,16 +516,29 @@ private struct OCWatchWindow<Content: View>: View {
         else { portraitRight = edge.right; portraitHeight = height }
     }
 
+    private func dockHeight(landscape: Bool) -> Double {
+        landscape ? landscapeHeight : portraitHeight
+    }
+
+    private func dockGeometry(in lane: CGRect, width: CGFloat) -> OCWatchDockGeometry {
+        OCWatchDockGeometry(room: CGSize(width: width, height: lane.height),
+                            length: min(lane.height, OCWatchDockGeometry.tabHeight))
+    }
+
     private func dockTab(_ entry: OCWatchRoster.Entry?, lane: CGRect, width: CGFloat, edge: OCWatchEdge,
-                         landscape: Bool, fits: Bool, hasDecision: Bool, waitingForRoom: Bool) -> some View {
+                         landscape: Bool, fits: Bool, hasDecision: Bool, waitingForRoom: Bool,
+                         faceOpacity: Double = 1,
+                         pullChanged: @escaping (OCWatchEdgePull?) -> Void = { _ in },
+                         pullReleased: @escaping (OCWatchEdgePull, Bool) -> Void = { _, _ in }) -> some View {
         OCWatchDockTab(room: CGSize(width: width, height: lane.height), edge: edge,
-                       heightFraction: landscape ? landscapeHeight : portraitHeight,
+                       heightFraction: dockHeight(landscape: landscape),
                        name: entry.map(name) ?? "Watch", count: entries.count(where: ready),
                        waiting: needsYou, restore: { restoreFromArrow(fits: fits, hasDecision: hasDecision) },
                        move: { edge, height in
             setDock(edge, height: height, landscape: landscape)
         }, length: min(lane.height, OCWatchDockGeometry.tabHeight), canPullOut: putAway,
-                       queued: waitingForRoom, queuedForDecision: hasDecision)
+                       queued: waitingForRoom, queuedForDecision: hasDecision, faceOpacity: faceOpacity,
+                       pullChanged: pullChanged, pullReleased: { pull, restores in pullReleased(pull, restores && fits) })
         .offset(x: lane.minX, y: lane.minY)
     }
 
@@ -447,6 +547,7 @@ private struct OCWatchWindow<Content: View>: View {
             // If the composer or a card is in the way, the normal fit check
             // keeps this tucked until the picture has room. Never open a sheet.
             clearChoice()
+            stopCycling()
             restored = PresentedPicture(chat: chat, id: previewID(target))
             queuedRestore = !fits
             putAway = false
@@ -511,14 +612,16 @@ private struct OCWatchWindow<Content: View>: View {
         retry += 1
     }
 
-    private func float(_ entry: OCWatchRoster.Entry, mount: PreviewMount, visible: Bool, ownerOpened: Bool, tucked: Bool, dockEdge: OCWatchEdge,
-                       landscape: Bool, width: CGFloat) -> some View {
+    private func float<Dock: View>(_ entry: OCWatchRoster.Entry, mount: PreviewMount, visible: Bool, ownerOpened: Bool,
+                                  tucked: Bool, dockEdge: OCWatchEdge, landscape: Bool, size: CGSize, placement: CGRect,
+                                  dockFrame: CGRect?, edgeBounds: CGRect, showsTab: Bool, readyCount: Int, needsAttention: Bool,
+                                  @ViewBuilder dock: @escaping (OCWatchDockActions) -> Dock) -> some View {
         let id = mount.id
-        let remembered = heldPicture.flatMap { $0.id == id ? $0.image : nil }
-        let picture = pictures[id]?.image ?? (entry.screen == nil ? remembered : nil)
+        let remembered = imageForPresentation(id)
+        let picture = entry.screen == nil ? remembered : nil
         let count = entries.count(where: ready)
         let attention = Set(entries.flatMap(\.attention))
-        let hasChoices = entries.count > 1
+        let hasChoices = workspace.isOnline && entries.count > 1 && (ready(entry) || remembered != nil)
         let switches = hasChoices || entry.screen != nil
             ? OCWatchSwitches(name: name(entry), count: count, canCycle: hasChoices,
                               attention: attention.sorted().map(name),
@@ -527,20 +630,25 @@ private struct OCWatchWindow<Content: View>: View {
                                   else { showPicker(displaying: entry.id) }
                               }, choose: { showPicker(displaying: entry.id) }, cycle: cycle)
             : nil
-        return OCWatchFloat(width: width,
-                            tucked: tucked, dockEdge: dockEdge, tuckAt: { edge in
-                                setDock(edge, height: landscape ? landscapeHeight : portraitHeight, landscape: landscape)
+        return OCWatchFloat(size: size, placement: placement, visible: visible, tucked: tucked, dockEdge: dockEdge, dockFrame: dockFrame,
+                            edgeBounds: edgeBounds, showsTab: showsTab, manualTuck: putAway,
+                            readyCount: readyCount, needsAttention: needsAttention,
+                            tuckAt: { edge in
+                                setDock(edge, height: dockHeight(landscape: landscape), landscape: landscape)
                                 putAway = true
-                            }, cycle: hasChoices && visible ? cycle : nil) {
+                            }, cycle: hasChoices && visible ? cycle : nil, dock: dock) { moving in
             OCWatchCard(entry: entry, name: name(entry), watch: watch, workspace: workspace, serverName: serverName,
-                        directory: directory, width: width, identity: watch.attribution(for: entry),
-                        switches: switches, visible: visible, thumbnail: picture,
-                        ownerOpened: ownerOpened, tucked: tucked, ended: ended(entry),
+                        directory: directory, width: size.width, height: size.height, identity: watch.attribution(for: entry),
+                        switches: switches, visible: visible || moving, thumbnail: picture,
+                        ownerOpened: ownerOpened || moving, tucked: tucked, ended: ended(entry),
                         lastPicture: remembered,
                         connectionFailure: failures[id],
+                        revealThrough: cycleControlsUntil,
                         retryPreview: { retryPreview(entry) },
                         didCapture: { image in
                             guard owns(mount) else { return }
+                            displayedFrame = CycleFrame(id: id, entry: entry, image: image)
+                            if cycleArrival?.id == id { cycleArrival = nil }
                             remember(image, of: entry, received: .now)
                         },
                         open: { openDetail(entry) }, openPicker: { showPicker(displaying: entry.id) },
@@ -590,7 +698,6 @@ private struct OCWatchWindow<Content: View>: View {
 
     private func failedChoice(_ entry: OCWatchRoster.Entry) {
         if picked == previewID(entry) {
-            if let pickedDirection { resumeCycling(from: entry, direction: pickedDirection) }
             clearChoice()
             openDetail(entry)
         }
@@ -625,36 +732,175 @@ private struct OCWatchWindow<Content: View>: View {
         let image: CGImage
     }
 
-    private func clearChoice() {
-        picked = nil
-        pickedDirection = nil
-    }
+    private struct CycleFrame {
+        let id: OCWatchPreviewID
+        let entry: OCWatchRoster.Entry
+        let image: CGImage
 
-    private func resumeCycling(from entry: OCWatchRoster.Entry, direction: Int) {
-        var next = roster
-        next.choose(entry.id)
-        for _ in 0..<next.ids.count {
-            next.cycle(direction)
-            if let id = next.selected, entries.contains(where: { $0.id == id && issue($0) == nil }) {
-                selection = next
-                return
-            }
+        func matches(_ current: OCWatchRoster.Entry) -> Bool {
+            entry.use?.id == current.use?.id && entry.use?.surfaceBeganWith == current.use?.surfaceBeganWith
         }
     }
 
-    private func cycle(_ direction: Int) {
-        var next = roster
-        if let candidate { next.choose(candidate.id) }
-        next.cycle(direction)
-        if let entry = entries.first(where: { $0.id == next.selected }) { choose(entry, direction: direction) }
+    private func hasCurrentBroadcast(_ frame: CycleFrame, in entries: [OCWatchRoster.Entry]) -> Bool {
+        entries.contains { previewID($0) == frame.id && $0.broadcasting && frame.matches($0) }
     }
 
-    private func choose(_ entry: OCWatchRoster.Entry, direction: Int? = nil) {
+    /// Cycle changes what is being prepared, not what the float is showing.
+    private struct CycleHandoff {
+        let chat: String
+        let origin: OCWatchRoster.Entry
+        let originID: OCWatchPreviewID
+        let image: CGImage?
+        let started: Date
+        var order: [String]
+        var target: OCWatchPreviewID
+        var direction: Int
+        var attempt = UUID()
+        var skipped: Set<OCWatchPreviewID> = []
+    }
+
+    private func imageForPresentation(_ id: OCWatchPreviewID) -> CGImage? {
+        if let picture = pictures[id] { return picture.image }
+        if let cycleHandoff, cycleHandoff.originID == id, let image = cycleHandoff.image,
+           !cycleOriginWasDeleted(cycleHandoff) { return image }
+        if let held = heldPicture, held.id == id { return held.image }
+        if let cycleArrival, cycleArrival.id == id, hasCurrentBroadcast(cycleArrival, in: entries) {
+            return cycleArrival.image
+        }
+        return nil
+    }
+
+    private func pictureAspect(_ id: OCWatchPreviewID?) -> CGFloat {
+        id.flatMap(imageForPresentation).map { CGFloat($0.width) / CGFloat($0.height) } ?? 1.6
+    }
+
+    private func cycleOriginWasDeleted(_ handoff: CycleHandoff) -> Bool {
+        guard let session = handoff.origin.use?.id, let deleted = watch.log.recentDeletions[session] else { return false }
+        return deleted >= handoff.started
+    }
+
+    private func clearChoice() {
+        picked = nil
+    }
+
+    private var cycleTarget: OCWatchRoster.Entry? {
+        guard let handoff = cycleHandoff, handoff.chat == chat, !putAway, workspace.isOnline, showsOverlay else { return nil }
+        return entries.first { previewID($0) == handoff.target && canCycleTo($0) }
+    }
+
+    private func canCycleTo(_ entry: OCWatchRoster.Entry) -> Bool {
+        !ended(entry) && canPreview(entry) && issue(entry) == nil
+    }
+
+    private func cycle(_ direction: Int) {
+        guard !putAway, workspace.isOnline, showsOverlay, let origin = cycleHandoff?.origin ?? candidate else {
+            cycleHandoff = nil
+            return
+        }
+        let originID = previewID(origin)
+        let roster = roster
+        let known = cycleHandoff?.order ?? roster.ids
+        let order = known + roster.ids.filter { !known.contains($0) }
+        guard !order.isEmpty else { cycleHandoff = nil; return }
+        let anchor = cycleHandoff?.target.entry ?? origin.id
+        let anchorIndex = order.firstIndex(of: anchor)
+        let start = anchorIndex ?? roster.selected.flatMap { order.firstIndex(of: $0) } ?? 0
+        let step = direction < 0 ? order.count - 1 : 1
+        let attempts = anchorIndex == nil ? order.count : order.count - 1
+        for distance in 0..<attempts {
+            let key = order[(start + step * (distance + 1)) % order.count]
+            if key == origin.id {
+                if entries.contains(where: { $0.id == key && canCycleTo($0) }) { break }
+                continue
+            }
+            guard let next = entries.first(where: { $0.id == key && canCycleTo($0)
+                && cycleHandoff?.skipped.contains(previewID($0)) != true }) else { continue }
+            clearChoice()
+            let id = previewID(next)
+            if cyclePanelAspect == nil { cyclePanelAspect = pictureAspect(originID) }
+            if ready(next) {
+                finishCycle(at: next)
+                return
+            }
+            if var handoff = cycleHandoff {
+                handoff.target = id
+                handoff.order = order
+                handoff.direction = direction
+                handoff.attempt = UUID()
+                cycleHandoff = handoff
+            } else {
+                let original = imageForPresentation(originID) ?? displayedFrame.flatMap {
+                    live == originID && $0.id == originID && $0.matches(origin) ? $0.image : nil
+                }
+                restored = PresentedPicture(chat: chat, id: originID)
+                cycleHandoff = CycleHandoff(chat: chat, origin: origin, originID: originID, image: original,
+                                             started: .now, order: order, target: id, direction: direction)
+            }
+            return
+        }
+        cycleHandoff = nil
+    }
+
+    private func finishCycle(at entry: OCWatchRoster.Entry) {
+        let id = previewID(entry)
+        cycleHandoff = nil
+        clearChoice()
+        restored = PresentedPicture(chat: chat, id: id)
+        selection = roster
+        selection.choose(entry.id)
+        if resumeLive != id { resumeLive = nil }
+        cycleControlsUntil = .now.addingTimeInterval(3)
+    }
+
+    private var cycleLoader: some View {
+        ZStack {
+            if let attempt = cycleHandoff?.attempt, let entry = cycleTarget, entry.broadcasting {
+                let id = previewID(entry)
+                OCWatchCycleLoader(entry: entry, workspace: workspace, directory: directory) { image in
+                    guard cycleHandoff?.attempt == attempt, cycleTarget.map(previewID) == id else { return }
+                    cycleArrival = CycleFrame(id: id, entry: entry, image: image)
+                    remember(image, of: entry, received: .now)
+                    finishCycle(at: entry)
+                } didFail: { reason in
+                    skipCycleTarget(attempt, reason: reason)
+                }
+                .id(attempt)
+            }
+        }
+        .frame(width: 160, height: 100)
+        .opacity(0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .task(id: cycleTarget?.broadcasting == true ? cycleHandoff?.attempt : nil) {
+            guard cycleTarget?.broadcasting == true, let attempt = cycleHandoff?.attempt,
+                  (try? await Task.sleep(for: .seconds(7))) != nil else { return }
+            // A connected player may not have produced a snapshot yet; don't
+            // blacklist it on this evidence alone. The next cycle can retry.
+            skipCycleTarget(attempt)
+        }
+    }
+
+    private func skipCycleTarget(_ attempt: UUID, reason: String? = nil) {
+        guard var handoff = cycleHandoff, handoff.attempt == attempt else { return }
+        if let reason, cycleTarget?.screen != nil { failures[handoff.target] = reason }
+        handoff.skipped.insert(handoff.target)
+        cycleHandoff = handoff
+        cycle(handoff.direction)
+    }
+
+    private func stopCycling() {
+        cycleHandoff = nil
+        cycleControlsUntil = nil
+        cyclePanelAspect = nil
+    }
+
+    private func choose(_ entry: OCWatchRoster.Entry) {
+        stopCycling()
         restored = nil
         let deliberateDetail = app.tab == .sessions || issue(entry) != nil || putAway
         if deliberateDetail {
             clearChoice()
-            if let direction { resumeCycling(from: entry, direction: direction) }
             if picking != nil { afterPicker = entry }
             else { openDetail(entry) }
         } else {
@@ -662,7 +908,6 @@ private struct OCWatchWindow<Content: View>: View {
             selection.choose(entry.id)
             if resumeLive != previewID(entry) { resumeLive = nil }
             picked = ready(entry) ? nil : previewID(entry)
-            pickedDirection = picked == nil ? nil : direction
         }
         picking = nil
     }
@@ -730,21 +975,38 @@ private struct OCWatchWindow<Content: View>: View {
     }
 }
 
+private struct OCWatchDockActions {
+    let faceOpacity: Double
+    let changed: (OCWatchEdgePull?) -> Void
+    let released: (OCWatchEdgePull, Bool) -> Void
+}
+
 /// Only this overlay owns pointer and presentation state. The chat never sees an intermediate position.
-private struct OCWatchFloat<Card: View>: View {
-    let width: CGFloat
+private struct OCWatchFloat<Card: View, Dock: View>: View {
+    let size: CGSize
+    let placement: CGRect
+    let visible: Bool
     let tucked: Bool
     let dockEdge: OCWatchEdge
+    let dockFrame: CGRect?
+    let edgeBounds: CGRect
+    let showsTab: Bool
+    let manualTuck: Bool
+    let readyCount: Int
+    let needsAttention: Bool
     let tuckAt: (OCWatchEdge) -> Void
     let cycle: (@MainActor @Sendable (Int) -> Void)?
-    @ViewBuilder let card: Card
+    let dock: (OCWatchDockActions) -> Dock
+    let card: (Bool) -> Card
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.duetPalette) private var palette
+    @Environment(\.colorScheme) private var colorScheme
 
     @AppStorage("unbound.watch.place.x") private var x: Double?
     @AppStorage("unbound.watch.place.y") private var y: Double?
-    @State private var size = CGSize.zero
     @State private var flight: OCWatchMotionFlight?
+    @State private var edgePull: OCWatchEdgePull?
+    @State private var release: Release?
+    @State private var fadesOut = false
     @GestureState private var dragActive = false
     @State private var drag: Drag?
     @State private var tuckFeedback = 0
@@ -755,27 +1017,81 @@ private struct OCWatchFloat<Card: View>: View {
         var point: CGPoint
     }
 
+    private struct Release {
+        let point: CGPoint
+        let velocity: CGSize
+    }
+
     var body: some View {
         GeometryReader { room in
-            let window = size == .zero ? CGSize(width: width, height: (width * 0.625).rounded()) : size
-            let geometry = OCWatchMotionGeometry(room: room.size, window: window)
-            TimelineView(.animation(paused: flight == nil)) { _ in
-                surface(geometry, now: ProcessInfo.processInfo.systemUptime)
+            let geometry = OCWatchMotionGeometry(room: placement.size, window: size, edgeBounds: edgeBounds)
+            let moving = !reduceMotion && (flight != nil || edgePull != nil)
+            ZStack(alignment: .topLeading) {
+                TimelineView(.animation(paused: flight == nil)) { _ in
+                    surface(geometry, now: ProcessInfo.processInfo.systemUptime, moving: moving)
+                        .offset(x: placement.minX, y: placement.minY)
+                }
+                #if os(macOS)
+                .focusable(visible && cycle != nil)
+                .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
+                    guard let cycle else { return .ignored }
+                    cycle(press.key == .leftArrow ? -1 : 1)
+                    return .handled
+                }
+                #endif
+                .allowsHitTesting(visible && !tucked)
+                .accessibilityHidden(!visible || tucked)
+                if dockFrame != nil {
+                    // The button retains its own hit region and accessibility frame
+                    // while the animated surface supplies its moving face.
+                    dock(OCWatchDockActions(faceOpacity: moving ? 0 : 1,
+                                           changed: { pull in updatePull(pull, in: geometry) },
+                                           released: { pull, restores in endPull(pull, restores: restores, in: geometry) }))
+                        .opacity(showsTab ? 1 : 0)
+                        .animation(reduceMotion ? .easeOut(duration: 0.16) : nil, value: showsTab)
+                        .allowsHitTesting(showsTab)
+                        .accessibilityHidden(!showsTab)
+                }
             }
+            .frame(width: room.size.width, height: room.size.height, alignment: .topLeading)
+            // AppKit must not infer a single control from the union of the
+            // parked picture and the edge tab.
+            .accessibilityElement(children: .contain)
             .onChange(of: tucked) { wasTucked, isTucked in
+                let now = ProcessInfo.processInfo.systemUptime
+                let current = flight?.point(at: now)
+                let velocity = flight?.velocity(at: now) ?? .zero
+                let released = release
+                fadesOut = reduceMotion && isTucked
+                release = nil
+                edgePull = nil
                 drag = nil
                 if wasTucked && !isTucked {
-                    let destination = saved(in: geometry)
-                    fly(from: geometry.tucked(dockEdge, y: destination.y), to: destination,
-                        velocity: .zero, tucking: false)
-                } else { flight = nil }
+                    fly(from: released?.point ?? current ?? parked(in: geometry), to: saved(in: geometry),
+                        velocity: released?.velocity ?? velocity, tucking: false)
+                } else if manualTuck, showsTab, dockFrame != nil {
+                    fly(from: released?.point ?? current ?? saved(in: geometry), to: parked(in: geometry),
+                        velocity: released?.velocity ?? velocity, tucking: true)
+                } else {
+                    flight = nil
+                }
             }
-            .onChange(of: room.size) { _, _ in
+            .onChange(of: placement) { _, _ in
+                guard drag != nil || edgePull != nil || release != nil || flight != nil else { return }
                 drag = nil
+                edgePull = nil
+                release = nil
                 flight = nil
             }
+            .onChange(of: dockFrame) { _, _ in
+                if tucked, let flight, flight.to != parked(in: geometry) { self.flight = nil }
+            }
             .onChange(of: reduceMotion) { _, quiet in
-                if quiet { flight = nil }
+                if quiet {
+                    edgePull = nil
+                    release = nil
+                    flight = nil
+                }
             }
         }
         .task(id: flight?.started) {
@@ -784,46 +1100,47 @@ private struct OCWatchFloat<Card: View>: View {
                   flight?.started == active.started else { return }
             flight = nil
         }
-        .sensoryFeedback(.impact(weight: .light), trigger: tuckFeedback)
-        #if os(macOS)
-        .focusable(cycle != nil)
-        .onKeyPress(keys: [.leftArrow, .rightArrow]) { press in
-            guard let cycle else { return .ignored }
-            cycle(press.key == .leftArrow ? -1 : 1)
-            return .handled
+        .task(id: fadesOut) {
+            guard fadesOut, (try? await Task.sleep(for: .milliseconds(160))) != nil else { return }
+            fadesOut = false
         }
-        #endif
+        .sensoryFeedback(.impact(weight: .light), trigger: tuckFeedback)
     }
 
-    private func surface(_ geometry: OCWatchMotionGeometry, now: TimeInterval) -> some View {
+    private func surface(_ geometry: OCWatchMotionGeometry, now: TimeInterval, moving: Bool) -> some View {
         let p = position(in: geometry, at: now)
-        let left = max(0, -p.x)
-        let right = max(0, p.x - geometry.rightLimit)
-        let cut = left + right
-        let strip = OCWatchMotionGeometry.strip
-        let progress = unit(cut / max(1, geometry.window.width - strip))
-        let reveal = unit((progress - 0.45) / 0.55)
-        let panelWidth = max(strip, geometry.window.width - cut)
-        let corner = 18 * (1 - unit(3 * progress))
-        let clip = UnevenRoundedRectangle(topLeadingRadius: left > 0 ? corner : 18,
-                                          bottomLeadingRadius: left > 0 ? corner : 18,
-                                          bottomTrailingRadius: right > 0 ? corner : 18,
-                                          topTrailingRadius: right > 0 ? corner : 18,
+        let panel = geometry.visiblePortion(of: p, tabHeight: dockFrame?.height ?? OCWatchDockGeometry.tabHeight)
+        let progress = unit((size.width - panel.width) / max(1, size.width - OCWatchMotionGeometry.strip))
+        let reveal = unit((progress - 0.72) / 0.28)
+        let outer = OCWatchMotionGeometry.corner * (1 - progress)
+        let inner = OCWatchMotionGeometry.corner + (OCWatchMotionGeometry.tabCorner - OCWatchMotionGeometry.corner) * progress
+        let squeezedEdge: OCWatchEdge = panel.minX > p.x ? .left : .right
+        let clip = UnevenRoundedRectangle(topLeadingRadius: squeezedEdge.right ? inner : outer,
+                                          bottomLeadingRadius: squeezedEdge.right ? inner : outer,
+                                          bottomTrailingRadius: squeezedEdge.right ? outer : inner,
+                                          topTrailingRadius: squeezedEdge.right ? outer : inner,
                                           style: .continuous)
-        return card
+        return card((moving || fadesOut) && tucked)
             .fixedSize(horizontal: false, vertical: true)
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { if $0 != .zero { size = $0 } }
             .frame(width: geometry.window.width, height: geometry.window.height)
-            .offset(x: -left)
+            .offset(x: p.x - panel.minX, y: p.y - panel.minY)
             .opacity(1 - reveal)
-            .frame(width: panelWidth, height: geometry.window.height, alignment: .topLeading)
+            .frame(width: panel.width, height: panel.height, alignment: .topLeading)
+            .overlay {
+                if reveal > 0 {
+                    OCWatchDockFace(edge: squeezedEdge, count: readyCount, waiting: needsAttention)
+                        .opacity(reveal).allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
             .clipShape(clip)
-            .shadow(color: .black.opacity(0.18), radius: 15, y: 8)
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.19 : 0.14), radius: 17, y: 7)
+            .opacity(!tucked || moving ? 1 : 0)
+            .animation(reduceMotion ? .easeOut(duration: 0.16) : nil, value: tucked)
             .highPriorityGesture(watchGesture(in: geometry))
             .onChange(of: dragActive) { _, active in
                 if !active { cancelDrag(in: geometry) }
             }
-            .offset(x: max(0, p.x), y: p.y)
+            .offset(x: panel.minX, y: panel.minY)
     }
 
     private func watchGesture(in geometry: OCWatchMotionGeometry) -> some Gesture {
@@ -857,6 +1174,7 @@ private struct OCWatchFloat<Card: View>: View {
         let velocity = drag.stroke.velocity
         let goal = geometry.release(at: drag.point, velocity: velocity, reduceMotion: reduceMotion)
         if let edge = goal.edge {
+            release = Release(point: drag.point, velocity: velocity)
             tuckFeedback += 1
             tuckAt(edge)
         } else {
@@ -888,9 +1206,43 @@ private struct OCWatchFloat<Card: View>: View {
             : nil
     }
 
+    private func updatePull(_ pull: OCWatchEdgePull?, in geometry: OCWatchMotionGeometry) {
+        guard !reduceMotion else { return }
+        if let pull {
+            flight = nil
+            edgePull = pull
+        } else if let previous = edgePull {
+            edgePull = nil
+            fly(from: pulled(previous, in: geometry), to: parked(in: geometry),
+                velocity: .zero, tucking: true)
+        }
+    }
+
+    private func endPull(_ pull: OCWatchEdgePull, restores: Bool, in geometry: OCWatchMotionGeometry) {
+        guard !reduceMotion, let previous = edgePull else { return }
+        edgePull = nil
+        if restores {
+            release = Release(point: pulled(pull, in: geometry), velocity: pull.velocity)
+        } else {
+            fly(from: pulled(previous, in: geometry), to: parked(in: geometry), velocity: .zero, tucking: true)
+        }
+    }
+
+    private func parked(in geometry: OCWatchMotionGeometry) -> CGPoint {
+        dockFrame.map { geometry.edgeOrigin(dockEdge, tab: $0) }
+            ?? geometry.tucked(dockEdge, y: saved(in: geometry).y)
+    }
+
+    private func pulled(_ pull: OCWatchEdgePull, in geometry: OCWatchMotionGeometry) -> CGPoint {
+        let start = parked(in: geometry)
+        return CGPoint(x: start.x + pull.translation.width, y: start.y + pull.translation.height)
+    }
+
     private func position(in geometry: OCWatchMotionGeometry, at now: TimeInterval) -> CGPoint {
         if let drag { return drag.point }
-        let p = flight?.point(at: now) ?? saved(in: geometry)
+        if let edgePull, tucked { return pulled(edgePull, in: geometry) }
+        let resting = tucked && !reduceMotion ? parked(in: geometry) : saved(in: geometry)
+        let p = flight?.point(at: now) ?? resting
         let left = geometry.tucked(.left, y: 0).x
         let right = geometry.tucked(.right, y: 0).x
         return CGPoint(x: min(max(p.x, left), right), y: p.y)
@@ -1020,17 +1372,7 @@ private struct OCWatchAccessRow: View {
         if let takeOver {
             HStack(spacing: 4) {
                 Button(action: takeOver) {
-                    Text("Take over")
-                        .font((compact ? Font.footnote : .body).weight(.semibold))
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(compact ? Color.white : palette.primaryButtonForeground)
-                        .lineLimit(compact ? 1 : nil)
-                        .minimumScaleFactor(compact ? 0.85 : 1)
-                        .padding(.horizontal, compact ? 11 : 18).padding(.vertical, 6)
-                        .frame(maxWidth: compact ? 90 : .infinity, minHeight: compact ? 32 : 44)
-                        .background(compact ? Color.black.opacity(0.72) : palette.primaryButtonBackground, in: Capsule())
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+                    takeOverFace
                 }
                 .buttonStyle(.plain)
                 .disabled(!available)
@@ -1042,12 +1384,7 @@ private struct OCWatchAccessRow: View {
                             Button(requestName(ask)) { chooseRequest(ask) }
                         }
                     } label: {
-                        Image(systemName: "person.2").font(.subheadline.weight(.semibold))
-                            .foregroundStyle(compact ? Color.white : palette.ink)
-                            .frame(width: 28, height: 28)
-                            .background(compact ? Color.black.opacity(0.72) : .clear, in: Circle())
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
+                        helpRequestFace
                     }
                     #if os(macOS)
                     .menuStyle(.borderlessButton)
@@ -1058,16 +1395,64 @@ private struct OCWatchAccessRow: View {
                 }
             }
         } else {
-            (pictureStatus.map { Text(verbatim: $0) } ?? Text("View only")).font(.footnote.weight(.medium))
-                .foregroundStyle(compact ? Color.white : palette.muted)
-                .multilineTextAlignment(.center)
-                .lineLimit(pictureStatus == nil ? nil : 2)
-                .padding(.horizontal, compact ? 10 : 0)
-                .frame(minHeight: compact ? 26 : 44)
-                .background(compact ? Color.black.opacity(0.72) : .clear, in: Capsule())
-                .frame(minHeight: pictureStatus == nil ? 44 : nil)
+            statusFace
                 .allowsHitTesting(false)
                 .accessibilityIdentifier(pictureStatus == nil ? "watch.viewOnly" : "watch.picture-status")
+        }
+    }
+
+    @ViewBuilder private var takeOverFace: some View {
+        let text = Text("Take over")
+            .font((compact ? Font.caption : .body).weight(.semibold))
+            .multilineTextAlignment(.center)
+            .foregroundStyle(compact ? Color.primary : palette.primaryButtonForeground)
+            .lineLimit(compact ? 1 : nil)
+            .minimumScaleFactor(compact ? 0.85 : 1)
+            .padding(.horizontal, compact ? 10 : 18).padding(.vertical, compact ? 3 : 6)
+            .frame(maxWidth: compact ? 82 : .infinity, minHeight: compact ? 26 : 44)
+        if compact {
+            text
+                .glassEffect(.regular.interactive(), in: Capsule())
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        } else {
+            text
+                .background(palette.primaryButtonBackground, in: Capsule())
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+    }
+
+    @ViewBuilder private var helpRequestFace: some View {
+        let icon = Image(systemName: "person.2").font(.subheadline.weight(.semibold))
+            .foregroundStyle(compact ? Color.primary : palette.ink)
+            .frame(width: 28, height: 28)
+        if compact {
+            icon
+                .glassEffect(.regular, in: Circle())
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        } else {
+            icon
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+    }
+
+    @ViewBuilder private var statusFace: some View {
+        let label = (pictureStatus.map { Text(verbatim: $0) } ?? Text("View only")).font(.footnote.weight(.medium))
+            .foregroundStyle(compact ? Color.primary : palette.muted)
+            .multilineTextAlignment(.center)
+            .lineLimit(pictureStatus == nil ? nil : 2)
+            .padding(.horizontal, compact ? 10 : 0)
+            .frame(minHeight: compact ? 26 : 44)
+        if compact {
+            label
+                .glassEffect(.regular, in: Capsule())
+                .frame(minHeight: pictureStatus == nil ? 44 : nil)
+        } else {
+            label
+                .frame(minHeight: pictureStatus == nil ? 44 : nil)
         }
     }
 }
@@ -1081,6 +1466,7 @@ private struct OCWatchCard: View {
     let serverName: String
     let directory: String?
     let width: CGFloat
+    let height: CGFloat
     let identity: OCWatchAttribution
     let switches: OCWatchSwitches?
     let visible: Bool
@@ -1090,6 +1476,7 @@ private struct OCWatchCard: View {
     let ended: Bool
     let lastPicture: CGImage?
     let connectionFailure: String?
+    let revealThrough: Date?
     let retryPreview: () -> Void
     let didCapture: (CGImage) -> Void
     let open: () -> Void
@@ -1099,10 +1486,15 @@ private struct OCWatchCard: View {
     let didPreview: (Bool) -> Void
     let didFail: (String) -> Void
     @State private var screen = OCWatchScreen()
-    @State private var showsIdentity = false
-    @State private var identityTap = 0
+    @State private var controlsShown = false
+    @State private var controlsToken = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.ocWatchAssistiveControls) private var assistiveControls
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControlEnabled
     @Environment(\.duetPalette) private var palette
+
+    private static let controlsDuration: Duration = .seconds(3)
 
     private var use: OCWatchUse {
         entry.use ?? OCWatchUse(sessionID: entry.sessions.first ?? "", place: .serverChrome, changedAt: .distantPast)
@@ -1121,21 +1513,46 @@ private struct OCWatchCard: View {
     }
     private var waiting: Bool { !entry.attention.isEmpty }
     private var requests: [OCTakeoverAsk] { entry.requests(workspace.takeoverAsks) }
+    private var pinsControls: Bool {
+        assistiveControls ?? (voiceOverEnabled || switchControlEnabled)
+    }
+    private var controlsVisible: Bool { pinsControls || controlsShown || (!retainingPicture && liveFailure != nil) }
+    private var liveFailure: String? {
+        ownerOpened && !pictured && connecting ? connectionFailure : nil
+    }
+    private var takeOverRoute: (directory: String, controller: OCServerScreen)? {
+        guard !ended, let directory, let access = entry.access, access != .viewOnly,
+              let controller = access.controller else { return nil }
+        return (directory, controller)
+    }
+    private var activeTakeOver: Bool {
+        takeOverRoute != nil && workspace.isOnline && (entry.broadcasting || !requests.isEmpty)
+    }
 
     var body: some View {
         let shown = visible && (pictured || (ownerOpened && (retainingPicture || connecting)))
         picture.dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .frame(width: width)
-        .background(palette.surface, in: RoundedRectangle(cornerRadius: 18))
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: OCWatchMotionGeometry.corner, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("watch.window")
         .opacity(shown ? 1 : 0)
         .allowsHitTesting(shown)
         .accessibilityHidden(!shown)
-        .task(id: IdentityReveal(shown: shown && pictured, identity: identity, tap: identityTap)) {
-            showsIdentity = shown && pictured
-            guard showsIdentity, (try? await Task.sleep(for: .seconds(4))) != nil else { return }
-            showsIdentity = false
+        .onChange(of: shown, initial: true) { _, isShown in
+            if !isShown { controlsShown = false }
+            else if liveFailure != nil || revealThrough.map({ $0 > .now }) == true { keepControls() }
+        }
+        .task(id: ControlsTimer(shown: shown, active: controlsShown, token: controlsToken)) {
+            guard shown, controlsShown,
+                  (try? await Task.sleep(for: Self.controlsDuration)) != nil,
+                  !Task.isCancelled else { return }
+            if reduceMotion { controlsShown = false }
+            else { withAnimation(.easeOut(duration: 0.18)) { controlsShown = false } }
+        }
+        .onChange(of: liveFailure, initial: true) { _, failure in
+            guard shown, failure != nil else { return }
+            keepControls()
         }
         .onChange(of: screen.broadcastReady, initial: true) { _, ready in
             if entry.screen != nil { didPreview(ready) }
@@ -1145,11 +1562,26 @@ private struct OCWatchCard: View {
         }
     }
 
+    private struct ControlsTimer: Equatable {
+        let shown: Bool
+        let active: Bool
+        let token: Int
+    }
+
+    private func keepControls() {
+        if reduceMotion {
+            controlsShown = true
+            controlsToken += 1
+        } else {
+            withAnimation(.easeInOut(duration: 0.18)) { controlsShown = true }
+            controlsToken += 1
+        }
+    }
+
     private var picture: some View {
-        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: OCWatchMotionGeometry.corner, style: .continuous)
         return Button {
-            identityTap += 1
-            open()
+            keepControls()
         } label: {
             ZStack {
                 palette.surface
@@ -1162,115 +1594,165 @@ private struct OCWatchCard: View {
                 if ownerOpened, !pictured {
                     if retainingPicture, let lastPicture {
                         Image(decorative: lastPicture, scale: 1).resizable().interpolation(.high).scaledToFit()
-                    } else if connecting {
+                    } else if connecting, controlsVisible || connectionFailure == nil {
                         Text(verbatim: connectionFailure ?? "Connecting…")
                             .font(.footnote.weight(.medium))
                             .multilineTextAlignment(.center)
-                            .padding(8)
-                            .foregroundStyle(palette.ink)
-                            .background(palette.surface, in: RoundedRectangle(cornerRadius: 8))
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                            .glassEffect(.regular, in: Capsule())
                             .padding(.horizontal, 28)
-                            .padding(.top, 10)
-                            .frame(maxHeight: .infinity, alignment: .top)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                            .padding(.bottom, 52)
                             .accessibilityIdentifier("watch.reopening")
                     }
                 }
             }
-            .frame(width: width, height: (width * 0.625).rounded())
+            .frame(width: width, height: height)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(entry.screen == nil || ended
                             ? "\(name), \(watch.subtitle(use, waiting: waiting, serverName: serverName))" : name)
         .accessibilityValue([identity.spoken, pictureStatus].compactMap { $0 }.joined(separator: ", "))
-        .accessibilityHint("Opens a larger view")
+        .accessibilityHint("Shows the picture controls; use Expand to open a larger view.")
         .modifier(OCWatchCorners(hide: hide))
         .accessibilityIdentifier("watch.open")
         .clipShape(shape)
-        .overlay { shape.strokeBorder(palette.border, lineWidth: 1).allowsHitTesting(false) }
-        .overlay(alignment: .topLeading) {
-            VStack(spacing: 0) {
-                knob("xmark", "Hide window", id: "hide", run: hide)
-                if let switches, !switches.attention.isEmpty {
-                    Button(action: switches.openAttention) { circle { OCWatchAttentionMark() } }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(switches.attention.joined(separator: ", ") + " needs you")
-                        .accessibilityIdentifier("watch.attention")
+        .overlay(alignment: .topLeading) { hideControl }
+        .overlay(alignment: .topTrailing) { topControls }
+        .overlay(alignment: .bottomLeading) { attentionControl }
+        .overlay(alignment: .bottomTrailing) { retryControl }
+        .overlay(alignment: .bottom) { bottomBar }
+        .overlay(alignment: .top) { identityOverlay }
+    }
+
+    @ViewBuilder private var hideControl: some View {
+        if controlsVisible {
+            knob("xmark", "Hide window", id: "hide", run: hide)
+                .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder private var topControls: some View {
+        if controlsVisible {
+            HStack(spacing: 0) {
+                knob("arrow.up.left.and.arrow.down.right", "Expand", id: "expand") {
+                    keepControls()
+                    open()
+                }
+                .accessibilityHint("Opens a larger view")
+                VStack(spacing: 0) {
+                    if liveFailure == nil { stop }
+                    if let switches, switches.count > 1 { screenCount(switches) }
                 }
             }
+            .transition(.opacity)
         }
-        .overlay(alignment: .topTrailing) {
-            VStack(spacing: 0) {
-                if ownerOpened, !pictured, connecting, let connectionFailure {
-                    knob("arrow.clockwise", "Try again: \(connectionFailure)", id: "retry", run: retryPreview)
-                } else { stop }
-                if let switches, switches.count > 1 { screenCount(switches) }
-            }
-        }
-        .overlay(alignment: .bottom) { navigation }
-        .overlay(alignment: .top) {
-            if waiting, requests.isEmpty, entry.attention.count == 1 { answer.padding(.top, 2) }
-            else if showsIdentity && pictured && !ended { identityTag.padding(.top, 9).padding(.horizontal, 48) }
-        }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showsIdentity)
     }
 
-    private struct IdentityReveal: Equatable {
-        let shown: Bool
-        let identity: OCWatchAttribution
-        let tap: Int
+    @ViewBuilder private var attentionControl: some View {
+        if let switches, !switches.attention.isEmpty {
+            Button {
+                keepControls()
+                switches.openAttention()
+            } label: {
+                circle { OCWatchAttentionMark() }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(switches.attention.joined(separator: ", ") + " needs you")
+            .accessibilityIdentifier("watch.attention")
+            .padding(.bottom, controlsVisible && switches.canCycle ? 48 : 0)
+        }
     }
 
-    private func screenCount(_ switches: OCWatchSwitches) -> some View {
-        Button(action: switches.choose) {
-            circle {
-                Text("\(switches.count)").font(.footnote.weight(.bold)).monospacedDigit()
-                    .foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.55)
+    @ViewBuilder private var retryControl: some View {
+        if controlsVisible, let failure = liveFailure {
+            knob("arrow.clockwise", "Try again: \(failure)", id: "retry") {
+                keepControls()
+                retryPreview()
             }
+            .padding(.bottom, (switches?.canCycle ?? false) ? 48 : 0)
+            .transition(.opacity)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(switches.count) screens open, showing \(switches.name)")
-        .accessibilityHint("Opens the screen list")
-        .accessibilityIdentifier("watch.choose")
+    }
+
+    private var bottomBar: some View {
+        VStack(spacing: 0) {
+            if waiting, requests.isEmpty, entry.attention.count == 1 {
+                answer
+            }
+            navigation
+        }
     }
 
     private var navigation: some View {
         HStack(alignment: .bottom, spacing: 0) {
-            if let switches, switches.canCycle {
-                knob("chevron.left", "Previous session", id: "previous") { switches.cycle(-1) }
+            if controlsVisible, let switches, switches.canCycle {
+                knob("chevron.left", "Previous session", id: "previous") {
+                    keepControls()
+                    switches.cycle(-1)
+                }
             }
             Spacer(minLength: 0)
             compactAccess
             Spacer(minLength: 0)
-            if let switches, switches.canCycle {
-                knob("chevron.right", "Next session", id: "next") { switches.cycle(1) }
+            if controlsVisible, let switches, switches.canCycle {
+                knob("chevron.right", "Next session", id: "next") {
+                    keepControls()
+                    switches.cycle(1)
+                }
             }
         }
     }
 
     @ViewBuilder private var compactAccess: some View {
-        if let pictureStatus {
-            VStack(spacing: 0) {
+        VStack(spacing: 0) {
+            if controlsVisible, let pictureStatus {
                 OCWatchAccessRow(id: "watch.picture-status", compact: true, pictureStatus: pictureStatus)
-                if !ended, entry.access?.controller != nil { screenAccess }
             }
-        } else {
-            screenAccess
+            if controlsVisible {
+                screenAccess
+            } else if activeTakeOver {
+                activeTakeOverAccess
+            }
         }
     }
 
     @ViewBuilder private var screenAccess: some View {
         if let access = entry.access {
-            if access == .viewOnly {
+            if access == .viewOnly, pictureStatus == nil {
                 OCWatchAccessRow(id: "watch.viewOnly", compact: true)
-            } else if let directory, let controller = access.controller {
-                OCWatchAccessRow(id: "watch.takeover", compact: true, available: workspace.isOnline, takeOver: {
-                    watch.takeOver(controller, in: directory, ask: requests.count == 1 ? requests.first : nil)
-                }, requests: requests, requestName: { watch.owners[$0.sessionID]?.sessionName ?? $0.title },
-                   chooseRequest: { ask in
-                    watch.takeOver(controller, in: directory, ask: ask)
-                })
+            } else if let route = takeOverRoute {
+                takeoverRow(route)
             }
+        }
+    }
+
+    @ViewBuilder private var activeTakeOverAccess: some View {
+        if activeTakeOver, let route = takeOverRoute {
+            takeoverRow(route)
+        }
+    }
+
+    private func takeoverRow(_ route: (directory: String, controller: OCServerScreen)) -> some View {
+        OCWatchAccessRow(id: "watch.takeover", compact: true, available: workspace.isOnline, takeOver: {
+            keepControls()
+            watch.takeOver(route.controller, in: route.directory, ask: requests.count == 1 ? requests.first : nil)
+        }, requests: requests, requestName: { watch.owners[$0.sessionID]?.sessionName ?? $0.title },
+           chooseRequest: { ask in
+            keepControls()
+            watch.takeOver(route.controller, in: route.directory, ask: ask)
+        })
+    }
+
+    @ViewBuilder private var identityOverlay: some View {
+        if controlsShown, pictured, !ended {
+            identityTag
+                .padding(.top, 9)
+                .padding(.leading, 52)
+                .padding(.trailing, 100)
+                .transition(.opacity)
         }
     }
 
@@ -1284,10 +1766,9 @@ private struct OCWatchCard: View {
                 Text(verbatim: "· " + task).lineLimit(1).truncationMode(.tail)
             }
         }
-            .font(.footnote.weight(.semibold)).foregroundStyle(.white)
-            .padding(.horizontal, 8).frame(height: 28)
-            .background(Self.dark, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.16), lineWidth: 1) }
+            .font(.footnote.weight(.semibold)).foregroundStyle(.primary)
+            .padding(.horizontal, 10).frame(height: 30)
+            .glassEffect(.regular, in: Capsule())
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
@@ -1295,13 +1776,14 @@ private struct OCWatchCard: View {
     /// Straight to the screen when that is what the conversation needs, or else to its question.
     private var answer: some View {
         Button {
+            keepControls()
             if entry.screen != nil { openPicker() }
             else { openChat() }
         } label: {
             Text("Review").font(.subheadline.weight(.semibold))
-                .foregroundStyle(Color(red: 0.10, green: 0.05, blue: 0.02))
+                .foregroundStyle(.primary)
                 .padding(.horizontal, 15).frame(minHeight: 32)
-                .background(Color(red: 0.91, green: 0.455, blue: 0.23), in: Capsule())
+                .glassEffect(.regular.interactive(), in: Capsule())
                 .fixedSize()
                 .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }
@@ -1318,26 +1800,46 @@ private struct OCWatchCard: View {
                 Menu {
                     ForEach(working) { member in
                         Button("Stop \(watch.owners[member.id]?.sessionName ?? watch.name(of: member))", role: .destructive) {
+                            keepControls()
                             Task { await watch.stop(member) }
                         }
                     }
                 } label: {
-                    circle { Image(systemName: "stop.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(.white) }
+                    circle { Image(systemName: "stop.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(.primary) }
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Stop a conversation")
                 .accessibilityIdentifier("watch.stop")
             }
         } else if use.phase == .stopping {
-            circle { ProgressView().controlSize(.mini).tint(.white) }.accessibilityLabel("Stopping")
+            circle { ProgressView().controlSize(.mini).tint(palette.ink) }.accessibilityLabel("Stopping")
         } else if entry.use != nil, !use.isOver {
-            knob("stop.fill", "Stop", id: "stop") { Task { await watch.stop(use) } }
+            knob("stop.fill", "Stop", id: "stop") {
+                keepControls()
+                Task { await watch.stop(use) }
+            }
         }
+    }
+
+    private func screenCount(_ switches: OCWatchSwitches) -> some View {
+        Button {
+            keepControls()
+            switches.choose()
+        } label: {
+            circle {
+                Text("\(switches.count)").font(.footnote.weight(.bold)).monospacedDigit()
+                    .foregroundStyle(.primary).lineLimit(1).minimumScaleFactor(0.55)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(switches.count) screens open, showing \(switches.name)")
+        .accessibilityHint("Opens the screen list")
+        .accessibilityIdentifier("watch.choose")
     }
 
     private func knob(_ symbol: String, _ name: LocalizedStringKey, id: String, run: @escaping () -> Void) -> some View {
         Button(action: run) {
-            circle { Image(systemName: symbol).font(.system(size: 11, weight: .bold)).foregroundStyle(.white) }
+            circle { Image(systemName: symbol).font(.system(size: 11, weight: .bold)).foregroundStyle(.primary) }
         }
         .buttonStyle(.plain)
         .accessibilityLabel(name)
@@ -1346,14 +1848,12 @@ private struct OCWatchCard: View {
 
     private func circle<Face: View>(@ViewBuilder _ face: () -> Face) -> some View {
         face()
-            .frame(width: 30, height: 30).background(Self.dark, in: Circle())
-            .overlay { Circle().strokeBorder(.white.opacity(0.16), lineWidth: 1) }
-            .padding(2)
+            .frame(width: 32, height: 32)
+            .contentShape(Circle())
+            .glassEffect(.regular.interactive(), in: Circle())
+            .padding(8)
             .frame(width: 48, height: 48).contentShape(Rectangle())
     }
-
-    /// Readable on any page.
-    private static var dark: Color { .black.opacity(0.66) }
 }
 
 /// How the pictures are doing. The window makes no room for one while there is none.
@@ -1468,6 +1968,25 @@ private struct OCWatchSharedPicture: View {
                 }
             }
         }
+    }
+}
+
+/// Prepare just the next requested broadcast. Only a real pixel snapshot can
+/// replace the visible card; a connection or a placeholder is not a picture.
+private struct OCWatchCycleLoader: View {
+    let entry: OCWatchRoster.Entry
+    let workspace: OCWorkspace
+    let directory: String?
+    let didCapture: (CGImage) -> Void
+    let didFail: (String) -> Void
+    @State private var screen = OCWatchScreen()
+
+    var body: some View {
+        OCWatchSharedPicture(entry: entry, workspace: workspace, directory: directory, compact: true,
+                             screen: $screen, tucked: true, didCapture: didCapture)
+            .onChange(of: screen.broadcastIssue) { _, issue in
+                if let issue { didFail(issue) }
+            }
     }
 }
 
@@ -1689,9 +2208,12 @@ struct OCServerChromeWatch: View {
             live = pictured
             if pictured { failures = 0 }
         }
-        .task(id: tucked) {
-            guard tucked, let didCapture, let snapshot = await display.captureSnapshot() else { return }
-            didCapture(snapshot)
+        .task(id: tucked && pictured) {
+            guard tucked, pictured, let didCapture else { return }
+            for delay in [Duration.zero, .milliseconds(30), .milliseconds(120), .milliseconds(250)] {
+                guard (try? await Task.sleep(for: delay)) != nil else { return }
+                if let snapshot = await display.captureSnapshot() { didCapture(snapshot); return }
+            }
         }
         .onChange(of: display.picture) { _, picture in
             if picture == .unavailable, page != nil { retryConnection() }

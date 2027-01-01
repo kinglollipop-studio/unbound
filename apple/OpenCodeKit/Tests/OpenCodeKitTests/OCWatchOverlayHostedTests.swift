@@ -297,6 +297,7 @@ private final class WatchOverlayFixture {
             .environment(\.colorScheme, appearance.scheme)
             .environment(\.scenePhase, .active)
             .environment(\.accessibilityEnabled, true)
+            .environment(\.ocWatchAssistiveControls, true)
             .preferredColorScheme(appearance.scheme)))
         window = NSWindow(contentRect: CGRect(origin: CGPoint(x: -6_000, y: 0), size: size),
                           styleMask: .borderless, backing: .buffered, defer: false)
@@ -375,7 +376,7 @@ private final class WatchOverlayFixture {
             if let watch { #expect(!watch.intersects(control), "Watch intersects \(id): \(watch), \(control).") }
         }
         if let question = frame("opencode.form"), let watch {
-            #expect(!watch.intersects(question), "Watch intersects the pending question.")
+            #expect(!watch.intersects(question), "Watch intersects the pending question: \(watch), \(question).")
         }
         if let latest = frame("conversation.latest"), let watch {
             #expect(!watch.intersects(latest), "Watch intersects Latest.")

@@ -199,7 +199,7 @@ final class OCMacScreenPlayer {
         guard fresh.onSnapshot != nil else { return }
         fresh.firstSnapshot = Task { [weak self, weak fresh] in
             // The layer can become ready just before the renderer can return its displayed pixels.
-            for delay in [Duration.zero, .milliseconds(25), .milliseconds(50)] {
+            for delay in [Duration.zero, .milliseconds(25), .milliseconds(50), .milliseconds(100), .milliseconds(250)] {
                 if delay != .zero { try? await Task.sleep(for: delay) }
                 guard !Task.isCancelled, let self, let fresh, self.picture === fresh, self.link == .live else { return }
                 if let image = Self.snapshot(fresh) {

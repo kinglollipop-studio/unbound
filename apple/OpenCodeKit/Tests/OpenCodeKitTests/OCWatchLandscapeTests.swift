@@ -51,6 +51,7 @@ import Testing
         .environment(\.duetPalette, palette)
         .environment(\.scenePhase, .active)
         .environment(\.accessibilityEnabled, true)
+        .environment(\.ocWatchAssistiveControls, true)
         .preferredColorScheme(.dark))
     let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: -6000, y: 0), size: size),
                           styleMask: .borderless, backing: .buffered, defer: false)
@@ -132,24 +133,28 @@ import Testing
     try #require(await wait { find("watch.next") != nil })
     let next = try #require(find("watch.next"))
     try #require(next.accessibilityPerformPress?() == true)
-    // A source that returns no usable frame can take seven seconds to fail.
-    // Give the presentation and AX tree time after that deadline.
-    try #require(await wait(for: .seconds(12)) {
-        (find("watch.choose")?.accessibilityLabel?() ?? "").contains("Studio screen")
-            || workspace.watch.opened == "shared.studio"
-    }, "The next arrow did not reach the Studio source.")
-    let openedDetail = workspace.watch.opened == "shared.studio"
-    if openedDetail {
-        let compactLabel = find("watch.choose")?.accessibilityLabel?() ?? ""
-        #expect(!compactLabel.contains("Studio screen"))
-        workspace.watch.opened = nil
-        try #require(await wait { (find("watch.choose")?.accessibilityLabel?() ?? "").hasPrefix("2 screens open, ") })
-    } else {
-        // Let the baseline's unavailable Studio connection finish its retry sequence
-        // and capture what it actually paints. AppKit does not expose this hint reliably.
-        try await Task.sleep(for: .seconds(4))
+    func showsThirdPicture() -> Bool {
+        guard let frame: CGRect = find("watch.open")?.accessibilityFrame?(),
+              let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return false }
+        let windowFrame = window.convertFromScreen(frame)
+        let center = host.convert(CGPoint(x: windowFrame.midX, y: windowFrame.midY), from: nil)
+        guard host.bounds.contains(center) else { return false }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let x = Int((center.x - host.bounds.minX) * CGFloat(rep.pixelsWide) / host.bounds.width)
+        let y = Int((center.y - host.bounds.minY) * CGFloat(rep.pixelsHigh) / host.bounds.height)
+        guard let ink = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { return false }
+        return ink.redComponent < 0.35 && ink.greenComponent > 0.5 && ink.blueComponent > 0.45
     }
-    host.layoutSubtreeIfNeeded()
+
+    // Give the unavailable live source time to fail without ever presenting it as
+    // a sheet or replacing the window with an empty surface.
+    var stayedVisible = true
+    try #require(await wait(for: .seconds(12)) {
+        stayedVisible = stayedVisible && find("watch.open") != nil && find("watch.show") == nil
+            && workspace.watch.opened == nil
+        return showsThirdPicture()
+    }, "Next must silently skip the unavailable Studio source and show the third source's real pixels.")
+    #expect(stayedVisible, "Cycling kept the floating window visible without a tab or detail sheet.")
 
     func capture(_ path: String) throws {
         window.displayIfNeeded()
@@ -167,50 +172,48 @@ import Testing
         let control = try #require(find(id)?.accessibilityFrame?(), "Missing protected control \(id)")
         #expect(!windowFrame.intersects(control), "The Watch window covers \(id).")
     }
-    if openedDetail {
-        // The real question's document grows. Watch becomes a tab, without
-        // shrinking the scroll area to make room for either presentation.
-        func scrollViews(_ view: NSView) -> [NSScrollView] {
-            (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrollViews)
-        }
-        let transcript = try #require(scrollViews(host).filter { $0.frame.height > 170 }.max {
-            $0.frame.width < $1.frame.width
-        })
-        let before = try #require(transcript.documentView?.frame.height)
-        let viewport = window.convertToScreen(transcript.convert(transcript.bounds, to: nil))
-        thread.forms = [[
-            "id": "form_watch_fixture", "sessionID": .string(chat.id),
-            "title": "Questions", "metadata": ["kind": "question"], "state": ["status": "pending"],
-            "fields": [["key": "screen", "type": "string", "title": "Watch layout",
-                        "description": "Which screen should we review?", "required": true,
-                        "options": [["value": "first", "label": "First screen"], ["value": "third", "label": "Third screen"]]]],
-        ]]
-        try #require(await wait {
-            (transcript.documentView?.frame.height ?? 0) > before + 80
-                && find("watch.open") == nil && find("watch.show") != nil
-        }, "The pending question should temporarily tuck the picture.")
-        #expect(window.convertToScreen(transcript.convert(transcript.bounds, to: nil)) == viewport)
-        #expect(!defaults.bool(forKey: "unbound.watch.putAway"), "Temporary tuck must not change the owner's dock choice.")
-        if let path = ProcessInfo.processInfo.environment["OC_WATCH_LANDSCAPE_QUESTION_CAPTURE"] { try capture(path) }
-        thread.forms = []
-        try #require(await wait { find("watch.open") != nil && find("watch.show") == nil },
-                     "The picture must return without tapping when the question is gone.")
-
-        let hide = try #require(find("watch.hide"))
-        try #require(hide.accessibilityPerformPress?() == true)
-        try #require(await wait { find("watch.open") == nil && find("watch.show") != nil })
-        workspace.watch.accept("session.execution.succeeded", ["sessionID": "ses_watch_third"])
-        call("ses_watch_third", "browse_screenshot", tool: "watch_new")
-        try await Task.sleep(for: .milliseconds(400))
-        #expect(find("watch.open") == nil, "An old picture cannot reopen the window while the new use has none.")
-        send("ses_watch_third", "watch_new", "success", ["content": [
-            ["type": "file", "mime": "image/png", "uri": .string(thirdPicture)],
-        ]])
-        try #require(await wait { find("watch.show") != nil && find("watch.open") == nil })
-        let tab = try #require(find("watch.show"))
-        try #require(tab.accessibilityPerformPress?() == true)
-        try #require(await wait { find("watch.open") != nil && find("watch.show") == nil })
+    // The real question's document grows. Watch becomes a tab, without
+    // shrinking the scroll area to make room for either presentation.
+    func scrollViews(_ view: NSView) -> [NSScrollView] {
+        (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrollViews)
     }
+    let transcript = try #require(scrollViews(host).filter { $0.frame.height > 170 }.max {
+        $0.frame.width < $1.frame.width
+    })
+    let before = try #require(transcript.documentView?.frame.height)
+    let viewport = window.convertToScreen(transcript.convert(transcript.bounds, to: nil))
+    thread.forms = [[
+        "id": "form_watch_fixture", "sessionID": .string(chat.id),
+        "title": "Questions", "metadata": ["kind": "question"], "state": ["status": "pending"],
+        "fields": [["key": "screen", "type": "string", "title": "Watch layout",
+                    "description": "Which screen should we review?", "required": true,
+                    "options": [["value": "first", "label": "First screen"], ["value": "third", "label": "Third screen"]]]],
+    ]]
+    try #require(await wait {
+        (transcript.documentView?.frame.height ?? 0) > before + 80
+            && find("watch.open") == nil && find("watch.show") != nil
+    }, "The pending question should temporarily tuck the picture.")
+    #expect(window.convertToScreen(transcript.convert(transcript.bounds, to: nil)) == viewport)
+    #expect(!defaults.bool(forKey: "unbound.watch.putAway"), "Temporary tuck must not change the owner's dock choice.")
+    if let path = ProcessInfo.processInfo.environment["OC_WATCH_LANDSCAPE_QUESTION_CAPTURE"] { try capture(path) }
+    thread.forms = []
+    try #require(await wait { find("watch.open") != nil && find("watch.show") == nil },
+                 "The picture must return without tapping when the question is gone.")
+
+    let hide = try #require(find("watch.hide"))
+    try #require(hide.accessibilityPerformPress?() == true)
+    try #require(await wait { find("watch.open") == nil && find("watch.show") != nil })
+    workspace.watch.accept("session.execution.succeeded", ["sessionID": "ses_watch_third"])
+    call("ses_watch_third", "browse_screenshot", tool: "watch_new")
+    try await Task.sleep(for: .milliseconds(400))
+    #expect(find("watch.open") == nil, "An old picture cannot reopen the window while the new use has none.")
+    send("ses_watch_third", "watch_new", "success", ["content": [
+        ["type": "file", "mime": "image/png", "uri": .string(thirdPicture)],
+    ]])
+    try #require(await wait { find("watch.show") != nil && find("watch.open") == nil })
+    let tab = try #require(find("watch.show"))
+    try #require(tab.accessibilityPerformPress?() == true)
+    try #require(await wait { find("watch.open") != nil && find("watch.show") == nil })
 }
 
 private final class WatchLandscapeServer: URLProtocol {

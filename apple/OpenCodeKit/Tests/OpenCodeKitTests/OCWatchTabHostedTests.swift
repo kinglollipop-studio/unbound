@@ -376,6 +376,53 @@ struct OCWatchTabHostedTests {
         #expect(try await fixture.wait { fixture.frame("watch.show") == nil && fixture.frame("watch.open") == nil })
     }
 
+    @Test func tappingThePictureRevealsTemporaryControlsInsteadOfOpeningDetail() async throws {
+        let fixture = try await WatchTabHost(.folded, assistiveControls: false)
+        defer { fixture.close() }
+        try fixture.seedStill()
+        try #require(try await fixture.wait { fixture.hasStillPixels() })
+        #expect(fixture.frame("watch.hide") == nil && fixture.frame("watch.expand") == nil)
+
+        try fixture.press("watch.open")
+        try #require(try await fixture.wait {
+            fixture.frame("watch.hide") != nil && fixture.frame("watch.expand") != nil && fixture.hasStillPixels()
+        })
+        #expect(fixture.watch.opened == nil)
+        try #require(try await fixture.wait(milliseconds: 4_000) {
+            fixture.frame("watch.hide") == nil && fixture.frame("watch.expand") == nil && fixture.hasStillPixels()
+        })
+        #expect(fixture.frame("watch.show") == nil, "Hiding controls must not tuck the picture.")
+
+        try fixture.press("watch.open")
+        try #require(try await fixture.wait { fixture.frame("watch.expand") != nil })
+        try fixture.press("watch.expand")
+        #expect(fixture.watch.opened != nil, "There is still an explicit larger-view action.")
+    }
+
+    @Test func activeTakeOverIsReachableBeforeTheOtherControlsAreRevealed() async throws {
+        let fixture = try await WatchTabHost(.folded, assistiveControls: false)
+        defer { fixture.close() }
+        fixture.seed("server-chrome_browser_navigate")
+        let web = try await fixture.liveSurface()
+        try await fixture.frameSource(in: web)
+        try await fixture.publishFrame(in: web, color: "#ff00ff")
+        try #require(try await fixture.wait { fixture.hasStillPixels() && fixture.frame("watch.takeover") != nil })
+        #expect(fixture.frame("watch.hide") == nil && fixture.frame("watch.expand") == nil)
+    }
+
+    @Test func assistiveControlsStayReachableAfterTheRevealTimer() async throws {
+        let fixture = try await WatchTabHost(.folded)
+        defer { fixture.close() }
+        try fixture.seedStill()
+        try #require(try await fixture.wait { fixture.frame("watch.hide") != nil && fixture.hasStillPixels() })
+        try fixture.press("watch.open")
+        let disappeared = try await fixture.wait(milliseconds: 3_500) {
+            fixture.frame("watch.hide") == nil || fixture.frame("watch.expand") == nil
+        }
+        #expect(!disappeared)
+        #expect(fixture.watch.opened == nil)
+    }
+
     @Test func aReadyLivePictureWinsWhileTucked() async throws {
         let fixture = try await WatchTabHost(.folded)
         defer { fixture.close() }
@@ -579,6 +626,135 @@ struct OCWatchTabHostedTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func cyclingAcrossTheWrapKeepsThePictureThroughDelayedLiveReplacement(_ liveFirst: Bool) async throws {
+        let fixture = try await WatchTabHost(.folded)
+        defer { fixture.close() }
+        let live = "ses_watch_tab"
+        let firstStill = "ses_watch_tab_sidebar"
+        let secondStill = "ses_watch_tab_other"
+        let turnover = "ses_watch_names_missing"
+        let cyan = NSColor(deviceRed: 0, green: 1, blue: 1, alpha: 1)
+        var oldLive: WKWebView? = nil
+
+        if liveFirst {
+            fixture.seed("server-chrome_browser_navigate", session: live)
+            let surface = try await fixture.settledLiveSurface()
+            oldLive = surface
+            try await fixture.frameSource(in: surface)
+            try await fixture.publishFrame(in: surface, color: "#00ff00")
+            try #require(try await fixture.wait { fixture.hasStillPixels(green: true) })
+        }
+        try fixture.seedStill(session: firstStill)
+        if !liveFirst { try #require(try await fixture.wait { fixture.hasStillPixels() }) }
+        try fixture.seedStill(session: secondStill, ink: cyan, width: 50, height: 80)
+        if !liveFirst { fixture.seed("server-chrome_browser_navigate", session: live) }
+        try #require(try await fixture.wait { fixture.frame("watch.next") != nil })
+        let panel = try #require(fixture.frame("watch.open"))
+        if liveFirst {
+            try fixture.press("watch.next")
+            try #require(try await fixture.wait { fixture.hasStillPixels() })
+        }
+        try fixture.press("watch.next")
+        try #require(try await fixture.wait { fixture.hasCyanPixels() }, "Confirm the second distinct still before wrapping.")
+        #expect(fixture.frame("watch.open") == panel, "A portrait replacement keeps the current panel in place.")
+
+        let direction: String
+        if liveFirst {
+            direction = "watch.next" // The last still wraps forward to the first (live) source.
+        } else {
+            try fixture.press("watch.next")
+            let surface = try await fixture.settledLiveSurface()
+            oldLive = surface
+            try await fixture.frameSource(in: surface)
+            try await fixture.publishFrame(in: surface, color: "#00ff00")
+            try #require(try await fixture.wait { fixture.hasStillPixels(green: true) })
+            try fixture.press("watch.next")
+            try #require(try await fixture.wait { fixture.hasStillPixels() }, "Forward wrap from last live source to first still.")
+            direction = "watch.previous" // The first still wraps backward to the last (live) source.
+        }
+        let origin = try #require(fixture.frame("watch.open"))
+        let wrap = liveFirst ? "forward" : "backward"
+        let requestedAt = ContinuousClock.now
+        try fixture.press(direction)
+        let replacement = try await fixture.settledLiveSurface(excluding: oldLive)
+        try await fixture.frameSource(in: replacement) // The real player is mounted, but the fixture will not send pixels yet.
+        try fixture.capture("cycle-\(wrap)-pending")
+
+        // Add a new pictured member and finish an existing one while the live view is waiting.
+        // The retained frame must not vanish even if it belonged to the member that just finished.
+        try fixture.seedStill(session: turnover, ink: cyan)
+        try #require(fixture.watch.log[turnover]?.picture != nil)
+        fixture.watch.accept("session.execution.succeeded", ["sessionID": .string(secondStill)])
+        var continuouslyVisible = true
+        for _ in 0..<3 {
+            try await Task.sleep(for: .milliseconds(90))
+            try await fixture.tick()
+            let frame = fixture.frame("watch.open")
+            let stationary = frame.map { abs($0.midX - origin.midX) < 2 && abs($0.midY - origin.midY) < 2 } == true
+            let samePixels = liveFirst ? fixture.hasCyanPixels() : fixture.hasStillPixels()
+            continuouslyVisible = stationary && samePixels && fixture.frame("watch.show") == nil
+                && fixture.watch.opened == nil && continuouslyVisible
+        }
+        #expect(continuouslyVisible, "\(wrap) wrap: keep real picture pixels in the same place through the delayed handoff and roster refresh.")
+        try fixture.capture("cycle-\(wrap)-roster-refresh")
+        fixture.watch.accept("session.execution.succeeded", ["sessionID": .string(turnover)])
+
+        try #require(ContinuousClock.now - requestedAt < .seconds(7) && fixture.liveWebViews.contains { $0 === replacement },
+                     "Publish the test frame to the requested player before Watch's separate timeout test applies.")
+        try await fixture.publishFrame(in: replacement, color: "#00ff00")
+        try #require(try await fixture.wait { fixture.hasStillPixels(green: true) },
+                     "The prepared live picture should cover the new player while it connects.")
+        fixture.assertPictureOnly("Replacement picture ready")
+        let displayed = try await fixture.settledLiveSurface(excluding: replacement)
+        try await fixture.frameSource(in: displayed)
+        try #require(fixture.hasStillPixels(green: true), "The prepared frame must still be drawn during reconnect.")
+        try await fixture.publishFrame(in: displayed, color: "#00ffff")
+        try #require(try await fixture.wait { fixture.hasCyanPixels() }, "The displayed player must receive new pixels.")
+        fixture.assertPictureOnly("The new live player is drawing")
+        try fixture.press(liveFirst ? "watch.previous" : "watch.next")
+        try #require(try await fixture.wait { fixture.hasStillPixels() }, "Skip the sources that finished without opening a list.")
+        fixture.assertPictureOnly("Opposite wrap after the roster changed")
+    }
+
+    @Test(arguments: [true, false])
+    func aCyclingDestinationThatEndsOrTimesOutIsSkippedSilently(_ finished: Bool) async throws {
+        let fixture = try await WatchTabHost(.folded)
+        defer { fixture.close() }
+        try fixture.seedStill(session: "ses_watch_tab_sidebar")
+        try #require(try await fixture.wait { fixture.hasStillPixels() })
+        fixture.seed("server-chrome_browser_navigate")
+        try fixture.seedStill(session: "ses_watch_tab_other", ink: NSColor(deviceRed: 0, green: 1, blue: 1, alpha: 1))
+        try #require(try await fixture.wait { fixture.frame("watch.next") != nil })
+        try fixture.press("watch.next")
+        let web = try await fixture.settledLiveSurface()
+        try await fixture.frameSource(in: web)
+        if finished { fixture.watch.accept("session.execution.succeeded", ["sessionID": "ses_watch_tab"]) }
+        try #require(try await fixture.wait(milliseconds: 10_000) { fixture.hasCyanPixels() },
+                     "A gone destination must hand off to the next pictured source without opening a sheet.")
+        fixture.assertPictureOnly("After the pending destination ended or failed to provide a frame")
+    }
+
+    @Test func cyclingFromAnEndedPictureCanReachActivePictures() async throws {
+        let fixture = try await WatchTabHost(.folded)
+        defer { fixture.close() }
+        try fixture.seedStill(session: "ses_watch_tab_sidebar")
+        try #require(try await fixture.wait { fixture.hasStillPixels() })
+        try fixture.seedStill(session: "ses_watch_tab_other")
+        try #require(try await fixture.wait { fixture.frame("watch.next") != nil })
+        try fixture.seedStill(ink: NSColor(deviceRed: 0, green: 1, blue: 1, alpha: 1))
+        try await fixture.tuck()
+        try #require(try await fixture.wait { fixture.label("watch.show")?.contains("Watch fixture") == true })
+        try fixture.press("watch.show")
+        try #require(try await fixture.wait { fixture.hasCyanPixels() })
+        fixture.watch.accept("session.execution.succeeded", ["sessionID": "ses_watch_tab"])
+        try #require(try await fixture.wait { fixture.hasCyanPixels() && fixture.frame("watch.next") != nil })
+        try fixture.press("watch.next")
+        try #require(try await fixture.wait { fixture.hasStillPixels() },
+                     "A retained picture is no longer in the active roster, but cycling must still reach an active picture.")
+        fixture.assertPictureOnly("Cycling from the last picture of an ended source")
+    }
+
     @Test(arguments: WatchTabViewport.allCases)
     func movingAndClosingThePictureLeaveChatGeometryAndScrollPositionAlone(_ viewport: WatchTabViewport) async throws {
         let fixture = try await WatchTabHost(viewport)
@@ -615,6 +791,8 @@ struct OCWatchTabHostedTests {
         try await fixture.tuck()
 
         let start = try #require(fixture.frame("watch.show"))
+        try #require(abs(start.width - 44) < 0.5 && fixture.host.bounds.contains(start),
+                     "Watch reports the accessible bounds of the tab, not the window: \(start).")
         let y = start.midY - 44 // AppKit window coordinates increase upwards.
         let vertical = CGPoint(x: start.midX, y: y)
         let openedVertically = try await fixture.drag(from: start.center, to: vertical)
@@ -636,16 +814,44 @@ struct OCWatchTabHostedTests {
         print("WATCH_TAB \(viewport) crossing landing=\(String(describing: afterCrossing?.center)) "
               + "away=\(fixture.putAway) restored=\(openedCrossing)")
         #expect(!openedCrossing && fixture.putAway, "Crossing the chat must never restore Watch, including at release.")
-        #expect(afterCrossing.map { $0.midX < afterVertical.midX - 200 } == true, "Land on the left edge of the chat, not over the channels.")
+        // The wide fixture reserves a status gutter and shows docked channels.
+        let chatEdge = viewport == .unfolded ? ((viewport.size.width - viewport.gutter) * 0.37).rounded() + 0.65 : 0
+        #expect(afterCrossing.map { abs($0.minX - chatEdge) < 1 } == true,
+                "Land flush with the chat edge when channels are docked, or the window edge otherwise.")
         let orientation = viewport == .unfolded ? "landscape" : "portrait"
         let other = viewport == .unfolded ? "portrait" : "landscape"
         #expect(fixture.defaults.object(forKey: "unbound.watch.dock.\(orientation).right") as? Bool == false)
         #expect(fixture.defaults.object(forKey: "unbound.watch.dock.\(orientation).height") is Double)
         #expect(fixture.defaults.object(forKey: "unbound.watch.dock.\(other).right") == nil)
         if let afterCrossing {
-            for control in ["conversation.project", "chat.pin", "conversation.composer", "sidebar.close"].compactMap(fixture.frame) {
+            for control in ["conversation.project", "chat.pin", "conversation.composer",
+                            "sidebar.close", "session.ses_watch_tab_sidebar"].compactMap(fixture.frame) {
                 #expect(!afterCrossing.intersects(control), "Keep the tab clear of the workbench controls.")
             }
+        }
+
+        if viewport == .unfolded {
+            let left = try #require(afterCrossing)
+            _ = try await fixture.drag(from: left.center, to: CGPoint(x: start.midX, y: left.midY))
+            try #require(try await fixture.wait { abs((fixture.frame("watch.show")?.maxX ?? 0) - start.maxX) < 1 })
+
+            fixture.app.open(.drawing(OCDrawing(source: "<svg viewBox='0 0 40 40'></svg>", runs: false)))
+            try #require(try await fixture.wait {
+                fixture.frame("artifact.divider") != nil && (fixture.frame("watch.show")?.maxX ?? start.maxX) < start.maxX - 100
+            })
+            let tab = try #require(fixture.frame("watch.show"))
+            let grip = try #require(fixture.frame("artifact.divider"))
+            #expect(abs(tab.maxX - grip.minX) < 1, "The tab and resize grip must meet without sharing hit space.")
+
+            let resize = CGPoint(x: grip.minX + grip.width / 4, y: tab.midY)
+            _ = try await fixture.drag(from: resize, to: CGPoint(x: resize.x - 40, y: resize.y))
+            try #require(try await fixture.wait { (fixture.frame("watch.show")?.maxX ?? tab.maxX) < tab.maxX - 30 })
+            #expect(fixture.putAway)
+
+            fixture.app.closeArtifact()
+            try #require(try await fixture.wait {
+                fixture.frame("artifact.divider") == nil && abs((fixture.frame("watch.show")?.maxX ?? 0) - start.maxX) < 1
+            })
         }
     }
 
@@ -753,6 +959,7 @@ private extension CGRect {
 @MainActor
 private final class WatchTabHost {
     let profile: String
+    let app: OpenCodeApplication
     let workspace: OCWorkspace
     let defaults: UserDefaults
     let scene: WatchTabScene
@@ -765,7 +972,7 @@ private final class WatchTabHost {
     private var sequence = 0
 
     init(_ viewport: WatchTabViewport, appearance: ColorScheme = .dark, namesReview: Bool = false,
-         preferences: UserDefaults? = nil) async throws {
+         preferences: UserDefaults? = nil, assistiveControls: Bool = true) async throws {
         let application = NSApplication.shared
         let profile = "watch-tab-fixture-" + UUID().uuidString
         self.application = application
@@ -801,6 +1008,7 @@ private final class WatchTabHost {
         thread.active = [chat.id]
 
         let app = OpenCodeApplication()
+        self.app = app
         app.workspace = workspace
         app.tab = .chat
         let size = viewport.size
@@ -813,6 +1021,7 @@ private final class WatchTabHost {
             .environment(\.duetPalette, palette)
             .environment(\.colorScheme, appearance)
             .environment(\.accessibilityEnabled, true)
+            .environment(\.ocWatchAssistiveControls, assistiveControls)
             .preferredColorScheme(appearance))))
         window = NSWindow(contentRect: CGRect(origin: CGPoint(x: -6_000, y: 0), size: size),
                           styleMask: .borderless, backing: .buffered, defer: false)
@@ -847,12 +1056,13 @@ private final class WatchTabHost {
         defaults.removePersistentDomain(forName: profile)
     }
 
-    func seedStill(session: String = "ses_watch_tab", tool: String = "browse_screenshot") throws {
-        let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 80, pixelsHigh: 50,
+    func seedStill(session: String = "ses_watch_tab", tool: String = "browse_screenshot",
+                   ink: NSColor = NSColor(deviceRed: 1, green: 0, blue: 1, alpha: 1),
+                   width: Int = 80, height: Int = 50) throws {
+        let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
             bytesPerRow: 0, bitsPerPixel: 0))
-        let ink = NSColor(deviceRed: 1, green: 0, blue: 1, alpha: 1)
-        for x in 0..<80 { for y in 0..<50 { rep.setColor(ink, atX: x, y: y) } }
+        for x in 0..<width { for y in 0..<height { rep.setColor(ink, atX: x, y: y) } }
         let png = try #require(rep.representation(using: .png, properties: [:]))
         seed(tool, picture: "data:image/png;base64," + png.base64EncodedString(), session: session)
     }
@@ -882,6 +1092,29 @@ private final class WatchTabHost {
         try #require(try await wait(milliseconds: 5_000) { self.liveWebViews.contains { $0 !== old } },
                      "The fixture ticket never mounted a new Chrome web surface.")
         return try #require(liveWebViews.first { $0 !== old })
+    }
+
+    /// Wait until the transient mount made during a selection change has settled on one player.
+    func settledLiveSurface(excluding old: WKWebView? = nil) async throws -> WKWebView {
+        var previous: WKWebView?
+        var stableSince = ContinuousClock.now
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+            layout()
+            let candidates = liveWebViews.filter { $0 !== old }
+            if candidates.count == 1, let candidate = candidates.first, candidate === previous {
+                if ContinuousClock.now - stableSince >= .milliseconds(150),
+                   (try? await candidate.evaluateJavaScript("typeof window.webkit?.messageHandlers?.serverChrome?.postMessage === 'function'")) as? Bool == true {
+                    return candidate
+                }
+            } else {
+                stableSince = .now
+            }
+            previous = candidates.count == 1 ? candidates.first : nil
+        }
+        Issue.record("The fixture ticket never settled on one Chrome web surface.")
+        throw CancellationError()
     }
 
     /// Replace only the loopback response document, not the Watch logic or its WebKit script receiver.
@@ -1087,19 +1320,46 @@ private final class WatchTabHost {
         return rep.representation(using: .png, properties: [:])
     }
 
-    func hasStillPixels(green: Bool = false) -> Bool {
-        guard let picture = frame("watch.open") else { return false }
+    private func pictureInk() -> NSColor? {
+        guard let picture = frame("watch.open") else { return nil }
         let center = host.convert(picture.center, from: nil)
         // Sample the same full-window bitmap we use for the visual capture. Device
         // color conversions can shift a saturated channel by a quarter of its range.
-        guard host.bounds.contains(center), let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return false }
+        guard host.bounds.contains(center), let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return nil }
         host.cacheDisplay(in: host.bounds, to: rep)
         let x = Int((center.x - host.bounds.minX) * CGFloat(rep.pixelsWide) / host.bounds.width)
         let y = Int((center.y - host.bounds.minY) * CGFloat(rep.pixelsHigh) / host.bounds.height)
-        guard let ink = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { return false }
+        return rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB)
+    }
+
+    func hasStillPixels(green: Bool = false) -> Bool {
+        guard let ink = pictureInk() else { return false }
         let (r, g, b) = (ink.redComponent, ink.greenComponent, ink.blueComponent)
         if green { return g > 0.7 && g - max(r, b) > 0.45 }
         return min(r, b) > 0.7 && min(r, b) - g > 0.45
+    }
+
+    func hasCyanPixels() -> Bool {
+        guard let ink = pictureInk() else { return false }
+        let (r, g, b) = (ink.redComponent, ink.greenComponent, ink.blueComponent)
+        return min(g, b) > 0.7 && min(g, b) - r > 0.45
+    }
+
+    func hasDrawnPixels() -> Bool {
+        guard let ink = pictureInk() else { return false }
+        let (r, g, b) = (ink.redComponent, ink.greenComponent, ink.blueComponent)
+        let green = g > 0.7 && g - max(r, b) > 0.45
+        let magenta = min(r, b) > 0.7 && min(r, b) - g > 0.45
+        let cyan = min(g, b) > 0.7 && min(g, b) - r > 0.45
+        return green || magenta || cyan
+    }
+
+    func assertPictureOnly(_ context: String) {
+        #expect(frame("watch.show") == nil, "\(context): the floating picture must not collapse to the tab.")
+        #expect(frame("watch.detail") == nil && watch.opened == nil,
+                "\(context): cycling must not open a list or detail sheet.")
+        #expect(frame("watch.open") != nil, "\(context): the picture card must stay visible.")
+        #expect(hasDrawnPixels(), "\(context): the visible card must draw real picture pixels.")
     }
 
     func capture(_ name: String) throws {
@@ -1200,7 +1460,7 @@ private final class WatchTabHost {
         try assertOffscreen()
         let palette = DuetPalette.resolved(for: appearance, theme: .unbound)
         let content = NSHostingView(rootView: view.environment(\.duetPalette, palette)
-            .environment(\.scenePhase, .active).environment(\.accessibilityEnabled, true).preferredColorScheme(appearance))
+            .environment(\.scenePhase, .active).environment(\.accessibilityEnabled, true).environment(\.ocWatchAssistiveControls, true).preferredColorScheme(appearance))
         let panel = NSWindow(contentRect: CGRect(origin: CGPoint(x: -7_000, y: 0), size: size),
                              styleMask: .borderless, backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
@@ -1247,7 +1507,7 @@ private final class WatchTabHost {
         let palette = DuetPalette.resolved(for: .dark, theme: .unbound)
         let picker = OCWatchPicker(rows: rows, selected: presentation.selected, close: {}, openChat: { _ in }, choose: { choice = $0 })
         let content = NSHostingView(rootView: picker.environment(\.duetPalette, palette)
-            .environment(\.accessibilityEnabled, true).preferredColorScheme(.dark))
+            .environment(\.accessibilityEnabled, true).environment(\.ocWatchAssistiveControls, true).preferredColorScheme(.dark))
         let pickerWindow = NSWindow(contentRect: CGRect(x: -6_000, y: 0, width: 480, height: 324),
                                     styleMask: .borderless, backing: .buffered, defer: false)
         pickerWindow.isReleasedWhenClosed = false
