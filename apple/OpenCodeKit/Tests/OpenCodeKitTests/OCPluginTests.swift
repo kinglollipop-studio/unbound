@@ -45,7 +45,7 @@ struct OCPluginTests {
             "unbound.nanolize": "@unbound/opencode-nanolize@0.1.0",
             "unbound.bloodshot": "@unbound/opencode-bloodshot@0.1.0",
             "unbound.openfilm": "@unbound/opencode-openfilm@0.1.0",
-            "unbound.help": "@unbound/opencode-help@0.1.14",
+            "unbound.help": "@unbound/opencode-help@0.1.15",
         ])
         #expect(zip(catalog, catalog.dropFirst()).allSatisfy {
             $0.title.localizedStandardCompare($1.title) != .orderedDescending

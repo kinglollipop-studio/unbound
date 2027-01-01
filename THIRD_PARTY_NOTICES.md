@@ -34,7 +34,7 @@ This inventory covers the exact packages and source in this export and the ready
 <!-- notice: openfilm | 0.1.0 | resolved -->
 [AGPL-3.0-only notice](packages/opencode-openfilm-plugin/LICENSE) and matching [manifest](packages/opencode-openfilm-plugin/package.json) are in the pinned archive. OpenFilm itself is downloaded from npm by the plugin and keeps its MIT license.
 
-<!-- notice: help | 0.1.14 | resolved -->
+<!-- notice: help | 0.1.15 | resolved -->
 [AGPL-3.0-only notice](packages/opencode-help-plugin/LICENSE) and matching [manifest](packages/opencode-help-plugin/package.json) are in the pinned archive.
 
 <!-- notice: livekit-webrtc | 150.7871.10 | resolved -->
@@ -60,7 +60,7 @@ The prebuilt LiveKitWebRTC xcframework is pinned by `apple/UnboundApp/Package.re
 | `proactive` | `0.7.10` | MIT | **resolved** | `packages/opencode-proactive-plugin/LICENSE` |
 | `bloodshot` | `0.1.0` | AGPL-3.0-only | **resolved** | `packages/opencode-bloodshot-plugin/LICENSE` |
 | `openfilm` | `0.1.0` | AGPL-3.0-only | **resolved** | `packages/opencode-openfilm-plugin/LICENSE` |
-| `help` | `0.1.14` | AGPL-3.0-only | **resolved** | `packages/opencode-help-plugin/LICENSE` |
+| `help` | `0.1.15` | AGPL-3.0-only | **resolved** | `packages/opencode-help-plugin/LICENSE` |
 | `livekit-webrtc` | `150.7871.10` | MIT (package) plus WebRTC BSD-3-Clause and linked third-party notices | **resolved** | `apple/UnboundApp/Resources/LiveKitWebRTC-THIRD_PARTY_NOTICES.txt` |
 | `xterm` | `6.0.0` | MIT | **resolved** | [Pinned upstream](https://github.com/xtermjs/xterm.js/blob/f447274f430fd22513f6adbf9862d19524471c04/LICENSE) |
 | `xterm-addon-fit` | `0.11.0` | MIT | **resolved** | [Pinned upstream](https://github.com/xtermjs/xterm.js/blob/f447274f430fd22513f6adbf9862d19524471c04/addons/addon-fit/LICENSE) |

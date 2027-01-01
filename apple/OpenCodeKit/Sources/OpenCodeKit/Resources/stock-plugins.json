@@ -469,11 +469,11 @@
     "title": "Unbound Help",
     "summary": "Answer questions about setting up and using Unbound from the same guides as the app and web tutorial.",
     "source": "Bundled with Unbound",
-    "version": "0.1.14",
-    "target": "@unbound/opencode-help@0.1.14",
-    "pin": "0.1.14",
+    "version": "0.1.15",
+    "target": "@unbound/opencode-help@0.1.15",
+    "pin": "0.1.15",
     "publisher": "Unbound",
     "notice": "Adds the Unbound help skill. When you ask how to set up or use Unbound, the agent reads the matching guide, checks what it can read-only, and points to the exact settings page. It has no account, tool or extra cost.",
-    "bundleSHA256": "b7555aa4eccb6abb23e88312cd290837d9b3bffa1ee2a5aeb5529df224a2b54f"
+    "bundleSHA256": "afd558e0ef02f0dcf7ece1f16267f316ab7893e43d27dfa9b7d9b220a7779f03"
   }
 ]

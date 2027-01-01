@@ -74,12 +74,12 @@
       "bundleSHA256": "a9a8169fd0fc96495812f57d63b88cee37f5d2f1debc44ec85bb797b65910a17"
     },
     "help": {
-      "version": "0.1.14",
+      "version": "0.1.15",
       "license": "AGPL-3.0-only",
       "approval": "approved",
       "imports": "settled",
-      "reviewedArchiveSHA256": "b7555aa4eccb6abb23e88312cd290837d9b3bffa1ee2a5aeb5529df224a2b54f",
-      "bundleSHA256": "b7555aa4eccb6abb23e88312cd290837d9b3bffa1ee2a5aeb5529df224a2b54f"
+      "reviewedArchiveSHA256": "afd558e0ef02f0dcf7ece1f16267f316ab7893e43d27dfa9b7d9b220a7779f03",
+      "bundleSHA256": "afd558e0ef02f0dcf7ece1f16267f316ab7893e43d27dfa9b7d9b220a7779f03"
     }
   }
 }

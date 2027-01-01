@@ -20,7 +20,7 @@ struct OCPluginBundle: Sendable {
             case .fallback: "0.2.16"
             case .coordinator: "0.1.3"
             case .chrome, .nanolize, .bloodshot, .openfilm: "0.1.0"
-            case .help: "0.1.14"
+            case .help: "0.1.15"
             }
         }
         var catalogTarget: String { "@unbound/opencode-" + rawValue + "@" + version }
