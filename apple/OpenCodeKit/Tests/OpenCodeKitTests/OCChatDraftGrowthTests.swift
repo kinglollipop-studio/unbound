@@ -260,6 +260,8 @@ struct OCChatDraftGrowthTests {
             window.contentView = host
             window.orderBack(nil)
             _ = NSApplication.shared.perform(assistive, with: true as NSNumber, with: "AXEnhancedUserInterface")
+            // The real app always holds the workspace it renders a chat for.
+            app.workspace = workspace
         }
 
         func settle(_ frames: Int = 40) async throws {

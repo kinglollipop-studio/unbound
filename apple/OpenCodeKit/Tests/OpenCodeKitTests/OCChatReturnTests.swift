@@ -762,6 +762,8 @@ struct OCChatReturnTests {
             window.isReleasedWhenClosed = false
             window.contentView = NSHostingView(rootView: Chat(stage: self))
             window.orderFrontRegardless()
+            // The real app always holds the workspace it renders a chat for.
+            app.workspace = workspace
         }
 
         func settle(_ frames: Int = 28) async throws {
