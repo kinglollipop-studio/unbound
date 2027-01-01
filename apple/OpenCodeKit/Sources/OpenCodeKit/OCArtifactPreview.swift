@@ -24,7 +24,8 @@ struct OCVisitorPageEvidence: Equatable {
     }
 
     mutating func navigated(failed: Bool) {
-        if !failed { show(nil) }
+        // A navigation that fails leaves the previous page on screen. A successful
+        // one reports its page through show when it is ready.
     }
 }
 

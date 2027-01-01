@@ -476,7 +476,7 @@ struct OCPageMarks: Encodable, Equatable {
         if (!element?.isConnected) return false;
         for (let node = element; node; node = node.parentElement) {
           const style = css(node);
-          if (node.hidden || node.getAttribute('aria-hidden') === 'true' || style.display === 'none' ||
+          if (node.hidden || style.display === 'none' ||
               style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
         }
         return true;
@@ -525,9 +525,13 @@ struct OCPageMarks: Encodable, Equatable {
             if (rootStyle.overflowY === 'visible') down = false;
           }
           if (!across && !down) continue;
-          const rect = node.getBoundingClientRect();
-          if (across && (x < rect.left + node.clientLeft || x >= rect.left + node.clientLeft + node.clientWidth)) return false;
-          if (down && (y < rect.top + node.clientTop || y >= rect.top + node.clientTop + node.clientHeight)) return false;
+          const rect = node.getBoundingClientRect(), scaled = style.transform && style.transform !== 'none';
+          const scaleX = scaled && node.offsetWidth > 0 ? rect.width / node.offsetWidth : 1;
+          const scaleY = scaled && node.offsetHeight > 0 ? rect.height / node.offsetHeight : 1;
+          if (across && (x < rect.left + node.clientLeft * scaleX ||
+              x >= rect.left + (node.clientLeft + node.clientWidth) * scaleX)) return false;
+          if (down && (y < rect.top + node.clientTop * scaleY ||
+              y >= rect.top + (node.clientTop + node.clientHeight) * scaleY)) return false;
         }
         return true;
       }
@@ -848,11 +852,15 @@ struct OCPageMarks: Encodable, Equatable {
             setupVisitorObserver(resolvedVisitors);
           }
           const visitorPlacements = {}, visitors = [];
+          const currentSlide = document.querySelector('section.slide[data-unbound-current]');
           // Read the target geometry before updating any badges. Mixing reads
           // with writes forces a new page layout for each pin during scrolling.
           for (const visitor of state.visitors) {
             const target = resolvedVisitors.get(visitor.key);
             const revealing = revealVisitor === visitor.key;
+            const slide = target?.element.closest?.('section.slide');
+            // A comment on another slide is not unavailable; it returns when its slide shows.
+            if (slide && currentSlide && slide !== currentSlide) continue;
             const onScreen = !!target && (revealing || visitor.chosen || visitorVisibility.get(visitor.key) === true);
             let placed;
             if (onScreen) {
@@ -862,7 +870,8 @@ struct OCPageMarks: Encodable, Equatable {
               placed = !!target && (visitorShown.get(visitor.key) ?? true);
             }
             visitorPlacements[visitor.key] = placed;
-            if (!placed) continue;
+            if (!placed && !revealing) continue;
+            if (!target) continue;
             const { element, text, precise, dx, dy } = target;
             if (!onScreen) continue;
             const box = (text ?? element).getBoundingClientRect();
@@ -875,6 +884,7 @@ struct OCPageMarks: Encodable, Equatable {
               revealVisitor = undefined;
               visitorTarget = target;
             }
+            if (!placed) continue;
             // A clipped place is still found; it keeps its page position and
             // appears when its own scroll container shows it.
             if (precise && !pointInClips(element, xPoint, yPoint, css)) continue;

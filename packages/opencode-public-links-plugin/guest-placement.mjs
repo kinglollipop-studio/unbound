@@ -154,7 +154,7 @@ export function guestPlacement(surface, report, tapped) {
     const rootStyle = getComputedStyle(root)
     for (let node = element; node; node = node.parentElement) {
       const style = getComputedStyle(node), clips = /^(auto|scroll|hidden|clip)$/
-      if (node.hidden || node.getAttribute("aria-hidden") === "true" || style.display === "none" ||
+      if (node.hidden || style.display === "none" ||
           style.visibility === "hidden" || style.visibility === "collapse" || Number(style.opacity) === 0) return true
       if (node !== root && node !== surface) {
         let across = clips.test(style.overflowX), down = clips.test(style.overflowY)

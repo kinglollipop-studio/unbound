@@ -506,7 +506,7 @@ extension OCVisitorReviewRow {
     func quote(note: String) -> OCVisitorFeedbackBatch.Quote {
         .init(comment: comment, note: note, number: number,
               earlierVersion: earlier, emailVerified: verifiedEmail != nil,
-              pinMissing: comment.anchor != nil && !pinLocated)
+              pinMissing: pinMissing)
     }
 }
 
