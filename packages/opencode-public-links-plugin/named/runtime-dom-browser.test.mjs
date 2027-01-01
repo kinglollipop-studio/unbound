@@ -62,6 +62,7 @@ document.querySelector("#missing").onclick = () => {
       const unexpected = []
       await context.route("**/*", async route => {
         const url = new URL(route.request().url())
+        if (url.protocol === "blob:") return route.continue()
         if (url.origin !== origin || !(url.pathname === shareBase + "/" ||
             url.pathname === shareBase + "/document/" + release || url.pathname === shareBase + "/__unbound/status")) {
           unexpected.push(url.origin + url.pathname)
