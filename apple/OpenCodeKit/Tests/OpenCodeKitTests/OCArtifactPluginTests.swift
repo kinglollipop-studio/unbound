@@ -16,7 +16,7 @@ struct OCArtifactPluginTests {
             ("unbound.coordinator", "@unbound/opencode-coordinator", "0.1.3", "unbound-opencode-coordinator"),
             ("unbound.proactive", "@unbound/opencode-proactive", "0.7.10", "unbound-opencode-proactive"),
             ("unbound.fallback", "@unbound/opencode-fallback", "0.2.16", "unbound-opencode-fallback"),
-            ("unbound.limits", "@unbound/opencode-limits", "0.2.3", "unbound-opencode-limits"),
+            ("unbound.limits", "@unbound/opencode-limits", "0.2.4", "unbound-opencode-limits"),
             ("unbound.onscreen", "@unbound/opencode-onscreen", "0.2.29", "unbound-opencode-onscreen"),
             ("unbound.chrome", "@unbound/opencode-chrome", "0.1.0", "unbound-opencode-chrome"),
             ("unbound.nanolize", "@unbound/opencode-nanolize", "0.1.0", "unbound-opencode-nanolize"),

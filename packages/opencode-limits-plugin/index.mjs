@@ -1,9 +1,10 @@
 // Knows how much of each connected subscription is used, tells other plugins and the app, and alerts at 95% and 100%.
 // Limits come from the replies OpenCode already gets, then from the page each service shows its own apps.
 import { readFileSync } from "node:fs"
-import { claudeAccount, readClaudeAccount, readLinkedClaude, showClaudeAccounts, subscriptionRoute } from "./claude.mjs"
+import { claudeAccount, effectiveClaudeModel, readClaudeAccount, readLinkedClaude, showClaudeAccounts, subscriptionRoute } from "./claude.mjs"
 import { createPace, paceSchema, paceTool } from "./pace.mjs"
-import { createCredits } from "./provider-credits.mjs"
+import { addWait, normalizePlanUsage, planUsageSummary, pruneWaits, validTimeZone } from "./plan-usage.mjs"
+import { createCredits, planProviderIDs } from "./provider-credits.mjs"
 import {
   readClaude, readClaudeReply, readGo, readGrok, readKimi, readMetaEvent, readOpenAI, readOpenAIFrame, readOpenAIHeaders, readRefusal,
 } from "./readers.mjs"
@@ -13,6 +14,7 @@ const ID = "unbound.limits"
 const SETTINGS = `${ID}.settings`
 const LEDGER = `${ID}.ledger`
 const ROUTERPLUS = `${ID}.routerplus`
+const PLAN_USAGE = `${ID}.planusage`
 
 const SECOND = 1000
 const MINUTE = 60 * SECOND
@@ -28,6 +30,8 @@ const SETTLE = 3 * SECOND
 const OLD = 2 * HOUR
 /** Time for a busy chat to pause and ask by itself before this plugin sends its own 100% alert. */
 const GRACE = 20 * SECOND
+/** Older OpenCode builds don't emit session.step.first-token; reading a whole conversation is expensive, so at most one sample per provider per this interval. */
+const WAIT_READ_GAP = 30 * SECOND
 
 async function get(url, credential, headers = {}) {
   const response = await fetch(url, {
@@ -230,6 +234,7 @@ function acquire() {
   if (!shared) {
     shared = {
       version: VERSION, entries: {}, reading: new Map(), tried: {}, failed: {}, firstSeen: {}, waited: {}, connected: null, copies: new Set(), tickedAt: 0, ticking: false, ledger: null,
+      planUsage: null, planUsageLoading: null, planUsageSavedAt: 0, planUsageDirty: false, planReports: new Map(), planIds: null, planIdsAt: 0, openScalePlanIds: new Set(), learnedPlanIds: new Set(), planNot: new Map(), waitSeen: new Set(), waitReadAt: new Map(),
     }
     registry.versions.set(VERSION, shared)
   }
@@ -267,6 +272,18 @@ const accountSchema = {
     checkedAt: nullableNumber,
   },
 }
+const usagePeriodSchema = {
+  type: "object",
+  properties: { answers: { type: "integer" }, costUsd: { type: "number" }, tokens: { type: "integer" } },
+}
+const usageSchema = {
+  type: "object",
+  properties: {
+    counted: { type: "string" }, timeZone: { type: "string" },
+    today: usagePeriodSchema, last7Days: usagePeriodSchema,
+    wait: { type: "object", properties: { averageMs: { type: "number" }, samples: { type: "integer" }, minutes: { type: "number" } } },
+  },
+}
 const balanceSchema = {
   type: "object",
   properties: {
@@ -277,6 +294,7 @@ const balanceSchema = {
     plan: { type: ["object", "null"], properties: { name: { type: "string" } } },
     note: { type: ["string", "null"] }, billingUrl: { type: ["string", "null"] },
     checkedAt: nullableNumber,
+    usage: usageSchema,
   },
 }
 const listLimitsOutput = {
@@ -305,6 +323,23 @@ function accountViews(now, pace) {
   })
 }
 
+const selectedVariant = (variant) => typeof variant === "string" && variant && variant !== "default" ? variant : undefined
+
+function modelRef(model, variant) {
+  const raw = typeof model === "string" ? model : model && typeof model === "object" && typeof model.id === "string" ? model.id : ""
+  if (!raw) return null
+  const split = raw.indexOf("#")
+  const id = split === -1 ? raw : raw.slice(0, split)
+  if (!id) return null
+  const suffix = split === -1 ? undefined : raw.slice(split + 1)
+  const chosen = variant !== undefined
+    ? variant
+    : model && typeof model === "object" && model.variant !== undefined
+      ? model.variant
+      : suffix
+  return { id, variant: selectedVariant(chosen) }
+}
+
 function accountState(accounts) {
   if (accounts.every((account) => account.state === "reached")) return "reached"
   if (accounts.some((account) => account.state === "ok")) return "ok"
@@ -323,7 +358,144 @@ export default {
     const objects = { input: { type: "object" }, output: { type: "object" } }
     const proactive = ctx.rpc({ id: "unbound.proactive", methods: { getBackground: objects }, events: {} })
     const fallback = ctx.rpc({ id: "unbound.fallback", methods: { getPauses: objects }, events: {} })
+    const usage = ctx.rpc({ id: "unbound.usage", methods: { getUsage: objects }, events: {} })
     const settings = async () => ({ alerts: true, ...await ctx.storage.get(SETTINGS) })
+
+    /** The recent waits before flat-plan answers started. Usage totals come from @unbound/opencode-usage. */
+    async function planUsage() {
+      if (shared.planUsage) return shared.planUsage
+      shared.planUsageLoading ??= (async () => {
+        let saved = null
+        try { saved = await ctx.storage.get(PLAN_USAGE) } catch {}
+        shared.planUsage = normalizePlanUsage(saved)
+      })().finally(() => { shared.planUsageLoading = null })
+      await shared.planUsageLoading
+      return shared.planUsage
+    }
+
+    async function savePlanUsage(state, force) {
+      if (typeof ctx.storage.set !== "function") return
+      const now = Date.now()
+      if (!force && now - (shared.planUsageSavedAt ?? 0) < 3000) {
+        shared.planUsageDirty = true
+        return
+      }
+      shared.planUsageSavedAt = now
+      shared.planUsageDirty = false
+      state.savedAt = now
+      await ctx.storage.set(PLAN_USAGE, state).catch(() => {})
+    }
+
+    /** Rebuilds the tracked flat-plan providers from identity and recognized balance rows. */
+    function trackPlanIds(openScale, learned = shared.learnedPlanIds) {
+      if (openScale) shared.openScalePlanIds = new Set(openScale)
+      if (learned) shared.learnedPlanIds = new Set(learned)
+      shared.planIds = new Set([...(shared.openScalePlanIds ?? []), ...(shared.learnedPlanIds ?? [])])
+      shared.planIdsAt = Date.now()
+      return shared.planIds
+    }
+
+    function learnPlanIds(balances) {
+      if (!Array.isArray(balances)) return
+      const learned = new Set(shared.learnedPlanIds ?? [])
+      for (const row of balances) {
+        if (typeof row?.provider !== "string" || !row.provider) continue
+        if (row.kind === "plan") learned.add(row.provider)
+        else if (row.kind !== "unknown") learned.delete(row.provider)
+      }
+      trackPlanIds(null, learned)
+    }
+
+    async function refreshPlanIds(exclude = new Set(["opencode"])) {
+      const ids = await planProviderIDs(ctx, { exclude }).catch(() => null)
+      return trackPlanIds(ids, shared.learnedPlanIds)
+    }
+
+    async function isPlanProvider(provider) {
+      if (shared.planIds?.has(provider)) return true
+      const missedAt = shared.planNot.get(provider)
+      if (missedAt && Date.now() - missedAt < 5000) return false
+      const plans = await connected()
+      const exclude = new Set([...Object.keys(plans), "opencode"])
+      if (exclude.has(provider)) {
+        shared.planNot.set(provider, Date.now())
+        if (shared.planNot.size > 200) shared.planNot.delete(shared.planNot.keys().next().value)
+        return false
+      }
+      const plan = await credits.planStatus(ctx, provider, { exclude }).catch(() => false)
+      if (plan) {
+        const learned = new Set(shared.learnedPlanIds ?? [])
+        learned.add(provider)
+        shared.planNot.delete(provider)
+        trackPlanIds(null, learned)
+        return true
+      }
+      shared.planNot.set(provider, Date.now())
+      if (shared.planNot.size > 200) shared.planNot.delete(shared.planNot.keys().next().value)
+      return false
+    }
+
+    /** Keeps the wait before the first token for a finished flat-plan step. */
+    async function recordWait(step) {
+      try {
+        const { provider, assistantMessageID, sessionID, startedAt } = step
+        if (!provider || !assistantMessageID || !sessionID) return
+        if (shared.waitSeen.has(assistantMessageID)) return
+        shared.waitSeen.add(assistantMessageID)
+        if (shared.waitSeen.size > 5000) shared.waitSeen.delete(shared.waitSeen.values().next().value)
+        if (!await isPlanProvider(provider)) return
+        let created = startedAt
+        let firstToken = step.firstTokenAt == null ? NaN : Number(step.firstTokenAt)
+        if (!Number.isFinite(firstToken)) {
+          // OpenCode 2.7.0+ sends session.step.first-token; older builds only record it on the message.
+          const now = Date.now()
+          if (now - (shared.waitReadAt.get(provider) ?? 0) < WAIT_READ_GAP) return
+          shared.waitReadAt.set(provider, now)
+          if (shared.waitReadAt.size > 200) shared.waitReadAt.delete(shared.waitReadAt.keys().next().value)
+          const context = await ctx.session.context({ sessionID }).catch(() => null)
+          const message = Array.isArray(context) ? context.find((item) => item?.id === assistantMessageID) : null
+          const messageCreated = Number(message?.time?.created)
+          const messageFirstToken = Number(message?.time?.firstToken)
+          if (Number.isFinite(messageCreated)) created = messageCreated
+          firstToken = messageFirstToken
+        }
+        if (!Number.isFinite(created) || !Number.isFinite(firstToken) || firstToken < created) return
+        const state = await planUsage()
+        if (addWait(state, provider, created, firstToken - created, Date.now())) {
+          await savePlanUsage(state, false)
+        }
+      } catch {
+        // A missing sample is better than breaking the server's events.
+      }
+    }
+
+    /** Server-wide usage report from @unbound/opencode-usage, cached briefly. */
+    async function usageReport(timeZone) {
+      const cached = shared.planReports.get(timeZone)
+      if (cached && Date.now() - cached.at < 3000) return cached.report
+      try {
+        const report = await waitFor(usage.getUsage({ timeZone }))
+        if (report && typeof report === "object") {
+          shared.planReports.set(timeZone, { at: Date.now(), report })
+          if (shared.planReports.size > 8) shared.planReports.delete(shared.planReports.keys().next().value)
+          return report
+        }
+        return cached?.report ?? null
+      } catch {
+        return cached?.report ?? null
+      }
+    }
+
+    /** The app may name its own time zone; older apps get the owner's from Proactive, or UTC. */
+    async function timeZoneOf(input) {
+      const asked = validTimeZone(input)
+      if (asked) return asked
+      const cached = shared.ownerTimeZone
+      if (cached && Date.now() - cached.at < 5 * MINUTE) return cached.value
+      const value = validTimeZone((await proactive.getBackground({}).catch(() => null))?.settings?.timeZone) ?? "UTC"
+      shared.ownerTimeZone = { at: Date.now(), value }
+      return value
+    }
 
     /** Subscriptions that are signed in. An API key is paid by use and has no plan, except where the key belongs to one. */
     async function connected() {
@@ -422,13 +594,18 @@ export default {
       return subscriptionRoute(provider)
     }
 
-    async function claudeModel(model) {
-      if (!model || !showClaudeAccounts(ctx.options?.claudeAccounts)) return null
-      const row = rows(await ctx.model.list().catch(() => [])).find((item) => item.providerID === "claude-agent" && item.id === model)
-      if (!row || !subscriptionRoute(row)) return null
-      const dir = row.settings?.configDir
+    async function claudeModel(model, variant) {
+      const ref = modelRef(model, variant)
+      if (!ref) return null
+      const row = rows(await ctx.model?.list().catch(() => [])).find((item) => item.providerID === "claude-agent" && item.id === ref.id)
+      if (!row) return null
+      const effective = effectiveClaudeModel(row, ref.variant)
+      const resolved = row.modelID ?? ref.id
+      if (!subscriptionRoute(effective)) return { subscription: false, account: null, model: resolved }
+      if (!showClaudeAccounts(ctx.options?.claudeAccounts)) return { subscription: true, account: null, model: resolved }
+      const dir = effective.settings?.configDir
       const account = dir === undefined ? 1 : claudeAccount(dir)
-      return account ? { account, model: row.modelID ?? model } : null
+      return { subscription: true, account, model: resolved }
     }
 
     function refreshAccounts(fresh = false, force = false) {
@@ -493,6 +670,13 @@ export default {
         for (const provider of Object.keys(shared.entries)) if (!plans[provider] && SERVICES[provider]?.read) delete shared.entries[provider]
         await Promise.all(Object.keys(plans).filter((provider) => SERVICES[provider]?.read && isDue(provider, now)).map((provider) => refresh(provider)))
         await alert(plans)
+        const exclude = new Set([...Object.keys(plans), "opencode"])
+        const balances = await credits.list(ctx, { fresh: false, exclude }).catch(() => null)
+        if (balances) learnPlanIds(balances)
+        await refreshPlanIds(exclude)
+        const recent = await planUsage()
+        pruneWaits(recent, now)
+        if (shared.planUsageDirty) await savePlanUsage(recent, true)
         if (await canShowAccounts(plans)) await refreshAccounts()
       } catch {
         // The next round tries again.
@@ -561,8 +745,11 @@ export default {
         const service = SERVICES[provider]
         // Other models on the same key are paid by use.
         if (service?.covers && !service.covers(event.model.id)) return
-        if (provider === "claude-agent" && (await claudeModel(event.model.id))?.account === 2) {
-          return refreshAccounts(true)
+        if (provider === "claude-agent") {
+          const claude = await claudeModel(event.model)
+          if (claude?.subscription === false) return
+          if (claude?.account === 2) return refreshAccounts(true)
+          if (showClaudeAccounts(ctx.options?.claudeAccounts) && claude?.account !== 1) return
         }
         await service?.refused?.(ctx, refusal.windows[0])
         learn(provider, refusal)
@@ -574,23 +761,45 @@ export default {
     const stop = new AbortController()
     const stepModels = new Map()
     const routerSteps = new Set()
+    const planSteps = new Map()
     ;(async () => {
-      for await (const event of ctx.event.subscribe({ types: ["session.step.started", "session.step.ended", "session.step.failed", "credential.updated", "credential.switched"], signal: stop.signal })) {
-        const { assistantMessageID, model } = event.data
+      for await (const event of ctx.event.subscribe({ types: ["session.step.started", "session.step.first-token", "session.step.ended", "session.step.failed", "credential.updated", "credential.switched"], signal: stop.signal })) {
+        const { assistantMessageID, model, sessionID } = event.data
         if (event.type === "session.step.started") {
-          if (model?.providerID === "claude-agent") stepModels.set(assistantMessageID, model.id)
+          const ref = model?.providerID === "claude-agent" ? modelRef(model) : null
+          if (ref) stepModels.set(assistantMessageID, ref)
           if (stepModels.size > 200) stepModels.delete(stepModels.keys().next().value)
           if (model?.providerID === "routerplus") routerSteps.add(assistantMessageID)
           if (routerSteps.size > 200) routerSteps.delete(routerSteps.values().next().value)
+          if (assistantMessageID && model?.providerID) {
+            planSteps.set(assistantMessageID, {
+              provider: model.providerID, assistantMessageID, sessionID,
+              startedAt: Number.isFinite(event.data.started) ? event.data.started : event.created,
+              firstTokenAt: null,
+            })
+            if (planSteps.size > 1000) planSteps.delete(planSteps.keys().next().value)
+          }
+        } else if (event.type === "session.step.first-token") {
+          const step = planSteps.get(assistantMessageID)
+          if (step && !Number.isFinite(step.firstTokenAt)) {
+            step.firstTokenAt = Number.isFinite(event.created) ? event.created : Date.now()
+          }
         } else if (event.type === "session.step.ended" || event.type === "session.step.failed") {
-          const id = stepModels.get(assistantMessageID)
+          const step = stepModels.get(assistantMessageID)
           stepModels.delete(assistantMessageID)
           if (routerSteps.delete(assistantMessageID)) readSoon("routerplus")
+          const started = planSteps.get(assistantMessageID)
+          planSteps.delete(assistantMessageID)
+          if (event.type === "session.step.ended" && started) {
+            void recordWait(started)
+          }
           const reading = readClaudeReply(event.data.native?.["claude-agent"]?.rateLimit)
           if (!reading) continue
+          const claude = step ? await claudeModel(step).catch(() => null) : null
+          if (claude?.subscription === false) continue
           const split = showClaudeAccounts(ctx.options?.claudeAccounts)
           // End events do not carry a model. An unmatched step must not change the primary meter.
-          if (split && (!id || (await claudeModel(id).catch(() => null))?.account !== 1)) continue
+          if (split && claude?.account !== 1) continue
           learn("claude-agent", reading)
         } else if (event.type.startsWith("credential.")) {
           // Another account has limits of its own.
@@ -663,7 +872,9 @@ export default {
       getLimits: async (input) => {
         const provider = String(input?.provider ?? "")
         const force = input?.force === true
-        const claude = provider === "claude-agent" ? await claudeModel(input?.model) : null
+        const ref = modelRef(input?.model, input?.variant)
+        const claude = provider === "claude-agent" ? await claudeModel(ref) : null
+        if (claude?.subscription === false) return summarize({ name: SERVICES[provider]?.name }, claude.model)
         if (claude?.account === 2) {
           const name = "Claude (Account 2)"
           if (!await canShowAccounts(await connected())) return { ...summarize({ name }, claude.model), account: "claude-2" }
@@ -675,7 +886,7 @@ export default {
           return { ...summary, account: "claude-2" }
         }
         if (force || input?.fresh || !shared.entries[provider]) await waitFor(refresh(provider, force))
-        const model = claude?.model ?? input?.model
+        const model = claude?.model ?? ref?.id ?? (typeof input?.model === "string" ? input.model : undefined)
         const service = SERVICES[provider]
         const entry = shared.entries[provider] ?? { name: service?.name }
         // A pass on a shared key covers only its own model; another model on the key is paid by use.
@@ -692,7 +903,27 @@ export default {
           providerViews({ fresh, includeModels: true }),
           fresh ? waitFor(pendingCredits) : pendingCredits,
         ])
-        return { ...await settings(), providers, balances: balances ?? await credits.list(ctx, { fresh: false, exclude }) }
+        const list = balances ?? await credits.list(ctx, { fresh: false, exclude })
+        learnPlanIds(list)
+        const planIds = list.filter((row) => row.kind === "plan").map((row) => row.provider)
+        let enriched = list
+        if (planIds.length) {
+          await refreshPlanIds(exclude)
+          const timeZone = await timeZoneOf(input?.timeZone)
+          const report = await usageReport(timeZone)
+          if (report) {
+            const state = await planUsage()
+            const now = Date.now()
+            pruneWaits(state, now)
+            const models = rows(await ctx.model.list().catch(() => []))
+            enriched = list.map((row) => {
+              if (row.kind !== "plan") return row
+              const usage = planUsageSummary(state, report, row.provider, { now, timeZone, models })
+              return usage ? { ...row, usage } : row
+            })
+          }
+        }
+        return { ...await settings(), providers, balances: enriched }
       },
       updateSettings: async (input) => {
         if (typeof input?.alerts !== "boolean") return { ok: false, error: "invalid_setting:alerts" }
@@ -706,6 +937,8 @@ export default {
     const timer = setInterval(tick, TICK)
     timer.unref?.()
     tick()
+    // Learn the flat plans right away, so their waits can be recorded before the first tick.
+    refreshPlanIds().catch(() => {})
     return () => {
       clearInterval(timer)
       stop.abort()
