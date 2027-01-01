@@ -472,6 +472,8 @@ final class DirectOpenCodeTests: XCTestCase {
         struct Page { let lines: [Line]; let away: Bool; let size: CGSize }
         let header = app.buttons["conversation.settings"].firstMatch
         let latest = app.buttons["conversation.latest"].firstMatch
+        let composer = app.descendants(matching: .any)["conversation.composer"].firstMatch
+        try waitForVisibleFrame(header, named: "paired chat", timeout: 25)
         /// One picture of the accessibility tree, so all lines come from the same moment.
         func page() throws -> Page {
             var lines: [Line] = [], away = false
@@ -503,11 +505,27 @@ final class DirectOpenCodeTests: XCTestCase {
             return try XCTUnwrap(page.lines.first { $0.y + $0.height > edge }, "No marked paragraph is on screen.")
         }
         func openSession(_ id: String) throws {
-            if !app.buttons["session." + id].firstMatch.exists { try tap("conversation.sidebar") }
-            try tap("session." + id)
+            let identifier = "session." + id
+            let row = app.buttons[identifier].firstMatch
+            let channels = app.buttons["conversation.sidebar"].firstMatch
+            if !row.exists && channels.isHittable { try tap("conversation.sidebar") }
+            // With the sidebar already on screen there is no Channels button.
+            // Wait for its rows from OpenCode instead of trying to open it again.
+            try tap(identifier, timeout: 25)
+        }
+        func chatX(in window: CGRect) -> CGFloat {
+            unfolded && composer.exists && !composer.frame.isEmpty ? composer.frame.midX : window.midX
+        }
+        func chatMiddle() -> XCUICoordinate {
+            let window = app.frame
+            return app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: chatX(in: window) - window.minX, dy: window.height / 2))
+        }
+        func readableBottom(in window: CGRect) -> CGFloat {
+            unfolded && composer.exists && !composer.frame.isEmpty ? composer.frame.minY - 10 : window.maxY - 170
         }
         func drag(_ points: CGFloat) {
-            let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            let middle = chatMiddle()
             middle.withOffset(CGVector(dx: 0, dy: -points / 2))
                 .press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: points / 2)),
                        withVelocity: .default, thenHoldForDuration: 0.15)
@@ -609,7 +627,7 @@ final class DirectOpenCodeTests: XCTestCase {
         let picture = app.buttons.matching(NSPredicate(format: "label == 'Picture 2 of 2'")).firstMatch
         let map = app.links["Harbor map"].firstMatch, close = app.buttons["artifacts.detail.close"].firstMatch
         func readable(_ element: XCUIElement) -> Bool {
-            element.exists && element.frame.minY > header.frame.maxY + 8 && element.frame.maxY < app.frame.height - 170
+            element.exists && element.frame.minY > header.frame.maxY + 8 && element.frame.maxY < readableBottom(in: app.frame)
         }
         if latest.exists { latest.tap() }
         for _ in 0..<12 where !(readable(picture) && readable(map)) { drag(260) }
@@ -639,8 +657,10 @@ final class DirectOpenCodeTests: XCTestCase {
         XCTAssertTrue(long.waitForExistence(timeout: 25))
         let reply = try await settled("the long reply"), start = try top(reply)
         XCTAssertTrue(start.marker.hasPrefix("Marker 90-"), "The new reply must show from its first line, not \(start.marker).")
+        let window = app.frame
         app.coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: app.frame.midX, dy: max(start.y, header.frame.maxY + 8) + 40)).tap()
+            .withOffset(CGVector(dx: chatX(in: window) - window.minX,
+                                 dy: max(start.y, header.frame.maxY + 8) + 40 - window.minY)).tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 6))
         try await everyWay("first-line")
         drag(-310)
@@ -652,13 +672,14 @@ final class DirectOpenCodeTests: XCTestCase {
         try waitForVisibleFrame(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Marker 78-'")).firstMatch,
                                 named: "the end of the winter log", timeout: 25)
         func shown(_ page: Page) -> [Line] {
-            page.lines.filter { $0.y + $0.height > header.frame.maxY + 8 && $0.y < page.size.height - 170 }
+            let bottom = readableBottom(in: app.frame)
+            return page.lines.filter { $0.y + $0.height > header.frame.maxY + 8 && $0.y < bottom }
         }
         func number(_ line: Line) -> Int { Int(line.marker.dropFirst(7).prefix(2)) ?? 0 }
         func farBackAndReturn(_ name: String) async throws {
-            let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             for _ in 0..<40 {
                 if let line = try shown(page()).first, number(line) <= 50 { break }
+                let middle = chatMiddle()
                 middle.withOffset(CGVector(dx: 0, dy: -180))
                     .press(forDuration: 0.02, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: 200)), withVelocity: .fast, thenHoldForDuration: 0)
             }
@@ -861,6 +882,7 @@ final class DirectOpenCodeTests: XCTestCase {
         let fixture = ProcessInfo.processInfo.environment
         try XCTSkipUnless(fixture["OC_TEST_PREVIEW_MODE"] != nil, "Use the isolated --choice-previews fixture.")
         let mode = try XCTUnwrap(fixture["OC_TEST_PREVIEW_MODE"])
+        let unfolded = fixture["OC_TEST_DUO_UNFOLDED"] == "1"
         continueAfterFailure = false
         try launchAndPair("OC_TEST_DECISION_PAIR")
         try waitForControl(app.buttons["conversation.settings"].firstMatch, named: "paired chat")
@@ -915,7 +937,17 @@ final class DirectOpenCodeTests: XCTestCase {
                 guard room.height > 90, !withKeyboard || keyboard.exists else { break }
                 let toLater = !control.exists || control.frame.minY >= room.minY
                 let origin = app.coordinate(withNormalizedOffset: .zero)
-                let x = room.midX - app.frame.minX
+                // On a split window its midpoint can land in the sidebar or
+                // along the chat's edge. Drag in the column that owns the row.
+                let pointX: CGFloat
+                if unfolded, control.exists, !control.frame.isEmpty {
+                    pointX = control.frame.midX
+                } else if unfolded, composer.exists, !composer.frame.isEmpty {
+                    pointX = composer.frame.midX
+                } else {
+                    pointX = room.midX
+                }
+                let x = min(room.maxX - 20, max(room.minX + 20, pointX)) - app.frame.minX
                 let top = room.minY + 26 - app.frame.minY, bottom = room.maxY - 26 - app.frame.minY
                 let overflow = toLater ? control.frame.maxY - room.maxY : room.minY - control.frame.minY
                 let distance = control.exists ? min(bottom - top, max(80, overflow + 32)) : (bottom - top) * 0.7
@@ -925,7 +957,8 @@ final class DirectOpenCodeTests: XCTestCase {
             }
             if visible() { return }
             capture("obscured-" + name)
-            XCTFail("Could not scroll \(name) clear of chat chrome.")
+            let row = control.exists ? "row frame: \(control.frame), hittable: \(control.isHittable)" : "row is absent"
+            XCTFail("Could not scroll \(name) clear of chat chrome. Reading room: \(readingRoom()); \(row).")
             throw Failure.missing
         }
 

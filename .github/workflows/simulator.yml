@@ -134,7 +134,7 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
             -packageCachePath "$RUNNER_TEMP/PackageCache" \
-            -disableAutomaticPackageResolution -jobs 3 CODE_SIGN_IDENTITY=-
+            -disableAutomaticPackageResolution -jobs 3 ARCHS="$(uname -m)" CODE_SIGN_IDENTITY=-
           manifests=("$RUNNER_TEMP"/DerivedData/Build/Products/Unbound_*.xctestrun)
           test "${#manifests[@]}" -eq 1 && test -f "${manifests[0]}"
           printf 'SIM_TEST_MANIFEST=%s\n' "${manifests[0]}" >> "$GITHUB_ENV"
