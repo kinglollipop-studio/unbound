@@ -25,6 +25,25 @@ import Testing
         #expect(OCFileLink.inProject("/etc/hosts", directory: project) == nil)
     }
 
+    @Test(arguments: [
+        ("<clips/Synthetic tone.m4a>", "clips/Synthetic tone.m4a"),
+        ("<clips/Synthetic Hör #2.m4a>", "clips/Synthetic Hör #2.m4a"),
+        ("clips/Synthetic%20H%C3%B6r%20%232.mp3", "clips/Synthetic Hör #2.mp3"),
+        ("</fixture/clips/Synthetic Hör #2.wav>", "clips/Synthetic Hör #2.wav"),
+        ("/fixture/clips/Synthetic%20H%C3%B6r%20%232.m4a", "clips/Synthetic Hör #2.m4a"),
+        ("file:///fixture/clips/Synthetic%20H%C3%B6r%20%232.wav", "clips/Synthetic Hör #2.wav"),
+        ("%23Sample.mp3", "#Sample.mp3"),
+    ])
+    func audioLinkNamesSurviveMarkdownAndProjectResolution(destination: String, expected: String) throws {
+        let link = try #require(links("[Listen](\(destination))").first)
+        #expect(OCFileLink.inProject(link, directory: "/fixture") == expected)
+    }
+
+    @Test func ordinaryAudioInTheMakeFolderStillUsesTheFileReader() {
+        #expect(OCArtifactItem(link: "Artifacts/Clip.m4a", directory: "/fixture", title: "Fixture") == nil)
+        #expect(OCArtifactItem(link: "Artifacts/Plan.md", directory: "/fixture", title: "Fixture") != nil)
+    }
+
     @Test func headingsQuotesAndTablesKeepTheSameFileLinksAsParagraphs() throws {
         let line = "[Plan](docs/plan.md#L10) [Outside](../secrets.txt) [Run](javascript:alert) [Site](https://example.com)"
         let layout = OCReplyLayout("""

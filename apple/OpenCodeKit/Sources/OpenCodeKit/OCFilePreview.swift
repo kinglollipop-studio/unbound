@@ -11,13 +11,23 @@ struct OCFileOriginal: Sendable {
     var filename: String { file.url.lastPathComponent }
     var exportKind: UTType { OCPath.fileExtension(of: filename).isEmpty ? .data : kind }
 
+    static func hasAudioExtension(_ path: String) -> Bool {
+        UTType(filenameExtension: OCPath.fileExtension(of: path))?.conforms(to: .audio) == true
+    }
+
     static func download(api: OCAPI, directory: String, path: String) async throws -> Self {
         guard let route = OCPath.readRoute(for: path), let clean = OCPath.relative(path) else {
             throw OCError("Invalid file path.")
         }
         var request = try api.request(route, query: OCAPI.location(directory))
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-        let (temporary, response) = try await api.transport.download(for: request)
+        let (temporary, response): (URL, URLResponse)
+        do {
+            (temporary, response) = try await api.transport.download(for: request)
+        } catch let error as URLError where error.code == .networkConnectionLost && hasAudioExtension(clean) {
+            // An unreadable file can end the response after OpenCode has sent its headers.
+            throw OCError(String(localized: "OpenCode couldn’t finish reading this audio file. Try again."))
+        }
         defer { try? FileManager.default.removeItem(at: temporary) }
         guard let response = response as? HTTPURLResponse, response.statusCode == 200 else {
             let status = (response as? HTTPURLResponse)?.statusCode
@@ -42,6 +52,7 @@ struct OCFileOriginal: Sendable {
     enum Preview: Sendable {
         case image(CGImage, CGSize)
         case pdf
+        case audio
         case text(String, lines: Int, truncated: Bool)
         case binary
 
@@ -55,6 +66,11 @@ struct OCFileOriginal: Sendable {
 
     func preview() throws -> Preview {
         if kind.conforms(to: .pdf) { return .pdf }
+        if kind.conforms(to: .audio) {
+            // Some stock hosts return an empty 200 when opening an unreadable file fails.
+            guard byteCount > 0 else { throw OCError(String(localized: "This audio file is empty or OpenCode couldn’t read it.")) }
+            return .audio
+        }
         // ImageIO identifies extensionless images and decodes only a screen-sized preview.
         if kind != .svg, let source = CGImageSourceCreateWithURL(file.url as CFURL, nil),
            let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
@@ -264,7 +280,7 @@ struct OCFilePreview: View {
         case .image(_, let size): "\(Int(size.width)) × \(Int(size.height))"
         case .text(_, _, true): "Showing first 512 KiB"
         case .text(_, let lines, false): lines == 1 ? "1 line" : "\(lines) lines"
-        case .pdf, .binary: original.kind.localizedDescription ?? "File"
+        case .pdf, .audio, .binary: original.kind.localizedDescription ?? "File"
         }
         let readable = if case .text(let text, _, _) = preview { !text.isEmpty } else { false }
         return HStack(spacing: 12) {
@@ -326,6 +342,9 @@ struct OCFilePreview: View {
             }
         case .pdf:
             OCPDFPages(url: original.file.url)
+        case .audio:
+            OCFileAudioPreview(file: original.file)
+                .id(original.file.url)
         case .binary:
             ContentUnavailableView("Preview unavailable", systemImage: "doc",
                                    description: Text("Use File options to save or share the original."))
