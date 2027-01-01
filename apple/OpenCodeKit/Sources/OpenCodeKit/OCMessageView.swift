@@ -153,11 +153,17 @@ struct OCMessageView: View {
     }
 
     /// The plain text a long-press preview shows for this bubble.
-    nonisolated static func menuPreviewText(_ text: String, updated: OCUpdatedText?) -> String {
-        guard let updated else { return text }
-        if updated.folds { return updated.now?.now ?? text }
-        if let now = updated.now { return now.now + "\n\n" + updated.text }
-        return updated.text
+    nonisolated static func menuPreviewText(_ text: String, updated: OCUpdatedText?, quote: OCReplyTo? = nil) -> String {
+        let shown: String
+        if let updated {
+            if updated.folds { shown = updated.now?.now ?? text }
+            else if let now = updated.now { shown = now.now + "\n\n" + updated.text }
+            else { shown = updated.text }
+        } else {
+            shown = text
+        }
+        if shown.isEmpty, let quote { return quote.name + ": " + quote.quote }
+        return shown
     }
 
     var body: some View {
@@ -488,7 +494,7 @@ struct OCMessageView: View {
                 .background(alignment: .topLeading) {
                     if choosing, finding == key { finder(text, key: key, mine: mine, quote: quote) }
                 }
-                .ocMessageMenu(text: Self.menuPreviewText(text, updated: updated), press: press, key: key,
+                .ocMessageMenu(text: Self.menuPreviewText(text, updated: updated, quote: quote), press: press, key: key,
                                ink: mine ? palette.userBubbleInk : palette.ink,
                                fill: mine ? palette.userBubble : palette.assistantBubble, active: !choosing) {
                     // While words are being selected, a long press belongs to the text.

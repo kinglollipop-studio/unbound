@@ -74,6 +74,13 @@ struct OCMessageUpdateTests {
         #expect(OCMessageView.menuPreviewText(sentence, updated: nil) == sentence)
     }
 
+    @Test func aQuoteOnlyBubbleStillHasPreviewText() {
+        let quote = OCReplyTo(messageID: "msg_previous", partID: "msg_previous", mine: false, text: "Check the guide.", date: nil)
+        #expect(OCMessageView.menuPreviewText("", updated: nil, quote: quote) == "Unbound: Check the guide.")
+        #expect(OCMessageView.menuPreviewText("Short note", updated: nil, quote: quote) == "Short note")
+        #expect(OCMessageView.menuPreviewText("", updated: nil) == "")
+    }
+
     @Test func onlyWhatAnUpdateChangedMoves() throws {
         let text = "It arrives on **Friday**, and Lena checks it. I need your yes. **The rest** is done."
         let first = OCMessageUpdate(words: "Friday", now: "Monday")

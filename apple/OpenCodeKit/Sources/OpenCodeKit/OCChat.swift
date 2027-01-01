@@ -2073,6 +2073,7 @@ struct OCChat: View {
         }
         let quoteTargets = Set(quotes.map(\.messageID))
         let quoteParts = Set(quotes.map(\.partID))
+        let quoteRows = quoteTargets.union([quoted?.messageID].compactMap { $0 })
         let coordinator = thread.session.parentID == nil
         let keeping = Set(messages.compactMap { message -> String? in
             let id = message.id
@@ -2098,7 +2099,7 @@ struct OCChat: View {
                                                     releasedParts: thread.releasedBackgroundParts, gaps: historyGaps,
                                                     watchingHandoff: watches ? priorPage?.visibleParts ?? [] : [],
                                                     correctionHistory: thread.messageDeletions.removedIDs.isEmpty ? nil : thread.transcriptRows,
-                                                    quotedParts: quoteParts,
+                                                    quotedParts: quoteParts, quotedRows: quoteRows,
                                                     taskLinks: childLinks.taskLinks(in:))
         let newest = OCTranscriptArrival.newest(in: projection.items, shown: shown)
         let newestReply = newest?.type == "assistant" ? newest?.id : nil

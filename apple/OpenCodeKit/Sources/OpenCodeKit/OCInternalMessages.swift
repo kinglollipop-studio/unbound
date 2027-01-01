@@ -142,12 +142,12 @@ enum OCInternalMessages {
                         quietTurns: OCQuietTurns? = nil, removed: Set<String> = [],
                         hasEarlier: Bool = false, liveStep: String? = nil, releasedParts: Set<String> = [],
                         gaps: [String: String] = [:], watchingHandoff: Set<String> = [], correctionHistory: [OCMessage]? = nil,
-                        quotedParts: Set<String> = [],
+                        quotedParts: Set<String> = [], quotedRows: Set<String> = [],
                         taskLinks: (OCMessage) -> [TaskLink] = { _ in [] }) -> Projection {
         let anchored = unreadAnchor.map { Set([$0]) } ?? []
         let turns = quietTurns ?? OCQuietTurns(in: rows, hasEarlier: hasEarlier, gaps: Set(gaps.keys))
-        var notes = coordinator ? workingNotes(in: rows, shown: shown, keeping: keeping.union(anchored),
-                                                keepingOutgoing: keeping, preserving: preserving,
+        var notes = coordinator ? workingNotes(in: rows, shown: shown, keeping: keeping.union(anchored).subtracting(quotedRows),
+                                                keepingOutgoing: keeping.subtracting(quotedRows), preserving: preserving,
                                                 hasEarlier: hasEarlier, liveStep: liveStep,
                                                 releasedParts: releasedParts, gaps: Set(gaps.keys),
                                                 watchingHandoff: watchingHandoff, quietTurns: turns) : WorkingNotes()

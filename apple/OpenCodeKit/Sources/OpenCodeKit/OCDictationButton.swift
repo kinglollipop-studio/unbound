@@ -991,7 +991,7 @@ final class OCDictationControl {
     /// Rides out a brief connection problem, and a server that reloads, before asking the owner to retry.
     private func words(in wav: Data, for work: Unfinished) async throws -> String {
         var attempt = 1
-        var began = ContinuousClock.now
+        var failedAt: ContinuousClock.Instant?
         while true {
             do {
                 return try await words(in: wav, with: work.transcriber)
@@ -1003,11 +1003,13 @@ final class OCDictationControl {
                     try await Task.sleep(for: liveInterval * 2)
                     // The reload is not a network failure. If the server does disappear next,
                     // it gets the short connection window, not the rest of the reload window.
-                    began = .now
+                    failedAt = nil
                     attempt = 1
                 case .connection, .timedOut, .server(500...):
+                    let since = failedAt ?? .now
+                    failedAt = since
                     let pause = liveInterval * attempt
-                    guard attempt < 3, began.duration(to: .now) + pause < connectionWait else { throw error }
+                    guard attempt < 3, since.duration(to: .now) + pause < connectionWait else { throw error }
                     try await Task.sleep(for: pause)
                     attempt += 1
                 default: throw error
