@@ -92,6 +92,8 @@ targets:
           - OCPermissionAction.swift
           - OCPermissionDetail.swift
           - OCPermissionGrant.swift
+          - OCPushIdentity.swift
+          - OCPushMessage.swift
           - OCPushSummary.swift
           - OCQuietTurns.swift
           - OCReplyMarkup.swift
