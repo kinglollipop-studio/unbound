@@ -1,6 +1,6 @@
 {
   "name": "@unbound/opencode-named-links",
-  "version": "0.1.7",
+  "version": "0.1.12",
   "private": true,
   "description": "Named, recipient-scoped artifact sharing extension for the Unbound public-links plugin.",
   "type": "module",
