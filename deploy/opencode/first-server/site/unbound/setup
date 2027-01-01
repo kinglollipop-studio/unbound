@@ -29,7 +29,7 @@ engine_restarted=no
 # files in site/unbound/packages equal to the Apple resources.
 starter_packages=(
     "unbound.coordinator 0.1.3 0c6070631d8039e4d8194763412c7b62f49478a268e46e648e916fc4f51aeb24 unbound-opencode-coordinator-0.1.3.tgz"
-    "unbound.artifacts 0.3.10 32abcdf105cb1906a3b4ecca0373b326e2d7b79635aaa574fa4a3b61bb7f09ed unbound-opencode-artifacts-0.3.10.tgz"
+    "unbound.artifacts 0.3.11 f5b88b0f07b4f17f82c651a35c51185934ccf45aaf9960541c31097d670f97ce unbound-opencode-artifacts-0.3.11.tgz"
     "unbound.fallback 0.2.16 6c2f88f5125831ad36d33ebcf9ceb1a0def1769307748cc0cee1fed8ffa54eb2 unbound-opencode-fallback-0.2.16.tgz"
     "unbound.limits 0.2.4 3bd06b1d3b3aa8d6fb3248a68e682ced5c8e016e25751c103b3338b58454ff33 unbound-opencode-limits-0.2.4.tgz"
     "unbound.onscreen 0.2.29 c284e407c7f625cae03ebdad207e2d797e92a022fdf43ce2d5c2407b43dc0d17 unbound-opencode-onscreen-0.2.29.tgz"

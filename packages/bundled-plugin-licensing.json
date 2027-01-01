@@ -2,12 +2,12 @@
   "copyrightHolder": "Matthew Schwartz",
   "packages": {
     "artifacts": {
-      "version": "0.3.10",
+      "version": "0.3.11",
       "license": "AGPL-3.0-only",
       "approval": "approved",
       "imports": "settled",
       "reviewedArchiveSHA256": "c79e3abcdbbabdc50027c293eafe45c50707a52e858aefaf315df13c451df76e",
-      "bundleSHA256": "32abcdf105cb1906a3b4ecca0373b326e2d7b79635aaa574fa4a3b61bb7f09ed"
+      "bundleSHA256": "f5b88b0f07b4f17f82c651a35c51185934ccf45aaf9960541c31097d670f97ce"
     },
     "chrome": {
       "version": "0.1.0",

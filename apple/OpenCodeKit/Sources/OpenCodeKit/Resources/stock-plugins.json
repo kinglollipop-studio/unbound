@@ -4,12 +4,12 @@
     "title": "Unbound Artifacts",
     "summary": "Make artifacts and keep a revision history for changes made with OpenCode’s artifact tools.",
     "source": "Bundled with Unbound",
-    "version": "0.3.10",
-    "target": "@unbound/opencode-artifacts@0.3.10",
-    "pin": "0.3.10",
+    "version": "0.3.11",
+    "target": "@unbound/opencode-artifacts@0.3.11",
+    "pin": "0.3.11",
     "publisher": "Unbound",
     "notice": "Installs the included package on your server. It adds the Make Artifacts skill, records local revisions, and supports version-specific mockup reviews on OpenCode 2.6.7. Models can also draw in replies and animate videos.",
-    "bundleSHA256": "32abcdf105cb1906a3b4ecca0373b326e2d7b79635aaa574fa4a3b61bb7f09ed"
+    "bundleSHA256": "f5b88b0f07b4f17f82c651a35c51185934ccf45aaf9960541c31097d670f97ce"
   },
   {
     "id": "unbound.coordinator",

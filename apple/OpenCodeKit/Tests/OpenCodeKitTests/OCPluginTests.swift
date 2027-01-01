@@ -35,7 +35,7 @@ struct OCPluginTests {
         #expect(Set(catalog.map(\.target)).count == catalog.count)
         let bundledPins = Dictionary(uniqueKeysWithValues: catalog.filter(\.isBundled).map { ($0.id, $0.target) })
         #expect(bundledPins == [
-            "unbound.artifacts": "@unbound/opencode-artifacts@0.3.10",
+            "unbound.artifacts": "@unbound/opencode-artifacts@0.3.11",
             "unbound.coordinator": "@unbound/opencode-coordinator@0.1.3",
             "unbound.proactive": "@unbound/opencode-proactive@0.7.10",
             "unbound.fallback": "@unbound/opencode-fallback@0.2.16",

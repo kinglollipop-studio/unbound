@@ -12,7 +12,7 @@ struct OCArtifactPluginTests {
     @Test func bundledClaimsMatchOnlyTheirOwnPackageAcrossArchiveVersions() {
         let directory = BundleWire.configDirectory
         let packages = [
-            ("unbound.artifacts", "@unbound/opencode-artifacts", "0.3.10", "unbound-opencode-artifacts"),
+            ("unbound.artifacts", "@unbound/opencode-artifacts", "0.3.11", "unbound-opencode-artifacts"),
             ("unbound.coordinator", "@unbound/opencode-coordinator", "0.1.3", "unbound-opencode-coordinator"),
             ("unbound.proactive", "@unbound/opencode-proactive", "0.7.10", "unbound-opencode-proactive"),
             ("unbound.fallback", "@unbound/opencode-fallback", "0.2.16", "unbound-opencode-fallback"),
@@ -246,10 +246,10 @@ struct OCArtifactPluginTests {
     @Test func bundledBytesAndExactPackageSource() throws {
         let plugin = try item()
         let archive = try #require(OCArtifactPlugin.bundledArchive)
-        #expect(archive.count == 62_382)
+        #expect(archive.count == 62_594)
         #expect(OCArtifactPlugin.verifies(archive))
         #expect(!OCArtifactPlugin.verifies(archive + Data([0])))
-        #expect(plugin.bundleSHA256 == "32abcdf105cb1906a3b4ecca0373b326e2d7b79635aaa574fa4a3b61bb7f09ed")
+        #expect(plugin.bundleSHA256 == "f5b88b0f07b4f17f82c651a35c51185934ccf45aaf9960541c31097d670f97ce")
         #expect(plugin.declaration(in: BundleWire.configDirectory) == .string(BundleWire.target))
         for directory in ["", "relative", "//profile/.config/opencode", "/profile/../opencode", "/profile/.config/opencode/"] {
             #expect(plugin.declaration(in: directory) == nil)
@@ -434,11 +434,11 @@ struct OCArtifactPluginTests {
 private final class BundleWire: URLProtocol {
     static let configDirectory = "/fixture owner/.config/opencode"
     static let project = "/fixture owner/projects/Example"
-    static let target = "file:/fixture owner/.config/opencode/private-packages/0.3.10-32abcdf105cb1906a3b4ecca0373b326e2d7b79635aaa574fa4a3b61bb7f09ed/unbound-opencode-artifacts-0.3.10.tgz"
+    static let target = "file:/fixture owner/.config/opencode/private-packages/0.3.11-f5b88b0f07b4f17f82c651a35c51185934ccf45aaf9960541c31097d670f97ce/unbound-opencode-artifacts-0.3.11.tgz"
     static let originalConfig = Data("// Keep this comment\n{\n  \"plugins\": [\"other-plugin@1.0.0\"],\n  \"experimental\": { \"artifacts\": true }\n}\n".utf8)
     static let row: OCValue = [
         "id": "unbound.artifacts",
-        "source": ["type": "package", "target": .string(target), "version": "0.3.10"],
+        "source": ["type": "package", "target": .string(target), "version": "0.3.11"],
         "state": ["status": "active"],
     ]
 
