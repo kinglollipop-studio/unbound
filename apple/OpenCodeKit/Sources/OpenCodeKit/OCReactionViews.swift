@@ -88,24 +88,36 @@ struct OCReactionGrid: View {
     private static let size: CGFloat = 46
     #endif
 
-    private static let columns = 6, spacing: CGFloat = 2, margin: CGFloat = 10
+    private static let spacing: CGFloat = 2, margin: CGFloat = 10
 
     private static func length(_ count: Int) -> CGFloat {
         CGFloat(count) * size + CGFloat(count - 1) * spacing + 2 * margin
     }
 
-    /// The popover is lower than the grid when a long message, the keyboard or a short screen leaves it little room.
+    /// The popover is lower than the grid when a long message, the keyboard or a short screen leaves it little room,
+    /// and narrower when it sits beside the message. Fewer columns keep every emoji whole at any width.
     var body: some View {
-        let height = Self.length((OCReactions.choices.count + Self.columns - 1) / Self.columns)
-        ScrollView { grid }
+        ViewThatFits(in: .horizontal) {
+            columns(6)
+            columns(5)
+            columns(4)
+            columns(3)
+            columns(2)
+            columns(1)
+        }
+    }
+
+    private func columns(_ count: Int) -> some View {
+        let height = Self.length((OCReactions.choices.count + count - 1) / count)
+        return ScrollView { grid(count) }
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicatorsFlash(onAppear: true)
-            .frame(width: Self.length(Self.columns))
+            .frame(width: Self.length(count))
             .frame(idealHeight: height, maxHeight: height)
     }
 
-    private var grid: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(Self.size), spacing: Self.spacing), count: Self.columns), spacing: Self.spacing) {
+    private func grid(_ count: Int) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(Self.size), spacing: Self.spacing), count: count), spacing: Self.spacing) {
             ForEach(OCReactions.choices, id: \.self) { emoji in
                 Button { react(emoji) } label: {
                     Text(verbatim: emoji).font(.system(size: Self.size * 0.56))

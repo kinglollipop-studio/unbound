@@ -45,6 +45,13 @@ final class OCPress {
         heights[key] = size.height
     }
 
+    /// Where the last touch pressed this view, for a popover that stays near the finger.
+    func anchor(in key: String) -> UnitPoint? {
+        guard self.key == key, let width = widths[key], let height = heights[key],
+              width > 0, height > 0, point.x.isFinite, point.y.isFinite else { return nil }
+        return UnitPoint(x: min(max(point.x / width, 0), 1), y: min(max(point.y / height, 0), 1))
+    }
+
     /// A menu can also open without a touch. Its preview then starts at the beginning.
     func previewPosition(in key: String) -> CGFloat? {
         guard self.key == key, let touched, ContinuousClock.now - touched < .seconds(2),

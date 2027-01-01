@@ -313,7 +313,8 @@ private struct OCAgentMessageText: View {
                                active: !selecting) {
                     menu
                 }
-                .popover(isPresented: $choosingEmoji) {
+                .popover(isPresented: $choosingEmoji,
+                         attachmentAnchor: press.anchor(in: entry.id).map { PopoverAttachmentAnchor.point($0) } ?? .rect(.bounds)) {
                     OCReactionGrid(current: entry.ownerReaction) { emoji in
                         choosingEmoji = false
                         react(emoji)

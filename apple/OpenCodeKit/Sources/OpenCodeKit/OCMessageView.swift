@@ -484,7 +484,8 @@ struct OCMessageView: View {
                     // While words are being selected, a long press belongs to the text.
                     menu(text, key: key, mine: mine, canReact: canReact)
                 }
-                .popover(isPresented: Binding(get: { choosingEmoji == key }, set: { if !$0 { choosingEmoji = nil } })) {
+                .popover(isPresented: Binding(get: { choosingEmoji == key }, set: { if !$0 { choosingEmoji = nil } }),
+                         attachmentAnchor: press.anchor(in: key).map { PopoverAttachmentAnchor.point($0) } ?? .rect(.bounds)) {
                     OCReactionGrid(current: owner) { emoji in
                         choosingEmoji = nil
                         react(emoji, text, key: key)
