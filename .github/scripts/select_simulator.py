@@ -9,7 +9,12 @@ devices = json.loads(subprocess.check_output(
     ["xcrun", "simctl", "list", "devices", "available", "-j"]))["devices"]
 for runtime in sorted((runtime for runtime in devices if ".iOS-" in runtime), reverse=True):
     for device in devices[runtime]:
-        if device.get("isAvailable") and device["name"].startswith(prefix):
+        name = device["name"]
+        matches = name.startswith(prefix)
+        if prefix == "iPhone":
+            matches = matches and not name.startswith("iPhone Duo")
+        if device.get("isAvailable") and matches:
+            print(f"selected {name}, {runtime}", file=sys.stderr)
             print(device["udid"])
             raise SystemExit(0)
 

@@ -60,8 +60,9 @@ if data[:2] != b"BM":
     raise SystemExit("The screenshot is not a BMP after conversion.")
 offset = struct.unpack_from("<I", data, 10)[0]
 width, height = struct.unpack_from("<ii", data, 18)
+width, height = abs(width), abs(height)
 points = sorted((round(width / 3), round(height / 3)))
-print(f"inner screenshot pixels={abs(width)}x{abs(height)} points={points[0]}x{points[1]}")
+print(f"inner screenshot pixels={width}x{height} points={points[0]}x{points[1]}")
 if points != [669, 951]:
     raise SystemExit(f"Expected the 951x669 point inner panel, got {points}.")
 sample = data[offset::31]
