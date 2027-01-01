@@ -1,5 +1,8 @@
 // Runs inside an iPhone Duo simulator and moves its hinge with the same
 // vendor-defined HID event Xcode's Device Hub sends. Test-only simulator helper.
+// Hinge dispatch and sweep adapted from the MIT-licensed duoctl helper:
+// https://github.com/skarol/duoctl/blob/c6ff3e961a9858fb061907448e702d7d1617dc4a/skills/duoctl/scripts/duoctl-helper.m
+// See duo_hinge.LICENSE for the original notice. No duoctl binary is run.
 #import <Foundation/Foundation.h>
 #import <mach/mach_time.h>
 #import <stdio.h>

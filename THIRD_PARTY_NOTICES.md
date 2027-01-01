@@ -73,6 +73,8 @@ NanoLize's archived `LICENSE` matches the original at [`b184db3dbd47c0a0b7ee6bf2
 
 The two vendored terminal notices match upstream at [`f447274f430fd22513f6adbf9862d19524471c04`](https://github.com/xtermjs/xterm.js/blob/f447274f430fd22513f6adbf9862d19524471c04/LICENSE), the source commit declared by both npm releases.
 
+The test-only [iPhone Duo hinge helper](.github/scripts/duo_hinge.m) adapts part of the MIT-licensed [duoctl helper](https://github.com/skarol/duoctl/blob/c6ff3e961a9858fb061907448e702d7d1617dc4a/skills/duoctl/scripts/duoctl-helper.m). Its [original license and copyright notice](.github/scripts/duo_hinge.LICENSE) are kept alongside it. It is not built into the app.
+
 ## Not supplied as part of this source export
 
 The prebuilt LiveKitWebRTC framework is fetched as a pinned Swift package dependency and its complete third-party notice set is bundled into the app. WebRTC's `generate_licenses.py` mapping and the pinned build configuration were used to identify the linked libraries; the full texts and provenance are in the bundled `LiveKitWebRTC-THIRD_PARTY_NOTICES.txt`. The source export does not contain the OpenCode `2.7.0` helper or Sparkle `2.11.0` binaries; `deploy/macos/package-public-mac.py` verifies and bundles them with their official license files (`OpenCode-LICENSE.txt` and `Sparkle-LICENSE.txt`) in the ready-made Mac app, and their primary license texts are reproduced below. Verify the notices associated with the exact binaries and their dependencies separately if you distribute a different build.
