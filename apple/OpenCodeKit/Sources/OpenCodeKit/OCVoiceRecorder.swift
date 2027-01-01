@@ -40,6 +40,7 @@ final class OCVoiceRecorder {
         let id: UUID
         let capture: MicrophoneCapture
         let completion: Completion
+        var artifactAudio: OCArtifactPlayback.Hold?
         var phase = Phase.starting
         var startupIssue: Issue?
         var deadline: Task<Void, Never>?
@@ -81,6 +82,10 @@ final class OCVoiceRecorder {
             guard granted else { throw Issue.permission }
 
             OCFileAudioPlayback.yieldToMicrophone()
+            let hold = OCArtifactPlayback.shared.holdForVoice()
+            take.artifactAudio = hold
+            await hold.ready()
+            try verifyStart(take)
             try await capture.start()
             try verifyStart(take)
             take.phase = .recording
@@ -111,6 +116,8 @@ final class OCVoiceRecorder {
             defer { time.end() }
             #endif
             let result = await take.capture.finish()
+            take.artifactAudio?.release()
+            take.artifactAudio = nil
             take.finishing = nil
             guard let self, self.take === take else { return }
             release()
@@ -131,6 +138,13 @@ final class OCVoiceRecorder {
         release()
         take.deadline?.cancel()
         take.capture.cancel()
+        if let hold = take.artifactAudio {
+            take.artifactAudio = nil
+            Task {
+                await MicrophoneCapture.waitForTeardown()
+                hold.release()
+            }
+        }
     }
 
     /// Frees the microphone for a voice call. A recording ends but keeps what was said.

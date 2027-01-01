@@ -3817,6 +3817,100 @@ final class DirectOpenCodeTests: XCTestCase {
         XCTAssertEqual(composer.value as? String, draft, "Returning to Tasks should preserve unsent text.")
     }
 
+    func testPublishedArtifactAudioPlayback() throws {
+        let fixture = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(fixture["OC_TEST_AUDIO_PAIR"] != nil, "Use the isolated artifact audio fixture.")
+        continueAfterFailure = false
+        let artifact = try XCTUnwrap(fixture["OC_TEST_AUDIO_ARTIFACT"])
+        let root = try XCTUnwrap(fixture["OC_TEST_AUDIO_ROOT"])
+        try launchAndPair("OC_TEST_AUDIO_PAIR", pasteLink: true)
+
+        let row = app.buttons["session." + root].firstMatch
+        let sidebar = app.buttons["conversation.sidebar"].firstMatch
+        let canSelect = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in row.exists || sidebar.exists }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [canSelect], timeout: 18), .completed)
+        if !row.exists { try tap("conversation.sidebar") }
+        try tap("session." + root)
+        try tap(hasWideSidebar ? "sidebar.make" : "dock.make")
+
+        let card = app.buttons["artifacts.item." + artifact].firstMatch
+        let web = app.webViews.containing(.button, identifier: "Play oscillator").firstMatch
+        func openPage() throws {
+            try waitForVisibleFrame(card, named: "audio artifact", timeout: 18)
+            card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(web.staticTexts["Audio is waiting for Play"].firstMatch.waitForExistence(timeout: 20),
+                          web.debugDescription)
+        }
+        func press(_ title: String) {
+            let button = web.buttons[title].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 15), title)
+            for _ in 0..<4 where !button.isHittable { web.swipeUp(velocity: .slow) }
+            XCTAssertTrue(button.isHittable, title)
+            button.tap()
+        }
+        func proof(_ text: String) {
+            let state = web.descendants(matching: .any).matching(
+                NSPredicate(format: "label == %@ OR value == %@", text, text)).firstMatch
+            XCTAssertTrue(state.waitForExistence(timeout: 20), web.debugDescription)
+        }
+
+        try openPage()
+        press("Play MP3")
+        proof("MP3 playback advanced")
+        proof("Audio session: playback")
+        press("Play M4A")
+        proof("M4A playback advanced")
+        press("Play WAV")
+        proof("WAV playback advanced")
+        press("Seek to 3:19")
+        proof("WAV playback advanced past 3:19")
+        press("Play oscillator")
+        proof("tone measured a signal")
+        press("Play packed sample")
+        proof("packed measured a signal")
+
+        try tap("artifacts.detail.close")
+        XCTAssertTrue(web.waitForNonExistence(timeout: 8), "Closing the artifact must remove its player.")
+        try openPage()
+    }
+
+    func testSharedArtifactAudioInSafari() throws {
+        let fixture = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(fixture["OC_TEST_AUDIO_SAFARI"] != nil, "Use the isolated artifact audio Safari rehearsal.")
+        continueAfterFailure = false
+        let address = try XCTUnwrap(fixture["OC_TEST_AUDIO_SAFARI"].flatMap(URL.init(string:)))
+        XCTAssertEqual(address.scheme, "http")
+        XCTAssertEqual(address.host(), "127.0.0.1")
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+        let web = safari.webViews.containing(.button, identifier: "Play oscillator").firstMatch
+        var loaded = false
+        for _ in 0..<3 where !loaded {
+            safari.open(address)
+            loaded = web.buttons["Play MP3"].firstMatch.waitForExistence(timeout: 20)
+        }
+        XCTAssertTrue(loaded, safari.debugDescription)
+
+        func measure(_ title: String, result: String) {
+            let button = web.buttons[title].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 15), title)
+            for _ in 0..<4 where !button.isHittable { web.swipeUp(velocity: .slow) }
+            XCTAssertTrue(button.isHittable, title)
+            button.tap()
+            let observed = web.descendants(matching: .any).matching(
+                NSPredicate(format: "label == %@ OR value == %@", result, result)).firstMatch
+            XCTAssertTrue(observed.waitForExistence(timeout: 30), web.debugDescription)
+        }
+
+        // MobileSafari accepts navigator.audioSession.type = "playback" but keeps reporting "auto"
+        // in the simulator, so the shared link's silent-switch category cannot be checked here.
+        measure("Play MP3", result: "MP3 playback advanced")
+        measure("Play M4A", result: "M4A playback advanced")
+        measure("Play WAV", result: "WAV playback advanced")
+        measure("Seek to 3:19", result: "WAV playback advanced past 3:19")
+        measure("Play oscillator", result: "tone measured a signal")
+        measure("Play packed sample", result: "packed measured a signal")
+    }
+
     func testPublishedArtifactAnswerDrafts() throws {
         let fixture = ProcessInfo.processInfo.environment
         try XCTSkipUnless(fixture["OC_TEST_ANSWERS_PAIR"] != nil, "Use the isolated --artifact-answers fixture.")

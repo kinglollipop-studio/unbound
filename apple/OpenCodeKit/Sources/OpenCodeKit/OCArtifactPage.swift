@@ -139,7 +139,10 @@ enum OCArtifactSandbox {
 
     static func contentType(_ path: String) -> String {
         if isPage(path), !path.lowercased().hasSuffix(".svg") { return "text/html; charset=utf-8" }
-        let type = UTType(filenameExtension: (path as NSString).pathExtension)
+        let suffix = (path as NSString).pathExtension
+        // WebKit plays WAV files with its platform MIME type, but browsers may reject it in a data URL.
+        if suffix.lowercased() == "wav" { return "audio/wav" }
+        let type = UTType(filenameExtension: suffix)
         let mime = type?.preferredMIMEType ?? "application/octet-stream"
         return type?.conforms(to: .text) == true ? mime + "; charset=utf-8" : mime
     }
@@ -259,6 +262,8 @@ struct OCArtifactPage: OCArtifactRepresentable {
     var pageState: OCArtifactPageState?
     /// Bottom room kept clear for a floating bar, without resizing the page.
     var bottomInset: CGFloat = 0
+    /// Pauses this page when the app closes it, leaves the screen or starts voice. Tests supply their own.
+    var playback: OCArtifactPlayback?
 
     private static let heightName = "unboundHeight"
     private static let linkName = "unboundLink"
@@ -315,13 +320,40 @@ struct OCArtifactPage: OCArtifactRepresentable {
     })();
     """
 
+    #if os(iOS)
+    /// Let explicitly started media behave like playback without changing the host app's audio session.
+    /// While the app is holding pages for voice, the page keeps its session unchanged.
+    private static let playbackSession = """
+    (() => {
+      const state = window.__unboundArtifactAudio = { blocked: false };
+      const choosePlayback = () => {
+        if (state.blocked || !navigator.audioSession) return;
+        try { navigator.audioSession.type = 'playback'; } catch {}
+      };
+      addEventListener('click', event => {
+        if (event.isTrusted) choosePlayback();
+      }, true);
+      addEventListener('play', () => {
+        if (navigator.userActivation?.hasBeenActive) choosePlayback();
+      }, true);
+    })();
+    """
+    #endif
+
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeWebView(_ coordinator: Coordinator) -> OCPageView {
+    func makeWebView(_ coordinator: Coordinator, sceneActive: Bool = true) -> OCPageView {
         let config = WKWebViewConfiguration()
+        // macOS otherwise lets an artifact start sound as soon as its page loads.
+        // Preserve each platform's existing policy for silent video.
+        config.mediaTypesRequiringUserActionForPlayback.insert(.audio)
         config.websiteDataStore = .nonPersistent()
         config.setURLSchemeHandler(coordinator, forURLScheme: OCArtifactSandbox.scheme)
         let scripts = config.userContentController
+        #if os(iOS)
+        scripts.addUserScript(WKUserScript(source: Self.playbackSession, injectionTime: .atDocumentStart,
+                                           forMainFrameOnly: false, in: .defaultClient))
+        #endif
         scripts.addUserScript(WKUserScript(source: OCArtifactSandbox.withoutPeerConnections,
                                            injectionTime: .atDocumentStart, forMainFrameOnly: false))
         scripts.add(coordinator, contentWorld: .defaultClient, name: Self.linkName)
@@ -342,6 +374,7 @@ struct OCArtifactPage: OCArtifactRepresentable {
             scripts.addScriptMessageHandler(coordinator, contentWorld: .page, name: OCArtifactAnswers.bridgeName)
         }
         let view = OCPageView(frame: .zero, configuration: config)
+        (playback ?? .shared).register(view, sceneActive: sceneActive)
         setScrolling(view)
         view.navigationDelegate = coordinator
         view.uiDelegate = coordinator
@@ -427,6 +460,7 @@ struct OCArtifactPage: OCArtifactRepresentable {
 
         /// The page's closures can hold the view that holds this coordinator, so a closed page lets go of them.
         func end(_ view: WKWebView) {
+            (page.playback ?? .shared).close(view)
             view.navigationDelegate = nil
             view.stopLoading()
             view.configuration.userContentController.removeAllScriptMessageHandlers()
@@ -658,6 +692,7 @@ struct OCArtifactPage: OCArtifactRepresentable {
         }
 
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+            (page.playback ?? .shared).pageLoaded(webView)
             page.onStart?()
         }
 
@@ -667,6 +702,7 @@ struct OCArtifactPage: OCArtifactRepresentable {
             loaded = true
             tryingLinkedPage = false
             restarts.didFinish(at: .now)
+            (page.playback ?? .shared).pageLoaded(webView)
             showSlide(in: webView)
             // The colors can change while the page loads.
             showColors(in: webView)
@@ -742,12 +778,22 @@ struct OCArtifactPage: OCArtifactRepresentable {
     }
 
     #if os(macOS)
-    func makeNSView(context: Context) -> OCPageView { makeWebView(context.coordinator) }
-    func updateNSView(_ view: OCPageView, context: Context) { update(view, context.coordinator) }
+    func makeNSView(context: Context) -> OCPageView {
+        makeWebView(context.coordinator, sceneActive: context.environment.scenePhase == .active)
+    }
+    func updateNSView(_ view: OCPageView, context: Context) {
+        (playback ?? .shared).sceneChanged(view, active: context.environment.scenePhase == .active)
+        update(view, context.coordinator)
+    }
     static func dismantleNSView(_ view: OCPageView, coordinator: Coordinator) { coordinator.end(view) }
     #else
-    func makeUIView(context: Context) -> OCPageView { makeWebView(context.coordinator) }
-    func updateUIView(_ view: OCPageView, context: Context) { update(view, context.coordinator) }
+    func makeUIView(context: Context) -> OCPageView {
+        makeWebView(context.coordinator, sceneActive: context.environment.scenePhase == .active)
+    }
+    func updateUIView(_ view: OCPageView, context: Context) {
+        (playback ?? .shared).sceneChanged(view, active: context.environment.scenePhase == .active)
+        update(view, context.coordinator)
+    }
     static func dismantleUIView(_ view: OCPageView, coordinator: Coordinator) { coordinator.end(view) }
     #endif
 }

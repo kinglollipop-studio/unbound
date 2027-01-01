@@ -191,6 +191,7 @@ extension OCArtifactLibrary {
         let reviewed = try await publicFiles(item, channelColor: channelColor, seen: seen, seenFiles: seenFiles)
         let (directory, copy) = (reviewed.directory, reviewed.copy)
         guard let provider = try await publicProvider(directory: directory) else { throw OCError("Public links aren’t set up on this server yet.") }
+        try copy.checkAudioSize(for: provider)
         guard try await publicCopies(of: id, directory: directory).isEmpty else { throw Self.publicLinkChanged }
         let client = OCVisitorCommentsAPI(api: api, scope: .init(artifactID: id, directory: directory))
         let bundle: (entry: String, files: [String: String])
@@ -219,6 +220,7 @@ extension OCArtifactLibrary {
             return snapshot
         }
         var snapshot = try await samePublication()
+        try copy.checkAudioSize(for: expected.provider)
         let bundle: (entry: String, files: [String: String])
         if guarded {
             let client = OCVisitorCommentsAPI(api: api, scope: .init(artifactID: id, directory: directory))

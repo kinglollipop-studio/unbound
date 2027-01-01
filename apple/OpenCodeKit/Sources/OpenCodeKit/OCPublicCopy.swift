@@ -116,6 +116,15 @@ struct OCPublicCopy: Equatable, Sendable {
         self.files = ["index.html": OCArtifactSandbox.published(OCReadingHTML.page(body, title: title, tone: look))]
     }
 
+    /// Cloudflare caps each output file. Inlining audio counts toward the file that holds it.
+    func checkAudioSize(for provider: String?) throws {
+        guard provider == "cloudflare" else { return }
+        let limit = 25 * 1_024 * 1_024
+        if files.values.contains(where: { $0.utf8.count > limit && $0.contains("data:audio/") }) {
+            throw OCError("Audio makes this public copy too large. Shorten or compress the clips, or send the audio as a file.")
+        }
+    }
+
     /// Only a whole path in quotes or in `url()` is a link to the file.
     private static func replacing(_ path: String, with link: String, in text: String) -> String {
         let name = NSRegularExpression.escapedPattern(for: path)
