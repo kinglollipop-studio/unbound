@@ -164,6 +164,28 @@ jobs:
           swift test --package-path apple/OpenCodeKit --scratch-path "$RUNNER_TEMP/OpenCodeKit" \
             --skip-build --no-parallel --filter "$(cat "$RUNNER_TEMP/shard.filter")"
 
+  mac-suite:
+    name: Mac suite
+    runs-on: ubuntu-24.04
+    needs: [changes, mac-tests]
+    if: always()
+    timeout-minutes: 2
+    steps:
+      - name: Check the Mac suite result
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          MAC_NEEDED: ${{ needs.changes.outputs.needed }}
+          MAC_TESTS_RESULT: ${{ needs.mac-tests.result }}
+        run: |
+          case "$CHANGES_RESULT:$MAC_NEEDED:$MAC_TESTS_RESULT" in
+            success:true:success) echo 'All Mac test shards passed.' ;;
+            success:false:skipped) echo 'No Apple-relevant changes; Mac tests were not needed.' ;;
+            *)
+              echo "::error::Mac suite did not pass (changes=$CHANGES_RESULT, needed=$MAC_NEEDED, tests=$MAC_TESTS_RESULT)."
+              exit 1
+              ;;
+          esac
+
   apple-build:
     name: Compile (${{ matrix.platform }})
     needs: changes
