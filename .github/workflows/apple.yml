@@ -86,10 +86,19 @@ jobs:
               "OpenCodeKitTests.OCChatReturnTests/aLongConversationLaysOutOnlyWhatIsNearTheLine()",
               "OpenCodeKitTests.OCChatReturnTests/aQuoteLeadsToItsMessageWhenThatIsNotLaidOut()",
           }
+          quiet_mac_suites = (
+              "OpenCodeKitTests.OCWatchOverlayHostedTests/",
+              "OpenCodeKitTests.OCWatchTabHostedTests/",
+              "OpenCodeKitTests.OCWatchTakeoverHostedTests/",
+          )
           missing = quiet_mac - set(tests)
           if missing:
               sys.exit("Quiet-Mac exclusions no longer match tests: " + ", ".join(sorted(missing)))
-          tests = [test for test in tests if test not in quiet_mac]
+          for suite in quiet_mac_suites:
+              if not any(test.startswith(suite) for test in tests):
+                  sys.exit("Quiet-Mac suite exclusion no longer matches tests: " + suite)
+          quiet = [test for test in tests if test in quiet_mac or test.startswith(quiet_mac_suites)]
+          tests = [test for test in tests if test not in quiet]
           if not tests:
               sys.exit("No Mac tests were listed.")
           count = int(os.environ["SHARD_COUNT"])
@@ -103,7 +112,7 @@ jobs:
               sys.exit("No Mac tests were assigned to this shard.")
           open(sys.argv[2], "w").write("|".join(re.escape(test) for test in selected))
           print("Shard %d/%d: %d of %d hosted tests (%d quiet-Mac tests skipped)."
-                % (shard, count, len(selected), len(tests), len(quiet_mac)))
+                % (shard, count, len(selected), len(tests), len(quiet)))
           PY
           swift test --package-path apple/OpenCodeKit --scratch-path "$RUNNER_TEMP/OpenCodeKit" \
             --skip-build --no-parallel --filter "$(cat "$RUNNER_TEMP/shard.filter")"
