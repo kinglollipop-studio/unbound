@@ -2,6 +2,7 @@ import SwiftUI
 
 extension OCProviderEntry {
     var hasReadyConnection: Bool {
+        if hasLocalModels, integration?.needsSignIn != true { return true }
         guard available, let integration, !integration.needsSignIn else { return false }
         let ready = integration.connections.filter { !$0.needsSignIn }
         guard !ready.isEmpty else { return false }

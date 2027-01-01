@@ -131,6 +131,7 @@ struct OCChatLiveReadingTests {
             var gap: CGFloat { height - origin - viewport.height }
         }
 
+        let app = OpenCodeApplication()
         let workspace: OCWorkspace
         let thread: OCThread
         let window: NSWindow
@@ -162,7 +163,7 @@ struct OCChatLiveReadingTests {
             window.alphaValue = 0
             window.ignoresMouseEvents = true
             let host = NSHostingView(
-                rootView: OCChat(app: OpenCodeApplication(), workspace: workspace, thread: thread, showMenu: false,
+                rootView: OCChat(app: app, workspace: workspace, thread: thread, showMenu: false,
                                  toggleSidebar: {}, editorFocused: .constant(false))
                     .environment(\.scenePhase, .active)
                     .frame(maxWidth: .infinity, maxHeight: .infinity))
@@ -171,6 +172,8 @@ struct OCChatLiveReadingTests {
             window.orderBack(nil)
             // Prime SwiftUI's AX tree for the invisible host, as PreviewRetryFixture does.
             _ = NSApplication.shared.perform(assistive, with: true as NSNumber, with: "AXEnhancedUserInterface")
+            // The real app always holds the workspace it renders a chat for.
+            app.workspace = workspace
         }
 
         func handoffNotes(_ id: String) -> [OCInternalMessages.Note] {

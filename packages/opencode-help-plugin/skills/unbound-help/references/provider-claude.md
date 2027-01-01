@@ -9,7 +9,7 @@ Devices: Mac first-run; Mac/iPhone/iPad can use an existing server's supported c
 You need: Internet/browser, eligible Claude Code login, Claude Code installed/updated on the OpenCode host. Official Claude pricing checked 2026-12-31: Pro $20/mo ($200 billed yearly), Max $100/mo, Ultra $200/mo; Claude Code is included on paid plans; a free account does not include it. Team/Enterprise eligibility varies. Anthropic bills the plan or metered Console account depending on authentication; an existing `ANTHROPIC_API_KEY` can make Claude Code use API billing instead of plan usage. About 2–8 minutes, or 1–4 minutes if Claude Code is already installed.
 
 ## Steps
-- Fresh Mac: **Sign in to your AI** → **Claude** → **Sign in**.
+- Fresh Mac: **Choose your AI** → **Claude** → **Sign in**.
 - If missing, choose **Install and sign in**; if old, **Update and sign in**.
 - Follow the browser, wait for **Signed in** / **Ready to use** → **Continue**.
 - Later, from **Settings** → **Connections** → **Models** → **Claude Agent** (also reachable from **Setup checklist** → **Connect an AI provider**), choose **Use Claude Code sign-in** (or **Replace Claude Code sign-in** when offered; this replaces the host login, not just this device's choice).

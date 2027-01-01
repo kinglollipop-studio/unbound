@@ -15,6 +15,10 @@ enum OCAlertSetupCopy {
 
     static func needsSetup(_ pushTopic: String?) -> Bool { pushTopic == nil }
 
+    /// Only a build with a push topic shows the in-chat offer. A self-built
+    /// build cannot deliver alerts; Settings and the checklist explain it.
+    static func showsOffer(pushTopic: String?) -> Bool { pushTopic != nil }
+
     /// A build that can deliver alerts keeps the friendly purpose sentence;
     /// a self-built build says what it needs and what still works.
     static func offerDetails(pushTopic: String?) -> [String] {
@@ -59,6 +63,11 @@ public final class OCNotificationDelegate: NSObject, UIApplicationDelegate, UNUs
     static var hasPendingNavigation: Bool { OCNotificationState.shared.tap != nil }
     public override init() { super.init() }
 
+    /// Turns alerts on for a workspace through the app's own enrollment path.
+    static func enableAlerts(api: OCAPI) async {
+        await OCNotificationState.shared.perform(.enable, api: api)
+    }
+
     public func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
@@ -98,7 +107,9 @@ public final class OCNotificationDelegate: NSObject, UIApplicationDelegate, UNUs
             ? OCPushEnvelope(userInfo: request.content.userInfo) : nil
         Task { @MainActor in
             guard let envelope else { return completionHandler([]) }
-            completionHandler(await OCNotificationState.shared.present(envelope))
+            let options = await OCNotificationState.shared.present(envelope)
+            if !options.isEmpty { OCLearnAlertEvidence.record(tap: false) }
+            completionHandler(options)
         }
     }
 
@@ -112,7 +123,10 @@ public final class OCNotificationDelegate: NSObject, UIApplicationDelegate, UNUs
             && request.trigger is UNPushNotificationTrigger
             ? OCPushEnvelope(userInfo: request.content.userInfo) : nil
         Task { @MainActor in
-            if let envelope { OCNotificationState.shared.receiveTap(envelope, requestID: requestID) }
+            if let envelope {
+                OCLearnAlertEvidence.record(tap: true)
+                OCNotificationState.shared.receiveTap(envelope, requestID: requestID)
+            }
             completionHandler()
         }
     }
@@ -806,7 +820,8 @@ struct OCNotificationOffer: View {
 
     var body: some View {
         let status = state.status(for: api)
-        if !declined, api.baseURL.scheme == "https", status.authorization == .notDetermined, !status.enrolled {
+        if OCAlertSetupCopy.showsOffer(pushTopic: OCBuildProfile.current.pushTopic),
+           !declined, api.baseURL.scheme == "https", status.authorization == .notDetermined, !status.enrolled {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     if !typeSize.isAccessibilitySize {

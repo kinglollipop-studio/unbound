@@ -111,6 +111,7 @@ private struct OCConnectionsOverview: View {
     @State private var namedPage: NamedPage?
     @State private var inventoryLoaded = false
     @State private var signingIn = false
+    @State private var showsLocalModels = false
     @State private var attempt = 0
     @State private var githubAttempt = 0
     @State private var readID: UUID?
@@ -129,7 +130,7 @@ private struct OCConnectionsOverview: View {
     /// An open page has its own copy, and this one reads again when it closes.
     private var covered: Bool {
         provider != nil || service != nil || server != nil || drivePage != nil || directoryPage != nil
-            || recapSetup != nil || namedPage != nil
+            || recapSetup != nil || namedPage != nil || showsLocalModels
     }
 
     private var trigger: OCCatalogRead<Int>? {
@@ -188,6 +189,10 @@ private struct OCConnectionsOverview: View {
         .ocPage($directoryPage) { category in
             OCConnections(api: api, directory: directory, place: place, category: category)
         }
+        .sheet(isPresented: $showsLocalModels) {
+            OCLocalModelSetup(models: .init(api: api, directory: directory))
+                .environment(\.duetPalette, palette)
+        }
         .ocPage($recapSetup) { setup in
             OCConnections(api: api, directory: directory, place: place, setup: setup)
         }
@@ -223,6 +228,11 @@ private struct OCConnectionsOverview: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("connections.providers.sign-in")
+            Button { showsLocalModels = true } label: {
+                OCSettingsLine(title: String(localized: "Use a local model"), note: String(localized: "No AI account needed"))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("connections.providers.local")
         }
         switch providers {
         case .loading: inventoryStatus(nil)

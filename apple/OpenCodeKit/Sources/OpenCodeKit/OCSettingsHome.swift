@@ -74,7 +74,7 @@ enum OCProjectRoute: String, CaseIterable, Identifiable {
 
 enum OCSettingsPage: Hashable, Identifiable, Sendable {
     case general, models, voice, dictation, usage, proactive, instructions, permissions, connections
-    case appearance, notifications, lostDevice, server, setupChecklist
+    case appearance, notifications, lostDevice, server, setupChecklist, help
     /// Opens from Server, or from a search for an option that has no page of its own.
     case advanced
     case project(OCProjectRoute)
@@ -95,6 +95,7 @@ enum OCSettingsPage: Hashable, Identifiable, Sendable {
         case .lostDevice: "settings.security.lost-device"
         case .server: "settings.server"
         case .setupChecklist: "settings.setupChecklist"
+        case .help: "settings.help"
         case .advanced: "settings.config"
         case .project(let route): "settings.project." + route.rawValue
         }
@@ -116,6 +117,7 @@ enum OCSettingsPage: Hashable, Identifiable, Sendable {
         case .lostDevice: "shield"
         case .server: "server.rack"
         case .setupChecklist: "checklist"
+        case .help: "questionmark.circle"
         case .advanced: "slider.horizontal.3"
         case .project(let route): route.icon
         }
@@ -137,6 +139,7 @@ enum OCSettingsPage: Hashable, Identifiable, Sendable {
         case .lostDevice: String(localized: "Lost device")
         case .server: String(localized: "Server")
         case .setupChecklist: String(localized: "Setup checklist")
+        case .help: String(localized: "Help")
         case .advanced: String(localized: "Advanced")
         case .project: ""
         }
@@ -157,6 +160,7 @@ enum OCSettingsPage: Hashable, Identifiable, Sendable {
         case .lostDevice: ["Security", "Find My", "Tailscale"]
         case .server: ["OpenCode server"]
         case .setupChecklist: ["First day", "Get started"]
+        case .help: ["Ask", "Guides", "FAQ", "Features", "Tutorial", "Replay"]
         case .advanced: ["Server settings", "OpenCode settings", "Configuration file", "opencode.jsonc"]
         case .project(let route): route.keywords
         default: []
@@ -363,6 +367,7 @@ struct OCSettingsHome: View {
     @State private var voiceEdits = OCVoiceSettingsEdits()
     @State private var voiceEditScope = OCOpenEdit.Scope()
     @State private var leaving: Way?
+    @State private var pendingHelpOpen: OCLearnHelpDestination?
     @State private var navigation: OCSettingsNavigation
     @State private var selectedJump: OCSettingsJump?
     @State private var advancedQuery = ""
@@ -491,6 +496,9 @@ struct OCSettingsHome: View {
                 Button("Keep editing", role: .cancel) {}
             }
             .onChange(of: edit.saving) { _, saving in if saving { leaving = nil } }
+            .onChange(of: leaving) { _, way in
+                if way == nil, pendingHelpOpen != nil { pendingHelpOpen = nil }
+            }
     }
 
     private struct Scope: Equatable {
@@ -510,7 +518,7 @@ struct OCSettingsHome: View {
     }
 
     /// The list stays in reach beside an open editor, so leaving one asks before anything is lost.
-    private enum Way {
+    private enum Way: Equatable {
         case out
         case to(OCSettingsPage, anchor: String? = nil)
     }
@@ -523,15 +531,64 @@ struct OCSettingsHome: View {
     }
 
     private func go(_ way: Way) {
-        guard edit.discard() else { return }
+        guard edit.discard() else {
+            pendingHelpOpen = nil
+            return
+        }
         switch way {
         case .out:
+            if let destination = pendingHelpOpen {
+                pendingHelpOpen = nil
+                app.queuedHelpOpen = destination
+            }
             if firstDay { app.dismissPanel() } else { dismiss() }
         case .to(let page, let anchor):
+            pendingHelpOpen = nil
             if page == .advanced { advancedQuery = advancedSearch }
             navigation.select(page)
             selectedJump = anchor.map { OCSettingsJump(row: $0) }
+            navigation.compactPath = Self.routedCompactPath(navigation.compactPath, to: page, stacked: usesStack)
         }
+    }
+
+    /// The stacked layout (iPhone, narrow iPad) navigates by its path; the split
+    /// layout (Mac, wide iPad) navigates by selection and leaves the path alone.
+    static func usesStackedLayout(iPad: Bool, showsSplit: Bool?) -> Bool {
+        !iPad || showsSplit != true
+    }
+
+    static func routedCompactPath(_ compactPath: [OCSettingsPage], to page: OCSettingsPage,
+                                  stacked: Bool) -> [OCSettingsPage] {
+        stacked ? [page] : compactPath
+    }
+
+    /// "Back to connecting" from the Help sample always lands on Server, even
+    /// when Settings was opened directly to Server and selection is unchanged.
+    static func helpServerFromSample(selection: OCSettingsPage, compactPath: [OCSettingsPage],
+                                     stacked: Bool) -> (selection: OCSettingsPage, compactPath: [OCSettingsPage]) {
+        (.server, routedCompactPath(compactPath, to: .server, stacked: stacked))
+    }
+
+    private func openServerFromHelp() {
+        pendingHelpOpen = nil
+        guard !edit.saving else { return }
+        if edit.changed {
+            leaving = .to(.server)
+        } else {
+            let route = Self.helpServerFromSample(selection: selection, compactPath: navigation.compactPath,
+                                                  stacked: usesStack)
+            navigation.select(route.selection)
+            selectedJump = nil
+            navigation.compactPath = route.compactPath
+        }
+    }
+
+    private var usesStack: Bool {
+        #if os(macOS)
+        false
+        #else
+        Self.usesStackedLayout(iPad: UIDevice.current.userInterfaceIdiom == .pad, showsSplit: iPadSplit)
+        #endif
     }
 
     private func read(_ screen: OCCatalogChanges.Screen) -> OCCatalogRead<Scope>? {
@@ -594,7 +651,7 @@ struct OCSettingsHome: View {
 
     private var groups: [Batch] {
         var all = [
-            Batch(id: "device", title: Self.device, pages: [.general, .appearance, .notifications, .setupChecklist]),
+            Batch(id: "device", title: Self.device, pages: [.general, .appearance, .notifications, .setupChecklist, .help]),
             Batch(id: "conversations", title: String(localized: "Conversations"),
                   pages: [.models, .voice, .dictation, .proactive, .instructions, .permissions]),
             Batch(id: "server", title: String(localized: "Accounts & server"),
@@ -707,6 +764,16 @@ struct OCSettingsHome: View {
         case .lostDevice: OCLostDevice(server: app.server, workspace: workspace).id(api.scopeID)
         case .server: serverPage
         case .setupChecklist: checklist
+        case .help:
+            OCSettingsHelpPage(app: app, workspace: workspace, visit: app.server.learn,
+                               leave: { leave(.out) },
+                               onServer: { openServerFromHelp() },
+                               onOpen: { destination in
+                                   pendingHelpOpen = nil
+                                   guard !edit.saving else { return }
+                                   pendingHelpOpen = destination
+                                   leave(.out)
+                               })
         case .advanced: OCServerSettings(api: api, initialQuery: beside ? advancedQuery : advancedSearch,
                                          directory: directory, serverName: app.server.name, initialKey: anchor)
         case .project(let route):

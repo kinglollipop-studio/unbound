@@ -635,6 +635,13 @@ final class OCWorkspace {
     @ObservationIgnored private var unreadSidebarIDs = Set<String>()
     @ObservationIgnored var unreadWrites: [String: (key: UUID, task: Task<Void, Error>)] = [:]
     private(set) var hasDirectorySnapshot = false
+
+    /// A conversation is open or saved in this workspace's directory.
+    var hasChats: Bool {
+        if thread != nil { return true }
+        return sessions.contains { $0.parentID == nil && $0.archivedAt == nil }
+    }
+
     @ObservationIgnored private(set) var artifactCheckpoint: OCArtifactReturn?
     @ObservationIgnored private var artifactWritePending = false
     @ObservationIgnored private var eventRefresh: [RefreshKind: Task<Void, Never>] = [:]

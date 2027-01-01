@@ -196,6 +196,8 @@ final class OCServerSelection {
     @ObservationIgnored private var redeeming = false
     private(set) var servers: [URL]
     let setupChecklist: OCSetupChecklistVisit
+    /// The first-open tutorial's own progress on this device.
+    let learn: OCLearnVisit
     /// What each saved server called itself, and when this device last used it.
     private(set) var known: [String: Known]
     var error: String?
@@ -251,14 +253,27 @@ final class OCServerSelection {
         settingUp = savedSettingUp
         servers = savedServers
         known = savedKnown
-        setupChecklist = OCSetupChecklistVisit(defaults: defaults,
-                                               alreadyPaired: !savedServers.isEmpty || !savedKnown.isEmpty
-                                                   || (last == Self.localID && !savedSettingUp))
-        opening = savedServer != nil
+        let alreadyPaired = !savedServers.isEmpty || !savedKnown.isEmpty
+            || (last == Self.localID && !savedSettingUp)
+        setupChecklist = OCSetupChecklistVisit(defaults: defaults, alreadyPaired: alreadyPaired)
+        learn = OCLearnVisit(defaults: defaults, alreadyPaired: alreadyPaired)
+        #if os(macOS)
+        let savedLocal = last == Self.localID
+        #else
+        let savedLocal = false
+        #endif
+        opening = savedServer != nil || savedLocal
     }
     var selectedKey: String? {
         guard let api else { return nil }
         return local ? Self.localID : api.baseURL.absoluteString
+    }
+
+    /// A saved, selected or connecting server, or one whose last connection
+    /// failed with a message. First-run setup waits for it rather than covering it.
+    var hasKnownOrConnectingServer: Bool {
+        api != nil || loading || opening || isSettingUp
+            || defaults?.string(forKey: Self.lastKey) != nil || !servers.isEmpty || !known.isEmpty
     }
 
     private var savedServer: URL? {
@@ -405,6 +420,7 @@ final class OCServerSelection {
                 #endif
             }
             review?.discard()
+            learn.setupCompletedOutsideTutorial()
             return true
         } catch {
             // Even a lost or malformed reply can follow a consumed code.
@@ -468,6 +484,7 @@ final class OCServerSelection {
     func finishSetup() {
         if isSettingUp { setupChecklist.begin(for: Self.localID) }
         settingUp = false
+        learn.setupCompletedOutsideTutorial()
     }
 
     /// A setup left halfway stays unfinished, so running on this Mac again goes back to it.
@@ -537,6 +554,16 @@ final class OCServerSelection {
             host.stop()
             if attempt == mine { self.error = Self.explain(error) }
         }
+    }
+    /// Starts this Mac's engine again when it is marked local but its
+    /// workspace never became connected, so Use this Mac / Retry is not a no-op.
+    func restartMac() async {
+        guard !loading else { return }
+        host.stop()
+        local = false
+        api = nil
+        error = nil
+        await startMac()
     }
     func stopMac() { host.stop() }
     #endif

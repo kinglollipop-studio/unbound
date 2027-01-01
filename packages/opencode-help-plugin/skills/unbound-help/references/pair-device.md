@@ -11,7 +11,7 @@ You need: Reachable private HTTPS server (for example on the same Tailscale netw
 ## Steps
 - New iPhone or iPad: Unbound opens with **Pair with a server**; tap **Scan pairing code** and point it at the terminal QR code (use the scanner inside Unbound, not the Camera app; grant camera permission if prompted). Or transfer the link securely to your own phone, paste it into **Pairing link**, and tap **Continue** (appears after you paste). Don't open the link in a browser.
 - iPhone already set up: **Settings** → **Server** → server row → **Pair with a server** → **Scan pairing code**.
-- New Mac: choose **Connect to another computer** from **Welcome to Unbound** (or from **Sign in to your AI**; it is the smaller link below **Get started** if a local server is available and the main button if not). Paste the complete link into **Pairing link**, click **Continue** (appears after you paste).
+- New Mac: choose **Connect to another computer** from **Welcome to Unbound** (or from **Choose your AI**; it is the smaller link below **Get started** if a local server is available and the main button if not). Paste the complete link into **Pairing link**, click **Continue** (appears after you paste).
 - Existing Mac: **Settings** → **Server** → server row → **Pair with a server**, paste the link, click **Continue**.
 - On **Pair with OpenCode**, compare the address with the server's `https://…ts.net` address, then tap **Pair with OpenCode**. If it doesn't match, choose **Use another link**.
 - After pairing, **Setup checklist** opens on iPhone and in a new macOS account.

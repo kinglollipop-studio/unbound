@@ -51,7 +51,9 @@ struct OCSmoothnessBench {
             thread.connected = true
             threads.append(thread)
         }
-        return (OpenCodeApplication(), workspace, threads[0], threads[1])
+        let app = OpenCodeApplication()
+        app.workspace = workspace
+        return (app, workspace, threads[0], threads[1])
     }
 
     private func report(_ name: String, _ samples: [Double]) {

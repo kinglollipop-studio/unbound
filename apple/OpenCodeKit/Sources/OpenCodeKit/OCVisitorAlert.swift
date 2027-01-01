@@ -222,7 +222,7 @@ extension OpenCodeApplication {
             if self.workspace === workspace { workspace.error = OCServerSelection.explain(error) }
             return false
         }
-        guard !Task.isCancelled, self.workspace === workspace, sheet == nil else { return false }
+        guard !Task.isCancelled, self.workspace === workspace, sheet == nil, !learnSheetOpen else { return false }
         // A chat the owner chose while this loaded is newer than the tap.
         if shown != nil, let navigation, workspace.navigationGeneration != navigation { return true }
         guard let found else {
