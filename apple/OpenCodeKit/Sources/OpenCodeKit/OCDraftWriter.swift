@@ -241,7 +241,10 @@ import Synchronization
 
         func replace(with request: Request, completion: Completion?) -> Bool {
             work.withLock { pending in
-                guard pending != nil else { return false }
+                guard let current = pending else { return false }
+                // A recovery copy records where the held draft was found. Its write must stay
+                // ahead of a later open instead of being replaced while it waits for the queue.
+                guard current.request.recovery == nil, request.recovery == nil else { return false }
                 pending?.request = request
                 if let completion { pending?.completions.append(completion) }
                 return true
