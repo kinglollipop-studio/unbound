@@ -4,12 +4,42 @@ import XCTest
 @MainActor
 final class DirectOpenCodeTests: XCTestCase {
     let app = XCUIApplication()
+    private var duoEvidenceCount = 0
+    private var capturesDuoFailure = false
 
     private func capture(_ name: String) {
         let item = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
         item.name = name
         item.lifetime = .keepAlways
         add(item)
+        if ["missing-", "offscreen-", "obscured-", "return-off-"].contains(where: { name.hasPrefix($0) }) {
+            captureDuoFailure(name)
+        }
+    }
+
+    private func captureDuoFailure(_ stage: String) {
+        // Only an isolated, post-pairing fixture may produce exportable evidence.
+        guard capturesDuoFailure, app.state == .runningForeground,
+              !app.secureTextFields["server.link"].firstMatch.exists,
+              !app.staticTexts["server.review-address"].firstMatch.exists,
+              let root = try? app.snapshot() else { return }
+        var lines = ["Stage: \(stage)"]
+        func visit(_ element: any XCUIElementSnapshot, depth: Int) {
+            let indent = String(repeating: "  ", count: depth)
+            lines.append("\(indent)\(element.elementType) \(element.frame) "
+                         + "id=\(element.identifier.debugDescription) label=\(element.label.debugDescription)")
+            for child in element.children { visit(child, depth: depth + 1) }
+        }
+        visit(root, depth: 0)
+        duoEvidenceCount += 1
+        let prefix = "duo-evidence-\(duoEvidenceCount)"
+        let screen = XCTAttachment(screenshot: app.screenshot())
+        let tree = XCTAttachment(string: lines.joined(separator: "\n"))
+        for (kind, item) in [("screen", screen), ("tree", tree)] {
+            item.name = "\(prefix)-\(kind)"
+            item.lifetime = .keepAlways
+            add(item)
+        }
     }
 
     private var reviewingSettingsOnPad: Bool {
@@ -234,6 +264,14 @@ final class DirectOpenCodeTests: XCTestCase {
             print("Verified complete secure pairing input and exact displayed loopback endpoint.")
         }
         try tap("server.confirm")
+        if ProcessInfo.processInfo.environment["OC_TEST_DUO_EVIDENCE"] == "1" {
+            capturesDuoFailure = true
+            addTeardownBlock { @MainActor in
+                if self.duoEvidenceCount == 0, (self.testRun?.totalFailureCount ?? 0) > 0 {
+                    self.captureDuoFailure("end-of-test")
+                }
+            }
+        }
     }
 
     enum Failure: Error { case missing }
@@ -473,7 +511,7 @@ final class DirectOpenCodeTests: XCTestCase {
         let header = app.buttons["conversation.settings"].firstMatch
         let latest = app.buttons["conversation.latest"].firstMatch
         let composer = app.descendants(matching: .any)["conversation.composer"].firstMatch
-        try waitForVisibleFrame(header, named: "paired chat", timeout: 25)
+        if !unfolded { try waitForVisibleFrame(header, named: "paired chat", timeout: 25) }
         /// One picture of the accessibility tree, so all lines come from the same moment.
         func page() throws -> Page {
             var lines: [Line] = [], away = false
@@ -611,6 +649,7 @@ final class DirectOpenCodeTests: XCTestCase {
         }
 
         try openSession(log)
+        if unfolded { try waitForVisibleFrame(header, named: "selected chat", timeout: 25) }
         let last = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Marker 18-'")).firstMatch
         try waitForVisibleFrame(last, named: "the end of the harbor log", timeout: 25)
         if latest.exists { latest.tap() }

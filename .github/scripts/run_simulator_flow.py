@@ -169,7 +169,39 @@ def test_manifest(source, flow, environment):
     return target
 
 
-def run_test(manifest, device, workspace, flow, environment, invite):
+def export_failure_evidence(result, workspace, destination, flow, invite):
+    # Keep the original result and all unselected attachments on the runner.
+    raw = workspace / "attachments"
+    subprocess.run(["xcrun", "xcresulttool", "export", "attachments", "--path", str(result),
+                    "--output-path", str(raw)], check=True, capture_output=True)
+    pairs = {}
+    for test in json.loads((raw / "manifest.json").read_text()):
+        for attachment in test["attachments"]:
+            match = re.match(r"duo-evidence-(\d+)-(screen|tree)(?:[_. -]|$)",
+                             attachment["suggestedHumanReadableName"])
+            if match:
+                filename = Path(attachment["exportedFileName"]).name
+                pairs.setdefault(match[1], {})[match[2]] = raw / filename
+    count = 0
+    for number, pair in pairs.items():
+        if pair.keys() != {"screen", "tree"}:
+            continue
+        screen = pair["screen"].read_bytes()
+        if not screen.startswith(b"\x89PNG\r\n\x1a\n"):
+            continue
+        tree = pair["tree"].read_text().replace(invite, "[invitation]")
+        tree = re.sub(r'(?i)(?:https?|file)://[^\s"\\]+|/auth/connect/[^\s"\\]+',
+                      "[fixture address]", tree)
+        tree = re.sub(r'/(?:Users|Volumes|private|tmp|var)/[^\s"\\]+', "[local path]", tree)
+        folder = destination / f"{flow}-{number}"
+        folder.mkdir(parents=True, exist_ok=False)
+        (folder / "screen.png").write_bytes(screen)
+        (folder / "accessibility.txt").write_text(tree)
+        count += 1
+    print(f"Exported {count} paired screenshot(s) and accessibility tree(s) for {flow}.")
+
+
+def run_test(manifest, device, workspace, flow, environment, invite, evidence):
     test = TESTS[flow]
     manifest = test_manifest(manifest, flow, environment)
     result = workspace / "ui.xcresult"
@@ -189,6 +221,11 @@ def run_test(manifest, device, workspace, flow, environment, invite):
                                              "** TEST ", "Could not scroll", "Couldn’t tap")):
             print(line.replace(invite, "[fixture invitation]"))
     if status:
+        if evidence and result.exists():
+            try:
+                export_failure_evidence(result, workspace, evidence, flow, invite)
+            except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
+                print(f"::warning::Could not export {flow} evidence; the test result still failed.")
         raise RuntimeError(f"{test} exited {status}.")
     summary = json.loads(subprocess.check_output(
         ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(result)]))
@@ -204,6 +241,7 @@ def main():
     parser.add_argument("manifest", type=Path)
     parser.add_argument("device")
     parser.add_argument("workspace", type=Path)
+    parser.add_argument("--evidence", type=Path)
     args = parser.parse_args()
     os.umask(0o077)
     binary = STOCK["checked_binary"](args.binary)
@@ -220,7 +258,9 @@ def main():
         invite = fixture.request("POST", "/api/pair")["code"]
         environment[pair_key] = f"http://127.0.0.1:{fixture.port}/auth/connect/{invite}"
         environment["OC_TEST_DUO_UNFOLDED"] = "1"
-        run_test(args.manifest, args.device, args.workspace, args.flow, environment, invite)
+        if args.evidence:
+            environment["OC_TEST_DUO_EVIDENCE"] = "1"
+        run_test(args.manifest, args.device, args.workspace, args.flow, environment, invite, args.evidence)
         if receipt:
             state = fixture.request("GET", receipt)["data"]["state"]
             if state.get("status") != "answered" or state.get("answer") != {
