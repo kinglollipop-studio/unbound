@@ -1013,6 +1013,7 @@ public struct UnboundRoot: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var phase
     @State private var sceneID = UUID()
+    @State private var showNotificationsAfterRestore = false
     @State private var learnHelpOpen = false
     @State private var pendingLearnHelp: OCLearnHelpDestination?
     @State private var learnHelpSample = false
@@ -1366,6 +1367,12 @@ public struct UnboundRoot: View {
             app.synchronizeWorkspace(api: app.server.api, profile: app.server.selectedKey,
                                      restoredScope: app.server.restoredScope,
                                      snapshot: app.server.takeLaunchSnapshot())
+            #if os(iOS)
+            if showNotificationsAfterRestore, app.workspace != nil {
+                showNotificationsAfterRestore = false
+                if app.sheet == nil { app.present(.notifications) }
+            }
+            #endif
         }
         .onChange(of: phase == .active && app.canOfferSetupChecklist, initial: true) { _, offer in
             if offer && !learnActive && app.server.learn.progress.finished { app.present(.setupChecklist) }
@@ -1399,10 +1406,18 @@ public struct UnboundRoot: View {
                 }
                 return
             }
+            // Navigation only. Enrollment always requires the button in Settings.
+            if url.absoluteString == "unbound://settings/notifications" {
+                app.closeArtifact()
+                guard app.sheet == nil, app.link == nil else { return }
+                if app.workspace == nil { showNotificationsAfterRestore = true }
+                else { app.present(.notifications) }
+                return
+            }
             #endif
-            // Internal Settings links are handled inside chat, never from another app.
+            // Every other Settings link is handled inside chat, never from another app.
             if OCSettingsLink.isSettingsURL(url) { return }
-            _ = app.openPairingLink(url)
+            if app.openPairingLink(url) { showNotificationsAfterRestore = false }
         }
         .onDisappear { app.sceneClosed(sceneID) }
     }
