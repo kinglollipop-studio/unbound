@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: apple-${{ github.workflow }}-${{ github.ref }}
+  group: apple-${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -59,7 +59,10 @@ jobs:
               needed=true
             fi
           fi
-          if [[ -n "$changed" ]] && ! grep -Eq '^(apple/|\.github/workflows/apple\.yml$|packages/opencode-artifacts-plugin/)' <<< "$changed"; then
+          # Only pull requests may skip unrelated Apple work. A push to main
+          # verifies the integrated tree after every merge.
+          if [[ "$EVENT_NAME" == "pull_request" && -n "$changed" ]] &&
+            ! grep -Eq '^(apple/|\.github/workflows/apple\.yml$|packages/opencode-artifacts-plugin/)' <<< "$changed"; then
             needed=false
           fi
           echo "Changed files:"
