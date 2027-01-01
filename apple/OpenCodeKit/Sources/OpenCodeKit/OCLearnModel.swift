@@ -123,6 +123,15 @@ enum OCLearnConnectionResult: Equatable, Sendable {
     case ignore, finishTutorial, goToProvider
 }
 
+/// What a connected server's first finished directory read found. It is kept
+/// for that connection so a dropped stream or suspended read never decides
+/// first-run setup a second time.
+enum OCLearnFirstRead: Equatable, Sendable {
+    case pending
+    case empty
+    case chats
+}
+
 /// What the first-run tutorial's setup should show in place of the normal app.
 enum OCLearnSetupScreen: Equatable, Sendable {
     /// The tutorial's own setup screens cover the app.
@@ -141,19 +150,22 @@ enum OCLearnFlowDecision {
 
     /// One rule for the first-run setup screens at the app root. While a
     /// pairing link, saved server, engine start or connection is resolving,
-    /// show the normal app rather than the tutorial. Only a finished first
-    /// directory read decides: chats finish setup outside the tutorial, none
-    /// show the tutorial. A tutorial already moved through, paused, resumed or
-    /// replayed stays in the tutorial.
+    /// show the normal app rather than the tutorial. The first finished
+    /// directory read decides once for that connected server and is held:
+    /// chats finish setup outside the tutorial, none show the tutorial. A
+    /// tutorial already moved through, paused, resumed or replayed stays in
+    /// the tutorial.
     static func setupScreen(showsSetup: Bool, untouched: Bool, linkActive: Bool,
-                            serverActive: Bool, directoryReadFinished: Bool,
-                            hasChats: Bool) -> OCLearnSetupScreen {
+                            serverActive: Bool, firstRead: OCLearnFirstRead) -> OCLearnSetupScreen {
         guard showsSetup else { return .app }
         if linkActive { return .app }
         guard untouched else { return .tutorial }
         guard serverActive else { return .tutorial }
-        guard directoryReadFinished else { return .app }
-        return hasChats ? .finishOutsideTutorial : .tutorial
+        switch firstRead {
+        case .pending: return .app
+        case .chats: return .finishOutsideTutorial
+        case .empty: return .tutorial
+        }
     }
 
     /// Where "Back to connecting" returns: a fresh Mac first chooses where to
@@ -227,6 +239,35 @@ enum OCLearnFlowDecision {
     static func connectedNote(connected: Bool, isLocal: Bool) -> String? {
         guard connected else { return nil }
         return isLocal ? String(localized: "Running on this Mac.") : String(localized: "Your computer is connected.")
+    }
+
+    /// The connection task re-runs when the connection or the setup step
+    /// changes, so going back from "Set up your computer" to pairing after a
+    /// link paired the device advances instead of stranding the paired server.
+    static func connectionKey(scope: UUID?, step: String, isOnline: Bool,
+                              hasDirectorySnapshot: Bool, home: String?,
+                              isSettingUp: Bool, isLocal: Bool) -> String {
+        guard let scope else { return "none" }
+        return "\(scope.uuidString)-\(step)-\(isOnline)-\(hasDirectorySnapshot)-\(home ?? "")-\(isSettingUp)-\(isLocal)"
+    }
+
+    /// An open provider form belongs to the server that opened it. Dropping
+    /// the connection disables its actions but keeps the sheet and what was
+    /// typed; only a different server clears it.
+    static func clearsOpenProviderForm(shownOnServer: UUID?, currentServer: UUID?) -> Bool {
+        shownOnServer != currentServer
+    }
+
+    /// A spoken answer already heard counts even if the call ends with an
+    /// issue afterwards (for example an unconfirmed close or a remote session).
+    static func liveVoiceAnswered(liveVoiceSeen: Bool, heardSpokenReply: Bool, hasSpokenReply: Bool) -> Bool {
+        liveVoiceSeen && (heardSpokenReply || hasSpokenReply)
+    }
+
+    /// Losing the connected server while choosing an AI returns to the
+    /// connection step with the reason, rather than leaving every row disabled.
+    static func serverLostWhileChoosingProvider(previousServer: UUID?, currentServer: UUID?, step: String) -> Bool {
+        previousServer != nil && currentServer == nil && step == "provider"
     }
 }
 

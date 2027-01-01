@@ -122,13 +122,19 @@ struct OCLearnFlow: View {
             .onChange(of: localSheetOpen, initial: true) { _, open in
                 app.learnSheetOpen = open
             }
-            .onChange(of: hasConnection) { _, connected in
-                if !connected {
-                    pickedLocalModel = nil
-                    signInEntry = nil
-                    showOtherProviders = false
-                    pendingProvider = nil
-                    localSetup = nil
+            .onChange(of: app.server.api?.scopeID) { previous, current in
+                guard OCLearnFlowDecision.clearsOpenProviderForm(shownOnServer: previous, currentServer: current) else { return }
+                pickedLocalModel = nil
+                signInEntry = nil
+                showOtherProviders = false
+                pendingProvider = nil
+                localSetup = nil
+                providerList.reset()
+                if OCLearnFlowDecision.serverLostWhileChoosingProvider(
+                    previousServer: previous, currentServer: current, step: step.rawValue) {
+                    issue = app.server.error ?? String(localized: "Your computer isn’t connected. Choose how to connect again.")
+                    resumeFromProviderOnConnect = true
+                    step = serverStep()
                 }
             }
             .onDisappear {
@@ -171,7 +177,8 @@ struct OCLearnFlow: View {
                 }
             }
             .sheet(item: $localSetup, onDismiss: useLocalModel) { setup in
-                OCLocalModelSetup(models: .init(api: setup.api, directory: setup.directory)) {
+                OCLocalModelSetup(models: .init(api: setup.api, directory: setup.directory),
+                                  canAct: hasConnection) {
                     pickedLocalModel = ($0, setup.scope)
                 }
                 .environment(\.duetPalette, palette)
@@ -200,8 +207,12 @@ struct OCLearnFlow: View {
     }
 
     private var connectionKey: String {
-        guard let workspace else { return "none" }
-        return "\(workspace.api.scopeID.uuidString)-\(workspace.isOnline)-\(workspace.hasDirectorySnapshot)-\(workspace.home ?? "")-\(app.server.isSettingUp)-\(app.server.local)"
+        OCLearnFlowDecision.connectionKey(
+            scope: workspace?.api.scopeID, step: step.rawValue,
+            isOnline: workspace?.isOnline ?? false,
+            hasDirectorySnapshot: workspace?.hasDirectorySnapshot ?? false,
+            home: workspace?.home, isSettingUp: app.server.isSettingUp,
+            isLocal: app.server.local)
     }
 
     /// The provider task belongs to the ready workspace and an explicit refresh
@@ -314,10 +325,13 @@ struct OCLearnFlow: View {
     }
 
     private func loadProviders() async {
-        guard let workspace, isReady(workspace) else {
+        guard let workspace else {
             providerList.reset()
             return
         }
+        // A short disconnect keeps the loaded rows on screen (disabled) so
+        // an open provider list or sheet doesn't go blank while it reconnects.
+        guard isReady(workspace) else { return }
         let api = workspace.api
         let scope = api.scopeID
         let directory = directory

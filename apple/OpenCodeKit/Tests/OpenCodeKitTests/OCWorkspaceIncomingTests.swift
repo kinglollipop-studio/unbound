@@ -1990,6 +1990,81 @@ struct OCWorkspaceIncomingTests {
         }
     }
 
+    private func tutorialApp(profile: String) throws -> (OpenCodeApplication, OCWorkspace, UserDefaults, String) {
+        let suite = "Unbound.learn-decision." + UUID().uuidString
+        let store = try #require(UserDefaults(suiteName: suite))
+        store.removePersistentDomain(forName: suite)
+        let selection = OCServerSelection(loadToken: { _ in nil }, transport: nil, defaults: store)
+        let app = OpenCodeApplication(server: selection)
+        let api = try makeWorkspace(profile: profile).api
+        app.synchronizeWorkspace(api: api, profile: profile, restoredScope: nil)
+        return (app, try #require(app.workspace), store, suite)
+    }
+
+    @Test func emptyServerPairedByLinkStaysInTutorialThroughADisconnectAndReconnect() async throws {
+        FixtureProtocol.state.withLock { $0 = .init(emptyRoots: true) }
+        let profile = "learn-empty-" + UUID().uuidString
+        defer { cleanUp(profile) }
+        let (app, workspace, store, suite) = try tutorialApp(profile: profile)
+        defer { store.removePersistentDomain(forName: suite); workspace.deactivate() }
+        #expect(app.server.learn.showsSetup && app.server.learn.isUntouchedSetup)
+
+        // A pairing link keeps the normal app up while the first read runs.
+        app.reviewPairing(try OCPairingReview("https://fixture.invalid/#pair=fixture"))
+        #expect(app.incomingLink != nil && app.learnSetupScreen == .app && !app.coversChat)
+        app.dismissPanel()
+        app.panelClosed(in: workspace.api.scopeID)
+        #expect(app.incomingLink == nil)
+        #expect(app.learnSetupScreen == .app)
+
+        // The empty server's first finished read decides the tutorial once.
+        await workspace.synchronize()
+        #expect(workspace.hasDirectorySnapshot && workspace.isOnline && !workspace.hasChats)
+        #expect(app.learnSetupScreen == .tutorial)
+        #expect(app.coversChat)
+
+        // A dropped connection resets transient read state, but not the choice.
+        workspace.markDisconnected(reason: "fixture dropped")
+        #expect(!workspace.hasDirectorySnapshot && !workspace.isOnline)
+        #expect(app.learnSetupScreen == .tutorial)
+        #expect(app.coversChat)
+
+        await workspace.synchronize()
+        #expect(workspace.hasDirectorySnapshot && workspace.isOnline)
+        #expect(app.learnSetupScreen == .tutorial)
+        app.settleLearnSetup()
+        #expect(app.server.learn.showsSetup && app.server.learn.isUntouchedSetup)
+    }
+
+    @Test func existingChatsNeverSeeTheTutorialIncludingAcrossADisconnect() async throws {
+        FixtureProtocol.state.withLock { $0 = .init() }
+        let profile = "learn-chats-" + UUID().uuidString
+        defer { cleanUp(profile) }
+        let (app, workspace, store, suite) = try tutorialApp(profile: profile)
+        defer { store.removePersistentDomain(forName: suite); workspace.deactivate() }
+        #expect(app.learnSetupScreen == .app)
+
+        await workspace.synchronize()
+        #expect(workspace.hasDirectorySnapshot && workspace.thread != nil && workspace.hasChats)
+        #expect(app.learnSetupScreen == .finishOutsideTutorial)
+        #expect(!app.coversChat)
+
+        // The decision found chats and stays held across a dropped connection.
+        workspace.markDisconnected(reason: "fixture dropped")
+        #expect(!workspace.hasDirectorySnapshot)
+        #expect(app.learnSetupScreen == .finishOutsideTutorial)
+        #expect(!app.coversChat)
+
+        await workspace.synchronize()
+        #expect(app.learnSetupScreen == .finishOutsideTutorial)
+        app.settleLearnSetup()
+        #expect(!app.server.learn.showsSetup && app.server.learn.progress.finished)
+        #expect(app.learnSetupScreen == .app)
+        workspace.markDisconnected(reason: "fixture dropped")
+        #expect(app.learnSetupScreen == .app)
+        #expect(!app.coversChat)
+    }
+
     @Test func launchShowsTheSavedConversationBeforeOpenCodeAnswers() async throws {
         let (first, _, profile) = try await readyWorkspace()
         defer { cleanUp(profile) }
@@ -3035,6 +3110,8 @@ private final class FixtureProtocol: URLProtocol {
         var delayedSessionParent: String?
         /// Stands in for ses_1 where a test changes it.
         var root: OCValue?
+        /// An empty server's directory list.
+        var emptyRoots = false
     }
     static let state = Mutex(State())
     // A URLProtocol delivers its response once, after the test releases the gate.
@@ -3151,6 +3228,7 @@ private final class FixtureProtocol: URLProtocol {
                 if rootsOnly {
                     if s.timeOutRootList { return .failure(URLError(.timedOut)) }
                     if s.failRoots { status = 503; return .success(.null) }
+                    if s.emptyRoots { return .success(["data": []]) }
                     return .success(["data": .array([root] + s.additionalRoots)])
                 }
                 if query["parentID"] == nil, query["archived"] == "false" {
