@@ -231,7 +231,7 @@ extension OpenCodeApplication {
         }
         workspace.openVerified(found.chat)
         guard !Task.isCancelled, self.workspace === workspace, workspace.activeID == found.chat.id else { return false }
-        closeArtifact()
+        if case .notice = found.content { closeArtifact() }
         uncoverChat()
         widgetChatRequest = .init(focus: nil)
         tab = .chat
@@ -239,13 +239,22 @@ extension OpenCodeApplication {
         case .notice(let notice):
             showVisitorNotice(notice)
         case .artifact(let artifact):
-            open(.artifact(artifact), publication: found.publication)
+            open(.artifact(keptVisitorArtifact(artifact, in: workspace)), publication: found.publication)
         case .comment(let artifact, let focus):
-            open(.artifact(artifact), publication: found.publication)
+            open(.artifact(keptVisitorArtifact(artifact, in: workspace)), publication: found.publication)
             visitorFocus = focus
             visitorScope = focus.scope
         }
         return true
+    }
+
+    private func keptVisitorArtifact(_ incoming: OCArtifactItem, in workspace: OCWorkspace) -> OCArtifactItem {
+        guard case .artifact(let existing)? = artifact, existing.id == incoming.id,
+              artifactBelongs(to: workspace.activeID),
+              existing.changingReview == nil, existing.reviewFromQuestion == nil, existing.openingQuestion == nil,
+              existing.presentingChat == nil || existing.presentingChat == workspace.activeID,
+              workspace.showsArtifactDelivery(existing.delivery) else { return incoming }
+        return existing
     }
 }
 
