@@ -82,6 +82,13 @@ struct OCLiveRequests {
         return end
     }
 
+    /// The provider restarts its clock and delegation IDs; native prompts are still in flight.
+    mutating func resetSpeech() {
+        let work = pending
+        self = Self()
+        pending = work
+    }
+
     mutating func track(_ messageID: String, for delegation: String) { pending.append((messageID, delegation)) }
     mutating func finish(_ messageID: String) { pending.removeAll { $0.messageID == messageID } }
 
@@ -120,7 +127,7 @@ struct OCLiveRequests {
         return nil
     }
 
-    static func commentary(_ text: String, id: String) -> OCValue {
+    static func commentary(_ text: String, id: String?) -> OCValue {
         // Use a conservative byte budget for the provider's 500 token cap.
         var content = ""
         for character in text {
@@ -133,15 +140,15 @@ struct OCLiveRequests {
         return update("commentary", content, id: id)
     }
 
-    static func update(_ kind: String, _ text: String, id: String) -> OCValue {
+    static func update(_ kind: String, _ text: String, id: String?) -> OCValue {
         ["type": .string("session." + kind + ".append"), "event_id": .string(UUID().uuidString),
-         "delegation_id": .string(id), "content": .string(text)]
+         "delegation_id": id.map(OCValue.string) ?? .null, "content": .string(text)]
     }
 }
 
 @MainActor @Observable
 final class OCLiveCall {
-    enum Phase: Equatable { case loading, unavailable, connecting, live, ending, ended }
+    enum Phase: Equatable { case loading, unavailable, connecting, live, reconnecting, ending, ended }
 
     /// The conversation that spoken requests go to. It doesn't have to be on screen.
     @MainActor final class Place {
@@ -175,13 +182,14 @@ final class OCLiveCall {
     }
 
     @MainActor private final class Delivery {
-        enum State { case sending, admitted, failed, answered }
+        enum State { case sending, admitted, failed, unconfirmed, answered }
 
         let message = OCSessionClient.newMessageID()
         let text: String
         let place: Place
         var delegationID: String
         var state: State = .sending
+        var connection: UInt64 = 0
         var questions: [String]?
 
         init(text: String, place: Place, delegationID: String) {
@@ -229,10 +237,24 @@ final class OCLiveCall {
     @ObservationIgnored var onEnded: (@MainActor () -> Void)?
     @ObservationIgnored private var peer: (any OCLiveAudioPeer)?
     @ObservationIgnored private var connecting: Task<Void, Never>?
+    @ObservationIgnored private var connection: UInt64 = 0
+    @ObservationIgnored private var reconnectLimit: Task<Void, Never>?
+    @ObservationIgnored private var reconnectDeadline: ContinuousClock.Instant?
+    @ObservationIgnored var reconnectBudget: Duration = .seconds(20)
+    @ObservationIgnored private var reconnectAttempts = 0
+    @ObservationIgnored private var interruptedRequest = false
+    @ObservationIgnored private var collectingCount = 0
+    @ObservationIgnored private var callModel: String?
+    @ObservationIgnored private var callSettings: OCVoiceSettings?
+    @ObservationIgnored private var hasCaptionGap = false
     @ObservationIgnored private var collecting: Task<Ready?, Never>?
     @ObservationIgnored private(set) var delegation: Task<Void, Never>?
     @ObservationIgnored private var lastDelivery: Delivery?
     @ObservationIgnored private var failedDelivery: Delivery?
+    /// Spoken requests outlive their voice connection; these IDs are native to their chat.
+    @ObservationIgnored private var deliveries: [String: Delivery] = [:]
+    @ObservationIgnored private var reconciling: Task<Void, Never>?
+    @ObservationIgnored private var recentResults: [String] = []
     @ObservationIgnored private var submittedMessageIDs = Set<String>()
     @ObservationIgnored private var submissions: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var receiptNotices: [String: Task<Void, Never>] = [:]
@@ -271,7 +293,9 @@ final class OCLiveCall {
     var inScope: Bool { place.isUnchanged && thread.client.api.scopeID == workspace.api.scopeID }
 
     /// The microphone is on, or about to be.
-    var isOn: Bool { [.loading, .connecting, .live].contains(phase) }
+    var isOn: Bool { phase == .loading || phase == .connecting || isOngoing }
+    var isOngoing: Bool { phase == .live || phase == .reconnecting }
+    var canToggleMute: Bool { isOngoing }
     /// Dictation waits until the call has let go of the audio session too.
     var hasMicrophone: Bool { isOn || phase == .ending }
 
@@ -302,6 +326,7 @@ final class OCLiveCall {
             submissions.removeValue(forKey: message)?.cancel()
             receiptNotices.removeValue(forKey: message)?.cancel()
             requests.finish(message)
+            deliveries[message] = nil
             origins[message] = nil
         }
         if !stale.isEmpty { playFeedback(.workPending(!requests.pending.isEmpty)) }
@@ -319,7 +344,7 @@ final class OCLiveCall {
 
     /// A conversation that can't answer a spoken request before the owner decides something there.
     var asking: Place? {
-        guard phase == .live else { return nil }
+        guard isOngoing else { return nil }
         return requests.pending.lazy.compactMap { self.origins[$0.messageID] }.first { $0.thread.waitingForUser }
     }
 
@@ -373,57 +398,200 @@ final class OCLiveCall {
     private func start(model: String) {
         issue = nil
         phase = .connecting
+        callModel = model
         transcript = .init(sessionID: thread.id, title: thread.session.sidebarTitle)
-        let audio = newPeer()
-        peer = audio
-        audio.isMuted = true
         if let store = workspace.voiceSettings {
-            // Don't hold the call for the sidecar or play a cue before knowing a cold device's preference.
+            // Don’t hold the call for the sidecar or play a cue before knowing a cold device’s preference.
             feedbackEnabled = store.resolvedCallFeedback(api: workspace.api) == true
         } else {
             feedbackEnabled = true
         }
-        audio.configureFeedback(enabled: feedbackEnabled)
-        audio.onEvent = { [weak self] event in self?.receive(event) }
+        connect(after: .zero)
+    }
+
+    private func connect(after delay: Duration) {
+        guard let model = callModel else { return }
+        let generation = connection
         connecting = Task { [weak self] in
             guard let self else { return }
             do {
+                if delay > .zero { try await Task.sleep(for: delay) }
+                try checkCall(generation)
+                let replacement = phase == .reconnecting
+                if replacement {
+                    // Recheck the current destination before giving its captions to a new session.
+                    try await OCAPI.$readTimeout.withValue(3) { try await validateOrigin(place) }
+                    try checkCall(generation)
+                }
+                let audio: any OCLiveAudioPeer
+                if let peer {
+                    audio = peer
+                } else {
+                    audio = newPeer()
+                    peer = audio
+                    audio.isMuted = true
+                    audio.configureFeedback(enabled: feedbackEnabled)
+                    listen(to: audio)
+                }
                 let proposal = try await audio.prepare()
-                try self.checkCall()
-                // The call's own clock can't start before this.
+                try checkCall(generation)
                 dialed = clock()
-                let settings = workspace.voiceSettings?.snapshot(api: workspace.api) ?? .init()
-                let answer = try await voice.answer(model: model, offer: proposal, settings: settings)
-                try self.checkCall()
+                if muted { mutedAt = dialed }
+                let settings = callSettings ?? workspace.voiceSettings?.snapshot(api: workspace.api) ?? .init()
+                callSettings = settings
+                let endpoint = replacement ? OCLiveAPI(api: workspace.api, directory: place.directory) : voice
+                let admittedAtOpen = replacement ? Set(requests.pending.map(\.messageID)) : []
+                let answer = try await endpoint.answer(model: model, offer: proposal, settings: settings,
+                                                       continuing: replacement ? continuity() : nil)
+                try checkCall(generation)
                 try await audio.connect(answer: answer)
                 let deadline = ContinuousClock.now + .seconds(15)
                 while !started {
-                    try self.checkCall()
-                    if ContinuousClock.now >= deadline { throw OCError("OpenCode connected, but GPT Live didn’t start.") }
+                    try checkCall(generation)
+                    if ContinuousClock.now >= deadline {
+                        throw OCError("OpenCode connected, but GPT Live didn’t start.")
+                    }
                     try await Task.sleep(for: .milliseconds(50))
                 }
-                try self.checkCall()
+                try checkCall(generation)
                 guard audio.hasMicrophonePermission else {
                     return end("Live voice ended because microphone access is off.")
                 }
-                began = .now
-                phase = .live
-                showStopControl()
                 #if os(iOS)
-                OCScreenAwake.keep(stopSign == nil, for: self)
+                if replacement, backgrounded, !hasActiveStopControl {
+                    return end("Live voice ended because the Lock Screen Stop button wasn’t available.")
+                }
                 #endif
-                rememberVoicePlace()
-                audio.isMuted = false
-                greet(using: audio)
+                try audio.startAudio()
+                try checkCall(generation)
+                connecting = nil
+                phase = .live
+                if replacement {
+                    if let stopSign { stopSign.sign.updateDetail("Call in progress", for: stopSign.id) }
+                    reconnectLimit?.cancel()
+                    reconnectLimit = nil
+                    reconnectDeadline = nil
+                    #if os(iOS)
+                    endBackgroundTask()
+                    #endif
+                    refreshAfterReconnect(admittedAtOpen: admittedAtOpen)
+                } else {
+                    began = .now
+                    showStopControl()
+                    #if os(iOS)
+                    OCScreenAwake.keep(stopSign == nil, for: self)
+                    #endif
+                    rememberVoicePlace()
+                }
+                audio.isMuted = muted
+                if !replacement { greet(using: audio) }
             } catch {
-                guard phase == .connecting else { return }
-                end((error as? LocalizedError)?.errorDescription ?? "Couldn’t connect to GPT Live.")
+                guard generation == connection, phase == .connecting || phase == .reconnecting else { return }
+                if phase == .reconnecting, OCLiveAPI.isConnectionLoss(error) {
+                    return replaceTransport()
+                }
+                let reason = Self.connectionProblem(error)
+                end(phase == .reconnecting ? "Couldn’t reconnect. " + reason : reason)
             }
         }
     }
 
-    private func checkCall() throws {
-        guard phase == .connecting, inScope, !Task.isCancelled else { throw CancellationError() }
+    private func checkCall(_ generation: UInt64) throws {
+        try Task.checkCancellation()
+        guard generation == connection, phase == .connecting || phase == .reconnecting else { throw CancellationError() }
+        if let reconnectDeadline, ContinuousClock.now >= reconnectDeadline {
+            reconnectTimedOut()
+            throw CancellationError()
+        }
+        guard inScope else { throw OCError("The conversation changed.") }
+    }
+
+    private func listen(to audio: any OCLiveAudioPeer) {
+        let generation = connection
+        audio.onEvent = { [weak self] event in
+            guard let self, generation == connection else { return }
+            receive(event)
+        }
+    }
+
+    private static func connectionProblem(_ error: any Error) -> String {
+        if let http = error as? OCError {
+            switch http.providerRequest?.status {
+            case 401, 403: return "Check your OpenAI connection in OpenCode."
+            case 429: return "GPT Live reached its usage limit."
+            default: return http.errorDescription ?? "OpenCode couldn’t start GPT Live."
+            }
+        }
+        if OCLiveAPI.isConnectionLoss(error) { return "The network connection was lost." }
+        return (error as? LocalizedError)?.errorDescription ?? "Couldn’t connect to GPT Live."
+    }
+
+    private func reconnect() {
+        guard phase == .live else { return }
+        phase = .reconnecting
+        if let stopSign { stopSign.sign.updateDetail("Reconnecting…", for: stopSign.id) }
+        reconnectAttempts = 0
+        interruptedRequest = interruptedRequest || collectingCount > 0 || origins.keys.contains { deliveries[$0] == nil }
+        collectingCount = 0
+        #if os(iOS)
+        if backgrounded { beginBackgroundTask() }
+        #endif
+        stopBackgroundReads()
+        stopForegroundReads()
+        reconciling?.cancel()
+        reconciling = nil
+        collecting?.cancel()
+        collecting = nil
+        delegation?.cancel()
+        delegation = nil
+        receiptNotices.values.forEach { $0.cancel() }
+        receiptNotices.removeAll()
+        let past = earlier
+        earlier.removeAll()
+        unclear.removeAll()
+        awaitingTimedRequestAfterMove = false
+        requests.resetSpeech()
+        hasCaptionGap = true
+        rememberDelivery(nil)
+        // A collected request still waiting behind another send belongs to the old connection.
+        for (id, origin) in Array(origins) where submissions[id] == nil && deliveries[id] == nil {
+            origins[id] = nil
+            letGo(origin.thread)
+        }
+        for (_, origin) in past { letGo(origin.thread) }
+
+        let deadline = ContinuousClock.now + reconnectBudget
+        reconnectDeadline = deadline
+        reconnectLimit = Task { [weak self] in
+            do { try await Task.sleep(until: deadline) } catch { return }
+            self?.reconnectTimedOut()
+        }
+        replaceTransport()
+    }
+
+    private func reconnectTimedOut() {
+        guard phase == .reconnecting else { return }
+        end("Couldn’t reconnect. The network connection was lost.", remoteClosed: true)
+    }
+
+    private func replaceTransport() {
+        connection &+= 1
+        started = false
+        received.removeAll()
+        connecting?.cancel()
+        if let audio = peer {
+            audio.onEvent = nil
+            if audio.resetTransportForReconnect() {
+                listen(to: audio)
+            } else {
+                audio.stopAudio()
+                audio.close()
+                peer = nil
+            }
+        }
+        let delay = min(reconnectAttempts, 3)
+        reconnectAttempts += 1
+        connect(after: delay == 0 ? .milliseconds(300) : .seconds(delay))
     }
 
     private func greet(using audio: any OCLiveAudioPeer) {
@@ -439,9 +607,10 @@ final class OCLiveCall {
     }
 
     func toggleMute() {
-        guard phase == .live, checkMicrophonePermission() else { return }
+        guard canToggleMute else { return }
+        if phase == .live, !checkMicrophonePermission() { return }
         muted.toggle()
-        peer?.isMuted = muted
+        if phase == .live { peer?.isMuted = muted }
         mutedAt = muted ? clock() : nil
     }
 
@@ -463,6 +632,7 @@ final class OCLiveCall {
             if moved > heard { unclear.append(heard..<moved) }
         }
         place = target
+        recentResults.removeAll()
         rememberVoicePlace()
         hold(next)
         writer = next.voiceCaptions
@@ -529,12 +699,16 @@ final class OCLiveCall {
         case .connecting:
             // Returning must never turn on the microphone after an unfinished start.
             end("Live voice didn’t start before you left the app.")
-        case .live:
-            guard checkMicrophonePermission() else { return }
+        case .live, .reconnecting:
+            if phase == .live, !checkMicrophonePermission() { return }
             if requiresStopControl, !hasActiveStopControl {
                 end("Live voice ended because the Lock Screen Stop button wasn’t available.")
-            } else {
+            } else if phase == .live {
                 for thread in threads { refreshBackgroundAnswers(in: thread.id) }
+            } else {
+                #if os(iOS)
+                beginBackgroundTask()
+                #endif
             }
         case .ending, .ended:
             #if os(iOS)
@@ -550,6 +724,9 @@ final class OCLiveCall {
     func enterForeground() {
         backgrounded = false
         stopBackgroundReads()
+        #if os(iOS)
+        if phase == .reconnecting { endBackgroundTask() }
+        #endif
         if phase == .live, checkMicrophonePermission() { refreshForegroundAnswers() }
     }
 
@@ -572,13 +749,16 @@ final class OCLiveCall {
         return stopSign.sign.isActive(stopSign.id)
     }
 
-    func ownsActivity(_ id: String) -> Bool { phase == .live && stopSign?.id == id && hasActiveStopControl }
+    func ownsActivity(_ id: String) -> Bool { isOngoing && stopSign?.id == id && hasActiveStopControl }
 
     #if os(iOS)
     private func beginBackgroundTask() {
         guard backgroundTask == .invalid else { return }
-        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Save GPT Live captions") { [weak self] in
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Keep GPT Live call") { [weak self] in
             guard let self else { return }
+            if phase == .reconnecting {
+                end("Couldn’t reconnect before the app went to sleep.", remoteClosed: true)
+            }
             if phase == .ending { finishClose(confirmed: false) }
             endBackgroundTask()
         }
@@ -603,6 +783,7 @@ final class OCLiveCall {
 
     private func end(_ reason: String?, remoteClosed: Bool) {
         guard phase != .ended, phase != .ending else { return }
+        let reconnecting = phase == .reconnecting
         phase = .ending
         #if os(iOS)
         // Audio can no longer keep the process running once the microphone stops.
@@ -619,7 +800,15 @@ final class OCLiveCall {
         connecting?.cancel()
         connecting = nil
         checking?.cancel()
-        if let reason { issue = reason }
+        reconnectLimit?.cancel()
+        reconnectLimit = nil
+        reconnectDeadline = nil
+        reconciling?.cancel()
+        reconciling = nil
+        if let reason {
+            let uncertain = reconnecting && deliveries.values.contains { $0.state == .sending || $0.state == .unconfirmed }
+            issue = uncertain ? reason + " " + Self.uncertainRequest : reason
+        }
         submissions.values.forEach { $0.cancel() }
         submissions.removeAll()
         receiptNotices.values.forEach { $0.cancel() }
@@ -633,12 +822,17 @@ final class OCLiveCall {
         writer?.saveFinal(transcript)
 
         if started, let peer, !remoteClosed {
+            let close: OCValue = ["type":"session.close","event_id":.string(UUID().uuidString)]
+            if reconnecting {
+                // If a replacement opened just before Stop, close it without making the caller wait.
+                try? peer.send(close.json())
+                return finishClose()
+            }
             // Keep the ordered data channel alive until the server confirms finalization.
             closing = Task {
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
                 finishClose(confirmed: false)
             }
-            let close: OCValue = ["type":"session.close","event_id":.string(UUID().uuidString)]
             do {
                 try peer.send(close.json())
             } catch {
@@ -677,8 +871,11 @@ final class OCLiveCall {
         guard value["type"] == "session.input_transcript.delta" || value["type"] == "session.output_transcript.delta",
               let delta = value["delta"].string, !delta.isEmpty else { return false }
         let input = value["type"] == "session.input_transcript.delta"
-        transcript.append(delta, speaker: input ? .user : .assistant)
-        if input, phase != .ending {
+        let speaker: OCLiveTranscript.Speaker = input ? .user : .assistant
+        let separatesSpeech = hasCaptionGap && transcript.lines.last?.speaker == speaker
+        hasCaptionGap = false
+        transcript.append(separatesSpeech ? "\n" + delta : delta, speaker: speaker)
+        if input, phase == .live || phase == .connecting {
             requests.heard(delta, start: value["start_ms"].int, end: value["end_ms"].int)
         }
         return true
@@ -703,24 +900,32 @@ final class OCLiveCall {
             }
             return
         }
-        guard phase == .connecting || phase == .live else { return }
+        guard phase == .connecting || isOngoing else { return }
         guard inScope else { end("Live voice ended because the conversation changed."); return }
         switch event {
         case .interruption: end("The audio session was interrupted.")
         case .disconnected:
-            end("GPT Live disconnected.")
-            if closing != nil { finishClose(confirmed: false) }
+            transportLost()
         case .data(let json):
             guard let value = nextEvent(json) else { return }
             switch value["type"].string {
             case "session.started": started = true
             case "session.closed":
-                let issue = value["reason"] == "expired" ? "Live voice ended because GPT Live reached its call limit." : nil
-                end(issue, remoteClosed: true)
+                switch value["reason"].string {
+                case "connection_lost": transportLost()
+                case "expired": end("Live voice ended because GPT Live reached its call limit.", remoteClosed: true)
+                case "content": end("GPT Live ended the call for safety.", remoteClosed: true)
+                default: end("GPT Live ended the call.", remoteClosed: true)
+                }
             case "error", "session.error":
                 let clientID = value["error"]["client_event_id"].string ?? value["client_event_id"].string
                 if let greetingEventID, clientID == greetingEventID { break }
-                end("GPT Live reported a call error.")
+                let reason = switch value["error"]["code"].string ?? value["error"]["type"].string {
+                case "rate_limit_exceeded", "insufficient_quota": "GPT Live reached its usage limit."
+                case "invalid_api_key", "authentication_error": "Check your OpenAI connection in OpenCode."
+                default: "GPT Live reported a call error."
+                }
+                end(reason, remoteClosed: phase == .reconnecting)
             case "session.input_transcript.delta", "session.output_transcript.delta":
                 if addCaption(value), let writer, transcript.hasCaptions, checkpoint == nil {
                     checkpoint = Task { [weak self] in
@@ -734,6 +939,15 @@ final class OCLiveCall {
                 if phase == .live { collectDelegation(value) }
             default: break
             }
+        }
+    }
+
+    private func transportLost() {
+        switch phase {
+        case .live: reconnect()
+        case .reconnecting: replaceTransport()
+        case .connecting: end("The network connection was lost before GPT Live started.", remoteClosed: true)
+        default: break
         }
     }
 
@@ -752,10 +966,15 @@ final class OCLiveCall {
         // Live has no end-of-transcript event. Give a nearby late caption time to arrive
         // without holding next-turn speech or waiting on the assistant's output.
         let settle = ContinuousClock.now + .milliseconds(300)
+        let generation = connection
+        collectingCount += 1
         let collection = Task { [weak self, previous = collecting] () -> Ready? in
+            defer {
+                if let self, generation == connection { collectingCount -= 1 }
+            }
             do { try await Task.sleep(until: settle) } catch { return nil }
             _ = await previous?.value
-            guard let self, phase == .live, inScope, !Task.isCancelled else { return nil }
+            guard let self, phase == .live, generation == connection, inScope, !Task.isCancelled else { return nil }
             defer { forgetEarlier() }
             switch requests.take(event) {
             case .ignore: return nil
@@ -769,7 +988,7 @@ final class OCLiveCall {
         delegation = Task { [weak self, previous = delegation] in
             let ready = await collection.value
             await previous?.value
-            guard let self, let ready, phase == .live, !Task.isCancelled else { return }
+            guard let self, let ready, phase == .live, generation == connection, !Task.isCancelled else { return }
             switch ready {
             case let .send(delivery): await submit(delivery, id: delivery.delegationID)?.value
             case let .retry(delivery, id): await retryDelivery(delivery, id: id)?.value
@@ -814,7 +1033,12 @@ final class OCLiveCall {
 
     private func retryDelivery(_ delivery: Delivery?, id: String) -> Task<Void, Never>? {
         guard let delivery else {
-            reportRequestIssue("I didn’t receive a request to pass to the chat.", id: id)
+            if connection > 0 {
+                // A replacement can delegate from its seed context without new spoken words.
+                try? peer?.send(OCLiveRequests.update("thinking", "No new spoken request. Don’t send previous work again.", id: id).json())
+            } else {
+                reportRequestIssue("I didn’t receive a request to pass to the chat.", id: id)
+            }
             return nil
         }
         guard delivery.place.isUnchanged else {
@@ -825,6 +1049,8 @@ final class OCLiveCall {
         case .failed: return submit(delivery, id: id)
         case .sending, .admitted:
             try? peer?.send(OCLiveRequests.update("thinking", "This is the same request. Wait for the chat’s reply; don’t send it again.", id: id).json())
+        case .unconfirmed:
+            comment("I couldn’t confirm the chat received the request. Check there before asking again.", id: id)
         case .answered:
             try? peer?.send(OCLiveRequests.update("thinking", "That request has already been answered. Don’t send it again.", id: id).json())
         }
@@ -837,7 +1063,9 @@ final class OCLiveCall {
             reportRequestIssue("That conversation changed, so the request wasn’t sent.", id: id)
             return nil
         }
+        let generation = connection
         delivery.state = .sending
+        delivery.connection = generation
         delivery.delegationID = id
         origins[message] = place
         hold(thread)
@@ -845,6 +1073,7 @@ final class OCLiveCall {
             guard let self else { return }
             defer { submissions[message] = nil }
             guard origins[message] === place else { return }
+            var attempted = false
             do {
                 try checkOrigin(place)
                 if delivery.questions == nil {
@@ -852,39 +1081,177 @@ final class OCLiveCall {
                 }
                 // Check the destination after reading forms, just before sending the spoken request.
                 try await validateOrigin(place, changeReason: "The project changed. The voice request wasn’t sent.")
+                guard phase == .live, generation == connection else {
+                    origins[message] = nil
+                    letGo(thread)
+                    return
+                }
+                attempted = true
                 submittedMessageIDs.insert(message)
+                deliveries[message] = delivery
                 try await thread.client.send(thread.id, messageID: message, text: delivery.text, delivery: .queue,
                                              offers: thread.outgoingStyle, leavingQuestions: .only(delivery.questions ?? []))
                 try checkOrigin(place)
                 guard origins[message] === place else { return }
-                delivery.state = .admitted
-                if failedDelivery == nil || failedDelivery === delivery { dismissRequestIssue() }
-                requests.track(message, for: id)
-                playFeedback(.admitted)
-                announceIfSlow(message, id: id)
-                if backgrounded {
-                    refreshBackgroundAnswers(in: thread.id)
-                } else {
-                    await thread.synchronize()
-                    refreshForegroundAnswers()
+                admit(delivery)
+                if phase == .live {
+                    if backgrounded {
+                        refreshBackgroundAnswers(in: thread.id)
+                    } else {
+                        await thread.synchronize()
+                        refreshForegroundAnswers()
+                    }
                 }
             } catch {
-                guard phase == .live, !Task.isCancelled, origins[message] === place else { return }
-                delivery.state = .failed
-                origins[message] = nil
-                reportRequestIssue("The chat didn’t confirm that it received the request.", id: id, delivery: delivery)
-                letGo(thread)
+                guard isOngoing, !Task.isCancelled, origins[message] === place, delivery.state != .admitted else { return }
+                if !attempted || error.provesRequestWasNotSent || (error as? OCError)?.promptRefusal == true {
+                    delivery.state = .failed
+                    deliveries[message] = nil
+                    origins[message] = nil
+                    if generation == connection {
+                        reportRequestIssue("The request wasn’t sent to the chat.", id: id, delivery: delivery)
+                    }
+                    letGo(thread)
+                } else {
+                    // A lost or invalid receipt says nothing about whether OpenCode queued the prompt.
+                    delivery.state = .unconfirmed
+                    reportRequestIssue(Self.uncertainRequest, id: generation == connection ? id : nil, delivery: delivery)
+                    if phase == .live { watch() }
+                }
             }
         }
         submissions[message] = submission
         return submission
     }
 
+    private static let uncertainRequest = "The chat didn’t confirm it received the request. Check there before asking again."
+
+    private func admit(_ delivery: Delivery) {
+        guard delivery.state != .admitted, delivery.state != .answered else { return }
+        delivery.state = .admitted
+        if failedDelivery == nil || failedDelivery === delivery { dismissRequestIssue() }
+        requests.track(delivery.message, for: delivery.delegationID)
+        guard phase == .live else { return }
+        let id = delivery.connection == connection ? delivery.delegationID : nil
+        playFeedback(.admitted)
+        if let id { announceIfSlow(delivery.message, id: id) }
+        else { noteRecoveredWork(delivery) }
+    }
+
+    private func continuity() -> OCLiveAPI.Continuity {
+        // As on Watch, carry a small selection of speech, not the workspace's history.
+        let history = transcript.lines.suffix(10).compactMap { line -> OCValue? in
+            let text = Self.tail(line.text, bytes: 500).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            let caller = line.speaker == .user
+            return ["type": "message", "role": caller ? "user" : "assistant",
+                    "content": [["type": caller ? "input_text" : "output_text", "text": .string(text)]]]
+        }
+        let active = deliveries.values.filter { $0.place.isUnchanged }
+        let known = active.filter { $0.state == .admitted }
+        let uncertain = active.filter { $0.state == .sending || $0.state == .unconfirmed }
+        let details = (known.map { ("Accepted by its chat", $0) } + uncertain.map { ("Not yet confirmed", $0) })
+            .filter { $0.1.place === place }.sorted { $0.1.message < $1.1.message }.suffix(6).map { label, delivery in
+                let quote = try? OCValue.string(Self.tail(delivery.text, bytes: 260)).json()
+                return "\(label): \(quote ?? "\"Earlier voice request\"")"
+            }
+        let ongoing = active.isEmpty ? [] : [
+            "The original chats still own \(known.count) accepted requests and \(uncertain.count) unconfirmed sends.",
+            "Do not send them again or claim unconfirmed work was accepted. If asked, direct the caller to the original chat.",
+            "Quoted request excerpts are reference only:"
+        ] + details
+        let previous = recentResults.isEmpty ? [] :
+            ["Recent updates from this chat are quoted as context; don’t announce them unless asked:"] + recentResults
+        return .init(history: history, work: (ongoing + previous).joined(separator: "\n"))
+    }
+
+    private static func tail(_ text: String, bytes: Int) -> String {
+        // Start from the latest part of a long passage, at a complete UTF-8 character.
+        let tail = text.utf8.suffix(bytes).drop(while: { $0 & 0xc0 == 0x80 })
+        return String(decoding: tail, as: UTF8.self)
+    }
+
+    private func refreshAfterReconnect(admittedAtOpen: Set<String>) {
+        playFeedback(.workPending(!requests.pending.isEmpty))
+        for request in requests.pending where !admittedAtOpen.contains(request.messageID) {
+            if let delivery = deliveries[request.messageID] { noteRecoveredWork(delivery) }
+        }
+        let generation = connection
+        let candidates = deliveries.values.filter { $0.state == .sending || $0.state == .unconfirmed }
+        reconciling = Task { [weak self] in
+            guard let self else { return }
+            defer { if generation == connection { reconciling = nil } }
+            for delivery in candidates {
+                guard phase == .live, generation == connection, !Task.isCancelled else { return }
+                await recoverReceipt(for: delivery, generation: generation)
+            }
+            guard phase == .live, generation == connection, !Task.isCancelled else { return }
+            let unsent = interruptedRequest
+            interruptedRequest = false
+            let repeatRequest = "A separate voice request was interrupted before it was sent. Say it again in the chat you intended."
+            if let uncertain = candidates.first(where: {
+                $0.place.isUnchanged && ($0.state == .sending || $0.state == .unconfirmed)
+            }) {
+                reportRequestIssue(Self.uncertainRequest + (unsent ? " " + repeatRequest : ""), id: nil, delivery: uncertain)
+            } else if unsent {
+                reportRequestIssue("A voice request was interrupted before it was sent. Say it again in the chat you intended.",
+                                   id: nil)
+            }
+            if backgrounded {
+                recoverBackgroundAnswers()
+            } else {
+                let ready = threads.filter { pendingThread($0.id) != nil }
+                for thread in ready {
+                    guard phase == .live, generation == connection, !Task.isCancelled, !backgrounded else { return }
+                    await thread.synchronize()
+                }
+                refreshForegroundAnswers()
+            }
+        }
+    }
+
+    private func recoverReceipt(for delivery: Delivery, generation: UInt64) async {
+        let origin = delivery.place, thread = origin.thread, id = delivery.message
+        func stillCurrent() -> Bool {
+            phase == .live && generation == connection && !Task.isCancelled && origin.isUnchanged &&
+                origins[id] === origin && (delivery.state == .sending || delivery.state == .unconfirmed)
+        }
+        guard stillCurrent() else { return }
+        // Read the native inbox first. An item promoted during the check can still be found by ID in history.
+        do { try await OCAPI.$readTimeout.withValue(2) { try await validateOrigin(origin) } }
+        catch { return }
+        guard stillCurrent() else { return }
+        let inbox = try? await OCAPI.$readTimeout.withValue(2) { try await thread.client.inbox(thread.id) }
+        guard stillCurrent() else { return }
+        if let item = inbox?.first(where: { $0["id"].string == id }),
+           item["sessionID"].string == thread.id, item["type"] == "user",
+           let text = item["payload"]["text"].string, text.utf8.elementsEqual(delivery.text.utf8) {
+            return admit(delivery)
+        }
+        let row = try? await OCAPI.$readTimeout.withValue(2) { try await thread.client.message(thread.id, messageID: id) }
+        guard stillCurrent(), row?.type == "user", let text = row?.text,
+              text.utf8.elementsEqual(delivery.text.utf8) else { return }
+        admit(delivery)
+    }
+
+    private func noteRecoveredWork(_ delivery: Delivery) {
+        guard phase == .live else { return }
+        let content: String
+        if delivery.place === place {
+            let label = (try? OCValue.string(Self.tail(delivery.text, bytes: 270)).json()) ?? "\"Earlier voice request\""
+            content = "The original chat confirmed that it received this earlier request: " + label
+        } else {
+            content = "A different chat confirmed a request from before the connection dropped. Don’t send it again."
+        }
+        try? peer?.send(OCLiveRequests.update("thinking", content, id: nil).json())
+    }
+
     private func announceIfSlow(_ message: String, id: String) {
         let delay = slowReplyNoticeDelay
+        let generation = connection
         receiptNotices[message] = Task { [weak self] in
             do { try await Task.sleep(for: delay) } catch { return }
-            guard let self, phase == .live else { return }
+            guard let self, phase == .live, generation == connection else { return }
             receiptNotices[message] = nil
             if requests.pending.contains(where: { $0.messageID == message }) {
                 comment("I’ve passed that to the chat, and I’m waiting for its answer.", id: id)
@@ -892,14 +1259,16 @@ final class OCLiveCall {
         }
     }
 
-    private func reportRequestIssue(_ text: String, id: String, delivery: Delivery? = nil) {
+    private func reportRequestIssue(_ text: String, id: String?, delivery: Delivery? = nil) {
         let oldThread = failedDelivery?.place.thread
         failedDelivery = delivery
         requestRetryPending = false
         requestIssue = text
         if let oldThread { letGo(oldThread) }
-        playFeedback(.failed)
-        comment(text, id: id)
+        if phase == .live {
+            playFeedback(.failed)
+            comment(text, id: id)
+        }
     }
 
     func dismissRequestIssue() {
@@ -918,11 +1287,12 @@ final class OCLiveCall {
     func retryRequest() {
         guard canRetryRequest, let delivery = failedDelivery else { return }
         requestRetryPending = true
+        let generation = connection
         delegation = Task { [weak self, previous = delegation] in
             await previous?.value
             guard let self, failedDelivery === delivery else { return }
             defer { if failedDelivery === delivery { requestRetryPending = false } }
-            guard phase == .live, !Task.isCancelled, case .failed = delivery.state else { return }
+            guard phase == .live, generation == connection, !Task.isCancelled, case .failed = delivery.state else { return }
             await submit(delivery, id: delivery.delegationID)?.value
         }
     }
@@ -939,6 +1309,12 @@ final class OCLiveCall {
         guard phase == .live, !backgrounded else { return [] }
         invalidate(places.filter { !$0.invalidated && !$0.isUnchanged }, reason: "Live voice ended because the conversation changed.")
         guard phase == .live else { return [] }
+        for delivery in Array(deliveries.values) where delivery.state == .unconfirmed {
+            if let row = delivery.place.thread.transcriptRows.first(where: { $0.id == delivery.message && $0.type == "user" }),
+               let text = row.text, text.utf8.elementsEqual(delivery.text.utf8) {
+                admit(delivery)
+            }
+        }
         watch()
         var sessions = Set<String>()
         return requests.pending.compactMap { request in
@@ -977,7 +1353,7 @@ final class OCLiveCall {
 
     private func checkOrigin(_ origin: Place) throws {
         try Task.checkCancellation()
-        guard phase == .live, !origin.invalidated else { throw CancellationError() }
+        guard isOngoing, !origin.invalidated else { throw CancellationError() }
         guard origin.isUnchanged, origin.thread.client.api.scopeID == workspace.api.scopeID else {
             invalidate([origin], reason: "Live voice ended because the conversation changed.")
             throw CancellationError()
@@ -1111,35 +1487,55 @@ final class OCLiveCall {
 
     private func speakAnswers(in thread: OCThread, background: Bool, rows: [OCMessage]? = nil, outOfRange: Set<String> = []) async {
         // One answer at a time per conversation; unrelated conversations can proceed independently.
-        while phase == .live, backgrounded == background, !Task.isCancelled,
+        let generation = connection
+        while phase == .live, generation == connection, backgrounded == background, !Task.isCancelled,
               let request = requests.pending.first(where: { origins[$0.messageID]?.thread === thread }),
               let origin = origins[request.messageID],
               result(for: request.messageID, rows: rows ?? thread.transcriptRows, outOfRange: outOfRange) != nil {
+            let currentDelegation = deliveries[request.messageID]?.connection == generation
             do {
                 try await OCAPI.$readTimeout.withValue(5) { try await validateOrigin(origin) }
-            } catch let error as OCError where (500...599).contains(error.status ?? 0) {
+            } catch let error as OCError where currentDelegation && (500...599).contains(error.status ?? 0) {
                 // A metadata outage doesn't invalidate this call's matching native reply.
-            } catch let error as URLError where [.timedOut, .networkConnectionLost, .notConnectedToInternet].contains(error.code) {
+            } catch let error as URLError
+                where currentDelegation && [.timedOut, .networkConnectionLost, .notConnectedToInternet].contains(error.code) {
                 // The reply is already available from this call's own conversation.
             } catch {
                 return
             }
-            guard phase == .live, backgrounded == background, !Task.isCancelled,
+            guard phase == .live, generation == connection, backgrounded == background, !Task.isCancelled,
                   origins[request.messageID] === origin, origin.isUnchanged,
                   let result = result(for: request.messageID, rows: rows ?? thread.transcriptRows, outOfRange: outOfRange) else { return }
+            let delivery = deliveries[request.messageID]
+            let delegationID = currentDelegation ? request.delegationID : nil
+            let spoken: String
+            if !currentDelegation, origin !== place {
+                let title = (try? OCValue.string(Self.tail(origin.title, bytes: 90)).json()) ?? "\"the earlier chat\""
+                spoken = "An answer from your earlier chat \(title): " + result
+            } else {
+                spoken = result
+            }
+            guard let peer else { return }
+            do { try peer.send(OCLiveRequests.commentary(spoken, id: delegationID).json()) }
+            catch { return } // Keep the native result pending for the next usable connection.
+            // A data-channel send doesn’t prove the caller heard it. Keep a little factual context for a later reconnect.
+            if origin === place, let delivery,
+               let quote = try? OCValue.string(Self.tail(delivery.text, bytes: 180) + ": " + Self.tail(result, bytes: 420)).json() {
+                recentResults = Array(recentResults.suffix(2)) + [quote]
+            }
             requests.finish(request.messageID)
             receiptNotices.removeValue(forKey: request.messageID)?.cancel()
             origins[request.messageID] = nil
-            if lastDelivery?.message == request.messageID { lastDelivery?.state = .answered }
+            delivery?.state = .answered
+            deliveries[request.messageID] = nil
             playFeedback(.answering(workPending: !requests.pending.isEmpty))
-            comment(result, id: request.delegationID)
             letGo(thread)
         }
     }
 
     /// Follows structural changes in conversations with open requests, not each word of an unfinished reply.
     private func watch() {
-        guard !watching, !requests.pending.isEmpty else { return }
+        guard !watching, !requests.pending.isEmpty || deliveries.values.contains(where: { $0.state == .unconfirmed }) else { return }
         watching = true
         withObservationTracking {
             for thread in threads { _ = thread.transcriptRows }
@@ -1151,7 +1547,7 @@ final class OCLiveCall {
         }
     }
 
-    private func comment(_ text: String, id: String) {
+    private func comment(_ text: String, id: String?) {
         // The answer is in the conversation too, so a failed announcement loses nothing.
         try? peer?.send(OCLiveRequests.commentary(text, id: id).json())
     }

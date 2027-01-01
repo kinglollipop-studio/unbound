@@ -1935,7 +1935,7 @@ final class OCWorkspace {
         voice?.enterBackground(requiresStopControl: requiresVoiceStopControl)
         // Keep the existing native stream while live so it can deliver voice
         // results. It stops driving the rest of the workspace in the background.
-        guard voice?.phase == .live else { return suspend() }
+        guard voice?.isOngoing == true else { return suspend() }
         saveSnapshot()
         let keepsCurrentStream = streamReadReceiptEpoch == connectionEpoch
         pauseReads()
@@ -1965,7 +1965,7 @@ final class OCWorkspace {
     }
 
     func eventReaderID(sceneOutsideBackground: Bool) -> UInt64? {
-        ((sceneOutsideBackground && !sceneInBackground) || voice?.phase == .live) ? eventReaderGeneration : nil
+        ((sceneOutsideBackground && !sceneInBackground) || voice?.isOngoing == true) ? eventReaderGeneration : nil
     }
 
     // Cancelling a reader (for example, when iOS suspends a scene) says
@@ -2472,7 +2472,7 @@ final class OCWorkspace {
     }
 
     private func acceptBackgroundVoiceEvent(_ kind: BackgroundVoiceEvent, sessionID: String) {
-        guard let voice, voice.phase == .live else { return }
+        guard let voice, voice.isOngoing else { return }
         switch kind {
         case .archived, .deleted, .moved:
             let change = kind.rawValue.dropFirst("session.".count)

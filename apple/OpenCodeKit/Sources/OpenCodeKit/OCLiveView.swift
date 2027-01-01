@@ -42,6 +42,7 @@ struct OCLiveButton: View {
     private var status: LocalizedStringKey {
         switch call?.phase {
         case .loading, .connecting: "Connecting"
+        case .reconnecting: "Reconnecting"
         case .live: call?.muted == true ? "Muted" : "Live"
         case .ending: "Ending"
         case .unavailable, .ended, nil: ""
@@ -59,7 +60,7 @@ struct OCLiveMuteButton: View {
                 .foregroundStyle(call.muted ? palette.warn : palette.ink)
                 .ocIconSize().frame(width: 44, height: 44).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).disabled(call.phase != .live).opacity(call.phase == .live ? 1 : 0.45)
+        .buttonStyle(.plain).disabled(!call.canToggleMute).opacity(call.canToggleMute ? 1 : 0.45)
         .accessibilityLabel(call.muted ? "Unmute" : "Mute").help(call.muted ? "Unmute" : "Mute")
         .accessibilityIdentifier("voice.mute")
     }
@@ -86,12 +87,19 @@ struct OCMicrophoneBar: View {
     let openVoice: () -> Void
     let openConnections: () -> Void
     @AppStorage("unbound.voice.costSeen") private var costSeen = false
+    @Environment(\.duetPalette) private var palette
 
     var body: some View {
         VStack(spacing: 0) {
-            if let call = workspace.voice, call.phase == .live, let issue = call.requestIssue {
+            if let call = workspace.voice, call.isOngoing, let issue = call.requestIssue {
                 OCLiveNotice(text: issue, id: "voice.requestIssue",
                              retry: call.canRetryRequest ? { call.retryRequest() } : nil) { call.dismissRequestIssue() }
+            }
+            if let call = workspace.voice, call.phase == .reconnecting, !elsewhere(call) {
+                Text("Reconnecting…")
+                    .font(.footnote).foregroundStyle(palette.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("voice.reconnecting")
             }
             controls
         }
@@ -151,6 +159,9 @@ private struct OCLiveBar: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(heading(asking: asking != nil)).font(.subheadline.weight(.semibold)).foregroundStyle(palette.ink)
+                    if asking != nil, call.phase == .reconnecting {
+                        Text("Reconnecting…").font(.footnote).foregroundStyle(palette.muted)
+                    }
                     // A long title is cut short instead of asking for a second row.
                     Text(verbatim: (asking ?? call.place).title).font(.footnote).foregroundStyle(palette.muted).lineLimit(1)
                         .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
@@ -179,6 +190,7 @@ private struct OCLiveBar: View {
 
     private func heading(asking: Bool) -> LocalizedStringKey {
         if asking { return "Needs your answer in" }
+        if call.phase == .reconnecting { return "Reconnecting…" }
         return call.phase != .live ? "Connecting with" : call.muted ? "Muted, talking with" : "Talking with"
     }
 }

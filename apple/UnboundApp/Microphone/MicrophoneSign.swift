@@ -9,6 +9,7 @@ final class MicrophoneSign: OCMicrophoneSign {
     private let stop = OCMicrophoneStop()
     private var removal: Task<Void, Never>?
     private var authorization: Task<Void, Never>?
+    private var detailUpdate: Task<Void, Never>?
 
     /// Clears what an earlier run of the app left behind.
     init() {
@@ -47,8 +48,24 @@ final class MicrophoneSign: OCMicrophoneSign {
         shown?.id == id && shown?.activityState == .active && ActivityAuthorizationInfo().areActivitiesEnabled
     }
 
+    func updateDetail(_ detail: String, for id: String) {
+        guard let activity = shown, activity.id == id, activity.activityState == .active else { return }
+        let previous = detailUpdate
+        previous?.cancel()
+        detailUpdate = Task { [weak self] in
+            await previous?.value
+            guard !Task.isCancelled, self?.shown?.id == id, activity.activityState == .active else { return }
+            let content = activity.content
+            var state = content.state
+            state.detail = detail
+            await activity.update(.init(state: state, staleDate: content.staleDate))
+        }
+    }
+
     func hide(_ id: String, notice: String?) {
         guard let shown, shown.id == id else { return }
+        detailUpdate?.cancel()
+        detailUpdate = nil
         removal?.cancel()
         removal = nil
         authorization?.cancel()

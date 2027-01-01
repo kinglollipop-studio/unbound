@@ -357,8 +357,7 @@ struct OCLiveCallTests {
         #expect(fixture.call.phase == .ended && fixture.peer.closeCount == 1)
     }
 
-    @Test(arguments: [false, true])
-    func interruptionOrDisconnectStopsTheMicrophoneInBackground(disconnected: Bool) async throws {
+    @Test func interruptionStopsTheMicrophoneInBackground() async throws {
         let fixture = try LiveCallFixture()
         defer { fixture.finish() }
         let sign = LiveCallMicrophoneSign()
@@ -367,11 +366,341 @@ struct OCLiveCallTests {
         fixture.call.enterBackground()
         #expect(fixture.call.phase == .live)
 
-        fixture.peer.onEvent?(disconnected ? .disconnected : .interruption)
+        fixture.peer.onEvent?(.interruption)
         #expect(sign.stop == nil && fixture.peer.audioStoppedAtCloseSignal)
-        if !disconnected { try fixture.peer.emit(["type": "session.closed"]) }
+        try fixture.peer.emit(["type": "session.closed"])
         fixture.call.enterForeground()
         #expect(fixture.call.phase == .ended && fixture.peer.isMuted && fixture.peer.closeCount == 1)
+    }
+
+    @Test func reconnectKeepsTheOriginalCallAndItsMuteAndCaptions() async throws {
+        let replacement = LiveCallPeer()
+        replacement.earlyStart = true
+        let fixture = try LiveCallFixture(replacement: replacement)
+        defer { fixture.finish() }
+        let sign = LiveCallMicrophoneSign()
+        fixture.workspace.microphoneSign = sign
+        try await makeLive(fixture)
+        let began = try #require(fixture.call.began)
+        let activity = try #require(sign.id)
+        fixture.call.toggleMute()
+        try fixture.peer.emit(["type": "session.input_transcript.delta", "delta": "Find my blue lantern."])
+        let stale = fixture.peer.onEvent
+
+        fixture.peer.onEvent?(.disconnected)
+        #expect(fixture.call.isOn && fixture.call.ownsActivity(activity))
+        #expect(sign.detail == "Reconnecting…")
+        try await eventually { replacement.didFinishConnect && fixture.call.phase == .live }
+        stale?(.interruption)
+        try replacement.emit(["type": "session.output_transcript.delta", "delta": "I remember the lantern."])
+
+        #expect(fixture.call.phase == .live && fixture.call.began == began)
+        #expect(fixture.call.muted && replacement.isMuted)
+        #expect(fixture.call.ownsActivity(activity) && sign.detail == "Call in progress")
+        #expect(fixture.peer.greetingCommands.count == 1 && replacement.greetingCommands.isEmpty)
+        let session = try #require(fixture.wire.state.withLock {
+            $0.requests.last(where: { $0.path == "/api/experimental/voice/session" })?.body?["session"]
+        })
+        #expect(session["input"].array.first?["role"] == "user")
+        #expect(session["input"].array.first?["content"].array.first?["text"] == "Find my blue lantern.")
+        #expect(fixture.call.transcript.started <= began)
+        #expect(fixture.call.transcript.lines.map(\.text) == ["Find my blue lantern.", "I remember the lantern."])
+    }
+
+    @Test func reconnectAfterProviderConfirmedConnectionLoss() async throws {
+        let replacement = LiveCallPeer()
+        replacement.earlyStart = true
+        let fixture = try LiveCallFixture(replacement: replacement)
+        defer { fixture.finish() }
+        try await makeLive(fixture)
+        try fixture.peer.emit(["type": "session.closed", "reason": "connection_lost"])
+        try await eventually { replacement.didFinishConnect && fixture.call.phase == .live }
+        #expect(!fixture.peer.sent.contains { $0["type"] == "session.close" })
+    }
+
+    @Test(arguments: ["remote_hangup", "expired", "content", "close_requested"])
+    func reconnectDoesNotRetryAProviderTermination(reason: String) async throws {
+        let replacement = LiveCallPeer()
+        let fixture = try LiveCallFixture(replacement: replacement)
+        defer { fixture.finish() }
+        try await makeLive(fixture)
+        try fixture.peer.emit(["type": "session.closed", "reason": .string(reason)])
+        #expect(fixture.call.phase == .ended)
+        #expect(!replacement.didEnterPrepare)
+        #expect(fixture.call.issue != nil)
+        #expect(!fixture.peer.sent.contains { $0["type"] == "session.close" })
+    }
+
+    @Test func reconnectCanBeStoppedBeforeTheReplacementStarts() async throws {
+        let replacement = LiveCallPeer()
+        replacement.pauseConnect = true
+        let fixture = try LiveCallFixture(replacement: replacement)
+        defer { fixture.finish() }
+        let sign = LiveCallMicrophoneSign()
+        fixture.workspace.microphoneSign = sign
+        try await makeLive(fixture)
+        fixture.call.enterBackground(requiresStopControl: true)
+
+        fixture.peer.onEvent?(.disconnected)
+        try await eventually { replacement.didEnterConnect }
+        let stop = try #require(sign.stop)
+        stop()
+
+        #expect(fixture.call.phase == .ended && fixture.call.issue == nil)
+        #expect(sign.stop == nil && replacement.closeCount == 1 && replacement.isMuted)
+        try replacement.emit(["type": "session.started"])
+        #expect(fixture.call.phase == .ended)
+    }
+
+    @Test(arguments: ["history", "inbox", "promoted"])
+    func reconnectChecksAnUnconfirmedPromptWithoutPostingItAgain(receipt: String) async throws {
+        let replacement = LiveCallPeer()
+        replacement.earlyStart = true
+        let fixture = try LiveCallFixture(replacement: replacement)
+        defer { fixture.finish() }
+        try await makeLive(fixture)
+        fixture.wire.state.withLock {
+            $0.showHistory = false
+            $0.losePromptReceipt = true
+            $0.promptVisibility = receipt == "inbox" ? .inbox : receipt == "promoted" ? .projecting : .history
+        }
+        try fixture.peer.emit(["type": "session.input_transcript.delta", "delta": "Find the lantern instructions.",
+                               "start_ms": 100, "end_ms": 240])
+        try fixture.peer.emit(delegation(id: "old", event: "old", offset: 260))
+        await fixture.call.delegation?.value
+        let path = fixture.wire.sessionPath + "/prompt"
+        let message = try #require(fixture.wire.state.withLock { state in
+            state.requests.first(where: { $0.method == "POST" && $0.path == path })?.body?["id"].string
+        })
+        fixture.wire.state.withLock { $0.showHistory = true }
+        fixture.peer.onEvent?(.disconnected)
+        try await eventually { replacement.didFinishConnect && fixture.call.phase == .live &&
+            fixture.call.requests.pending.contains { $0.messageID == message } }
+        try replacement.emit(delegation(id: "new", event: "new", offset: 20))
+        await fixture.call.delegation?.value
+
+        #expect(fixture.wire.state.withLock { $0.requests.filter { $0.method == "POST" && $0.path == path }.count } == 1)
+        #expect(!fixture.call.canRetryRequest)
+        #expect(replacement.sent.contains {
+            $0["type"] == "session.thinking.append" && $0["delegation_id"] == .null &&
+                $0["content"].string?.contains("original chat confirmed") == true
+        })
+    }
+
+    @Test func reconnectLeavesAnUnprovedSendUncertainButAcceptsNewSpeech() async throws {
+        let replacement = LiveCallPeer()
+        replacement.earlyStart = true
+        let fixture = try LiveCallFixture(replacement: replacement)
+        defer { fixture.finish() }
+        try await makeLive(fixture)
+        fixture.wire.state.withLock {
+            $0.promptVisibility = .delayed
+            $0.losePromptReceipt = true
+        }
+        try fixture.peer.emit(["type": "session.input_transcript.delta", "delta": "Find the lantern.",
+                               "start_ms": 4_000, "end_ms": 4_200])
+        try fixture.peer.emit(delegation(id: "reused", event: "reused", offset: 4_300))
+        await fixture.call.delegation?.value
+        fixture.peer.onEvent?(.disconnected)
+        try await eventually { replacement.didFinishConnect && fixture.call.phase == .live }
+        #expect(fixture.call.requestIssue?.contains("confirm") == true)
+        #expect(!fixture.call.canRetryRequest)
+        fixture.call.retryRequest()
+
+        try replacement.emit(delegation(id: "empty", event: "empty", offset: 5))
+        await fixture.call.delegation?.value
+        // The owner can genuinely say the same words again. Only fresh audio can make a new request.
+        try replacement.emit(["type": "session.input_transcript.delta", "delta": "Find the lantern.",
+                               "start_ms": 50, "end_ms": 200])
+        // Event and delegation IDs, as well as offsets, belong to the new connection.
+        try replacement.emit(delegation(id: "reused", event: "reused", offset: 220))
+        await fixture.call.delegation?.value
+
+        let posts = fixture.wire.state.withLock { state in
+            state.requests.filter { $0.method == "POST" && $0.path == fixture.wire.sessionPath + "/prompt" }.compactMap(\.body)
+        }
+        #expect(posts.map { $0["text"].string } == ["Find the lantern.", "Find the lantern."])
+        #expect(posts.first?["id"] != posts.last?["id"])
+    }
+
+    @Test func reconnectReadsTheOriginalAnswerWithoutUsingAnOldDelegationID() async throws {
+        let replacement = LiveCallPeer()
+        replacement.earlyStart = true
+        replacement.pauseConnect = true
+        replacement.keepRouteOnReset = true
+        let fixture = try LiveCallFixture(replacement: replacement)
+        defer { fixture.finish() }
+        try await makeLive(fixture)
+        fixture.wire.state.withLock { $0.holdPrompt = true }
+        try fixture.peer.emit(["type": "session.input_transcript.delta", "delta": "Find the lantern.",
+                               "start_ms": 100, "end_ms": 240])
+        try fixture.peer.emit(delegation(id: "old", event: "old", offset: 260))
+        try await eventually { fixture.wire.heldPrompt.withLock { $0 != nil } }
+
+        fixture.peer.onEvent?(.disconnected)
+        try await eventually { replacement.didEnterConnect }
+        #expect(fixture.call.phase == .reconnecting)
+        let session = fixture.wire.state.withLock {
+            $0.requests.last(where: { $0.path == "/api/experimental/voice/session" })?.body?["session"]
+        }
+        #expect(session?["instructions"].string?.contains("Find the lantern.") == true)
+        fixture.wire.state.withLock { state in
+            state.holdPrompt = false
+            state.history += [["id": "lanternAnswer", "type": "assistant",
+                               "content": [["type": "text", "text": "The lantern is blue."]]],
+                              ["id": "lanternIdle", "type": "idle", "outcome": "succeeded"]]
+        }
+        fixture.wire.releasePrompt()
+        try await eventually { fixture.call.requests.pending.count == 1 }
+        replacement.pauseConnect = false
+        replacement.releaseConnect()
+        try await eventually { fixture.call.phase == .live }
+        #expect(replacement.sent.contains {
+            $0["type"] == "session.thinking.append" && $0["content"].string?.contains("original chat confirmed") == true
+        })
+        await fixture.thread.synchronize()
+        await fixture.call.update()
+
+        try await eventually {
+            replacement.sent.contains { $0["type"] == "session.commentary.append" && $0["content"] == "The lantern is blue." }
+        }
+        let link = replacement.sent.filter { $0["content"] == "The lantern is blue." }
+        #expect(link.count == 1 && link.first?["delegation_id"] == .null)
+        #expect(fixture.wire.state.withLock { $0.requests.filter { $0.path.hasSuffix("/prompt") }.count } == 1)
+
+        // The old result was sent to the provider but never came back as an audio caption.
+        // It stays as context for another replacement, not a second spoken result or a new prompt.
+        replacement.onEvent?(.disconnected)
+        try await eventually { replacement.connectCount == 2 && fixture.call.phase == .live }
+        let reconnected = fixture.wire.state.withLock {
+            $0.requests.last(where: { $0.path == "/api/experimental/voice/session" })?.body?["session"]
+        }
+        #expect(reconnected?["instructions"].string?.contains("The lantern is blue.") == true)
+        #expect(replacement.sent.filter { $0["content"] == "The lantern is blue." }.count == 1)
+    }
+
+    @Test func reconnectTellsTheCallerWhenARequestWasInterruptedBeforePosting() async throws {
+        let replacement = LiveCallPeer()
+        replacement.earlyStart = true
+        let fixture = try LiveCallFixture(replacement: replacement)
+        defer { fixture.finish() }
+        try await makeLive(fixture)
+        fixture.wire.state.withLock { $0.holdForms = true }
+        try fixture.peer.emit(["type": "session.input_transcript.delta", "delta": "Find the lantern.",
+                               "start_ms": 100, "end_ms": 240])
+        try fixture.peer.emit(delegation(id: "old", event: "old", offset: 260))
+        try await eventually { fixture.wire.heldForms.withLock { $0 != nil } }
+
+        fixture.peer.onEvent?(.disconnected)
+        fixture.wire.state.withLock { $0.holdForms = false }
+        fixture.wire.releaseForms()
+        try await eventually { fixture.call.phase == .live && fixture.call.requestIssue?.contains("before it was sent") == true }
+        #expect(!fixture.call.canRetryRequest)
+        #expect(fixture.wire.state.withLock { !$0.requests.contains { $0.path.hasSuffix("/prompt") } })
+    }
+
+    @Test func reconnectDoesNotMixInTheEarlierChatsRequestText() async throws {
+        let replacement = LiveCallPeer()
+        replacement.earlyStart = true
+        let fixture = try LiveCallFixture(workspaceID: nil, replacement: replacement)
+        defer { fixture.finish() }
+        try await makeLive(fixture)
+        try fixture.peer.emit(["type": "session.input_transcript.delta", "delta": "Find the lantern.",
+                               "start_ms": 100, "end_ms": 240])
+        try fixture.peer.emit(delegation(id: "old", event: "old", offset: 260))
+        await fixture.call.delegation?.value
+        let message = try #require(fixture.call.requests.pending.first?.messageID)
+        fixture.workspace.select(try OCSession(raw: fixture.wire.otherRow))
+        let other = try #require(fixture.workspace.thread)
+        fixture.call.move(to: other)
+        try fixture.peer.emit(["type": "session.input_transcript.delta", "delta": "In this chat, let’s talk about maps."])
+
+        fixture.peer.onEvent?(.disconnected)
+        try await eventually { replacement.didFinishConnect && fixture.call.phase == .live }
+        let session = try #require(fixture.wire.state.withLock {
+            $0.requests.last(where: { $0.path == "/api/experimental/voice/session" })?.body?["session"]
+        })
+        #expect(session["instructions"].string?.contains("1 accepted requests") == true)
+        #expect(session["instructions"].string?.contains("Find the lantern") == false)
+        #expect(session["input"].array.first?["content"].array.first?["text"] == "In this chat, let’s talk about maps.")
+
+        fixture.wire.state.withLock { $0.history += [
+            ["id": "lanternAnswer", "type": "assistant", "content": [["type": "text", "text": "It’s blue."]]],
+            ["id": "lanternIdle", "type": "idle", "outcome": "succeeded"]
+        ] }
+        await fixture.thread.synchronize()
+        await fixture.call.update()
+        try await eventually {
+            replacement.sent.contains { $0["content"].string?.contains(#"your earlier chat "Voice project""#) == true }
+        }
+        #expect(!fixture.call.requests.pending.contains { $0.messageID == message })
+    }
+
+    @Test func reconnectHasOneDeadlineEvenWhenAVoiceHandshakeStalls() async throws {
+        let replacement = LiveCallPeer()
+        replacement.pauseConnect = true
+        let fixture = try LiveCallFixture(replacement: replacement)
+        defer { fixture.finish() }
+        fixture.call.reconnectBudget = .milliseconds(850)
+        try await makeLive(fixture)
+
+        fixture.peer.onEvent?(.disconnected)
+        try await eventually { replacement.didEnterConnect }
+        try await eventually { fixture.call.phase == .ended }
+        #expect(replacement.closeCount == 1 && replacement.isMuted)
+        #expect(fixture.call.issue?.contains("Couldn’t reconnect") == true)
+        #expect(fixture.call.issue?.contains("network connection was lost") == true)
+    }
+
+    @Test(arguments: [401, 403, 429])
+    func reconnectStopsOnSignInRefusalOrRateLimit(status: Int) async throws {
+        let replacement = LiveCallPeer()
+        let fixture = try LiveCallFixture(replacement: replacement)
+        defer { fixture.finish() }
+        try await makeLive(fixture)
+        fixture.wire.state.withLock { $0.voiceStatus = status }
+
+        fixture.peer.onEvent?(.disconnected)
+        try await eventually { fixture.call.phase == .ended }
+        #expect(fixture.call.issue?.contains("Couldn’t reconnect") == true)
+        #expect(fixture.wire.state.withLock { $0.requests.filter { $0.path == "/api/experimental/voice/session" }.count } == 2)
+        #expect(!replacement.didEnterConnect)
+    }
+
+    @Test func reconnectRetriesANetworkFailureWithinTheSameWindow() async throws {
+        let replacement = LiveCallPeer()
+        replacement.earlyStart = true
+        replacement.keepRouteOnReset = true
+        let fixture = try LiveCallFixture(replacement: replacement)
+        defer { fixture.finish() }
+        try await makeLive(fixture)
+        fixture.call.reconnectBudget = .seconds(4)
+        fixture.wire.state.withLock { $0.voiceLosses = 1 }
+
+        fixture.peer.onEvent?(.disconnected)
+        try await eventually { replacement.didFinishConnect && fixture.call.phase == .live }
+        #expect(fixture.call.issue == nil && replacement.resets == 1)
+        #expect(fixture.wire.state.withLock { $0.requests.filter { $0.path == "/api/experimental/voice/session" }.count } == 3)
+    }
+
+    @Test func reconnectCanReuseTheAudioOwnerAndKeepsCaptureOffUntilReady() async throws {
+        let fixture = try LiveCallFixture()
+        defer { fixture.finish() }
+        fixture.peer.keepRouteOnReset = true
+        try await makeLive(fixture)
+        fixture.call.toggleMute()
+        fixture.peer.pauseConnect = true
+
+        fixture.peer.onEvent?(.disconnected)
+        try await eventually { fixture.peer.connectCount == 2 }
+        #expect(fixture.peer.resets == 1 && fixture.peer.closeCount == 0)
+        #expect(fixture.peer.audioStarts == 1)
+        fixture.call.toggleMute()
+        #expect(!fixture.call.muted && fixture.peer.isMuted)
+        fixture.peer.releaseConnect()
+
+        try await eventually { fixture.call.phase == .live }
+        #expect(!fixture.peer.isMuted && fixture.peer.audioStarts == 2 && fixture.peer.greetingCommands.count == 1)
     }
 
     @Test func backgroundWorkspaceEventsOnlyFetchAndSpeakTheCallsPendingReply() async throws {
@@ -916,7 +1245,7 @@ struct OCLiveCallTests {
         try await makeLive(fixture)
         try fixture.peer.emit(["type": "session.closed"])
 
-        #expect(fixture.call.phase == .ended && fixture.call.issue == nil)
+        #expect(fixture.call.phase == .ended && fixture.call.issue == "GPT Live ended the call.")
         #expect(fixture.peer.isMuted && fixture.peer.closeCount == 1 && fixture.peer.sent.isEmpty)
     }
 
@@ -1627,42 +1956,34 @@ struct OCLiveCallTests {
         #expect(!store.snapshot(api: fixture.workspace.api).callFeedback)
     }
 
-    @Test func aMissingPromptReceiptRetriesWithTheSameNativeID() async throws {
+    @Test func aMissingPromptReceiptIsNotSubmittedAgainEvenBeforeTheVoiceDrop() async throws {
         let fixture = try LiveCallFixture()
         defer { fixture.finish() }
         try await makeLive(fixture)
-        fixture.wire.state.withLock {
-            $0.showHistory = false
-            $0.losePromptReceipt = true
-        }
+        fixture.wire.state.withLock { $0.losePromptReceipt = true }
         try fixture.peer.emit(["type": "session.input_transcript.delta", "delta": "Find the lantern instructions.",
                                "start_ms": 100, "end_ms": 240])
         try fixture.peer.emit(delegation(id: "request", event: "request", offset: 260))
         await fixture.call.delegation?.value
-        #expect(fixture.peer.sent.contains { $0["delegation_id"] == "request" && $0["content"].string?.contains("confirm") == true })
         #expect(fixture.call.requestIssue?.contains("confirm") == true)
-        #expect(fixture.call.phase == .live && fixture.call.canRetryRequest)
-        #expect(fixture.peer.feedbackEvents == [.failed])
+        #expect(fixture.call.phase == .live && !fixture.call.canRetryRequest)
 
+        fixture.call.retryRequest()
         try fixture.peer.emit(delegation(id: "retry", event: "retry", offset: 340))
         await fixture.call.delegation?.value
 
-        let (ids, admitted) = fixture.wire.state.withLock { wire in
-            let posts = wire.requests.filter { $0.method == "POST" && $0.path.hasSuffix("/prompt") }
-            return (posts.compactMap { $0.body?["id"].string }, wire.history.map { $0["id"].string })
+        let (posts, admitted) = fixture.wire.state.withLock { wire in
+            (wire.requests.filter { $0.method == "POST" && $0.path.hasSuffix("/prompt") }, wire.history)
         }
-        #expect(ids.count == 2 && ids.first == ids.last)
-        #expect(admitted == [ids.first])
-        #expect(fixture.call.requests.pending.first?.messageID == ids.first)
-        #expect(fixture.call.requestIssue == nil)
-        #expect(fixture.peer.feedbackEvents == [.failed, .admitted])
+        #expect(posts.count == 1 && admitted.count == 1)
+        #expect(posts.first?.body?["id"] == admitted.first?["id"])
     }
 
     @Test func anEarlierFailureKeepsItsOwnRetryWhenTheNextRequestSucceeds() async throws {
         let fixture = try LiveCallFixture()
         defer { fixture.finish() }
         try await makeLive(fixture)
-        fixture.wire.state.withLock { $0.holdPrompt = true; $0.losePromptReceipt = true }
+        fixture.wire.state.withLock { $0.holdPrompt = true; $0.refusePrompt = true }
         try fixture.peer.emit(["type": "session.input_transcript.delta", "delta": "First.", "start_ms": 10, "end_ms": 20])
         try fixture.peer.emit(delegation(id: "one", event: "one", offset: 30))
         try await eventually { fixture.wire.heldPrompt.withLock { $0 != nil } }
@@ -1687,7 +2008,7 @@ struct OCLiveCallTests {
         let fixture = try LiveCallFixture(workspaceID: nil)
         defer { fixture.finish() }
         try await makeLive(fixture)
-        fixture.wire.state.withLock { $0.losePromptReceipt = true }
+        fixture.wire.state.withLock { $0.refusePrompt = true }
         try fixture.peer.emit(["type": "session.input_transcript.delta", "delta": "First.", "start_ms": 10, "end_ms": 20])
         try fixture.peer.emit(delegation(id: "one", event: "one", offset: 30))
         await fixture.call.delegation?.value
@@ -1726,7 +2047,7 @@ struct OCLiveCallTests {
         let fixture = try LiveCallFixture(visit: visit)
         defer { fixture.finish() }
         try await makeLive(fixture)
-        fixture.wire.state.withLock { $0.losePromptReceipt = true }
+        fixture.wire.state.withLock { $0.refusePrompt = true }
         try fixture.peer.emit(["type": "session.input_transcript.delta", "delta": "First.", "start_ms": 10, "end_ms": 20])
         try fixture.peer.emit(delegation(id: "one", event: "one", offset: 30))
         await fixture.call.delegation?.value
@@ -1876,16 +2197,22 @@ struct OCLiveCallTests {
 private final class LiveCallMicrophoneSign: OCMicrophoneSign {
     var available = true
     private(set) var id: String?
+    private(set) var detail: String?
     private(set) var stop: (@MainActor () -> Void)?
 
     func show(_ heading: String, detail: String, limit: Date?, stop: @escaping @MainActor () -> Void) -> String? {
         guard available else { return nil }
         id = UUID().uuidString
+        self.detail = detail
         self.stop = stop
         return id
     }
 
     func isActive(_ id: String) -> Bool { self.id == id && available }
+
+    func updateDetail(_ detail: String, for id: String) {
+        if isActive(id) { self.detail = detail }
+    }
 
     func hide(_ id: String, notice: String?) { if self.id == id { stop = nil; self.id = nil } }
 }
@@ -1899,6 +2226,10 @@ private final class LiveCallPeer: OCLiveAudioPeer {
     var pausePrepare = false
     var pauseConnect = false
     var rejectClose = false
+    var keepRouteOnReset = false
+    private(set) var resets = 0
+    private(set) var connectCount = 0
+    private(set) var audioStarts = 0
     private var audioStopped = false
     private(set) var audioStoppedAtCloseSignal = false
     private var prepareGate: CheckedContinuation<Void, Never>?
@@ -1928,6 +2259,7 @@ private final class LiveCallPeer: OCLiveAudioPeer {
 
     func connect(answer: String) async throws {
         self.answer = answer
+        connectCount += 1
         didEnterConnect = true
         if earlyStart { try emit(["type": "session.started"]) }
         if pauseConnect {
@@ -1941,6 +2273,8 @@ private final class LiveCallPeer: OCLiveAudioPeer {
         try Task.checkCancellation()
         didFinishConnect = true
     }
+
+    func startAudio() throws { audioStarts += 1 }
 
     func send(_ json: String) throws {
         let event = try JSONDecoder().decode(OCValue.self, from: Data(json.utf8))
@@ -1958,6 +2292,13 @@ private final class LiveCallPeer: OCLiveAudioPeer {
     func stopAudio() {
         isMuted = true
         audioStopped = true
+    }
+
+    func resetTransportForReconnect() -> Bool {
+        guard keepRouteOnReset else { return false }
+        resets += 1
+        isMuted = true
+        return true
     }
 
     func close() {
@@ -1988,9 +2329,11 @@ private final class LiveCallFixture {
     var now = ContinuousClock.now
     private let session: URLSession
     private let host: String
+    private let replacement: LiveCallPeer?
 
     init(workspaceID: String? = "fixture-workspace", visit: OCSpokenDraft.Visit? = nil,
-         voiceSettings: OCVoiceSettingsStore? = nil) throws {
+         voiceSettings: OCVoiceSettingsStore? = nil, replacement: LiveCallPeer? = nil) throws {
+        self.replacement = replacement
         host = UUID().uuidString.lowercased() + ".example.test"
         let origin = try #require(URL(string: "https://" + host))
         let config = URLSessionConfiguration.ephemeral
@@ -2006,7 +2349,11 @@ private final class LiveCallFixture {
         workspace.select(selected)
         thread = try #require(workspace.thread)
         workspace.isOnline = true
-        call = OCLiveCall(workspace: workspace, thread: thread, visit: visit, makePeer: { [peer] in peer })
+        var firstPeer = true
+        call = OCLiveCall(workspace: workspace, thread: thread, visit: visit, makePeer: { [peer] in
+            defer { firstPeer = false }
+            return firstPeer ? peer : replacement ?? peer
+        })
         call.catalogRetry = .init(delays: [])
         call.clock = { [weak self] in self?.now ?? .now }
         let fixtureWire = wire
@@ -2016,6 +2363,7 @@ private final class LiveCallFixture {
     func finish() {
         call.end()
         try? peer.emit(["type": "session.closed"])
+        try? replacement?.emit(["type": "session.closed"])
         thread.markDisconnected()
         workspace.deactivate()
         session.retire()
@@ -2064,6 +2412,9 @@ private final class LiveCallWire: Sendable {
         var holdHistory = false
         var holdPrompt = false
         var losePromptReceipt = false
+        var refusePrompt = false
+        var voiceStatus: Int?
+        var voiceLosses = 0
         var holdForms = false
         var visitorComments: [OCValue] = []
     }
@@ -2103,8 +2454,9 @@ private final class LiveCallWire: Sendable {
             case ("GET", "/api/config") where state.files["unbound-voice.json"] != nil:
                 return [["type": "directory", "path": "/fixture/.config/opencode"]]
             case ("GET", "/api/experimental/voice/models"), ("POST", "/api/experimental/voice/session"):
-                guard URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ==
-                        [URLQueryItem(name: "location[directory]", value: directory)] else { return nil }
+                let expectedDirectory = URLQueryItem(name: "location[directory]", value: directory)
+                let replacementDirectory = URLQueryItem(name: "location[directory]", value: otherDirectory)
+                guard query == [expectedDirectory] || method == "POST" && query == [replacementDirectory] else { return nil }
                 if method == "GET" {
                     if state.emptyCatalogReads > 0 {
                         state.emptyCatalogReads -= 1
@@ -2115,6 +2467,11 @@ private final class LiveCallWire: Sendable {
                     }
                     return ["data": ["models": .array(models), "default": state.defaultModel.map(OCValue.string) ?? .null]]
                 }
+                if state.voiceLosses > 0 {
+                    state.voiceLosses -= 1
+                    return ["fixtureNetworkLoss": true]
+                }
+                if let status = state.voiceStatus { return ["fixtureHTTPStatus": .number(Decimal(status))] }
                 guard body?["model"] == "fixture/voice", body?["transport"]["sdp"].string == LiveCallFixture.offer else { return nil }
                 return ["data": ["transport": ["type": "webrtc", "sdp": .string(LiveCallFixture.answer)]]]
             case ("GET", "/api/session/" + otherID):
@@ -2139,12 +2496,15 @@ private final class LiveCallWire: Sendable {
                         "location": ["directory": .string(directory)]]
             case ("POST", sessionPath + "/prompt"):
                 guard let body, let id = body["id"].string, let text = body["text"].string else { return nil }
+                if state.refusePrompt { state.refusePrompt = false; return ["fixtureHTTPStatus": 403] }
                 if !state.history.contains(where: { $0["id"].string == id }),
                    !state.inbox.contains(where: { $0["id"].string == id }) {
                     let row: OCValue = ["id": .string(id), "type": "user", "text": .string(text)]
                     switch state.promptVisibility {
                     case .history: state.history.append(row)
-                    case .inbox: state.inbox.append(row)
+                    case .inbox:
+                        state.inbox.append(["id": .string(id), "type": "user", "sessionID": .string(self.id),
+                                            "delivery": "queue", "payload": ["text": .string(text)]])
                     case .delayed: break
                     case .projecting: state.awaitingLookup = row
                     }
@@ -2248,7 +2608,7 @@ private final class LiveCallProtocol: URLProtocol {
                 source.client?.urlProtocol(source, didFailWithError: URLError(.networkConnectionLost))
                 return
             }
-            source.reply(200, url: url, data: try? JSONEncoder().encode(payload))
+            source.reply(payload["fixtureHTTPStatus"].int ?? 200, url: url, data: try? JSONEncoder().encode(payload))
         }
     }
 
@@ -2278,6 +2638,10 @@ private final class LiveCallProtocol: URLProtocol {
             return
         }
         let payload = wire.response(method: method, url: url, rawBody: body())
+        if payload?["fixtureNetworkLoss"] == true {
+            client.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            return
+        }
         if method == "GET", url.path == "/api/config", wire.state.withLock({ $0.files["unbound-voice.json"] != nil }) {
             wire.heldVoiceSettings.withLock { $0 = Held(source: self, url: url, payload: payload) }
             return
@@ -2310,7 +2674,7 @@ private final class LiveCallProtocol: URLProtocol {
             client.urlProtocol(self, didFailWithError: URLError(.unsupportedURL))
             return
         }
-        reply(200, url: url, data: data)
+        reply(payload["fixtureHTTPStatus"].int ?? 200, url: url, data: data)
     }
 
     private func reply(_ status: Int, url: URL, data: Data?) {
