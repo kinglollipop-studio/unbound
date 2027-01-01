@@ -1,6 +1,6 @@
 # Alerts that mean something
 
-This stock OpenCode 2.6.7 plugin is the last stop before an alert goes out. It lets through only what the owner needs to know, and keeps a conversation that is open on screen quiet.
+This stock OpenCode plugin is the last stop before an alert goes out. It lets through only what the owner needs to know, and keeps a conversation that is open on screen quiet.
 
 ## What is worth an alert
 
@@ -8,11 +8,15 @@ This stock OpenCode 2.6.7 plugin is the last stop before an alert goes out. It l
 | --- | --- |
 | To a message, an answered question card or a yes or no from the owner | At once |
 | To a reminder, or a schedule that last ran more than 12 hours ago | At once |
-| To another agent's message, or a schedule that ran within 12 hours | None |
+| Ordinary success in a standalone chat an agent opened, where the owner has never written, answered or reacted | None |
+| To another agent's message elsewhere | With `quietLines: true`, a substantive handoff reply uses the normal end-of-work grouping. Otherwise none. |
+| To a schedule that ran within 12 hours | None |
 | Exactly `<quiet>No update.</quiet>` in a settled, verified background turn | None only with `quietLines: true`. An owner request, answered card or incomplete history keeps the reply visible or gets a notice to check the conversation. |
 | To anything else, such as a worker's report | One, when the conversation and its tasks have been quiet for 10 minutes. None if the last such alert there is still unread and less than 4 hours old. |
 | Failed turn | Its own native alert stays eligible. A later successful turn doesn't prove the failure was fixed. |
 | Can't be judged, for example after compaction | At once |
+
+Main chats in the sidebar (including ones started by an agent) and native child tasks and forks keep their existing rules. If retained history can't establish who opened a chat or whether the owner participated, the usual reply rules still apply. The new filter does not change schedule, brief, failure, question or permission delivery.
 
 Native questions and permission requests already carry OpenCode's attention flag. For a failed turn, this plugin sets that flag only when the provider rejected its credentials (a terminal `provider.auth` error with status 401 and no retry delay). This lets OpenCode deliver it to devices set to attention only. It does not bypass mute, pause, quiet hours or the on-screen check.
 
@@ -24,7 +28,7 @@ OpenCode uses one notification ID per conversation for turn outcomes. Apple can 
 
 ## The open conversation
 
-Someone reading a conversation in Unbound can already see its replies. This stock OpenCode 2.6.7 plugin stops that conversation from alerting them, on every device they registered. Other conversations alert as usual.
+Someone reading a conversation in Unbound can already see its replies. This plugin stops that conversation from alerting them, on every device they registered. Other conversations alert as usual.
 
 Before OpenCode sends an alert, the plugin asks the connected apps whether that conversation is on screen. An app answers only while the conversation is visible, the app is active and its connection is live. Someone must also have used the device lately: within five minutes on iPhone and iPad, where dictating counts too, and within two minutes on a Mac.
 
@@ -69,8 +73,8 @@ seen { ask }  -> { ok }
 
 ```sh
 node --test
-python3 -B test_onscreen_2_6_7.py --opencode /path/to/opencode-2.6.7
-python3 -B test_onscreen_2_6_7.py --opencode /path/to/opencode-2.6.7 --quiet-lines
+python3 -B test_onscreen_2_6_7.py --opencode /path/to/opencode-2.7.0
+python3 -B test_onscreen_2_6_7.py --opencode /path/to/opencode-2.7.0 --quiet-lines
 python3 -B test_with_coordinator.py /path/to/opencode-2.6.7 /path/to/unbound-role-selector --onscreen-archive /path/to/exact-candidate.tgz
 ```
 

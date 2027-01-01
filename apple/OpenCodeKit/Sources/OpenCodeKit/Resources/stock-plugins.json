@@ -64,12 +64,12 @@
     "title": "Unbound Quiet Alerts",
     "summary": "Skip alerts for the conversation you already have open.",
     "source": "Bundled with Unbound",
-    "version": "0.2.29",
-    "target": "@unbound/opencode-onscreen@0.2.29",
-    "pin": "0.2.29",
+    "version": "0.2.30",
+    "target": "@unbound/opencode-onscreen@0.2.30",
+    "pin": "0.2.30",
     "publisher": "Unbound",
     "notice": "Holds back only alerts for a conversation that is open on one of your devices. Other conversations alert as usual.",
-    "bundleSHA256": "c284e407c7f625cae03ebdad207e2d797e92a022fdf43ce2d5c2407b43dc0d17"
+    "bundleSHA256": "009629f66626e2b9724b697033c593da44036407849ddc31f13479513563d89c"
   },
   {
     "id": "unbound.nanolize",
