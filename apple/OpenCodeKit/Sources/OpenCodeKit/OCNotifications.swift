@@ -798,6 +798,7 @@ enum OCNotificationSummary {
 /// iOS shows its own question only after the owner agrees here.
 struct OCNotificationOffer: View {
     let api: OCAPI
+    let chatID: String
     @Environment(\.duetPalette) private var palette
     @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage("unbound.notifications.declined") private var declined = false
@@ -829,6 +830,7 @@ struct OCNotificationOffer: View {
             .duetCard(cornerRadius: 22)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("notifications.offer")
+            .ocWatchBounds(.notificationOffer, in: chatID)
         }
     }
 

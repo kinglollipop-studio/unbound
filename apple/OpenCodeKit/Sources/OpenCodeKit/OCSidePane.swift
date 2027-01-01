@@ -64,11 +64,13 @@ struct OCArtifactPanel: ViewModifier {
     }
 
     private var divider: some View {
-        ZStack {
-            Rectangle().fill(palette.border.opacity(0.8)).frame(width: 0.65).ignoresSafeArea()
+        // Keep the drag target on the artifact side of the divider. Watch can
+        // dock flush against the same divider on the chat side.
+        Rectangle().fill(palette.border.opacity(0.8)).frame(width: 0.65).ignoresSafeArea()
+        .frame(width: Self.grip, alignment: .leading)
+        .overlay {
             Capsule().fill(dragged == nil ? palette.border : palette.muted).frame(width: 5, height: 40)
         }
-        .frame(width: Self.grip)
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
             .updating($dragged) { drag, width, _ in width = moved(drag) }
@@ -76,7 +78,6 @@ struct OCArtifactPanel: ViewModifier {
         #if os(macOS)
         .pointerStyle(.columnResize)
         #endif
-        .offset(x: -Self.grip / 2)
         .accessibilityElement()
         .accessibilityLabel("Artifact width")
         .accessibilityValue(Text(Double(width / window), format: .percent.precision(.fractionLength(0))))

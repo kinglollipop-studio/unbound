@@ -259,6 +259,7 @@ import WebKit
             .environment(\.duetPalette, palette)
             .environment(\.scenePhase, .active)
             .environment(\.accessibilityEnabled, true)
+            .environment(\.ocWatchAssistiveControls, true)
             .dynamicTypeSize(largeText ? .accessibility5 : .large)
             .preferredColorScheme(.dark)))
         window = NSWindow(contentRect: CGRect(origin: CGPoint(x: -6000, y: 0), size: size),

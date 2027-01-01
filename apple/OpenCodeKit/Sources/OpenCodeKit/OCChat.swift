@@ -2309,7 +2309,9 @@ struct OCChat: View {
                     // Before anything is written, the brief greets the owner.
                     if primary, thread.loaded, empty, !thread.waitingForUser, !isFirstConversation { brief(empty: true) }
                     #if os(iOS)
-                    if primary, thread.loaded, isVisible, workspace.isOnline { OCNotificationOffer(api: workspace.api) }
+                    if primary, thread.loaded, isVisible, workspace.isOnline {
+                        OCNotificationOffer(api: workspace.api, chatID: thread.id)
+                    }
                     #endif
                     if !thread.working, let need = OCAccessNeed.latest(in: rows), !declinedAccess.contains(need.id) {
                         OCAccessCard(need: need, ready: { Task { await thread.sendAccessReady(need) } },
