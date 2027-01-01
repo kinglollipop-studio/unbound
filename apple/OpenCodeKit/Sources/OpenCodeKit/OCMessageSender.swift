@@ -125,6 +125,9 @@ struct OCAgentMessageRow: View {
         var taskLinks: [OCTranscriptReplyLink] = []
         var updates: [OCMessageUpdate] = []
         var reaction: String? = nil
+        var target: OCReactionTarget?
+        var date: Date?
+        var ownerReaction: String?
         var pictures: [OCMediaItem] = []
         var task: OCInternalMessages.TaskLink? = nil
         var delivery: OCArtifactItem.Delivery?
@@ -142,6 +145,10 @@ struct OCAgentMessageRow: View {
     var taskRow: ((OCInternalMessages.TaskLink) -> OCMessageTaskRow)? = nil
     var taskReading: OCTranscriptTaskReading? = nil
     var inTranscript = false
+    var target: OCReactionTarget?
+    var date: Date?
+    var ownerReaction: String?
+    let actions: OCAgentMessageActions
     let toggle: () -> Void
     @Environment(\.duetPalette) private var palette
     @Environment(\.dynamicTypeSize) private var type
@@ -184,12 +191,19 @@ struct OCAgentMessageRow: View {
                 ? (open ? "Hides the message" : "Shows the whole message")
                 : (open ? "Hides the messages" : "Shows the whole messages"))
             .accessibilityIdentifier("message.agent." + key)
+            .contextMenu {
+                if !open, !text.isEmpty || entries.contains(where: { !$0.text.isEmpty }) {
+                    Button("Copy text", systemImage: "doc.on.doc") {
+                        copyOCTranscriptText(entries.isEmpty ? text : entries.lazy.filter { !$0.text.isEmpty }.map(\.text).joined(separator: "\n\n"))
+                    }
+                }
+            }
             .background {
                 if let taskReading { Color.clear.modifier(taskReading) }
             }
             if open {
                 if entries.isEmpty {
-                    message(text, id: key)
+                    message(.init(id: key, sender: title, text: text, target: target, date: date, ownerReaction: ownerReaction))
                 } else {
                     ForEach(entries) { entry in
                         if let task = entry.task, let taskRow {
@@ -198,7 +212,7 @@ struct OCAgentMessageRow: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(verbatim: entry.sender).font(.caption.weight(.semibold)).foregroundStyle(palette.muted)
                                 if !entry.text.isEmpty {
-                                    message(entry.text, id: entry.id, taskLinks: entry.taskLinks)
+                                    message(entry)
                                         .environment(\.ocArtifactDelivery, entry.delivery)
                                 }
                                 if let pictureAPI, let openPictures, !entry.pictures.isEmpty {
@@ -208,7 +222,7 @@ struct OCAgentMessageRow: View {
                                     Label(entry.updates[index].now, systemImage: "arrow.turn.down.right")
                                         .font(.footnote).foregroundStyle(palette.muted)
                                 }
-                                if let reaction = entry.reaction {
+                                if entry.text.isEmpty, let reaction = entry.reaction {
                                     OCReactionPills(agent: reaction, owner: nil, remove: nil)
                                 }
                             }
@@ -223,25 +237,10 @@ struct OCAgentMessageRow: View {
             requestedOpen = nil
             return tapped
         })
-        .contextMenu {
-            if !text.isEmpty || entries.contains(where: { !$0.text.isEmpty }) {
-                Button("Copy text", systemImage: "doc.on.doc") {
-                    copyOCTranscriptText(entries.isEmpty ? text : entries.filter { !$0.text.isEmpty }.map(\.text).joined(separator: "\n\n"))
-                }
-            }
-        }
     }
 
-    private func message(_ text: String, id: String, taskLinks: [OCTranscriptReplyLink] = []) -> some View {
-        OCMessageText(text: text, verbatim: false, key: id, taskLinks: taskLinks, openTask: openTask)
-            .tint(palette.info)
-            .foregroundStyle(palette.ink)
-            .lineSpacing(3)
-            .fixedSize(horizontal: false, vertical: true)
-            .textSelection(.enabled)
-            .padding(.horizontal, 14).padding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(palette.subtle, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    private func message(_ entry: Entry) -> some View {
+        OCAgentMessageText(entry: entry, actions: actions, openTask: openTask)
     }
 
     @ViewBuilder private func words(lines: Int?) -> some View {
@@ -257,5 +256,135 @@ struct OCAgentMessageRow: View {
             }
         }
         if !open, !line.isEmpty { Text(verbatim: line).font(.footnote).lineLimit(lines ?? 2).truncationMode(.tail) }
+    }
+}
+
+/// The chat that owns the opened message, not the chat the message came from.
+struct OCAgentMessageActions {
+    let thread: OCThread
+    let canReply: Bool
+    let canReact: Bool
+    let selecting: Binding<String?>
+    let reading: () -> Void
+    let inspect: (OCMessagePanel) -> Void
+}
+
+private struct OCAgentMessageText: View {
+    let entry: OCAgentMessageRow.Entry
+    let actions: OCAgentMessageActions
+    let openTask: ((OCSession) -> Void)?
+    @Environment(\.duetPalette) private var palette
+    @Environment(\.ocOpenedParts) private var openedParts
+    @State private var choosingEmoji = false
+    @State private var finding = false
+    @State private var press = OCPress()
+
+    private var selecting: Bool { actions.selecting.wrappedValue == entry.id }
+    private var canReply: Bool { actions.canReply && entry.target != nil && !selecting }
+    private var canReact: Bool { actions.canReact && entry.target != nil && !selecting }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: -9) {
+            bubble(selecting: selecting)
+                #if os(iOS)
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { if !selecting { press.measure($0, in: entry.id) } }
+                .gesture(OCTouchPlace { if !selecting { press.began(entry.id, at: $0, height: $1) } })
+                .background(alignment: .topLeading) {
+                    if selecting, finding {
+                        bubble(selecting: false, finding: true)
+                            .frame(width: press.widths[entry.id], alignment: .topLeading)
+                            .ocPressedPlace(at: press.point, text: entry.text, verbatim: false,
+                                            scrolled: press.sideways(in: entry.id).blocks) { press.place = $0 }
+                            .environment(\.ocOutOfSight, true)
+                            .environment(\.ocReadingRow, nil)
+                            .hidden().allowsHitTesting(false).accessibilityHidden(true)
+                            .task {
+                                try? await Task.sleep(for: .milliseconds(600))
+                                if !Task.isCancelled { finding = false }
+                            }
+                    }
+                }
+                #endif
+                .ocMessageMenu(text: entry.text, press: press, key: entry.id, ink: palette.ink, fill: palette.subtle) {
+                    if !selecting { menu }
+                }
+                .popover(isPresented: $choosingEmoji) {
+                    OCReactionGrid(current: entry.ownerReaction) { emoji in
+                        choosingEmoji = false
+                        react(emoji)
+                    }
+                    .presentationCompactAdaptation(.popover)
+                }
+            if entry.reaction != nil || entry.ownerReaction != nil {
+                OCReactionPills(agent: entry.reaction, owner: entry.ownerReaction,
+                                remove: canReact ? { if let emoji = entry.ownerReaction { react(emoji) } } : nil)
+            }
+        }
+        #if os(macOS)
+        .modifier(OCMessageHover(enabled: canReply, canReact: canReact, mine: false, reply: { reply() }) { menu })
+        #endif
+        .onChange(of: choosingEmoji) { _, choosing in openedParts?.choosing = choosing }
+        .onDisappear {
+            if choosingEmoji { openedParts?.choosing = false }
+            doneSelecting()
+        }
+    }
+
+    private func bubble(selecting: Bool, finding: Bool = false) -> some View {
+        Group {
+            if selecting {
+                OCMessageSelection(text: entry.text, verbatim: false, ink: palette.ink, press: press, done: doneSelecting)
+            } else {
+                OCMessageText(text: entry.text, verbatim: false, key: entry.id, taskLinks: entry.taskLinks,
+                              openTask: openTask, finding: finding, sideways: finding ? nil : press.sideways(in: entry.id))
+                    .tint(palette.info)
+                    #if os(macOS)
+                    .textSelection(.enabled)
+                    #endif
+            }
+        }
+        .foregroundStyle(palette.ink)
+        .lineSpacing(3)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.subtle, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    @ViewBuilder private var menu: some View {
+        let respond: (() -> Void)? = canReply ? { self.reply() } : nil
+        OCMessageMenuActions(text: entry.text, key: entry.id, reply: respond,
+                             select: { selectWords() }, inspect: actions.inspect)
+        if canReact {
+            OCReactionMenuRow(current: entry.ownerReaction, question: OCReactions.asks(entry.text), react: { react($0) }) {
+                actions.reading()
+                choosingEmoji = true
+            }
+        }
+    }
+
+    private func selectWords() {
+        actions.reading()
+        #if os(iOS)
+        finding = press.key == entry.id && !UIAccessibility.isVoiceOverRunning
+        #endif
+        if !finding { press.place = nil }
+        actions.selecting.wrappedValue = entry.id
+    }
+
+    private func reply() {
+        guard let target = entry.target else { return }
+        let date = entry.date ?? actions.thread.timelineRows.first { $0.id == target.messageID }?.createdAt
+        actions.thread.reply(to: .init(messageID: target.messageID, partID: target.partID, mine: false, text: entry.text, date: date))
+    }
+
+    private func react(_ emoji: String) {
+        guard let target = entry.target else { return }
+        let text = entry.text
+        Task { await actions.thread.react(emoji, to: target, text: text) }
+    }
+
+    private func doneSelecting() {
+        if selecting { actions.selecting.wrappedValue = nil }
     }
 }

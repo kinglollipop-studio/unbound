@@ -171,7 +171,10 @@ struct OCMessageView: View {
                     if let title = suggestion == nil ? sender : String(localized: "From a suggestion"),
                        let text = suggestion ?? OCTaskBrief.text(message.text, inTask: true) ?? message.text, !text.isEmpty {
                         OCAgentMessageRow(title: title, text: text, key: message.id,
-                                          open: expanded.contains(message.id), quiet: suggestion == nil) {
+                                          open: expanded.contains(message.id), quiet: suggestion == nil,
+                                          target: allowsReply ? .init(messageID: message.id, partID: message.id) : nil,
+                                          date: message.createdAt, ownerReaction: reactions.owner[message.id],
+                                          actions: agentMessageActions) {
                             reading()
                             if expanded.contains(message.id) { expanded.remove(message.id) } else { expanded.insert(message.id) }
                         }
@@ -335,13 +338,21 @@ struct OCMessageView: View {
         let entries = handoffNotes.filter { $0.handoff == anchor }.map {
             OCAgentMessageRow.Entry(id: $0.id, sender: String(localized: "Coordinator"), text: $0.text,
                                     taskLinks: taskIndex.replyLinks(for: $0.id),
+                                    target: .init(messageID: $0.sourceMessage, partID: $0.id),
+                                    ownerReaction: reactions.owner[$0.id],
                                     delivery: .init(session: thread.id, message: $0.sourceMessage))
         }
         return OCAgentMessageRow(title: String(localized: "Handoff to another agent"), text: "", key: key,
-                                 open: expanded.contains(key), entries: entries, quiet: true, openTask: openChild) {
+                                 open: expanded.contains(key), entries: entries, quiet: true, openTask: openChild,
+                                 actions: agentMessageActions) {
             reading()
             if expanded.contains(key) { expanded.remove(key) } else { expanded.insert(key) }
         }
+    }
+
+    private var agentMessageActions: OCAgentMessageActions {
+        .init(thread: thread, canReply: isVisible && allowsReply && !archived, canReact: isVisible && !archived,
+              selecting: $selecting, reading: reading, inspect: inspect)
     }
 
     /// A picture opens beside the chat with the others it came with. Any other file opens on its own page.
@@ -461,14 +472,15 @@ struct OCMessageView: View {
         return VStack(alignment: mine ? .trailing : .leading, spacing: -9) {
             words(text, key: key, mine: mine, quote: quote, comments: comments, writing: writing,
                   completing: finished && thread.connected, choosing: choosing)
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if !choosing { press.widths[key] = $0 } }
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { if !choosing { press.measure($0, in: key) } }
                 #if os(iOS)
                 .gesture(OCTouchPlace { if !choosing { press.began(key, at: $0, height: $1) } })
                 #endif
                 .background(alignment: .topLeading) {
                     if choosing, finding == key { finder(text, key: key, mine: mine, quote: quote) }
                 }
-                .contextMenu {
+                .ocMessageMenu(text: text, press: press, key: key, ink: mine ? palette.userBubbleInk : palette.ink,
+                               fill: mine ? palette.userBubble : palette.assistantBubble) {
                     // While words are being selected, a long press belongs to the text.
                     if !choosing { menu(text, key: key, mine: mine, canReact: canReact) }
                 }
@@ -640,14 +652,30 @@ struct OCMessageView: View {
     }
 
     /// Without `select`, the text is a long paste in a block.
-    @ViewBuilder private func actions(_ text: String, key: String, mine: Bool, select: (() -> Void)? = nil) -> some View {
-        if Self.hasActionText(text) {
-            if allowsReply && !archived {
-                Button("Reply", systemImage: "arrowshape.turn.up.left") { reply(text, key: key, mine: mine) }
+    private func actions(_ text: String, key: String, mine: Bool, select: (() -> Void)? = nil) -> some View {
+        OCMessageMenuActions(text: text, key: key,
+                             reply: allowsReply && !archived ? { _ = reply(text, key: key, mine: mine) } : nil,
+                             edit: mine && canEdit ? { thread.edit(message) } : nil,
+                             select: select, inspect: inspect)
+    }
+}
+
+struct OCMessageMenuActions: View {
+    let text: String
+    let key: String
+    let reply: (() -> Void)?
+    var edit: (() -> Void)? = nil
+    let select: (() -> Void)?
+    let inspect: (OCMessagePanel) -> Void
+
+    var body: some View {
+        if OCMessageView.hasActionText(text) {
+            if let reply {
+                Button("Reply", systemImage: "arrowshape.turn.up.left", action: reply)
                     .accessibilityIdentifier("message.reply")
             }
-            if mine, canEdit {
-                Button("Edit", systemImage: "pencil") { thread.edit(message) }
+            if let edit {
+                Button("Edit", systemImage: "pencil", action: edit)
                     .accessibilityIdentifier("message.edit")
             }
             // iOS and macOS add Ask Siri to a menu that has an item called exactly "Copy".
@@ -669,6 +697,60 @@ struct OCMessageView: View {
         }
     }
 }
+
+extension View {
+    /// Keep the system menu and its actions, without asking iOS to scale a whole transcript bubble into the preview.
+    @MainActor @ViewBuilder func ocMessageMenu<Items: View>(text: String, press: OCPress, key: String, ink: Color, fill: Color,
+                                                           @ViewBuilder items: () -> Items) -> some View {
+        #if os(iOS)
+        contextMenu(menuItems: items) {
+            OCMessageMenuPreview(text: text, press: press, key: key, ink: ink, fill: fill)
+        }
+        #else
+        contextMenu(menuItems: items)
+        #endif
+    }
+}
+
+#if os(iOS)
+private struct OCMessageMenuPreview: View {
+    let text: String
+    let press: OCPress
+    let key: String
+    let ink: Color
+    let fill: Color
+    @Environment(\.dynamicTypeSize) private var type
+
+    var body: some View {
+        // Build only the excerpt on press, never another copy of the message's Markdown layout.
+        Text(verbatim: excerpt)
+            .font(.body)
+            .foregroundStyle(ink)
+            .lineLimit(type.isAccessibilitySize ? 2 : 4)
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, 16).padding(.vertical, 13)
+            .frame(maxWidth: 320, alignment: .leading)
+            .background(fill)
+    }
+
+    private var excerpt: String {
+        let limit = 220
+        let position = UIAccessibility.isVoiceOverRunning ? nil : press.previewPosition(in: key)
+        let start: Int
+        if let position, !text.dropFirst(limit).isEmpty {
+            // Approximate the place by reading order; a table or code block needn't be laid out again.
+            let count = text.count
+            start = min(count - 60, max(0, Int(CGFloat(count) * position) - 48))
+        } else {
+            start = 0
+        }
+        var tail = text.dropFirst(start)
+        if start > 0, let word = tail.prefix(24).firstIndex(where: \.isWhitespace) { tail = tail[word...] }
+        let shown = tail.prefix(limit).trimmingCharacters(in: .whitespacesAndNewlines)
+        return (start > 0 ? "…" : "") + shown + (tail.dropFirst(limit).isEmpty ? "" : "…")
+    }
+}
+#endif
 
 /// The new state on top of an earlier message.
 private struct OCUpdateLine: View {

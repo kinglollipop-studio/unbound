@@ -2463,14 +2463,19 @@ struct OCChat: View {
             } else {
                 title = sender(row.raw, text: text, known: known) ?? String(localized: "From another agent")
             }
+            let emojis = open ? reactions[row.id] : OCReactions.OnMessage()
             return .init(id: row.id, sender: title, text: text, updates: updates[row.id] ?? [],
-                         reaction: reactions[row.id].agent, delivery: .init(session: thread.id, message: row.id))
+                         reaction: emojis.agent, target: open ? .init(messageID: row.id, partID: row.id) : nil,
+                         date: open ? row.createdAt : nil, ownerReaction: emojis.owner[row.id],
+                         delivery: .init(session: thread.id, message: row.id))
         }
         let sourceEntries = sources.map { (item.positions[$0.id] ?? 0, -1, $0) }
         let notes = item.showsMessage && item.first.type == "assistant" ? [] : item.notes
         let noteEntries = notes.map {
             ($0.position, $0.offset, OCAgentMessageRow.Entry(id: $0.id, sender: String(localized: "Coordinator"), text: $0.text,
                                                              taskLinks: childLinks.replyLinks(for: $0.id),
+                                                             target: open ? .init(messageID: $0.sourceMessage, partID: $0.id) : nil,
+                                                             ownerReaction: open ? reactions[$0.sourceMessage].owner[$0.id] : nil,
                                                              delivery: .init(session: thread.id, message: $0.sourceMessage)))
         }
         let inspections = item.inspections.map {
@@ -2505,10 +2510,20 @@ struct OCChat: View {
                                          keepReading()
                                          messagePanel = panel
                                      }, reading: scan([entry.task]), open: openTask)
-                                 }, taskReading: scan(item.taskEntries.map(\.link.task)), inTranscript: true) {
+                                 }, taskReading: scan(item.taskEntries.map(\.link.task)), inTranscript: true,
+                                 actions: agentMessageActions) {
             keepReading()
             if open { expanded.subtract(messageIDs) } else { expanded.insert(key) }
         }
+    }
+
+    private var agentMessageActions: OCAgentMessageActions {
+        let canAnswer = isVisible && thread.session.archivedAt == nil
+        return .init(thread: thread, canReply: canAnswer, canReact: canAnswer,
+                     selecting: $selectingText, reading: keepReading, inspect: { panel in
+                         keepReading()
+                         messagePanel = panel
+                     })
     }
 
     private func queuedRows(_ started: OCStartedTasks, known: Set<String>,
@@ -2526,7 +2541,8 @@ struct OCChat: View {
                     }
                 } else {
                     if let text = queued.text, let from = sender(queued.raw, text: text, known: known) {
-                        OCAgentMessageRow(title: from, text: text, key: queued.id, open: expanded.contains(queued.id), quiet: true) {
+                        OCAgentMessageRow(title: from, text: text, key: queued.id, open: expanded.contains(queued.id),
+                                          quiet: true, actions: agentMessageActions) {
                             keepReading()
                             if expanded.contains(queued.id) { expanded.remove(queued.id) } else { expanded.insert(queued.id) }
                         }

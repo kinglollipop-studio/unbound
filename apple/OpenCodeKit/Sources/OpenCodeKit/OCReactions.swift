@@ -148,8 +148,10 @@ extension OCSessionClient {
     /// Returns false for a rejected write missing from OpenCode, and throws when its outcome is unknown.
     func react(_ sessionID: String, id: String = OCSessionClient.newMessageID(), emoji: String, removed: Bool,
                to target: OCReactionTarget, text: String, answer: Bool) async throws -> Bool {
-        let about = removed ? "The owner took back their \(emoji) on your message:"
-            : answer ? "The owner answered your question with \(emoji):" : "The owner reacted \(emoji) to your message:"
+        // Top-level input and context have no assistant part. They need not have been written by this agent.
+        let reference = target.messageID == target.partID ? "this message" : "your message"
+        let about = removed ? "The owner took back their \(emoji) on \(reference):"
+            : answer ? "The owner answered your question with \(emoji):" : "The owner reacted \(emoji) to \(reference):"
         let quote = OCReplyTo.shortened(text, start: 200, end: 200)
             .split(separator: "\n", omittingEmptySubsequences: false).map { "> " + $0 }
         let failure: Error

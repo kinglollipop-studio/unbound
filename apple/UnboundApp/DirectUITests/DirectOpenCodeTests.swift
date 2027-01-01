@@ -1345,6 +1345,106 @@ final class DirectOpenCodeTests: XCTestCase {
         }
     }
 
+    func testOpenedInternalMessageMenuTargetsOneMessage() async throws {
+        let fixture = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(fixture["OC_TEST_MENU_PAIR"] != nil, "Use the isolated --message-menu internal fixture.")
+        continueAfterFailure = false
+        let orientation = fixture["OC_TEST_WIDE"]
+        if let orientation { XCUIDevice.shared.orientation = orientation == "2" ? .landscapeRight : .landscapeLeft }
+        defer { if orientation != nil { XCUIDevice.shared.orientation = .portrait } }
+        let control = try XCTUnwrap(fixture["OC_TEST_MENU_CONTROL"].flatMap(URL.init))
+        @discardableResult func cause(_ command: String) async throws -> String {
+            let (data, response) = try await URLSession.shared.data(from: control.appending(path: command))
+            let text = String(decoding: data, as: UTF8.self)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "\(command): \(text)")
+            return text
+        }
+        func message(_ text: String) -> XCUIElement {
+            app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", String(text.prefix(60)))).firstMatch
+        }
+        /// A clipped control can fail XCTest's hittability check before it is scrolled into view.
+        func bringToTop(_ element: XCUIElement) {
+            let window = app.frame
+            for _ in 0..<6 {
+                let frame = element.exists ? element.frame : .null
+                if !frame.isNull, !frame.isEmpty, frame.minY >= window.minY + 4,
+                   window.contains(CGPoint(x: frame.midX, y: frame.midY)) { return }
+                let below = !frame.isNull && frame.midY > window.midY
+                let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: below ? 0.72 : 0.36))
+                let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: below ? 0.36 : 0.72))
+                from.press(forDuration: 0.04, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.1)
+            }
+        }
+        let short = "Review note: the blue route is ready."
+        let labels = ["Reply", "Copy text", "Select text", "Share"] + ["👍", "👎", "❤️", "😂"]
+            + (UIDevice.current.userInterfaceIdiom == .pad ? [] : ["🎉"]) + ["More emoji"]
+        try launchAndPair("OC_TEST_MENU_PAIR", verifyDisplayedAddress: true)
+        let first = try await cause("handoffs")
+        let group = app.buttons["message.agent." + first].firstMatch
+        try waitForControl(group, named: "quiet group")
+        group.tap()
+        let held = message(short)
+        XCTAssertTrue(message("Review note: the green route needs another pass.").waitForExistence(timeout: 5))
+        try assertMenu("short internal message", of: held, has: labels)
+        try openMenu(of: held, named: "internal Reply")
+        try tap("message.reply")
+        XCTAssertTrue(app.descendants(matching: .any)["conversation.quote"].firstMatch.staticTexts
+            .containing(NSPredicate(format: "label CONTAINS %@", short)).firstMatch.waitForExistence(timeout: 5))
+        try tap("conversation.quote.remove")
+        try openMenu(of: held, named: "internal Select text")
+        try tap("message.select-text")
+        let selection = app.textViews["message.selection.text"].firstMatch
+        XCTAssertTrue(selection.waitForExistence(timeout: 5))
+        XCTAssertEqual(selection.value as? String, short)
+        try tap("message.selection.copy")
+        try await cause("check_selection")
+        try openMenu(of: held, named: "internal Copy text")
+        try tap("message.copy")
+        try openMenu(of: held, named: "internal reaction")
+        try await Task.sleep(for: .seconds(1))
+        let position = menuItems()
+        try await cause("report")
+        try await cause("write")
+        try await Task.sleep(for: .seconds(3))
+        XCTAssertEqual(menuItems(), position, "A streaming reply must not move or replace another message’s menu.")
+        capture("internal menu during streaming")
+        try tap("👍")
+        let pill = app.buttons["You reacted 👍"].firstMatch
+        try await cause("check_internal")
+        try await cause("calm")
+        bringToTop(group)
+        try waitForControl(group, named: "group with the saved reaction")
+        try waitForControl(pill, named: "saved reaction")
+        XCTAssertLessThan(abs(pill.frame.midY - held.frame.maxY), 55, "The pill belongs to the pressed text, not the adjacent update.")
+        try waitForControl(group, named: "open group before closing the chat")
+        group.tap()
+        XCTAssertTrue(pill.waitForNonExistence(timeout: 5))
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+        _ = app.descendants(matching: .any)["conversation.composer"].firstMatch.waitForExistence(timeout: 20)
+        bringToTop(group)
+        try waitForControl(group, named: "quiet group after reopening the chat", timeout: 20)
+        group.tap()
+        XCTAssertTrue(pill.waitForExistence(timeout: 5))
+        pill.tap()
+        XCTAssertTrue(pill.waitForNonExistence(timeout: 8))
+        let long = try await cause("long_internal")
+        let latest = app.buttons["conversation.latest"].firstMatch
+        if latest.exists, latest.isHittable { latest.tap() }
+        let longMessage = message("Review note: section")
+        if !longMessage.waitForExistence(timeout: 3) {
+            let longGroup = app.buttons["message.agent." + long].firstMatch
+            try waitForControl(longGroup, named: "long internal message disclosure")
+            longGroup.tap()
+        }
+        XCTAssertTrue(longMessage.waitForExistence(timeout: 5), "The very long internal message is open.")
+        try assertMenu("very long internal message", of: longMessage, has: labels)
+        let ordinary = try await cause("long")
+        if latest.exists, latest.isHittable { latest.tap() }
+        try assertMenu("very long ordinary reply", of: message(ordinary), has: labels)
+    }
+
     /// Every emoji behind the plus can be reached where there is little room, and one tap is enough while the chat works.
     func testEmojiGridScrollsAndTakesOneTap() async throws {
         let fixture = ProcessInfo.processInfo.environment
