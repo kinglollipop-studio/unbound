@@ -21,7 +21,9 @@ final class OCPress {
     private(set) var point = CGPoint.zero
     /// In the window, to keep the same words under the finger.
     private(set) var height: CGFloat = 0
+    private var touched: ContinuousClock.Instant?
     var widths: [String: CGFloat] = [:]
+    private var heights: [String: CGFloat] = [:]
     private var sideways: [String: OCSidewaysOffsets] = [:]
     var place: OCPressedPlace? { didSet { if place != oldValue { found?() } } }
     var found: (() -> Void)?
@@ -35,6 +37,19 @@ final class OCPress {
 
     func began(_ key: String, at point: CGPoint, height: CGFloat) {
         (self.key, self.point, self.height, place) = (key, point, height, nil)
+        touched = .now
+    }
+
+    func measure(_ size: CGSize, in key: String) {
+        widths[key] = size.width
+        heights[key] = size.height
+    }
+
+    /// A menu can also open without a touch. Its preview then starts at the beginning.
+    func previewPosition(in key: String) -> CGFloat? {
+        guard self.key == key, let touched, ContinuousClock.now - touched < .seconds(2),
+              let height = heights[key], height > 0, height.isFinite, point.y.isFinite else { return nil }
+        return min(1, max(0, point.y / height))
     }
 }
 
