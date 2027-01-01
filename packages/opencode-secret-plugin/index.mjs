@@ -14,7 +14,7 @@ const id = "unbound.secret"
 const codeLife = 10 * 60_000
 const longest = 5000
 // A code may have been sent a little before it is asked for. After `alone` the owner gets a card too, and either can answer.
-const sent = { before: 3 * 60_000, alone: 45_000, together: 5 * 60_000 }
+const sent = { before: 3 * 60_000, alone: 45_000 }
 // How long the service may take to check texts, and about how many characters it gets at once.
 const patience = 10_000
 const batch = 1_000_000
@@ -206,7 +206,7 @@ export default {
         // A message may show it in two halves.
         const half = code.length / 2
         for (const gap of ["", " ", "-"]) hide(code.slice(0, half) + gap + code.slice(half), codeLife)
-        await use(code)
+        await use(code, site.mailFlow?.pathname)
         shared.usedTexts.set(site.hosts[0], at)
       }
       try {
@@ -217,7 +217,7 @@ export default {
           return "found"
         }
         return await ask(call, details, use, found?.ambiguous ? undefined : async (entry) => {
-          const late = await watch.next(AbortSignal.any([answered.signal, AbortSignal.timeout(sent.together)]))
+          const late = await watch.next(answered.signal)
           if (!late?.code || entry.busy) return
           entry.busy = true
           try {
@@ -347,7 +347,7 @@ export default {
           if (kind === "new_password" && !input.account) throw new Error("Pass account: the email or username for the new account.")
           const browser = browsers[input.browser]
           // The browser identifies the exact document the card and automatic lookups are for.
-          const destination = await browser.inspect({ tab, selectors, kind })
+          const { pathname, ...destination } = await browser.inspect({ tab, selectors, kind })
           const { origin, topOrigin } = destination
           const filled = await fillFromVault(input, destination)
           if (filled) return filled
@@ -359,9 +359,9 @@ export default {
             site: origin,
             browser: browser.name,
           }
-          const use = (value) => browser.fill({ tab, selectors, kind, destination, value })
+          const use = (value, boundPath) => browser.fill({ tab, selectors, kind, destination, value, pathname: boundPath })
           const site = kind === "code" && hasMessages && !input.ask_owner && !input.from_app
-            ? siteOf(origin, input.service, topOrigin) : undefined
+            ? siteOf(origin, input.service, topOrigin, pathname) : undefined
           const outcome = site?.hosts.length
             ? await fillFromMessages(call, input.browser, site, details, use, started)
             : await ask(call, details, use)

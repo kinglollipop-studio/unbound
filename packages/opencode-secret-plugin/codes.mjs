@@ -59,8 +59,23 @@ const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 const afterService = "(?= +is\\b|[!?;]|\\.(?:$|\\s)|[ \\t]*$)"
 const withoutLinks = (text) => text.replace(/(?:https?:\/\/|www\.)\S+/gi, " ")
 
+// A hosted verifier can name the protected app, not its own domain, in the mail. Only use an
+// audience from a recognized verifier route in the checked form, never a caller label or redirect query.
+const hostedMail = [{
+  host: /^[a-z0-9-]+\.cloudflareaccess\.com$/,
+  path: new RegExp(`^/cdn-cgi/access/verify-code/(${dnsLabel}(?:\\.${dnsLabel})+)$`, "i"),
+  sender: "cloudflare.com",
+}]
+const mailFlowOf = (page, pathname) => {
+  if (page.port || typeof pathname !== "string") return
+  for (const flow of hostedMail) {
+    const audience = flow.host.test(page.hostname) && flow.path.exec(pathname)?.[1]
+    if (audience) return { origin: page.origin, sender: flow.sender, audience: audience.toLowerCase(), pathname }
+  }
+}
+
 /** The browser-identified form origin is authoritative, even when it matches the top origin. */
-export function siteOf(origin, service = "", topOrigin) {
+export function siteOf(origin, service = "", topOrigin, pathname) {
   const page = httpsPage(origin)
   const sameOrigin = origin === topOrigin
   if (!page || (page.port && !sameOrigin)) return { hosts: [] }
@@ -77,7 +92,7 @@ export function siteOf(origin, service = "", topOrigin) {
   // exception instead uses the browser's already checked document, including its actual port.
   const topHost = top && !top.port ? top.hostname : undefined
   return { hosts: [host], domains, registered, topHost, topDomains: topHost ? domainsOf(topHost) : [], sameOrigin,
-    named: !page.port, vendor, name }
+    named: !page.port, vendor, name, mailFlow: mailFlowOf(page, pathname) }
 }
 
 const senderParts = (sender) => {
@@ -97,6 +112,20 @@ const mentions = (text, site) => site.name?.test(withoutLinks(text))
 const matchesSite = ({ text, sender, fromMail }, site) => matchesSender(sender, site) || mentions(text, site) ||
   (fromMail && mentions(senderParts(sender).display ?? "", site))
 
+const mailAudience = ({ text, sender, fromMail }, { mailFlow }) => {
+  if (!fromMail || !mailFlow) return
+  const { domain } = senderParts(sender)
+  if (!domain || !isAt(domain, mailFlow.sender)) return
+  // A link in ordinary mail is not site evidence. This comparison is only for the issuer's own
+  // mail on its recognized verifier route, and distinguishes tenants serving the same protected app.
+  for (const [link] of text.matchAll(/https:\/\/[^\s"'<>]+/gi)) {
+    try {
+      const url = new URL(link)
+      if (url.origin === mailFlow.origin && !url.username && !url.password) return mailFlow.audience
+    } catch {}
+  }
+}
+
 // Generic phone messages don't identify a recipient site. Any other words could name another service.
 const plain = new Set(`a access account an and anyone app authentication be before by call code codes confirm confirmation continue
   did didn disregard do don enter expire expires for from get give hello here hi hour hours if ignore in is it login log
@@ -111,12 +140,15 @@ const unnamedText = (text, codes, sender) => {
 }
 const explicitDomain = new RegExp(`\\b(?:code|passcode|pin|otp) for (?:https?://)?(${dnsLabel}(?:\\.${dnsLabel})+)(?=$|[^\\w.-]|\\.(?:$|\\s))`, "giu")
 const namedSubject = new RegExp(`\\b(?:code|passcode|pin|otp) for ([\\p{L}][\\p{L}\\p{N}. -]{0,70}?)${afterService}`, "gimu")
-const namesAnother = (text, site) => {
+const namesAnother = (text, site, audience) => {
   const labels = text.matchAll(/(?:^|\n)[ \t]*(?:[\w-]+ is )?your ([^\r\n:]+?) (?:codes?|passcode|pin|otp)\b/gimu)
   const prefix = text.matchAll(/^[ \t]*([\p{L}][\p{L}\p{N}. -]{0,70}):[ \t]+(?=[^\r\n]*\b(?:codes?|passcode|pin|otp)\b)/gimu)
   const subject = text.matchAll(namedSubject)
-  return [...text.matchAll(explicitDomain)].some(([, domain]) => !site.domains.includes(domain.toLowerCase())) ||
-    [...labels, ...prefix, ...subject].some(([, label]) => !plainWords(label) && !mentions(label, site))
+  return [...text.matchAll(explicitDomain)].some(([, domain]) => {
+    const host = domain.toLowerCase()
+    return host !== audience && !site.domains.includes(host)
+  }) || [...labels, ...prefix, ...subject].some(([, label]) =>
+    label.toLowerCase() !== audience && !plainWords(label) && !mentions(label, site))
 }
 
 const word = "(?:codes?|passcode|pin|otp|password|token)"
@@ -169,7 +201,7 @@ const valuesFor = (message, site) => {
     return site.domains.includes(outer) ? [code] : []
   }
   const codes = valuesIn(text)
-  if (!codes.length || namesAnother(text, site)) return []
+  if (!codes.length || namesAnother(text, site, mailAudience(message, site))) return []
   if (site.named && matchesSite(message, site)) return codes
   return !fromMail && site.sameOrigin && isNew && unnamedText(text, codes, sender) ? codes : []
 }
@@ -282,13 +314,34 @@ export const mail = (execute) => () => {
 
 /** Looks in all `sources` from `since` on. `used` remembers, for each site, when the last message was sent whose code was used. */
 export function searchCodes(sources, site, { since, started = Date.now(), used }) {
-  const open = sources.map((source) => ({ ...source(), messages: [], nextAt: 0, failed: 0 }))
+  const open = sources.map((make) => {
+    const reader = make()
+    return { make, reader, pause: reader.pause, messages: [], nextAt: 0, failed: 0 }
+  })
   const key = site.hosts[0]
   const fresh = started - 60_000
-  const read = (source, from) => source.pending ??= Promise.resolve()
-    .then(() => source.look(from, site))
-    .then((messages) => { source.messages = messages; source.failed = 0 }, () => { source.failed++ })
-    .finally(() => { source.nextAt = Date.now() + source.pause; source.pending = undefined })
+  const read = (source, from) => source.pending ??= Promise.resolve().then(async () => {
+    // A stalled reader must not leave every other snapshot waiting forever.
+    const deadline = AbortSignal.timeout(30_000)
+    const timedOut = new Promise((resolve) => deadline.addEventListener("abort", () => resolve(undefined), { once: true }))
+    try {
+      const reader = source.reader ??= source.make()
+      const messages = await Promise.race([reader.look(from, site), timedOut])
+      if (deadline.aborted) {
+        reader.close()
+        source.reader = undefined
+      }
+      if (!messages) throw new Error("The code source did not answer.")
+      source.messages = messages
+      source.failed = 0
+    } catch {
+      source.messages = []
+      source.failed++
+    } finally {
+      source.nextAt = Date.now() + Math.min(30_000, source.pause * 2 ** Math.min(source.failed, 5))
+      source.pending = undefined
+    }
+  })
   const watch = async (stop) => {
     const refreshed = new Set()
     while (!stop.aborted) {
@@ -296,7 +349,7 @@ export function searchCodes(sources, site, { since, started = Date.now(), used }
       const now = Date.now()
       // Compare the current snapshots before choosing a code. An SMS and a mail should not race
       // each other just because one source's first read was faster.
-      await Promise.all(open.filter((source) => source.pending || (source.failed < 2 && source.nextAt <= now))
+      await Promise.all(open.filter((source) => source.pending || source.nextAt <= now)
         .map((source) => read(source, from)))
       if (stop.aborted) return
       const found = open.flatMap(({ messages }) => messages).filter(({ at }) => at > from).sort((a, b) => b.at - a.at)
@@ -305,7 +358,7 @@ export function searchCodes(sources, site, { since, started = Date.now(), used }
       if (new Set(recent.map(({ code }) => code)).size > 1) return { ambiguous: true }
       if (found.length) {
         // A slower source can leave another snapshot due for its next read before we use the code.
-        const due = open.filter((source) => source.failed < 2 && source.nextAt <= Date.now() && !refreshed.has(source))
+        const due = open.filter((source) => source.nextAt <= Date.now() && !refreshed.has(source))
         if (due.length) {
           due.forEach((source) => refreshed.add(source))
           continue
@@ -314,7 +367,7 @@ export function searchCodes(sources, site, { since, started = Date.now(), used }
         return new Set(found.filter(({ at }) => at === found[0].at).map(({ code }) => code)).size === 1
           ? found[0] : { ambiguous: true }
       }
-      const nextAt = Math.min(...open.filter(({ failed }) => failed < 2).map((source) => source.nextAt))
+      const nextAt = Math.min(...open.map((source) => source.nextAt))
       if (nextAt === Infinity) return
       await sleep(Math.max(0, nextAt - Date.now()), undefined, { signal: stop })
     }
@@ -323,12 +376,11 @@ export function searchCodes(sources, site, { since, started = Date.now(), used }
     /** A code, an ambiguity the owner has to resolve, or undefined when the search ends without a match. */
     next: (signal) => {
       if (site.hosts.length === 0 || signal.aborted) return Promise.resolve(undefined)
-      for (const source of open) if (source.failed >= 2) source.failed = 0
-      const stopped = new Promise((resolve) => signal.addEventListener("abort", () => resolve(undefined), { once: true }))
       const done = new AbortController()
+      const stopped = new Promise((resolve) => signal.addEventListener("abort", () => resolve(undefined), { once: true, signal: done.signal }))
       return Promise.race([watch(AbortSignal.any([signal, done.signal])).catch(() => undefined), stopped])
         .finally(() => done.abort())
     },
-    close: () => open.forEach((source) => source.close()),
+    close: () => open.forEach((source) => source.reader?.close()),
   }
 }

@@ -40,7 +40,8 @@ const inspect = (selectors, kind) => {
 
 // Runs in the page, in one go: the box that was checked gets the value, or nothing does. Keys sent to the page would go
 // to whatever has the focus by then, such as the email box, where the value can be read.
-const enter = (inspect, selector, kind, value) => {
+const enter = (inspect, selector, kind, value, pathname) => {
+  if (pathname && location.pathname !== pathname) return { problem: "changed" }
   const found = inspect([selector], kind)
   if (found.problem) return found
   const box = document.querySelector(selector)
@@ -48,6 +49,7 @@ const enter = (inspect, selector, kind, value) => {
   box.focus()
   box.select()
   if (document.activeElement !== box) return { problem: "hidden" }
+  if (pathname && location.pathname !== pathname) return { problem: "changed" }
   return document.execCommand("insertText", false, value) ? found : { problem: "refused" }
 }
 
@@ -167,12 +169,12 @@ export function serverChrome(endpoint, timeout = patience) {
       try {
         const { main, form, found } = await find({ page, selectors, kind }, destination)
         check(found)
-        return destinationOf(main, form)
+        return { ...destinationOf(main, form), pathname: form.pathname }
       } finally {
         page.close()
       }
     },
-    fill: async ({ tab, selectors, kind, destination, value }) => {
+    fill: async ({ tab, selectors, kind, destination, value, pathname }) => {
       const values = share(kind, selectors, value)
       if (!destination) throw new PageChangedError()
       const page = await open(tab, true)
@@ -180,7 +182,7 @@ export function serverChrome(endpoint, timeout = patience) {
         const { form, found } = await find({ page, selectors, kind }, destination)
         check(found)
         for (const [index, selector] of selectors.entries()) {
-          check(await form.run(enter, inspect, selector, kind, values[index]))
+          check(await form.run(enter, inspect, selector, kind, values[index], pathname ?? null))
         }
       } finally {
         page.close()
@@ -253,7 +255,8 @@ async function connect(url, timeout) {
   const frame = (session, info, parent) => {
     const { id: frameId, loaderId, url, securityOrigin } = info
     // CDP attests both the effective origin and the direct parent. An inline URL by itself proves neither.
-    const origin = webOrigin(url, securityOrigin) ?? (inlineAddress(url) && parent?.origin &&
+    const web = webOrigin(url, securityOrigin)
+    const origin = web ?? (inlineAddress(url) && parent?.origin &&
       info.parentId === parent.frameId && securityOrigin === parent.origin ? securityOrigin : undefined)
     const showing = async () => {
       if (!parent) return true
@@ -266,6 +269,7 @@ async function connect(url, timeout) {
       frameId,
       id: `${frameId}:${loaderId}`,
       origin: loaderId ? origin : undefined,
+      pathname: web ? new URL(url).pathname : undefined,
       showing,
       /** Functions among the values go along as functions. The page's own scripts can't see or change any of it. */
       run: async (work, ...values) => {
@@ -322,7 +326,7 @@ const ownerDocument = (seed, parentOrigin, inlineAddress) => {
     : inlineAddress(url.href) && parentOrigin && parentOrigin === effective && url.ancestorOrigins[0] === effective ? effective : null
   const key = Symbol.for("unbound.secret.document")
   if (seed && !document[key]) Object.defineProperty(document, key, { value: seed })
-  return { origin, id: document[key] }
+  return { origin, id: document[key], pathname: origin === url.origin ? url.pathname : undefined }
 }
 
 /** The owner's own Chrome, through OpenCode Browse. The script goes in on stdin, which other programs can't list. */
@@ -392,7 +396,7 @@ export function ownerChrome({ command, environment }) {
     const frames = async () => (seen ??= await embedded(main)).forms
     const { form: target, found } = await (${locate})(main, frames)
     const result = { found, topMatches: main.origin && (url === main.origin || url.startsWith(main.origin + "/")),
-      main: { id: main.id, origin: main.origin }, target: target && { id: target.id, origin: target.origin } }
+      main: { id: main.id, origin: main.origin }, target: target && { id: target.id, origin: target.origin, pathname: target.pathname } }
     const sameTop = (form) => (${matchesTop})(expected, form)
     const sameDocument = (form) => (${matchesDocument})(expected, form)
     const changed = { ...result, found: { problem: "changed" } }
@@ -408,17 +412,17 @@ export function ownerChrome({ command, environment }) {
   const checked = ({ found, topMatches, main, target }) => {
     check(found)
     if (!topMatches && main.origin) throw new PageChangedError()
-    return destinationOf(main, target)
+    return { ...destinationOf(main, target), pathname: target?.pathname }
   }
   return {
     inspect: async ({ tab, selectors, kind, destination }) => checked(await act(tab, `${find(selectors, kind, destination)}; return selection`)),
-    fill: async ({ tab, selectors, kind, destination, value }) => {
+    fill: async ({ tab, selectors, kind, destination, value, pathname }) => {
       const values = share(kind, selectors, value)
       if (!destination) throw new PageChangedError()
-      const step = `(_, { expectedDocument, origin, parentOrigin, selector, kind, value }) => {
+      const step = `(_, { expectedDocument, origin, parentOrigin, selector, kind, value, pathname }) => {
         const current = (${ownerDocument})(undefined, parentOrigin, ${inlineAddress})
         if (current.id !== expectedDocument || current.origin !== origin) return { problem: "changed" }
-        return (${enter})(${inspect}, selector, kind, value)
+        return (${enter})(${inspect}, selector, kind, value, pathname)
       }`
       const result = await act(tab, `${find(selectors, kind, destination)}
         if (selection.found.problem) return selection
@@ -427,7 +431,7 @@ export function ownerChrome({ command, environment }) {
           try {
             at = await evaluate(target.frame, ${JSON.stringify(step)}, {
               expectedDocument: expected.document, origin: expected.origin, parentOrigin: target.parentOrigin,
-              selector, kind: field.kind, value: ${JSON.stringify(values)}[index],
+              selector, kind: field.kind, value: ${JSON.stringify(values)}[index], pathname: ${JSON.stringify(pathname ?? null)},
             })
           } catch (error) {
             // A detached frame may fail before the atomic check can report its old marker as stale.
