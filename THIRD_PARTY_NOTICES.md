@@ -22,7 +22,7 @@ This inventory covers the exact packages and source in this export and the ready
 <!-- notice: nanolize | 0.1.0 | resolved -->
 [Pinned source](https://github.com/NVlabs/nanolize/blob/b184db3dbd47c0a0b7ee6bf2fb9164c314239319/LICENSE). Original notices below; see the component inventory.
 
-<!-- notice: onscreen | 0.2.29 | resolved -->
+<!-- notice: onscreen | 0.2.30 | resolved -->
 [MIT notice](packages/opencode-onscreen-plugin/LICENSE) and matching [manifest](packages/opencode-onscreen-plugin/package.json) are in the pinned archive.
 
 <!-- notice: proactive | 0.7.10 | resolved -->
@@ -59,7 +59,7 @@ The prebuilt LiveKitWebRTC xcframework is pinned by `apple/UnboundApp/Package.re
 | `fallback` | `0.2.16` | MIT | **resolved** | `packages/opencode-fallback-plugin/LICENSE` |
 | `limits` | `0.2.4` | MIT | **resolved** | `packages/opencode-limits-plugin/LICENSE` |
 | `nanolize` | `0.1.0` | Apache-2.0 | **resolved** | [Pinned upstream](https://github.com/NVlabs/nanolize/blob/b184db3dbd47c0a0b7ee6bf2fb9164c314239319/LICENSE) |
-| `onscreen` | `0.2.29` | MIT | **resolved** | `packages/opencode-onscreen-plugin/LICENSE` |
+| `onscreen` | `0.2.30` | MIT | **resolved** | `packages/opencode-onscreen-plugin/LICENSE` |
 | `proactive` | `0.7.10` | MIT | **resolved** | `packages/opencode-proactive-plugin/LICENSE` |
 | `bloodshot` | `0.1.0` | AGPL-3.0-only | **resolved** | `packages/opencode-bloodshot-plugin/LICENSE` |
 | `openfilm` | `0.1.0` | AGPL-3.0-only | **resolved** | `packages/opencode-openfilm-plugin/LICENSE` |

@@ -3,7 +3,7 @@
 // A locked, closed or disconnected app doesn't answer, so it can't keep an alert back.
 
 import { cleanAlertParts, cleanAlertText, glancePreview } from "./alert-preview.mjs"
-import { askedQuestion, beforeQuiet, canonicalBody, canonicalOnly, closingMessages, confirmedQuiet, kindOf, legacyMissing, mixedReply, nativeVisiblePreview, openingReply, plainQuiet, questionReply, repairedTail, silentHandoff, terminalQuietSuffix, turnsOf, unavailableReply, visibleReply, wiped, wrappedBody } from "./news.mjs"
+import { agentOnlyChat, askedQuestion, beforeQuiet, canonicalBody, canonicalOnly, closingMessages, confirmedQuiet, kindOf, legacyMissing, mixedReply, nativeVisiblePreview, openingReply, ordinarySuccess, plainQuiet, questionReply, repairedTail, silentHandoff, terminalQuietSuffix, turnsOf, unavailableReply, visibleReply, wiped, wrappedBody } from "./news.mjs"
 import { prioritizesReply, quietPrefixParts } from "./quiet-suffix.mjs"
 
 const ID = "unbound.onscreen"
@@ -210,9 +210,14 @@ export default {
         return { now: true }
       }
       const turn = turns[index], { idle } = turn
+      const failed = event.data?.outcome === "failed"
+      const matched = native ? event.data?.idleMessageID === turn.idleID
+        : session.time?.idle === idle && messages.at(-1)?.id === turn.idleID
+      if (!failed && matched && ordinarySuccess(turn) && agentOnlyChat(session, messages)) {
+        return { skip: "reply in an agent-only chat" }
+      }
       const position = { idle, idleID: turn.idleID, following: turns.slice(index + 1).map(({ idleID }) => idleID) }
       const kind = kindOf(turns, index, quietLines)
-      const failed = event.data?.outcome === "failed"
       const emptyNative = quietLines && native && (repaired?.empty ||
         (!nativeText && canonicalOnly(closingMessages(turn, true))))
       const routine = quietLines && confirmedQuiet(turn)

@@ -15,7 +15,7 @@ struct OCPluginBundle: Sendable {
             switch self {
             case .artifacts: "0.3.11"
             case .limits: "0.2.4"
-            case .onscreen: "0.2.29"
+            case .onscreen: "0.2.30"
             case .proactive: "0.7.10"
             case .fallback: "0.2.16"
             case .coordinator: "0.1.3"

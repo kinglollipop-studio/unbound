@@ -194,6 +194,26 @@ function handoffOnly({ messages }) {
   })
 }
 
+/** Only stand-alone chats whose retained history proves an agent opened them, without owner participation. */
+export function agentOnlyChat(session, messages) {
+  // Match the app's sidebar placement, not its title or directory. The
+  // project flag also covers project metadata saved before other styling.
+  const sidebar = session.metadata?.["unbound.sidebar"]
+  if (session.parentID != null || session.fork != null ||
+      [sidebar?.primary, sidebar?.project, sidebar?.pinned].some((value) => typeof value === "boolean") ||
+      [sidebar?.icon, sidebar?.color].some((value) => typeof value === "string" && value.length > 0) ||
+      Number.isInteger(sidebar?.order)) return false
+  const first = messages.find((message) => !handoffAside(message) && !workingAside(message))
+  return !!first && handoffOnly({ messages: [first] }) && !messages.some((message) =>
+    message.type === "compaction" || owner(message) || card(message) ||
+    (message.type === "synthetic" && source(message) === "unbound-reaction"))
+}
+
+export function ordinarySuccess(turn) {
+  return turn.outcome === "succeeded" && !turn.messages.some((message) =>
+    source(message) === "automation" || protectsReply(message) || (message.type === "assistant" && message.error))
+}
+
 const settledTool = (state) => ["completed", "error", "interrupted"].includes(state?.status)
 function needsOwnerAttention(part) {
   if (part.type === "text" || part.type === "reasoning") return false

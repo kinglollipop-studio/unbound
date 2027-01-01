@@ -32,7 +32,7 @@ starter_packages=(
     "unbound.artifacts 0.3.11 f5b88b0f07b4f17f82c651a35c51185934ccf45aaf9960541c31097d670f97ce unbound-opencode-artifacts-0.3.11.tgz"
     "unbound.fallback 0.2.16 6c2f88f5125831ad36d33ebcf9ceb1a0def1769307748cc0cee1fed8ffa54eb2 unbound-opencode-fallback-0.2.16.tgz"
     "unbound.limits 0.2.4 3bd06b1d3b3aa8d6fb3248a68e682ced5c8e016e25751c103b3338b58454ff33 unbound-opencode-limits-0.2.4.tgz"
-    "unbound.onscreen 0.2.29 c284e407c7f625cae03ebdad207e2d797e92a022fdf43ce2d5c2407b43dc0d17 unbound-opencode-onscreen-0.2.29.tgz"
+    "unbound.onscreen 0.2.30 009629f66626e2b9724b697033c593da44036407849ddc31f13479513563d89c unbound-opencode-onscreen-0.2.30.tgz"
     "unbound.proactive 0.7.10 23bdc51520c0c212c22016eb8b514258ecb48d252bd24cad98d23063c996692e unbound-opencode-proactive-0.7.10.tgz"
     "unbound.help 0.1.16 720c823c71a13d12db00a5fa4407c8fe48e1b0df44d75a3dff0af139ce3b74b9 unbound-opencode-help-0.1.16.tgz"
 )

@@ -349,10 +349,11 @@ export default {{ ...proactive, setup(ctx) {{
                 settings["automations"] = automations
                 config.write_text(json.dumps(settings))
             process = start()
+        version = tuple(map(int, onscreen_version.split(".")))
         try: scenario(port, project, relay.server_address[1], boxes, args.quiet_hours, restart, args.quiet_recovery,
                       news_filter, args.quiet_lines, expected_runtime, args.priority,
-                      preview_release=bool(args.preview_role), controls=tuple(map(int, onscreen_version.split("."))) >= (0, 2, 19),
-                      glance=tuple(map(int, onscreen_version.split("."))) >= (0, 2, 28))
+                      preview_release=bool(args.preview_role), controls=version >= (0, 2, 19),
+                      glance=version >= (0, 2, 28), agent_only=version >= (0, 2, 30))
         finally:
             process.terminate(); process.wait(10)
             if check.failed or sys.exc_info()[0]: print((root / "out").read_text()[-3000:])
@@ -375,7 +376,7 @@ def fixture_options(version, quiet_hours, quiet_lines=False):
 
 
 def scenario(port, project, relay, boxes, quiet_hours, restart, recovery, news_filter, quiet_lines, expected_runtime, priority=False,
-             *, preview_release=False, controls=False, glance=False):
+             *, preview_release=False, controls=False, glance=False, agent_only=False):
     headers = {"Authorization": "Basic " + base64.b64encode(b"opencode:fixture-only").decode(), "Content-Type": "application/json"}
 
     def call(method, path, body=None):
@@ -994,7 +995,7 @@ def scenario(port, project, relay, boxes, quiet_hours, restart, recovery, news_f
     sid = chat(); turn(agent, sid); time.sleep(quiet)
     check("another agent's message brings no alert", said(sid) == [], said(sid))
 
-    def scripted_turn(sid, marker, raw_reply, *, background=False, prior=False, sender=None, wake=None):
+    def scripted_turn(sid, marker, raw_reply, *, background=False, prior=False, sender=None, wake=None, native_origin=False):
         def history():
             return (call("GET", f"/api/session/{sid}/message?order=asc&limit=100") or {}).get("data", [])
         earlier = [row["id"] for row in history() if row["type"] == "idle"]
@@ -1004,7 +1005,8 @@ def scenario(port, project, relay, boxes, quiet_hours, restart, recovery, news_f
             })
         elif sender:
             admitted = call("POST", f"/api/session/{sid}/prompt", {
-                "text": marker, "metadata": {"unbound.from": {"kind": "agent", "sessionID": sender}},
+                "text": marker, "metadata": {"unbound.from": {"kind": "agent", "sessionID": sender},
+                                             **({"sessionOrigin": {"sessionID": sender}} if native_origin else {})},
             })
         else:
             admitted = prompt(sid, marker)
@@ -1028,6 +1030,7 @@ def scenario(port, project, relay, boxes, quiet_hours, restart, recovery, news_f
                          and (not background or all(causes[0].get("metadata", {}).get(key) == val
                                                    for key, val in (wake or {"source": "subagent"}).items()))
                          and (not sender or causes[0].get("metadata", {}).get("unbound.from", {}).get("sessionID") == sender)
+                         and (not native_origin or causes[0].get("metadata", {}).get("sessionOrigin", {}).get("sessionID") == sender)
                          and "".join(part["text"] for part in reply.get("content", []) if part["type"] == "text") == raw_reply)
         check(f"{marker}: native turn recorded the scripted reply and expected idle boundary", completed, [admitted, rows])
         return current["id"] if completed else None
@@ -1045,14 +1048,33 @@ def scenario(port, project, relay, boxes, quiet_hours, restart, recovery, news_f
     check("substantive wrapped worker text reaches both devices with the selected preview policy",
           reaches_both(sid, substantive, "Moved on." if quiet_lines or controls else SUBSTANTIVE), turn_alerts(sid, substantive))
 
+    def native_suppressed(idle_id):
+        items = (rpc("test.probe", "held", {}) or {}).get("output", {}).get("items", [])
+        return any(item["sessionID"] == sid and item["type"] == "turn" and item.get("idleMessageID") == idle_id for item in items)
+
+    if agent_only and quiet_lines:
+        sender = chat()
+        sid = chat()
+        launched = scripted_turn(sid, "ASK", "ANSWER", sender=sender, native_origin=True)
+        check("a standalone agent-launched reply is skipped before it reaches either device",
+              bool(launched) and until(lambda: native_suppressed(launched), quiet) and not turn_alerts(sid, launched), alerts(sid))
+        scheduled = scripted_turn(sid, "ASK", "ANSWER", background=True, prior=True,
+                                 wake={"source": "automation", "automation": {"id": "daily"}})
+        check("the same chat still delivers its scheduled reply", reaches_both(sid, scheduled, "ANSWER"), alerts(sid))
+        owned = scripted_turn(sid, "ASK", "ANSWER", prior=True)
+        check("the same chat still delivers an answer to the owner", reaches_both(sid, owned, "ANSWER"), alerts(sid))
+        handoff = scripted_turn(sid, "ASK", "ANSWER", prior=True, sender=sender, native_origin=True)
+        check("a later handoff alerts once the owner has written", reaches_both(sid, handoff, "ANSWER"), alerts(sid))
+
+        main = call("POST", "/api/session", {"title": "Test", "location": {"directory": str(project)},
+                    "metadata": {"unbound.sidebar": {"primary": False, "project": True}}})["data"]["id"]
+        main_reply = scripted_turn(main, "ASK", "ANSWER", sender=sender, native_origin=True)
+        check("an agent-launched main chat delivers its first reply", reaches_both(main, main_reply, "ANSWER"), alerts(main))
+
     sid = chat()
     seed = scripted_turn(sid, "ASK", "ANSWER")
     check("the prior native owner answer is delivered", reaches_both(sid, seed, "ANSWER"), turn_alerts(sid, seed))
     routine = scripted_turn(sid, "CANONICAL_NO_UPDATE", CANONICAL, background=True, prior=True)
-
-    def native_suppressed(idle_id):
-        items = (rpc("test.probe", "held", {}) or {}).get("output", {}).get("items", [])
-        return any(item["sessionID"] == sid and item["type"] == "turn" and item.get("idleMessageID") == idle_id for item in items)
 
     if quiet_lines:
         check("the opt-in filter skips the exact canonical native alert after a proven background turn",
