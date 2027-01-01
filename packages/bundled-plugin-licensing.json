@@ -62,16 +62,16 @@
       "license": "AGPL-3.0-only",
       "approval": "approved",
       "imports": "settled",
-      "reviewedArchiveSHA256": "50f9b9f5ba9adcc839ab73cf3cac45b9a86d03bda95a535a9c8479cae3430674",
-      "bundleSHA256": "50f9b9f5ba9adcc839ab73cf3cac45b9a86d03bda95a535a9c8479cae3430674"
+      "reviewedArchiveSHA256": "3d5c7c1f242c9065249d258afb0c094ec16c238d48a4e10f743a25715f4c62b9",
+      "bundleSHA256": "3d5c7c1f242c9065249d258afb0c094ec16c238d48a4e10f743a25715f4c62b9"
     },
     "openfilm": {
       "version": "0.1.0",
       "license": "AGPL-3.0-only",
       "approval": "approved",
       "imports": "settled",
-      "reviewedArchiveSHA256": "8a551f15e4f37c30772a26e0e2c4919f5869e343c58e58a83f96cb3d7b314fa6",
-      "bundleSHA256": "8a551f15e4f37c30772a26e0e2c4919f5869e343c58e58a83f96cb3d7b314fa6"
+      "reviewedArchiveSHA256": "a9a8169fd0fc96495812f57d63b88cee37f5d2f1debc44ec85bb797b65910a17",
+      "bundleSHA256": "a9a8169fd0fc96495812f57d63b88cee37f5d2f1debc44ec85bb797b65910a17"
     },
     "help": {
       "version": "0.1.14",

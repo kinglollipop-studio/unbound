@@ -256,7 +256,7 @@ async function acquireLock(lock, waitMs = LOCK_WAIT_MS) {
   }
 }
 
-export const __test = { acquireLock, releaseLock, lockIsStale };
+export const __test = { acquireLock, releaseLock, lockIsStale, ready, executablePaths, repairExecutables, placeRuntime };
 
 async function releaseLock(lock, token) {
   try {
@@ -265,10 +265,48 @@ async function releaseLock(lock, token) {
   } catch {}
 }
 
+function executablePaths(dir) {
+  const source = path.join(dir, "source");
+  const files = [
+    path.join(dir, "bin", "bloodshot"),
+    path.join(source, ".toolchain", "blood-" + BLOOD_REV, "bin", "blood"),
+  ];
+  if (process.platform === "linux") {
+    const ffmpegBin = path.join(dir, "ffmpeg", LINUX_FFMPEG_DIR, "bin");
+    files.push(path.join(ffmpegBin, "ffmpeg"), path.join(ffmpegBin, "ffprobe"), path.join(ffmpegBin, "ffplay"));
+    files.push(path.join(source, "sysroot", "usr", "lib", "llvm-19", "bin", "clang"));
+    files.push(path.join(source, "unbound-bin", "clang"));
+  }
+  return files;
+}
+
+async function repairExecutables(files) {
+  if (process.platform === "win32") return 0;
+  let repaired = 0;
+  for (const file of files) {
+    let info;
+    try { info = await fs.stat(file); } catch (error) { if (error.code === "ENOENT") continue; throw error; }
+    if (!info.isFile()) continue;
+    const mode = info.mode & 0o777;
+    let wanted = mode | ((mode & 0o444) >> 2);
+    if ((wanted & 0o500) !== 0o500) wanted |= 0o500;
+    if (wanted === mode) continue;
+    try {
+      await fs.chmod(file, wanted);
+    } catch (error) {
+      throw new Error("Bloodshot's cached file " + file + " is not executable and could not be made executable: " + error.message);
+    }
+    repaired++;
+  }
+  return repaired;
+}
+
 async function ready(dir) {
   if (!existsSync(path.join(dir, "bin", "bloodshot")) || !existsSync(path.join(dir, ".ready"))) return false;
   if (process.platform === "linux") {
     if (!existsSync(path.join(dir, "ffmpeg", LINUX_FFMPEG_DIR, "lib")) ||
+        !existsSync(path.join(dir, "ffmpeg", LINUX_FFMPEG_DIR, "bin", "ffmpeg")) ||
+        !existsSync(path.join(dir, "ffmpeg", LINUX_FFMPEG_DIR, "bin", "ffprobe")) ||
         !existsSync(path.join(dir, "debs", "usr", "lib", "x86_64-linux-gnu", "libGLU.so.1")) ||
         !existsSync(path.join(dir, "mesa", "usr", "share", "vulkan", "icd.d", "lvp_icd.json"))) return false;
   }
@@ -283,7 +321,33 @@ async function ready(dir) {
         !existsSync(path.join(source, "wgpu", "lib", "libwgpu_native.a")) ||
         !existsSync(path.join(source, "unbound-bin", "clang"))) return false;
   }
+  await repairExecutables(executablePaths(dir));
   return true;
+}
+
+async function placeRuntime(tmp, dir) {
+  try {
+    await fs.rename(tmp, dir);
+    return;
+  } catch {}
+  if (await ready(dir)) return;
+  const stale = dir + ".stale-" + process.pid + "-" + Date.now();
+  try {
+    await fs.rename(dir, stale);
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      await fs.rename(tmp, dir);
+      return;
+    }
+    throw error;
+  }
+  try {
+    await fs.rename(tmp, dir);
+  } catch (error) {
+    await fs.rename(stale, dir).catch(() => {});
+    throw error;
+  }
+  await fs.rm(stale, { recursive: true, force: true }).catch(() => {});
 }
 
 async function installSource(tmp) {
@@ -422,6 +486,7 @@ async function installInto(tmp) {
     await fs.rename(path.join(tmp, "ffmpeg-tmp"), path.join(tmp, "ffmpeg", LINUX_FFMPEG_DIR));
   }
   await installSource(tmp);
+  await repairExecutables(executablePaths(tmp));
   await fs.writeFile(path.join(tmp, ".ready"), "bloodshot " + VERSION + " + blood 0.0.23 + source " + SOURCE_TAG + "\n");
 }
 
@@ -449,12 +514,7 @@ async function installIfNeeded() {
       await fs.rm(tmp, { recursive: true, force: true });
       throw error;
     }
-    try {
-      await fs.rename(tmp, dir);
-    } catch (error) {
-      if (await ready(dir)) { await fs.rm(tmp, { recursive: true, force: true }); return dir; }
-      throw error;
-    }
+    await placeRuntime(tmp, dir);
   } finally {
     await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});
     await releaseLock(lock, token);

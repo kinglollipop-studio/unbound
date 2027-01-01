@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, writeFile, readFile, utimes, rm, stat } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, utimes, rm, stat, chmod } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { __test as indexHooks } from "./index.mjs";
@@ -79,6 +79,80 @@ test("does not steal a lock held by a live process", async () => {
     await assert.rejects(installHooks.acquireLock(lock, 300), /Another OpenFilm runtime install is already running/);
     const owner = JSON.parse(await readFile(path.join(lock, "owner.json"), "utf8"));
     assert.equal(owner.token, "live");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("creates a project id for a new film folder and keeps an existing one", async () => {
+  const dir = await tempDir();
+  try {
+    const fresh = path.join(dir, "fresh-film");
+    await indexHooks.ensureProject(fresh);
+    const idFile = path.join(fresh, ".openfilm", "id");
+    const id = (await readFile(idFile, "utf8")).trim();
+    assert.match(id, /^[\w-]{6,40}$/);
+    assert.equal(await readFile(path.join(fresh, ".openfilm", "opened"), "utf8"), "");
+    assert.equal(await readFile(path.join(fresh, ".openfilm", ".gitignore"), "utf8"), "*\n");
+    await indexHooks.ensureProject(fresh);
+    assert.equal((await readFile(idFile, "utf8")).trim(), id, "second call keeps the project id");
+
+    const existing = path.join(dir, "studio-project");
+    await mkdir(path.join(existing, ".openfilm"), { recursive: true });
+    await writeFile(path.join(existing, ".openfilm", "id"), "studioId123\n");
+    await indexHooks.ensureProject(existing);
+    assert.equal((await readFile(path.join(existing, ".openfilm", "id"), "utf8")).trim(), "studioId123");
+
+    const invalid = path.join(dir, "broken-project");
+    await mkdir(path.join(invalid, ".openfilm"), { recursive: true });
+    await writeFile(path.join(invalid, ".openfilm", "id"), "bad id!\n");
+    await indexHooks.ensureProject(invalid);
+    assert.match((await readFile(path.join(invalid, ".openfilm", "id"), "utf8")).trim(), /^[\w-]{6,40}$/);
+    assert.notEqual((await readFile(path.join(invalid, ".openfilm", "id"), "utf8")).trim(), "bad id!");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("repairs execute bits on cached browser binaries before reporting ready", async () => {
+  const dir = await tempDir();
+  try {
+    const runtime = path.join(dir, "openfilm", "0.6.1");
+    const headless = path.join(runtime, "browsers", "chromium_headless_shell-1248", "chrome-headless-shell-linux64", "chrome-headless-shell");
+    const ffmpeg = path.join(runtime, "browsers", "ffmpeg-1013", "ffmpeg-linux");
+    await mkdir(path.dirname(headless), { recursive: true });
+    await mkdir(path.dirname(ffmpeg), { recursive: true });
+    await mkdir(path.join(runtime, "node_modules", "openfilm", "bin"), { recursive: true });
+    await writeFile(path.join(runtime, ".ready"), "openfilm 0.6.1\n");
+    await writeFile(path.join(runtime, "node_modules", "openfilm", "bin", "openfilm.mjs"), "");
+    await writeFile(headless, "#!/bin/sh\n");
+    await writeFile(ffmpeg, "#!/bin/sh\n");
+    await chmod(headless, 0o600);
+    await chmod(ffmpeg, 0o600);
+
+    assert.equal(await installHooks.ready(runtime), true);
+    assert.equal((await stat(headless)).mode & 0o777, 0o700);
+    assert.equal((await stat(ffmpeg)).mode & 0o777, 0o700);
+
+    await rm(ffmpeg);
+    assert.equal(await installHooks.ready(runtime), false, "missing ffmpeg helper is not ready");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("replaces an incomplete cached runtime with the new one", async () => {
+  const dir = await tempDir();
+  try {
+    const runtime = path.join(dir, "0.6.1");
+    const tmp = path.join(dir, "0.6.1.tmp");
+    await mkdir(runtime, { recursive: true });
+    await mkdir(tmp, { recursive: true });
+    await writeFile(path.join(runtime, "old.txt"), "old");
+    await writeFile(path.join(tmp, "new.txt"), "new");
+    await installHooks.placeRuntime(tmp, runtime);
+    assert.equal(await readFile(path.join(runtime, "new.txt"), "utf8"), "new");
+    await assert.rejects(stat(path.join(runtime, "old.txt")), { code: "ENOENT" });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
