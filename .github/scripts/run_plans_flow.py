@@ -59,6 +59,24 @@ export default { id: "unbound.limits", async setup(ctx) {
   })
 } }
 '''
+FALLBACK_PLUGIN = '''const object = { input: { type: "object" }, output: { type: "object" } }
+export default { id: "unbound.fallback", async setup(ctx) {
+  let revision = 3
+  let settings = { fallback: null, agents: {}, planLimit: "ask", placeOpenScaleWorkers: true }
+  let failNext = true
+  await ctx.rpc.register({ id: "unbound.fallback", methods: { getFallbacks: object, updateFallbacks: object }, events: {} }, {
+    getFallbacks: async () => ({ revision, settings }),
+    updateFallbacks: async (input) => {
+      if (failNext) { failNext = false; return { ok: false, error: "fixture_save_failed" } }
+      const patch = input?.settings ?? {}
+      if (typeof patch.placeOpenScaleWorkers !== "boolean") return { ok: false, error: "invalid_setting:placeOpenScaleWorkers" }
+      revision += 1
+      settings = { ...settings, ...patch }
+      return { ok: true, revision, settings }
+    },
+  })
+} }
+'''
 
 
 @contextmanager
@@ -70,11 +88,18 @@ def plans_fixture(binary, workspace):
         folder.mkdir(parents=True)
     plugin = workspace / "limits-fixture"
     plugin.mkdir()
+    fallback = workspace / "fallback-fixture"
+    fallback.mkdir()
     (plugin / "package.json").write_text(json.dumps({
         "name": "limits-fixture", "version": "1.0.0", "type": "module",
         "exports": {".": "./index.mjs", "./server": "./index.mjs"},
     }, indent=2) + "\n")
     (plugin / "index.mjs").write_text(PLUGIN)
+    (fallback / "package.json").write_text(json.dumps({
+        "name": "fallback-fixture", "version": "1.0.0", "type": "module",
+        "exports": {".": "./index.mjs", "./server": "./index.mjs"},
+    }, indent=2) + "\n")
+    (fallback / "index.mjs").write_text(FALLBACK_PLUGIN)
     with OFFLINE["Models"]() as model:
         thread = threading.Thread(target=model.serve_forever, daemon=True)
         thread.start()
@@ -82,6 +107,7 @@ def plans_fixture(binary, workspace):
             profile = STOCK["base_config"](OFFLINE, model, plugins=[], codemode=False)
             profile["policies"] = [{"action": "experimental.server.pair", "resource": "*", "effect": "allow"}]
             profile["plugins"].append({"package": plugin.as_uri()})
+            profile["plugins"].append({"package": fallback.as_uri()})
             STOCK["write_commented_config"](config, profile)
             with STOCK["start_opencode"](binary, OFFLINE, workspace, project, model.server_port) as (port, auth):
                 yield FLOW["Fixture"](model, port, auth, project)
@@ -186,10 +212,13 @@ def main():
 
         def active():
             rows = fixture.request("GET", "/api/plugin" + location)["data"]
-            return any(row.get("id") == "unbound.limits" and row.get("state", {}).get("status") == "active"
-                       for row in rows)
+            return all(any(row.get("id") == plugin_id and row.get("state", {}).get("status") == "active"
+                           for row in rows) for plugin_id in ("unbound.limits", "unbound.fallback"))
 
-        OFFLINE["wait_for"](active, "isolated limits fixture", seconds=20, interval=0.15)
+        OFFLINE["wait_for"](active, "isolated plan fixtures", seconds=20, interval=0.15)
+        fallback = fixture.request("POST", "/api/rpc/unbound.fallback/getFallbacks" + location, {"input": {}})["output"]
+        if fallback["settings"].get("placeOpenScaleWorkers") is not True:
+            raise RuntimeError("The isolated fallback fixture did not start with worker placement on.")
         reply = fixture.request("POST", "/api/rpc/unbound.limits/listLimits" + location, {"input": {}})["output"]
         busy, unused = reply["balances"][:2]
         if (busy["name"] != "Example 1" or unused["name"] != "Example 2"

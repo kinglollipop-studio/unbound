@@ -220,3 +220,86 @@ private final class FallbackWire: URLProtocol {
         return contents
     }
 }
+@Test func workerPlacementSettingIsOptionalAndParsedWhenPresent() throws {
+    #expect(try settings([:]).placeOpenScaleWorkers == nil)
+    #expect(try settings(["placeOpenScaleWorkers": true]).placeOpenScaleWorkers == true)
+    #expect(try settings(["placeOpenScaleWorkers": false]).placeOpenScaleWorkers == false)
+}
+
+@Test func workerPlacementWriteUsesTheFallbackRpcAndVerifiesTheReply() async throws {
+    let client = OCFallbackClient(api: try placementAPI("placement"))
+    let existing = try #require(try await client.settings(directory: "/fixture"))
+    #expect(existing.placeOpenScaleWorkers == true)
+    let saved = try await client.setOpenScalePlacement(false, after: existing, directory: "/fixture")
+    #expect(saved.placeOpenScaleWorkers == false && saved.revision == 4)
+    let sent = try #require(PlacementWire.inputs.withLock { $0.last })
+    #expect(sent["expectedRevision"] == 3)
+    #expect(sent["settings"] == ["placeOpenScaleWorkers": false])
+
+    let ignored = OCFallbackClient(api: try placementAPI("placement-ignore"))
+    await #expect(throws: OCError.self) {
+        try await ignored.setOpenScalePlacement(false, after: existing, directory: "/fixture")
+    }
+}
+
+private func placementAPI(_ host: String) throws -> OCAPI {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [PlacementWire.self]
+    return try OCAPI(baseURL: #require(URL(string: "https://\(host).invalid")), token: "fixture-only",
+                     transport: URLSession(configuration: config))
+}
+
+
+private final class PlacementWire: URLProtocol {
+    static let inputs = Mutex<[OCValue]>([])
+
+    override static func canInit(with request: URLRequest) -> Bool { true }
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        let base = "/api/rpc/unbound.fallback/"
+        let settings: OCValue = ["fallback": .null, "agents": [:], "planLimit": "ask", "placeOpenScaleWorkers": true]
+        let output: OCValue
+        var status = 200
+        switch url.path {
+        case base + "getFallbacks":
+            output = ["revision": 3, "settings": settings]
+        case base + "updateFallbacks":
+            guard let body = requestBody(), let decoded = try? JSONDecoder().decode(OCValue.self, from: body) else {
+                client?.urlProtocol(self, didFailWithError: URLError(.cannotParseResponse))
+                return
+            }
+            let input = decoded["input"] ?? .null
+            Self.inputs.withLock { $0.append(input) }
+            let next: OCValue = url.host == "placement-ignore.invalid" ? settings
+                : ["fallback": .null, "agents": [:], "planLimit": "ask", "placeOpenScaleWorkers": false]
+            output = ["ok": true, "revision": 4, "settings": next]
+        default:
+            status = 400
+            output = ["_tag": "RpcError", "type": "rpc.method_not_found"]
+        }
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type": "application/json"])!
+        let data = try! JSONEncoder().encode(["output": output])
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    private func requestBody() -> Data? {
+        if let data = request.httpBody { return data }
+        guard let stream = request.httpBodyStream else { return nil }
+        stream.open()
+        defer { stream.close() }
+        var contents = Data()
+        var bytes = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let size = stream.read(&bytes, maxLength: bytes.count)
+            guard size > 0 else { break }
+            contents.append(contentsOf: bytes.prefix(size))
+        }
+        return contents
+    }
+}

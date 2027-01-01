@@ -535,6 +535,13 @@ struct OCProviderBalance: Sendable, Equatable, Identifiable {
     var showsBillingLink: Bool {
         billingURL != nil && (kind == .notOffered || kind == .unknown)
     }
+
+    /// OpenScale flat plans are the pair worker placement moves between.
+    var isOpenScalePlan: Bool {
+        guard kind == .plan else { return false }
+        if billingURL?.host?.lowercased() == "app.openscale.so" { return true }
+        return id == "openscale-plan" || id.hasPrefix("openscale-plan-")
+    }
 }
 
 struct OCUsageLimits: Sendable, Equatable {
@@ -631,7 +638,13 @@ struct OCUsageLimits: Sendable, Equatable {
     /// The closest known window for each independent allowance. Equal readings keep the first in detail order.
     /// Flat plans (kind "plan") belong with the subscriptions, not with pay-as-you-go credits.
     var flatPlans: [OCProviderBalance] { balances.filter { $0.kind == .plan } }
+    var openScalePlans: [OCProviderBalance] { flatPlans.filter(\.isOpenScalePlan) }
     var credits: [OCProviderBalance] { balances.filter { $0.kind != .plan } }
+
+    /// The worker placement switch appears only when the fallback plugin exposes the setting and two OpenScale plans are connected.
+    func offersWorkerPlacement(fallbacks: OCFallbackSettings?, fresh: Bool) -> Bool {
+        fresh && fallbacks?.placeOpenScaleWorkers != nil && openScalePlans.count >= 2
+    }
 
     /// The closest known window for each independent allowance. Equal readings keep the first in detail order.
     func summary(accountNames: OCClaudeAccountNames? = nil, now: Date = .now, remaining: Bool = false) -> String? {

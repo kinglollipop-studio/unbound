@@ -58,6 +58,8 @@ private struct OCUsageForm: View {
     @State private var fallbackFresh = false
     @State private var copyChecked = false
     @State private var alerts = true
+    @State private var placementOverride: Bool?
+    @State private var placementError: String?
     @State private var missing = false
     @State private var saving = false
     @State private var reads = OCUsagePage.Reads()
@@ -165,6 +167,26 @@ private struct OCUsageForm: View {
                             OCFlatPlanUsageCard(balance: plan, fresh: limitsFresh)
                         } else {
                             OCProviderUsageGroupCard(group: group, fresh: limitsFresh)
+                        }
+                    }
+                    if limits.offersWorkerPlacement(fallbacks: fallbacks, fresh: fallbackFresh) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            OCSettingsGroup {
+                                OCSettingsSwitch(title: String(localized: "Use the other plan when one is full"),
+                                                 note: String(localized: "New workers only, running ones stay where they are."),
+                                                 isOn: Binding {
+                                                     placementOverride ?? fallbacks?.placeOpenScaleWorkers ?? false
+                                                 } set: { setPlacement($0) },
+                                                 id: "usage.placeOpenScaleWorkers")
+                                    .disabled(!fallbackFresh || saving)
+                            }
+                            if let placementError {
+                                Label(placementError, systemImage: "exclamationmark.triangle")
+                                    .font(.footnote).foregroundStyle(palette.warn)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.horizontal, 14)
+                                    .accessibilityIdentifier("usage.placeOpenScaleWorkers.error")
+                            }
                         }
                     }
                     if !limits.plans.isEmpty, let checked = limits.checkedAt {
@@ -318,15 +340,33 @@ private struct OCUsageForm: View {
         save { fallbacks = try await OCFallbackClient(api: api).setPlanLimit(choice, after: current, directory: directory) }
     }
 
-    private func save(_ work: @escaping () async throws -> Void, undo: @escaping () -> Void = {}) {
+    private func setPlacement(_ on: Bool) {
+        guard fallbackFresh, !saving, let current = fallbacks, let offered = current.placeOpenScaleWorkers, offered != on else { return }
+        placementOverride = on
+        placementError = nil
+        save {
+            fallbacks = try await OCFallbackClient(api: api).setOpenScalePlacement(on, after: current, directory: directory)
+            placementOverride = nil
+            placementError = nil
+        } undo: {
+            placementOverride = nil
+        } failed: { message in
+            placementError = message
+        }
+    }
+
+    private func save(_ work: @escaping () async throws -> Void, undo: @escaping () -> Void = {},
+                      failed: @escaping (String) -> Void = { _ in }) {
         saving = true
         // A read that began before a save could bring back the old choice.
         reads = OCUsagePage.Reads()
         error = nil
         Task {
             do { try await work() } catch {
+                let message = error.localizedDescription
                 undo()
-                self.error = error.localizedDescription
+                failed(message)
+                self.error = message
             }
             saving = false
         }
