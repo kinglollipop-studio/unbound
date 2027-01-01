@@ -12,7 +12,10 @@ final class DirectOpenCodeTests: XCTestCase {
     }
 
     private func capture(_ name: String) {
-        let item = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        // The unfolded Duo lives on the inner display; the main screen can be the folded one.
+        let screenshot = ProcessInfo.processInfo.environment["OC_TEST_DUO_UNFOLDED"] == "1"
+            ? layoutWindow.screenshot() : XCUIScreen.main.screenshot()
+        let item = XCTAttachment(screenshot:screenshot)
         item.name = name
         item.lifetime = .keepAlways
         add(item)
@@ -2009,7 +2012,7 @@ final class DirectOpenCodeTests: XCTestCase {
             XCTFail("\(name): the message is not in the open. It is at \(last), the header at \(header) and the message box at \(box).")
             throw Failure.missing
         }
-        app.coordinate(withNormalizedOffset: .zero)
+        layoutWindow.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: place.minX + 60, dy: place.midY)).press(forDuration: 0.9)
         guard app.buttons["message.copy"].firstMatch.waitForExistence(timeout: 8) else {
             capture("no menu " + name)

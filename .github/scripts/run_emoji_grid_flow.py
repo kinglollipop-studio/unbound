@@ -124,8 +124,8 @@ def main():
         }
         if args.kind == "duo":
             environment["OC_TEST_DUO_UNFOLDED"] = "1"
-        if args.kind in ("duo", "ipad"):
-            environment["OC_TEST_WIDE"] = "2" if args.kind == "duo" else "1"
+        if args.kind == "duo":
+            environment["OC_TEST_WIDE"] = "2"
         run_test(args.manifest, args.device, workspace, environment, args.kind)
 
 
