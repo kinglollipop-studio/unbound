@@ -663,17 +663,25 @@ struct OCLearnGuidesFlow: View {
         if let call = workspace.voice {
             if call.phase == .live || phase == .live { liveVoiceSeen = true }
             if call.transcript.hasSpokenReply { heardSpokenReply = true }
+            let replied = OCLearnFlowDecision.liveVoiceAnswered(
+                liveVoiceSeen: liveVoiceSeen, heardSpokenReply: heardSpokenReply,
+                hasSpokenReply: call.transcript.hasSpokenReply)
             // A call that stops with an error stays in the workspace until it is
-            // put away. Step the guide back in with the reason instead of hiding it forever.
+            // put away. Step the guide back in with the reason instead of hiding it
+            // forever, unless the answer was already spoken.
             if call.phase == .unavailable || (call.phase == .ended && call.issue != nil) {
                 liveVoiceSeen = false
                 heardSpokenReply = false
                 workspace.dismissVoice()
-                fail(String(localized: "Live voice stopped before it could answer. Check your OpenAI connection and microphone, then try again."))
+                if replied {
+                    markDone("voice")
+                    setStep(1, for: "voice")
+                } else {
+                    fail(String(localized: "Live voice stopped before it could answer. Check your OpenAI connection and microphone, then try again."))
+                }
                 return
             }
             if call.phase == .ended {
-                let replied = liveVoiceSeen && (heardSpokenReply || call.transcript.hasSpokenReply)
                 liveVoiceSeen = false
                 heardSpokenReply = false
                 workspace.dismissVoice()
@@ -686,7 +694,9 @@ struct OCLearnGuidesFlow: View {
                 return
             }
         } else if phase == nil, liveVoiceSeen {
-            let replied = heardSpokenReply
+            let replied = OCLearnFlowDecision.liveVoiceAnswered(
+                liveVoiceSeen: liveVoiceSeen, heardSpokenReply: heardSpokenReply,
+                hasSpokenReply: false)
             liveVoiceSeen = false
             heardSpokenReply = false
             if replied {

@@ -635,6 +635,9 @@ final class OCWorkspace {
     @ObservationIgnored private var unreadSidebarIDs = Set<String>()
     @ObservationIgnored var unreadWrites: [String: (key: UUID, task: Task<Void, Error>)] = [:]
     private(set) var hasDirectorySnapshot = false
+    /// What the first finished directory read saw. Held for this connection so
+    /// a dropped stream or cancelled read never decides first-run setup again.
+    private(set) var firstDirectoryRead: OCLearnFirstRead = .pending
 
     /// A conversation is open or saved in this workspace's directory.
     var hasChats: Bool {
@@ -1518,6 +1521,9 @@ final class OCWorkspace {
                     select(row, readMetadata: true)
                 }
                 hasDirectorySnapshot = true
+                if firstDirectoryRead == .pending, !archived {
+                    firstDirectoryRead = hasChats ? .chats : .empty
+                }
                 refreshRootUnread()
                 missed.remove(.list)
                 if error != nil { error = nil }

@@ -170,8 +170,7 @@ public final class OpenCodeApplication {
             untouched: learn.isUntouchedSetup,
             linkActive: incomingLink != nil || link != nil,
             serverActive: server.hasKnownOrConnectingServer || workspace != nil,
-            directoryReadFinished: workspace?.hasDirectorySnapshot == true,
-            hasChats: hasExistingChats)
+            firstRead: workspace?.firstDirectoryRead ?? .pending)
     }
 
     /// The first directory read found chats, so an untouched first-run setup

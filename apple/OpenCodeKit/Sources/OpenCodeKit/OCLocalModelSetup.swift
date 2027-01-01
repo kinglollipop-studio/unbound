@@ -3,6 +3,9 @@ import SwiftUI
 /// The same setup is used from Connections and the first conversation.
 struct OCLocalModelSetup: View {
     let models: OCLocalModels
+    /// False while the server is disconnected: actions are disabled, but the
+    /// sheet and the address typed in it stay.
+    var canAct = true
     var use: ((OCModelOption) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
@@ -20,6 +23,11 @@ struct OCLocalModelSetup: View {
             Form {
                 Section {
                     Text("No AI account needed. Use Ollama, LM Studio or oMLX.")
+                    if !canAct {
+                        Text("Reconnect to check or use a model. What you typed is kept.")
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("local-model.disconnected")
+                    }
                 }
                 if busy {
                     Section { ProgressView("Looking for models…").accessibilityIdentifier("local-model.checking") }
@@ -32,6 +40,7 @@ struct OCLocalModelSetup: View {
                                     dismiss()
                                 } label: { modelLabel(model) }
                                 .accessibilityIdentifier("local-model.use." + model.id)
+                                .disabled(!canAct)
                             } else {
                                 modelLabel(model)
                             }
@@ -55,7 +64,7 @@ struct OCLocalModelSetup: View {
                 }
                 Section {
                     Button("Check again", systemImage: "arrow.clockwise") { Task { await check() } }
-                        .disabled(busy)
+                        .disabled(busy || !canAct)
                         .accessibilityIdentifier("local-model.refresh")
                     DisclosureGroup("Add address", isExpanded: $showsAddress) {
                         Picker("Model app", selection: $runtime) {
@@ -72,7 +81,7 @@ struct OCLocalModelSetup: View {
                         Text("Use the address shown in your model app. Your OpenCode server sends chats using this model to that address.")
                             .font(.footnote).foregroundStyle(.secondary)
                         Button("Check and save address") { Task { await checkAddress() } }
-                            .disabled(address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .disabled(!canAct || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             .accessibilityIdentifier("local-model.check-address")
                     }
                     .disabled(busy)

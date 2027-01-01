@@ -654,38 +654,91 @@ struct OCLearnTests {
             replaying: false, isLocal: false) == .goToProvider)
     }
 
-    @Test func firstRunSetupShowsTheNormalAppUntilTheDirectoryReadDecides() {
+    @Test func firstRunSetupShowsTheNormalAppUntilTheFirstFinishedReadDecides() {
         // A truly new person with no server, link or workspace gets the tutorial.
         #expect(OCLearnFlowDecision.setupScreen(
             showsSetup: true, untouched: true, linkActive: false, serverActive: false,
-            directoryReadFinished: false, hasChats: false) == .tutorial)
+            firstRead: .pending) == .tutorial)
         // A pairing link, saved server, Mac engine start or connect still
         // resolving its first directory read never brings up the tutorial.
         #expect(OCLearnFlowDecision.setupScreen(
             showsSetup: true, untouched: true, linkActive: true, serverActive: false,
-            directoryReadFinished: false, hasChats: false) == .app)
+            firstRead: .pending) == .app)
         #expect(OCLearnFlowDecision.setupScreen(
             showsSetup: true, untouched: true, linkActive: false, serverActive: true,
-            directoryReadFinished: false, hasChats: false) == .app)
+            firstRead: .pending) == .app)
+        // The first finished read decides once and is held for that server:
+        // chats finish setup outside the tutorial; an empty server shows the
+        // tutorial, and neither decision is recomputed from transient state.
         #expect(OCLearnFlowDecision.setupScreen(
             showsSetup: true, untouched: true, linkActive: false, serverActive: true,
-            directoryReadFinished: false, hasChats: true) == .app)
-        // The first finished read decides: chats finish setup outside the
-        // tutorial; an empty server shows the tutorial.
+            firstRead: .chats) == .finishOutsideTutorial)
         #expect(OCLearnFlowDecision.setupScreen(
             showsSetup: true, untouched: true, linkActive: false, serverActive: true,
-            directoryReadFinished: true, hasChats: true) == .finishOutsideTutorial)
-        #expect(OCLearnFlowDecision.setupScreen(
-            showsSetup: true, untouched: true, linkActive: false, serverActive: true,
-            directoryReadFinished: true, hasChats: false) == .tutorial)
-        // A tutorial already moved through, paused/resumed or replayed stays.
+            firstRead: .empty) == .tutorial)
+        // A tutorial already moved through, paused/resumed or replayed stays,
+        // even on a server whose first read found chats.
         #expect(OCLearnFlowDecision.setupScreen(
             showsSetup: true, untouched: false, linkActive: false, serverActive: true,
-            directoryReadFinished: true, hasChats: true) == .tutorial)
+            firstRead: .chats) == .tutorial)
+        #expect(OCLearnFlowDecision.setupScreen(
+            showsSetup: true, untouched: false, linkActive: false, serverActive: true,
+            firstRead: .empty) == .tutorial)
         // A finished or paused tutorial never replaces the app.
         #expect(OCLearnFlowDecision.setupScreen(
             showsSetup: false, untouched: false, linkActive: false, serverActive: false,
-            directoryReadFinished: false, hasChats: false) == .app)
+            firstRead: .pending) == .app)
+    }
+
+    @Test func localModelFormWithTypedAddressSurvivesADisconnect() {
+        let server = UUID()
+        let address = OCLocalRuntime.address("http://192.0.2.20:11434/v1")
+        #expect(address == "http://192.0.2.20:11434/v1")
+        // The local-model sheet belongs to the connected server. A brief
+        // disconnect keeps the sheet open (and the address typed into it);
+        // only a different server closes it.
+        #expect(!OCLearnFlowDecision.clearsOpenProviderForm(shownOnServer: server, currentServer: server))
+        #expect(OCLearnFlowDecision.clearsOpenProviderForm(shownOnServer: server, currentServer: UUID()))
+        #expect(OCLearnFlowDecision.clearsOpenProviderForm(shownOnServer: server, currentServer: nil))
+    }
+
+    @Test func connectionTaskAlsoRerunsWhenGoingBackToPairing() {
+        let scope = UUID()
+        let onPair = OCLearnFlowDecision.connectionKey(
+            scope: scope, step: "pair", isOnline: true, hasDirectorySnapshot: true,
+            home: "/fixture", isSettingUp: false, isLocal: false)
+        let onNewServer = OCLearnFlowDecision.connectionKey(
+            scope: scope, step: "newServer", isOnline: true, hasDirectorySnapshot: true,
+            home: "/fixture", isSettingUp: false, isLocal: false)
+        #expect(onPair != onNewServer)
+        #expect(OCLearnFlowDecision.connectionKey(
+            scope: nil, step: "pair", isOnline: false, hasDirectorySnapshot: false,
+            home: nil, isSettingUp: false, isLocal: false) == "none")
+    }
+
+    @Test func losingTheServerWhileChoosingAAIReturnsToConnecting() {
+        let server = UUID()
+        #expect(OCLearnFlowDecision.serverLostWhileChoosingProvider(
+            previousServer: server, currentServer: nil, step: "provider"))
+        // A short disconnect keeps the same server and its sheet; it is not a loss.
+        #expect(!OCLearnFlowDecision.serverLostWhileChoosingProvider(
+            previousServer: server, currentServer: server, step: "provider"))
+        // Switching servers or leaving the provider step isn't a lost connection.
+        #expect(!OCLearnFlowDecision.serverLostWhileChoosingProvider(
+            previousServer: server, currentServer: UUID(), step: "provider"))
+        #expect(!OCLearnFlowDecision.serverLostWhileChoosingProvider(
+            previousServer: server, currentServer: nil, step: "pair"))
+    }
+
+    @Test func liveVoiceReplyAlreadyHeardCountsEvenIfTheCallEndsWithAnIssue() {
+        #expect(OCLearnFlowDecision.liveVoiceAnswered(
+            liveVoiceSeen: true, heardSpokenReply: true, hasSpokenReply: false))
+        #expect(OCLearnFlowDecision.liveVoiceAnswered(
+            liveVoiceSeen: true, heardSpokenReply: false, hasSpokenReply: true))
+        #expect(!OCLearnFlowDecision.liveVoiceAnswered(
+            liveVoiceSeen: false, heardSpokenReply: true, hasSpokenReply: true))
+        #expect(!OCLearnFlowDecision.liveVoiceAnswered(
+            liveVoiceSeen: true, heardSpokenReply: false, hasSpokenReply: false))
     }
 
     @Test func anExistingChatIsNotCoveredByAnUntouchedFirstRunTutorial() throws {
