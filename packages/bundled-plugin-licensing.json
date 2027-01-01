@@ -34,12 +34,12 @@
       "bundleSHA256": "6c2f88f5125831ad36d33ebcf9ceb1a0def1769307748cc0cee1fed8ffa54eb2"
     },
     "limits": {
-      "version": "0.2.3",
+      "version": "0.2.4",
       "license": "MIT",
       "approval": "existing",
       "imports": "settled",
       "reviewedArchiveSHA256": "d3365fe38c25a2bbaf23aee82addf0342c75dd37e1b2dfbde56ae3b4a91e8171",
-      "bundleSHA256": "6dcc33859b600362defef8c0f16183351f10e76829bc922f1c1673b72ad15d88"
+      "bundleSHA256": "3bd06b1d3b3aa8d6fb3248a68e682ced5c8e016e25751c103b3338b58454ff33"
     },
     "onscreen": {
       "version": "0.2.29",

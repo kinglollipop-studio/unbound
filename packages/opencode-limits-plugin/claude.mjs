@@ -13,6 +13,33 @@ const absolute = (value) => {
   return isAbsolute(value) ? resolve(value) : undefined
 }
 
+const mergeOverlay = (base, overlay) => {
+  const merged = {}
+  for (const layer of [base, overlay]) {
+    if (!layer || typeof layer !== "object" || Array.isArray(layer)) continue
+    for (const [key, value] of Object.entries(layer)) {
+      if (value === undefined) continue
+      if (value === null) delete merged[key]
+      else merged[key] = value
+    }
+  }
+  return merged
+}
+
+export function effectiveClaudeModel(model, variant) {
+  if (!model || typeof model !== "object") return null
+  const name = typeof variant === "string" && variant && variant !== "default" ? variant : undefined
+  const selected = name && Array.isArray(model.variants)
+    ? model.variants.find((item) => item?.id === name)
+    : undefined
+  return {
+    ...model,
+    settings: mergeOverlay(model.settings, selected?.settings),
+    headers: mergeOverlay(model.headers, selected?.headers),
+    body: mergeOverlay(model.body, selected?.body),
+  }
+}
+
 export function subscriptionRoute(provider) {
   const { settings, headers, body } = provider ?? {}
   return Boolean(provider) && !settings?.apiKey && !settings?.authToken && !settings?.baseURL &&

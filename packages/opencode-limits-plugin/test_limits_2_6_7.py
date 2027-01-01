@@ -22,6 +22,7 @@ export default { id: "test.probe", async setup(ctx) {
   await ctx.experimental.push.hook("send", (e) => { if (e.type === "plugin") fs.appendFileSync(dir + "/push.jsonl", JSON.stringify({ id: e.id, title: e.title, body: e.body, sessionID: e.sessionID }) + "\n"); e.skip = true })
   await ctx.session.hook("experimental.ws.handshake", (e) => { e.url = state().chatgpt.replace("http", "ws") + "/responses" }, { providerID: "openai" })
   await ctx.session.hook("model.request", (e) => { e.baseURL = state().chatgpt }, { providerID: "openai" })
+  for (const providerID of ["openscale-plan", "openscale-plan-2"]) await ctx.session.hook("model.request", (e) => { e.baseURL = state().chatgpt + "/v1" }, { providerID })
   if (state().alone) return
   await ctx.rpc.register({ id: "unbound.proactive", methods: { getBackground: { input: o, output: o } }, events: {} }, { getBackground: async () => ({ quietNow: state().quiet, settings: { timeZone: "America/New_York" } }) })
   await ctx.rpc.register({ id: "unbound.fallback", methods: { getPauses: { input: o, output: o } }, events: {} }, { getPauses: async () => ({ pauses: state().pauses }) })
@@ -35,6 +36,7 @@ class Services:
         self.percent, self.reply, self.reads, self.sockets, self.usage, self.refusal = 40, None, 0, 0, 200, None
         self.week = int(time.time()) + 3 * 86400
         self.pace_prompts, self.pace_results = {}, {}
+        self.plan_delay = 0.35
         owner = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -78,9 +80,13 @@ class Services:
                     text = "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in owner.events()[1:])
                     return self.answer(200, text.encode(), "text/event-stream", {"x-codex-primary-used-percent": str(owner.reply or owner.percent), "x-codex-primary-window-minutes": "10080", "x-codex-primary-reset-at": str(owner.week)})
                 if owner.refusal and body.get("tools"): return self.answer(429, owner.refusal)
-                delta, finish = owner.pace_turn(body) or ({"content": "Fine"}, "stop")
+                plan = "deepseek" in str(body.get("model", ""))
+                if plan: time.sleep(owner.plan_delay)
+                delta, finish = owner.pace_turn(body) or ({"content": "Plan reply" if plan else "Fine"}, "stop")
                 chunks = ({"delta": {"role": "assistant", **delta}, "finish_reason": None}, {"delta": {}, "finish_reason": finish})
-                self.answer(200, ("".join(f"data: {json.dumps({'id': 'x', 'object': 'chat.completion.chunk', 'created': 1, 'model': 'm', 'choices': [{'index': 0, **chunk}]})}\n\n" for chunk in chunks) + "data: [DONE]\n\n").encode(), "text/event-stream")
+                usage = {"prompt_tokens": 1_000_000, "completion_tokens": 200_000, "total_tokens": 1_200_000, "prompt_tokens_details": {"cached_tokens": 500_000}} if plan else None
+                payload = "".join(f"data: {json.dumps({'id': 'x', 'object': 'chat.completion.chunk', 'created': 1, 'model': body.get('model', 'm'), 'choices': [{'index': 0, **chunk}], **({'usage': usage} if usage and chunk.get('finish_reason') else {})})}\n\n" for chunk in chunks) + "data: [DONE]\n\n"
+                self.answer(200, payload.encode(), "text/event-stream")
 
         class Server(socketserver.ThreadingTCPServer): daemon_threads = True
         server = Server(("127.0.0.1", 0), Handler)
@@ -165,10 +171,11 @@ def until(test, seconds=12):
 def scenario(opencode, alone=False):
     services = Services()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as raw:
-        root = Path(raw).resolve(); folders = [root / "one", root / "two"]; home, probe, plugin = root / "home", root / "probe", root / "plugin"
-        for path in (*folders, home / ".config/opencode", home / ".local/share/opencode", root / "tmp", probe, plugin): path.mkdir(parents=True)
+        root = Path(raw).resolve(); folders = [root / "one", root / "two"]; home, probe, plugin, usage = root / "home", root / "probe", root / "plugin", root / "usage"
+        for path in (*folders, home / ".config/opencode", home / ".local/share/opencode", root / "tmp", probe, plugin, usage): path.mkdir(parents=True)
         secure = SecureCredits(root / "tls")
-        for name in ("package.json", "readers.mjs", "claude.mjs", "routerplus.mjs", "pace.mjs"): (plugin / name).write_text((HERE / name).read_text())
+        for name in ("package.json", "readers.mjs", "claude.mjs", "routerplus.mjs", "pace.mjs", "plan-usage.mjs"): (plugin / name).write_text((HERE / name).read_text())
+        for name in ("package.json", "index.mjs", "count.mjs", "prices.mjs"): (usage / name).write_text((HERE.parent / "opencode-usage-plugin" / name).read_text())
         credits_source = (HERE / "provider-credits.mjs").read_text()
         credits_old = "export function createCredits({ fetchImpl = fetch, now = Date.now } = {}) {"
         assert credits_source.count(credits_old) == 1, credits_old
@@ -192,7 +199,19 @@ def scenario(opencode, alone=False):
         paid = {"package": "@opencode/ai/providers/openai-compatible", "settings": {"baseURL": services.address + "/v1", "apiKey": "fixture"}, "models": {"m": {"name": "Paid", "capabilities": {"tools": True}}}}
         https = {"package": "@opencode/ai/providers/openai-compatible", "settings": {"baseURL": "https://custom-https.example/v1", "apiKey": "fixture-https-key"}, "models": {"m": {"name": "Secure", "capabilities": {"tools": True}}}}
         remote_http = {"package": "@opencode/ai/providers/openai-compatible", "settings": {"baseURL": "http://remote.example/v1", "apiKey": "fixture-remote-key"}, "models": {"m": {"name": "Remote", "capabilities": {"tools": True}}}}
-        (home / ".config/opencode/opencode.json").write_text(json.dumps({"plugins": [f"file://{plugin}", f"file://{probe}"], "model": "openai/gpt-6.3-astra", "experimental": {"codemode": True}, "providers": {"paid": paid, "remote-http": remote_http, "custom-https": https, **({"openai": {"settings": {"transport": "http"}}} if alone else {})}}))
+        deepseek = "deepseek/deepseek-v4.1-flash"
+        plan_model = {"modelID": deepseek, "name": "DeepSeek", "cost": {"input": 0.06, "output": 0.24, "cache": {"read": 0.003}}, "capabilities": {"tools": True}}
+        plan_providers = {
+            name: {"name": label, "package": "@opencode/ai/providers/openai-compatible",
+                   "settings": {"baseURL": "https://api.openscale.so/v1", "apiKey": key},
+                   "models": {deepseek: json.loads(json.dumps(plan_model))}}
+            for name, label, key in (("openscale-plan", "OpenScale Unlimited", "sk-openscale-plan-fixture"),
+                                     ("openscale-plan-2", "OpenScale 2", "sk-openscale-plan-fixture-2"))
+        }
+        def config_text(extra=None):
+            providers = {"paid": paid, "remote-http": remote_http, "custom-https": https, **(extra or {})}
+            return json.dumps({"plugins": [f"file://{plugin}", f"file://{usage}", f"file://{probe}"], "model": "openai/gpt-6.3-astra", "experimental": {"codemode": True}, "providers": providers})
+        (home / ".config/opencode/opencode.json").write_text(config_text({"openai": {"settings": {"transport": "http"}}} if alone else None))
         with socket.socket() as s: s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
         env = {"PATH": os.environ["PATH"], "HOME": str(home), "TMPDIR": str(root / "tmp"), "OPENCODE_PASSWORD": "fixture-only", "OPENCODE_CLAUDE_PATH": str(root / "claude"), "NODE_EXTRA_CA_CERTS": secure.cert, "OPENCODE_DISABLE_AUTOUPDATE": "1", "OPENCODE_DISABLE_MODELS_FETCH": "1"}
         start = lambda: subprocess.Popen([opencode, "serve", "--hostname", "127.0.0.1", "--port", str(port)], cwd=folders[0], env=env, stdout=(root / "out").open("a"), stderr=subprocess.STDOUT)
@@ -205,10 +224,14 @@ def scenario(opencode, alone=False):
             except urllib.error.HTTPError as error: return {"error": error.read().decode()[:300]}
             except OSError as error: return {"error": str(error)}
         rpc = lambda method, body=None, folder=folders[0]: (call("POST", f"/api/rpc/unbound.limits/{method}?location[directory]={folder}", {"input": body or {}}) or {}).get("output") or {}
+        usage_rpc = lambda method, body=None, folder=folders[0]: (call("POST", f"/api/rpc/unbound.usage/{method}?location[directory]={folder}", {"input": body or {}}) or {}).get("output") or {}
         limits = lambda **more: rpc("getLimits", {"provider": "openai", "model": "gpt-6.3-astra", **more})
         phone = lambda: [json.loads(line) for line in (probe / "push.jsonl").read_text().splitlines()] if (probe / "push.jsonl").exists() else []
         titles = lambda: [alert["title"] for alert in phone()]
         messages = lambda sid: call("GET", f"/api/session/{sid}/message")["data"][::-1]
+
+        def plan_rows():
+            return {row["provider"]: row for row in rpc("listLimits", {"fresh": True, "timeZone": "America/New_York"}).get("balances", []) if row.get("provider", "").startswith("openscale-plan")}
 
         def chat(provider="openai", model="gpt-6.3-astra", folder=folders[0], **more):
             return call("POST", "/api/session", {"title": "Test", "location": {"directory": str(folder)}, "model": {"providerID": provider, "id": model}, **more})["data"]["id"]
@@ -276,9 +299,46 @@ def scenario(opencode, alone=False):
             check("quiet hours hold the 100% alert", full["reached"] is True and full["resetAt"] == services.week * 1000 and len(phone()) == 1, [full, titles()])
             tell(quiet=False)
             check("it goes out afterwards", until(lambda: titles()[1:] == ["ChatGPT is used up"]), titles())
-            process.terminate(); process.wait(10); process = start()
+            process.terminate(); process.wait(10)
+            if not alone:
+                (home / ".config/opencode/opencode.json").write_text(config_text(plan_providers))
+            process = start()
             until(lambda: limits().get("reached") is True, 40); time.sleep(5)
             check("a restart doesn't repeat alerts", len(phone()) == 2, titles())
+            if not alone:
+                plan_chat = chat("openscale-plan", deepseek)
+                history_chat = chat("openscale-plan", deepseek)
+                until(lambda: rpc("listLimits", {"fresh": True, "timeZone": "America/New_York"}).get("balances"), 20)
+                answer = ask(plan_chat, "run on the flat plan")
+                check("a flat plan answers through its provider", "Plan reply" in answer, answer)
+                now = int(time.time() * 1000)
+                def old_message(mid, at, tokens):
+                    return {"id": mid, "type": "assistant", "model": {"providerID": "openscale-plan", "id": deepseek}, "tokens": tokens,
+                            "time": {"created": at, "firstToken": at + 9000, "completed": at + 9100}}
+                imported = usage_rpc("importHistory", {"sessionID": history_chat, "messages": [
+                    old_message("msg_plan_week", now - 3 * 86400000, {"input": 500_000, "output": 0, "reasoning": 0, "cache": {"read": 0, "write": 0}}),
+                    old_message("msg_plan_old", now - 8 * 86400000, {"input": 9_000_000, "output": 0, "reasoning": 0, "cache": {"read": 0, "write": 0}}),
+                ]})
+                check("older flat-plan history comes in through the usage RPC", imported.get("ok") is True, imported)
+                until(lambda: (plan_rows().get("openscale-plan") or {}).get("usage", {}).get("last7Days", {}).get("answers") == 2, 20)
+                rows = plan_rows()
+                print("PLAN ROWS " + json.dumps(rows), flush=True)
+                check("flat plans show server-counted use and wait after a restart",
+                      set(rows) == {"openscale-plan", "openscale-plan-2"}
+                      and rows["openscale-plan"]["usage"]["counted"] == "server"
+                      and rows["openscale-plan"]["usage"]["timeZone"] == "America/New_York"
+                      and rows["openscale-plan"]["usage"]["today"]["answers"] == 1
+                      and rows["openscale-plan"]["usage"]["today"]["tokens"] > 0
+                      and rows["openscale-plan"]["usage"]["today"]["costUsd"] > 0
+                      and rows["openscale-plan"]["usage"]["last7Days"]["answers"] == 2
+                      and rows["openscale-plan"]["usage"]["last7Days"]["tokens"] == rows["openscale-plan"]["usage"]["today"]["tokens"] + 500_000
+                      and rows["openscale-plan"]["usage"]["wait"]["samples"] == 1
+                      and rows["openscale-plan"]["usage"]["wait"]["minutes"] == 15
+                      and 200 <= rows["openscale-plan"]["usage"]["wait"]["averageMs"] <= 5000
+                      and rows["openscale-plan-2"]["usage"]["today"] == {"answers": 0, "tokens": 0, "costUsd": 0}
+                      and rows["openscale-plan-2"]["usage"]["last7Days"] == {"answers": 0, "tokens": 0, "costUsd": 0}
+                      and "wait" not in rows["openscale-plan-2"]["usage"],
+                      rows)
             tell(pauses=[{"provider": "openai", "state": "waiting"}]); time.sleep(1); tell(pauses=[])
             services.week += 7 * 86400; read(1)
             check("a reset is announced", until(lambda: len(phone()) == 3) and phone()[2]["title"] == "ChatGPT is available again" and "carried on" in phone()[2]["body"], phone())
@@ -297,10 +357,10 @@ def scenario(opencode, alone=False):
 
             services.refusal = {"error": {"type": "insufficient_quota", "code": "insufficient_quota", "message": "You exceeded your current quota"}}
             before = len(phone()); paid_chat = chat("paid", "m"); ask(paid_chat); services.refusal = None; time.sleep(1.5)
-            listed = rpc("listLimits", {"fresh": True})
+            listed = rpc("listLimits", {"fresh": True, "timeZone": "America/New_York"})
             check("an API key isn't shown as a plan", [row["provider"] for row in listed["providers"]] == ["openai"] and len(phone()) == before, listed)
             balances = {row["provider"]: row for row in listed.get("balances", [])}
-            check("a local provider costs nothing and gets no balance row", "paid" not in balances and set(balances) == {"remote-http", "custom-https"}, listed.get("balances"))
+            check("a local provider costs nothing and gets no balance row", "paid" not in balances and set(balances) == {"remote-http", "custom-https", "openscale-plan", "openscale-plan-2"}, listed.get("balances"))
             check("a public non-HTTPS provider gets a plain not-offered row", balances["remote-http"]["kind"] == "not-offered" and balances["remote-http"]["note"] and balances["remote-http"]["checkedAt"], balances.get("remote-http"))
             secure_row = balances.get("custom-https", {})
             check("an HTTPS API-key provider shows its credit balance", secure_row.get("kind") == "credit" and secure_row.get("balance") == {"left": 8.42, "currency": "USD"} and secure_row.get("state") == "ok" and secure_row.get("checkedAt") and secure.authorization == "Bearer fixture-https-key", [secure_row, secure.authorization, secure.requests])

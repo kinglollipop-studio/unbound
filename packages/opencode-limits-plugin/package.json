@@ -1,6 +1,6 @@
 {
   "name": "@unbound/opencode-limits",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Shows subscription limits and API credit balances, and alerts at 95% and 100%, on stock OpenCode 2.6.7.",
   "type": "module",
   "main": "./index.mjs",
@@ -14,6 +14,7 @@
     "pace.mjs",
     "readers.mjs",
     "provider-credits.mjs",
+    "plan-usage.mjs",
     "routerplus.mjs",
     "README.md",
     "LICENSE"

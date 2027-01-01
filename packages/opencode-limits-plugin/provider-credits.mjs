@@ -431,6 +431,12 @@ async function credentialOf(ctx, provider) {
   return null
 }
 
+/** Providers that are OpenScale Unlimited flat plans, by provider id or plan key shape. */
+export async function planProviderIDs(ctx, { exclude = new Set() } = {}) {
+  const targets = await creditTargets(ctx, { exclude })
+  return targets.filter(isOpenScalePlan).map((target) => target.provider)
+}
+
 export async function creditTargets(ctx, { exclude = new Set() } = {}) {
   const [providers, integrations] = await Promise.all([
     ctx.provider.list().then(rows, () => []),
@@ -607,6 +613,25 @@ export function createCredits({ fetchImpl = fetch, now = Date.now } = {}) {
     return targets.map((target) => viewOf(target, entries.get(fingerprintOf(target))))
   }
 
+  /** Whether one provider is a flat plan, waiting for its first probe if it hasn't finished. */
+  async function planStatus(ctx, provider, { exclude = new Set() } = {}) {
+    if (!provider) return false
+    const targets = await creditTargets(ctx, { exclude }).catch(() => [])
+    const target = targets.find((item) => item.provider === provider)
+    if (!target) return false
+    const fingerprint = fingerprintOf(target)
+    let entry = entries.get(fingerprint)
+    if (!entry || entry.fingerprint !== fingerprint) {
+      entry = baselineEntry(target, clock())
+      entries.set(fingerprint, entry)
+    }
+    if (entry.source === "pending" && entry.result?.kind === "unknown") {
+      await refresh(target, fingerprint)
+      entry = entries.get(fingerprint) ?? entry
+    }
+    return entry.result?.kind === "plan"
+  }
+
   function forget(provider) {
     if (!provider) return
     const prefix = providerPrefix(provider)
@@ -621,5 +646,5 @@ export function createCredits({ fetchImpl = fetch, now = Date.now } = {}) {
     }
   }
 
-  return { list, forget }
+  return { list, forget, planStatus }
 }

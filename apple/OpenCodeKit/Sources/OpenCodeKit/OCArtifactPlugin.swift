@@ -14,7 +14,7 @@ struct OCPluginBundle: Sendable {
         var version: String {
             switch self {
             case .artifacts: "0.3.10"
-            case .limits: "0.2.3"
+            case .limits: "0.2.4"
             case .onscreen: "0.2.29"
             case .proactive: "0.7.10"
             case .fallback: "0.2.16"
