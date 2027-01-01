@@ -107,16 +107,31 @@ struct OCArtifactSourceReaderTests {
     }
 
     @Test func oneMinifiedLineUsesTheSameReaderWithoutChangingBytes() throws {
-        // Do not force layout of this huge single paragraph in the normal test suite.
-        let reader = makeReader(try Self.preview(OCArtifactSourceFixture.minified))
+        let preview = try Self.preview(OCArtifactSourceFixture.minified)
+        let start = ContinuousClock.now
+        let reader = makeReader(preview)
+        layout(reader)
+        let elapsed = start.duration(to: .now)
         let view = try textView(reader)
+
+        #expect(elapsed < .milliseconds(500), "Minified single-line source took \(elapsed) to open and lay out.")
         #expect(Data(string(view).utf8) == Data(OCArtifactSourceFixture.minified.utf8))
+        #expect(view.textLayoutManager != nil)
+        #expect(view.isSelectable && !view.isEditable)
         #if os(macOS)
-        #expect(view.textContainer?.widthTracksTextView == true)
+        let container = try #require(view.textContainer)
+        #expect(container.widthTracksTextView)
+        let expectedWidth = reader.contentSize.width - 2 * view.textContainerInset.width
+        #expect(abs(container.containerSize.width - expectedWidth) <= 1)
+        #expect(view.frame.height > reader.contentSize.height + 740)
         #else
         #expect(view.textContainer.widthTracksTextView)
+        let expectedWidth = reader.bounds.width - reader.textContainerInset.left - reader.textContainerInset.right
+        #expect(abs(view.textContainer.size.width - expectedWidth) <= 1)
+        #expect(reader.contentSize.height > reader.bounds.height + 740)
         #endif
-        #expect(view.textLayoutManager != nil)
+        scroll(reader, to: 740)
+        #expect(abs(offset(reader) - 740) <= 1)
     }
 
     @Test func preservesUTF8CRLFAndTrailingNewline() throws {
