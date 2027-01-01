@@ -18,11 +18,10 @@ final class OCEditorDictationCommit<Kind> {
         guard pending == nil, dictation.busy else { return nil }
         let action = Pending(kind: kind, perform: perform)
         pending = action
-        dictation.send()
-        return Task {
-            await dictation.settled()
-            if pending?.id == action.id { pending = nil }
+        dictation.send { [weak self, id = action.id] in
+            if self?.pending?.id == id { self?.pending = nil }
         }
+        return Task { await dictation.settled() }
     }
 
     func perform() async {

@@ -117,6 +117,14 @@ struct OCKeptRecording: Sendable {
         try? write(data, to: note)
     }
 
+    /// Once the owner chooses on-device transcription, recovery must not upload this recording.
+    func choosingDeviceDictation() throws -> Self {
+        var saved = try JSONDecoder().decode(Note.self, from: Data(contentsOf: note))
+        saved.dictation = .apple
+        try write(JSONEncoder().encode(saved), to: note)
+        return Self(id: id, place: place, dictation: .apple, folder: folder)
+    }
+
     /// The audio, and where the part that isn't in the draft starts.
     func read() -> (pcm: Data, shown: Int, replay: Replay?)? {
         guard let pcm = try? Data(contentsOf: audio),

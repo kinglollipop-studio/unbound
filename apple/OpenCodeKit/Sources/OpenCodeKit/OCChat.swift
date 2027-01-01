@@ -809,7 +809,7 @@ struct OCChat: View {
     private var importing: Bool { thread.importing }
     private var canSubmit: Bool {
         (thread.canSend || dictating && thread.dictation.canSend && !thread.waitingForTranscript(in: thread.composer))
-            && !importing && !thread.dictation.sending
+            && !importing && !thread.dictation.sending && !thread.dictation.control.stopAfterCapture
     }
 
     private func answering(_ typing: Bool) {
@@ -3047,7 +3047,7 @@ struct OCChat: View {
                           context: thread.id, enabled: isVisible && workspace.voice?.hasMicrophone != true &&
                           !importing && !filePicker && !photoPicker && app.sheet == nil,
                           visible: isVisible, destination: dictationDestination,
-                          canStart: { !workspace.editorHoldsMicrophone }, onStart: {
+                          canStart: { !workspace.editorHoldsMicrophone }, quietStops: true, onStart: {
             workspace.dictate(into: dictationDestination, in: thread)
         })
             .accessibilityIdentifier("conversation.dictation")
@@ -3181,7 +3181,8 @@ struct OCChat: View {
             Button { submit() } label: { sendMark("arrow.up") }
                 .buttonStyle(.plain).disabled(!canSubmit)
                 .opacity(canSubmit ? 1 : 0.45)
-                .accessibilityLabel("Send").accessibilityHint(dictating ? "Finishes dictation, then sends." : "")
+                .accessibilityLabel(thread.dictation.sending ? "Waiting to send" : "Send")
+                .accessibilityHint(dictating && !thread.dictation.sending ? "Finishes dictation, then sends." : "")
                 .accessibilityIdentifier("conversation.send")
                 // With two conversations side by side, the keys belong to the one being written in.
                 .keyboardShortcut(focused || workspace.shownOrigin == nil ? KeyboardShortcut(.return, modifiers:.command) : nil)
@@ -3211,7 +3212,7 @@ struct OCChat: View {
             || workspace.permissionNotice != nil || workspace.repositoryNotices[thread.id] != nil
             || (isVisible && thread.artifactDraftNotice != nil) || thread.pendingDelivery?.isCommand == true
             || thread.waitingDeliveries.contains(where: \.isCommand)
-            || thread.dictation.isSlow
+            || thread.dictation.isSlow || thread.dictation.sending
             || (isVisible && (thread.messageDeletions.undo != nil || thread.messageDeletions.issue != nil))
     }
 
@@ -3323,7 +3324,9 @@ struct OCChat: View {
                 OCWaitingMessages(messages: commands,
                                   send: thread.canSendWaiting && thread.waitingDeliveries.first?.isCommand == true ? { thread.sendWaiting() } : nil)
             }
-            if thread.dictation.isSlow { OCSlowDictation().padding(.horizontal, 9).padding(.top, 5) }
+            if thread.dictation.isSlow || thread.dictation.sending {
+                OCSlowDictation(sending: thread.dictation.sending).padding(.horizontal, 9).padding(.top, 5)
+            }
             if thread.dictation.control.canRetry, thread.dictation.issue == nil {
                 OCDictationKeptBar(dictation: thread.dictation, enabled: isVisible, retry: {
                     guard isVisible, !workspace.editorHoldsMicrophone else { return }
@@ -3633,6 +3636,7 @@ struct OCChat: View {
     }
 
     private func submit() {
+        thread.dictation.discardQuietTake()
         guard canSubmit else { return }
         OCTap.light()
         waitingForHistory = false

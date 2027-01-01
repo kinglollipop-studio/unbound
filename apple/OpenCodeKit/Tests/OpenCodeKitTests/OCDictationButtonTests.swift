@@ -29,7 +29,7 @@ struct OCDictationButtonTests {
     @Test func stopTranscribesForOriginalDraftAndKeepsCurrentEdits() async throws {
         let recorder = StubDictationRecorder()
         let control = OCDictationControl(recorder: recorder)
-        let wave = Data([1, 2, 3])
+        let wave = OCDictationTestAudio.speech()
         control.start(scope: scope, resolve: { model }, transcribe: { audio, selected in
             #expect(audio == OCVoiceWAV.file(wave))
             #expect(selected == model)
@@ -41,11 +41,11 @@ struct OCDictationButtonTests {
 
         control.stop()
         #expect(control.phase == .finishing)
-        #expect(!control.phase.acceptsTap)
+        #expect(control.canStop)
         #expect(recorder.stops == 1)
         recorder.completion?(.success(.init(pcm: wave)))
         #expect(control.phase == .transcribing)
-        #expect(control.phase.acceptsTap)
+        #expect(control.canStop)
         await control.operation?.value
         #expect(control.phase == .idle)
 
@@ -77,7 +77,7 @@ struct OCDictationButtonTests {
         })
         await control.operation?.value
         control.stop()
-        recorder.completion?(.success(.init(pcm: Data([1]))))
+        recorder.completion?(.success(.init(pcm: OCDictationTestAudio.speech())))
         await control.operation?.value
         #expect(control.phase == .idle)
         #expect(control.outcome == nil)
@@ -102,7 +102,7 @@ struct OCDictationButtonTests {
         #expect(control.phase == .recording)
         #expect(control.outcome == nil)
         control.stop()
-        recorder.completion?(.success(.init(pcm: Data([1]))))
+        recorder.completion?(.success(.init(pcm: OCDictationTestAudio.speech())))
         await control.operation?.value
         #expect(control.outcome?.scope == next)
         #expect(control.outcome?.result == .transcript("next draft"))
@@ -110,9 +110,9 @@ struct OCDictationButtonTests {
 
     @Test func liveWordsAppearWhileRecordingAndTheFullRecordingReplacesThem() async throws {
         let recorder = StubDictationRecorder()
-        recorder.audio = Data(count: 32_000)
+        recorder.audio = OCDictationTestAudio.speech(seconds: 1)
         let control = OCDictationControl(recorder: recorder, liveInterval: .milliseconds(5))
-        let complete = Data([1, 2, 3])
+        let complete = OCDictationTestAudio.speech()
         control.start(scope: scope, resolve: { model }, transcribe: { audio, selected in
             #expect(selected == model)
             if audio == OCVoiceWAV.file(complete) { return "Hello there." }
@@ -146,7 +146,7 @@ struct OCDictationButtonTests {
 
     @Test func aLiveClipFinishingAfterStopIsIgnored() async throws {
         let recorder = StubDictationRecorder()
-        recorder.audio = Data(count: 32_000)
+        recorder.audio = OCDictationTestAudio.speech(seconds: 1)
         let control = OCDictationControl(recorder: recorder, liveInterval: .milliseconds(5))
         control.start(scope: scope, resolve: { model }, transcribe: { _, _ in
             control.stop()
@@ -176,7 +176,7 @@ struct OCDictationButtonTests {
             } else {
                 control.stop()
             }
-            recorder.completion?(.success(.init(pcm: Data([1, 2]), issue: issue)))
+            recorder.completion?(.success(.init(pcm: OCDictationTestAudio.speech(), issue: issue)))
             await control.operation?.value
         }
 
@@ -226,7 +226,7 @@ struct OCDictationButtonTests {
             return "Part \(recorder.clips)."
         })
         await control.operation?.value
-        recorder.completion?(.success(.init(pcm: Data(count: 200 * 32_000), issue: .limit)))
+        recorder.completion?(.success(.init(pcm: OCDictationTestAudio.longSpeech(seconds: 200), issue: .limit)))
         await control.operation?.value
         #expect(recorder.clips >= 4)
         let expected = (1...recorder.clips).map { "Part \($0)." }.joined(separator: " ")
@@ -244,7 +244,7 @@ struct OCDictationButtonTests {
             return recorder.clips == 1 ? "First." : "Second."
         })
         await control.operation?.value
-        recorder.completion?(.success(.init(pcm: Data(count: 70 * 32_000))))
+        recorder.completion?(.success(.init(pcm: OCDictationTestAudio.longSpeech(seconds: 70))))
         await control.operation?.value
         #expect(recorder.clips == 4)
         #expect(control.outcome?.result == .failure(OCTranscriptionError.connection.localizedDescription))
@@ -416,7 +416,7 @@ struct OCDictationTests {
     }
 
     @Test(arguments: [true, false]) func reopeningBeforeAnyPauseReplacesThePreviewInsteadOfRepeatingIt(savesPreview: Bool) async throws {
-        let heard = Data(repeating: 1, count: 32_000)
+        let heard = OCDictationTestAudio.speech(seconds: 1)
         let suffix = Data(repeating: 2, count: 6_400)
         recorder.audio = heard
         draft.stores = savesPreview
@@ -449,11 +449,11 @@ struct OCDictationTests {
     }
 
     @Test func reopeningAtTheLastPauseReplacesTheClippedLiveWord() async throws {
-        let speech = Data(repeating: 1, count: 128_000)
+        let speech = OCDictationTestAudio.speech(seconds: 4)
         let pause = Data(repeating: 0, count: 12_800)
         let settledEnd = 134_400
         let settled = speech + pause
-        let nextWord = Data(repeating: 2, count: 32_000)
+        let nextWord = OCDictationTestAudio.speech(seconds: 1, amplitude: 6_000)
         let lastSyllable = Data(repeating: 3, count: 6_400)
         recorder.audio = settled
         var gotSettledSpeech = false
@@ -488,7 +488,7 @@ struct OCDictationTests {
     }
 
     @Test func anEmptyPreviewDoesNotEraseOrCheckpointWordsAlreadyShown() async throws {
-        let heard = Data(repeating: 1, count: 32_000)
+        let heard = OCDictationTestAudio.speech(seconds: 1)
         let more = heard + heard
         recorder.audio = heard
         var emptyPreviews = 0
@@ -513,7 +513,7 @@ struct OCDictationTests {
     }
 
     @Test func aSilentTailShowsAndSavesOnlyTheSettledSpeech() async throws {
-        let speech = Data(repeating: 1, count: 128_000)
+        let speech = OCDictationTestAudio.speech(seconds: 4)
         let pause = Data(repeating: 0, count: 12_800)
         let settledEnd = 134_400 // Latest quiet frame with a quiet frame on either side.
         let firstAudio = speech + pause
@@ -542,7 +542,7 @@ struct OCDictationTests {
     }
 
     @Test func cancelingWithAnUnflushedPreviewSavesItsBoundary() async throws {
-        let heard = Data(repeating: 1, count: 32_000)
+        let heard = OCDictationTestAudio.speech(seconds: 1)
         let first = await startKept()
         let kept = try #require(recorder.kept)
         defer { first.cancel(); kept.remove() }
@@ -584,7 +584,7 @@ struct OCDictationTests {
         #expect(started)
         let lookup = try #require(dictation.control.operation)
         try await wait { resolving }
-        #expect(dictation.control.phase == .transcribing && dictation.control.phase.acceptsTap)
+        #expect(dictation.control.phase == .transcribing && dictation.control.canStop)
 
         dictation.stopTranscribing()
         #expect(!dictation.needsDraft)
@@ -619,7 +619,7 @@ struct OCDictationTests {
     }
 
     private func finish(_ dictation: OCDictation, issue: OCVoiceRecorder.Issue? = nil) async {
-        recorder.completion?(.success(.init(pcm: Data([1, 2]), issue: issue)))
+        recorder.completion?(.success(.init(pcm: OCDictationTestAudio.speech(), issue: issue)))
         await dictation.control.operation?.value
         await dictation.delivery?.value
     }
@@ -775,7 +775,7 @@ struct OCDictationTests {
         dictation.start(scope: scope, to: destination, resolve: { model }, transcribe: { _, _ in "call Dana" })
         await dictation.control.operation?.value
         dictation.send()
-        recorder.completion?(.success(.init(pcm: Data([1, 2]))))
+        recorder.completion?(.success(.init(pcm: OCDictationTestAudio.speech())))
         await dictation.control.operation?.value
         #expect(spoken.state == .finishing)
         let changed = Mutex(false)
@@ -787,7 +787,7 @@ struct OCDictationTests {
     }
 
     @Test func aDraftChangedOffScreenStillGetsTheTranscript() async throws {
-        recorder.audio = Data(count: 32_000)
+        recorder.audio = OCDictationTestAudio.speech(seconds: 1)
         let dictation = await record()
         let deadline = ContinuousClock.now + .seconds(5)
         while draft.text != "Note: call Dana", ContinuousClock.now < deadline {
@@ -801,7 +801,7 @@ struct OCDictationTests {
     }
 
     @Test func correctingTheLiveWordsKeepsRecordingWhatFollows() async throws {
-        recorder.audio = Data(count: 32_000)
+        recorder.audio = OCDictationTestAudio.speech(seconds: 1)
         let dictation = await record { [draft] audio, _ in
             draft.clips.append(audio.count - 44)
             return draft.said
@@ -815,7 +815,7 @@ struct OCDictationTests {
         // Only the second that came after those words is sent.
         draft.said = "tomorrow"
         draft.clips = []
-        recorder.audio = Data(count: 64_000)
+        recorder.audio = OCDictationTestAudio.speech(seconds: 2)
         try await wait { draft.text == "Note: call Dan tomorrow" }
         #expect(draft.clips.allSatisfy { $0 == 32_000 })
         dictation.leave()
@@ -826,7 +826,7 @@ struct OCDictationTests {
     }
 
     @Test func anEditAfterTheLastWordIsNotAFailure() async throws {
-        recorder.audio = Data(count: 32_000)
+        recorder.audio = OCDictationTestAudio.speech(seconds: 1)
         let dictation = await record()
         try await wait { draft.text == "Note: call Dana" }
         dictation.leave()
@@ -846,7 +846,7 @@ struct OCDictationTests {
             return "call Dana"
         }
         dictation.control.stop()
-        recorder.completion?(.success(.init(pcm: Data([1, 2]))))
+        recorder.completion?(.success(.init(pcm: OCDictationTestAudio.speech())))
         #expect(dictation.control.phase == .transcribing)
         dictation.stopTranscribing()
         #expect(dictation.issue != nil)
@@ -896,7 +896,7 @@ struct OCDictationTests {
 
     @Test func aFailingPassageWaitsBeforeAskingAgain() async throws {
         let recorder = StubDictationRecorder()
-        recorder.audio = Data(count: 60 * 32_000)
+        recorder.audio = OCDictationTestAudio.longSpeech(seconds: 60)
         let control = OCDictationControl(recorder: recorder, liveInterval: .milliseconds(50))
         let passageAttempts = Mutex(0)
         let settledCalls = Mutex(0)
@@ -962,7 +962,7 @@ struct OCDictationTests {
         await dictation.control.operation?.value
         #expect(dictation.control.phase == .recording)
         dictation.send()
-        recorder.completion?(.success(.init(pcm: Data([1, 2]))))
+        recorder.completion?(.success(.init(pcm: OCDictationTestAudio.speech())))
         try await wait { dictation.control.phase == .transcribing }
         draftText = "Note: typed more"
         hold.continuation.finish()

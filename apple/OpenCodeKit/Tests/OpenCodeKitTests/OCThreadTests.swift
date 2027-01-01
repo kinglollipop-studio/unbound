@@ -259,7 +259,7 @@ struct OCThreadTests {
         defer { workspace.deactivate() }
         let thread = fixture.thread
         let recorder = StubDictationRecorder()
-        let audio = Data(repeating: 1, count: 32_000)
+        let audio = OCDictationTestAudio.speech(seconds: 1)
         recorder.audio = audio
         thread.dictation = OCDictation(control: OCDictationControl(recorder: recorder, liveInterval: .milliseconds(20)))
         thread.dictation.shows(true, in: UUID()) // The preview waits for the on-screen composer to save.
@@ -327,7 +327,7 @@ struct OCThreadTests {
         let other = try OCSession(raw: ["id": "ses_other", "title": "Other", "location": ["directory": "/fixture/other"]])
         workspace.select(other)
         let complete = try #require(recorder.completion)
-        complete(.success(.init(pcm: Data([1, 2]), issue: action == .interrupted ? .interrupted : nil)))
+        complete(.success(.init(pcm: OCDictationTestAudio.speech(), issue: action == .interrupted ? .interrupted : nil)))
         await thread.dictation.settled()
         try await waitForDeliveryFixture { !thread.sending }
         await workspace.refresh()
@@ -1169,7 +1169,7 @@ struct OCThreadTests {
         thread.reply(to: first)
         thread.reply(to: next)
         let complete = try #require(recorder.completion)
-        complete(.success(.init(pcm: Data([1, 2]))))
+        complete(.success(.init(pcm: OCDictationTestAudio.speech())))
         await thread.dictation.settled()
         try await waitForDeliveryFixture { !thread.sending }
         await workspace.refresh()
@@ -1205,7 +1205,7 @@ struct OCThreadTests {
         #expect(!began && !thread.importing)
 
         let complete = try #require(recorder.completion)
-        complete(.success(.init(pcm: Data([1, 2]))))
+        complete(.success(.init(pcm: OCDictationTestAudio.speech())))
         await thread.dictation.settled()
         try await waitForDeliveryFixture { !thread.hasPendingDelivery }
         // Sending also reads the conversations again. Wait for that before the session closes.
@@ -1233,7 +1233,7 @@ struct OCThreadTests {
         try #require(thread.dictation.control.phase == .recording)
         thread.dictation.send()
         let complete = try #require(recorder.completion)
-        complete(.success(.init(pcm: Data([1, 2]))))
+        complete(.success(.init(pcm: OCDictationTestAudio.speech())))
         try await waitForDeliveryFixture { OCThreadProtocol.receiptGate.withLock { $0 != nil } }
 
         thread.dictation.start(scope: scope, to: destination, resolve: { speech }, transcribe: { _, _ in "Another message." })
@@ -4851,7 +4851,7 @@ struct OCThreadTests {
         await thread.dictation.control.operation?.value
         try #require(thread.dictation.control.phase == .recording)
         thread.dictation.leave()
-        recorder.completion?(.success(.init(pcm: Data([1, 2]))))
+        recorder.completion?(.success(.init(pcm: OCDictationTestAudio.speech())))
         await thread.dictation.settled()
         #expect(thread.dictation.issue != nil && thread.dictation.control.canRetry)
         let kept = try #require(recorder.kept)
@@ -4863,6 +4863,56 @@ struct OCThreadTests {
         #expect(thread.submitDraft().saved)
         #expect(!thread.dictation.control.canRetry)
         #expect(kept.read() == nil)
+    }
+
+    @Test(arguments: ["Send the draft as written.", ""]) @MainActor
+    func sendingDuringQuietDictationDoesNotWaitOrUseItsWords(_ text: String) async throws {
+        let fixture = try makeFixture()
+        defer {
+            cleanup(fixture)
+            OCKeptRecording.removeAll(profile: fixture.profile)
+        }
+        let thread = fixture.thread
+        let recorder = StubDictationRecorder()
+        let control = OCDictationControl(recorder: recorder)
+        thread.dictation = OCDictation(control: control)
+        thread.dictation.shows(true, in: UUID())
+        let scope = OCDictationControl.Scope(server: fixture.client.api.scopeID, directory: thread.directory, context: thread.id)
+        let destination = OCDictation.Destination(
+            text: Binding(get: { thread.composer.text }, set: { thread.composer.text = $0 }),
+            save: { thread.saveDraft() }, send: nil,
+            place: .init(profile: fixture.profile, sessionID: thread.id))
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        thread.composer.text = text
+        thread.dictation.start(scope: scope, to: destination,
+                               resolve: { OCModelReference(providerID: "fixture", modelID: "speech") },
+                               transcribe: { _, _ in
+                                   for await _ in gate.stream {}
+                                   return "late words"
+                               })
+        await control.operation?.value
+        let kept = try #require(recorder.kept)
+        let writer = try #require(kept.writer())
+        let pcm = OCDictationTestAudio.speech()
+        writer.append(pcm)
+        writer.close()
+        control.stop(quietIfShort: true)
+        #expect(control.phase == .idle && !control.canRetry)
+        #expect(kept.read() == nil)
+        recorder.completion?(.success(.init(pcm: pcm)))
+        let background = control.operation
+        let result = thread.submitDraft()
+        #expect(result.saved == !text.isEmpty)
+        #expect(!control.isQuietTake)
+        thread.composer.text = "Next draft"
+        gate.continuation.finish()
+        await background?.value
+        await result.delivery?.value
+        let prompts = OCThreadProtocol.wire.withLock { $0.promptBodies }
+        #expect(prompts.compactMap { $0["text"].string } == (text.isEmpty ? [] : [text]))
+        #expect(thread.composer.text == "Next draft")
+        #expect(thread.dictation.issue == nil)
     }
 
     @MainActor private func makeFixture(enableHold: Bool = false) throws -> Fixture {

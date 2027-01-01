@@ -286,6 +286,7 @@ final class TranscriptionFixture: Sendable {
     let base = "/fixture/xdg/opencode"
     let requests = Mutex<[Request]>([])
     let cancelledUploads = Mutex(0)
+    let holdInfo = Mutex(false)
     /// The server reloads: its settings list the model, but its catalog and its transcription route don't know it.
     let reloading = Mutex(false)
     /// Whether the server's settings list the model.
@@ -339,6 +340,7 @@ final class TranscriptionFixture: Sendable {
     fileprivate func reply(for path: String, body: Data?) -> (Int, OCValue) {
         let known = configured.withLock { $0 } && !reloading.withLock { $0 }
         return switch path {
+        case "/api/info": (200, ["version": "fixture"])
         case "/api/config":
             (200, [
                 ["type": "document", "path": "/etc/opencode/opencode.json", "info": info],
@@ -382,7 +384,8 @@ private final class TranscriptionProtocol: URLProtocol {
                                                     authorization: request.value(forHTTPHeaderField: "Authorization"),
                                                     body: Self.body(for: request))
         fixture.requests.withLock { $0.append(captured) }
-        if fixture.holdUpload && request.httpMethod == "POST" { return }
+        if (fixture.holdUpload && request.httpMethod == "POST")
+            || (url.path == "/api/info" && fixture.holdInfo.withLock({ $0 })) { return }
         let (status, result) = fixture.reply(for: url.path, body: captured.body)
         guard let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1",
                                              headerFields: ["Content-Type": "application/json"]),

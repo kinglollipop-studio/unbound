@@ -1999,6 +1999,7 @@ final class OCThread: Identifiable {
     }
 
     func submitDraft(delivery: OCDelivery = .steer) -> (saved: Bool, delivery: Task<Void, Never>?) {
+        dictation.discardQuietTake()
         let result = submit(composer, keeping: composer.withoutMessage, delivery: delivery)
         if result.saved { dictation.draftWasSent() }
         return result

@@ -17,6 +17,7 @@ struct OCDictationButton: View {
     var canStart: () -> Bool = { true }
     var canRetry: (() -> Bool)? = nil
     var tracksEdits = true
+    var quietStops = false
     let onStart: () -> Void
 
     @State private var box = UUID()
@@ -36,18 +37,19 @@ struct OCDictationButton: View {
                 guard enabled, canStart() else { return }
                 let preference = Result { try OCVoiceSettingsStore.shared.dictation(api: api) }
                 let choice = try? preference.get()
-                let service = OCTranscriptionClient(api: api).dictation(directory: directory, preference: preference)
+                let client = OCTranscriptionClient(api: api)
+                let service = client.dictation(directory: directory, preference: preference)
+                // A recording the server can't take can still be written out on this device.
+                let apple = choice == .apple ? nil
+                    : client.dictation(directory: directory, preference: .success(.apple))
                 dictation.start(scope: .init(server: api.scopeID, directory: directory, context: context),
                                 to: destination, resolve: service.resolve, transcribe: service.transcribe, choice: choice,
+                                apple: apple, probe: service.probe,
                                 stalled: { if choice != .apple { api.leaveConnection() } })
                 if dictation.busy { onStart() }
-            case .recording:
-                control.stop()
-            case .checking, .preparing:
-                dictation.cancel()
-            case .finishing:
-                break
-            case .transcribing:
+            case .checking, .preparing, .recording:
+                control.stop(quietIfShort: quietStops)
+            case .finishing, .transcribing:
                 dictation.stopTranscribing()
             }
         } label: {
@@ -59,11 +61,13 @@ struct OCDictationButton: View {
                 case .recording:
                     Image(systemName: "stop.circle.fill").font(.title3).foregroundStyle(palette.warn)
                 case .checking, .preparing, .finishing, .transcribing:
-                    ZStack {
-                        ProgressView().controlSize(.small)
-                        if control.phase.acceptsTap {
+                    if control.stopAfterCapture {
+                        Image(systemName: "mic.slash").font(.title3).foregroundStyle(palette.ink)
+                    } else {
+                        ZStack {
+                            ProgressView().controlSize(.small).accessibilityHidden(true)
                             Image(systemName: "xmark")
-                                .font(.system(size: 7, weight: .semibold))
+                                .font(.system(size: 10, weight: .bold))
                                 .foregroundStyle(palette.ink)
                         }
                     }
@@ -75,10 +79,10 @@ struct OCDictationButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(control.canRetry ? "Retry dictation" : control.phase.action)
-        .accessibilityValue(control.phase.status)
+        .accessibilityValue(control.stopAfterCapture ? LocalizedStringKey("Keeping the recording") : control.phase.status)
         .accessibilityHint(control.phase == .idle && !control.canRetry ? "Adds spoken words to your draft." : "")
         .help(control.canRetry ? "Retry dictation" : control.phase.help)
-        .disabled(!control.phase.acceptsTap || (!enabled && !dictation.busy))
+        .disabled(dictation.busy ? !control.canStop : !enabled)
         .opacity(enabled || dictation.busy ? 1 : 0.45)
         .onChange(of: destination.text.wrappedValue) { _, text in
             if tracksEdits { dictation.edited(text) }
@@ -102,6 +106,9 @@ struct OCDictationButton: View {
                     app.openDictationSettings()
                 }
             }
+            if dictation.canRetryWithApple {
+                Button("Use Apple dictation") { retry(in: scenePhase, withApple: true) }
+            }
             if control.canRetry {
                 retryButton { scenePhase }
                 Button("Discard recording", role: .destructive) { dictation.discardRecording() }
@@ -116,9 +123,9 @@ struct OCDictationButton: View {
         Button("Try again") { retry(in: scenePhase()) }
     }
 
-    private func retry(in scenePhase: ScenePhase) {
+    private func retry(in scenePhase: ScenePhase, withApple: Bool = false) {
         guard scenePhase == .active, enabled, (canRetry ?? canStart)(), control.canRetry else { return }
-        dictation.retry()
+        if withApple { dictation.retryWithApple() } else { dictation.retry() }
         if dictation.busy { onStart() }
     }
 
@@ -184,15 +191,27 @@ struct OCDictationKeptBar: View {
     }
 }
 
+extension OCTranscriptionError {
+    /// A temporary transport or provider failure, rather than a missing model or setting.
+    var isTemporaryConnection: Bool {
+        switch self {
+        case .connection, .timedOut, .server(500...): true
+        default: false
+        }
+    }
+}
+
 extension OCTranscriptionClient {
     @MainActor func dictation(directory: String, preference: Result<OCDictationChoice?, Error> = .success(nil))
-        -> (resolve: OCDictationControl.Resolve, transcribe: OCDictationControl.Transcribe) {
+        -> OCDictationControl.Service {
         // An empty provider cannot be returned by OpenCode. This value stays in the clip controller.
         let apple = OCModelReference(providerID: "", modelID: "apple")
         let device = OCAppleDictation()
         var selected: OCDictationChoice?
         var autoLanguage: Bool?
-        return ({
+        let probe: OCDictationControl.Probe? = if (try? preference.get()) == .apple { nil }
+            else { { try await checkDictationConnection() } }
+        return .init(resolve: {
             if let selected { return selected.reference ?? apple }
             // With no saved choice, dictation finds its model as it did before there was a choice.
             guard let saved = try preference.get() else { return try await resolveModel(directory: directory) }
@@ -213,14 +232,14 @@ extension OCTranscriptionClient {
             selected = choice
             autoLanguage = model?.usesAutoLanguage
             return reference
-        }, { wav, model in
+        }, transcribe: { wav, model in
             if model == apple { return try await device.transcribe(wav) }
             if let selected {
                 return try await transcribeDictation(wav: wav, directory: directory, choice: selected,
                                                      usesAutoLanguage: autoLanguage)
             }
             return try await transcribe(wav: wav, directory: directory, language: "auto", model: model)
-        })
+        }, probe: probe)
     }
 }
 
@@ -241,15 +260,12 @@ final class OCDictationControl {
     enum Phase {
         case idle, checking, preparing, recording, finishing, transcribing
 
-        var acceptsTap: Bool { self != .finishing }
-
         var action: LocalizedStringKey {
             switch self {
             case .idle: "Start dictation"
             case .checking, .preparing: "Cancel dictation"
             case .recording: "Stop dictation"
-            case .finishing: "Finishing the recording"
-            case .transcribing: "Stop transcribing"
+            case .finishing, .transcribing: "Stop transcribing"
             }
         }
 
@@ -259,7 +275,7 @@ final class OCDictationControl {
             case .checking: "Getting dictation ready"
             case .preparing: "Preparing the microphone"
             case .recording: "Recording. Words appear in your draft."
-            case .finishing: ""
+            case .finishing: "Finishing the recording"
             case .transcribing: "Writing out your words"
             }
         }
@@ -270,7 +286,7 @@ final class OCDictationControl {
             case .recording: "Stop and finish transcribing"
             case .checking: "Getting dictation ready. Click to cancel."
             case .preparing: "Preparing the microphone. Click to cancel."
-            case .finishing: "Finishing the recording"
+            case .finishing: "Finishing the recording. Click to cancel."
             case .transcribing: "Writing out your words. Click to stop and keep the recording."
             }
         }
@@ -295,6 +311,10 @@ final class OCDictationControl {
         var notice: String?
         /// The owner chose Send, and every word is in the transcript.
         var send = false
+        /// The transcription server couldn't be reached.
+        var unreachable = false
+        /// A short Stop is best-effort and never owns a send or a recovery notice.
+        var quiet = false
 
         /// Adds the transcript, replacing any live words it finishes.
         func appending(to draft: String, in currentScope: Scope, live: OCLiveDraft = OCLiveDraft()) -> String? {
@@ -317,18 +337,31 @@ final class OCDictationControl {
 
     typealias Resolve = @MainActor () async throws -> OCModelReference
     typealias Transcribe = @MainActor (Data, OCModelReference) async throws -> String
+    typealias Probe = @MainActor () async throws -> Void
+
+    struct Service {
+        let resolve: Resolve
+        let transcribe: Transcribe
+        var probe: Probe? = nil
+    }
 
     /// Writes out one recording. It looks the server's model up once and keeps using it.
     @MainActor private final class Transcriber {
         private let resolve: Resolve
         private let transcribe: Transcribe
+        let probe: Probe?
+        let usesServer: Bool
         private var model: OCModelReference?
+        var needsModel: Bool { model == nil }
         /// Since when the server hasn't had the model. A reload brings it back within minutes.
         var missingSince: ContinuousClock.Instant?
 
-        init(resolve: @escaping Resolve, transcribe: @escaping Transcribe) {
+        init(resolve: @escaping Resolve, transcribe: @escaping Transcribe,
+             probe: Probe? = nil, usesServer: Bool = true) {
             self.resolve = resolve
             self.transcribe = transcribe
+            self.probe = probe
+            self.usesServer = usesServer
         }
 
         func findModel() async throws -> OCModelReference {
@@ -405,7 +438,16 @@ final class OCDictationControl {
 
     private let recorder: any OCDictationRecording
     private let liveInterval: Duration
+    private let connectionWait: Duration
+    private let quietWait: Duration
+    private static let shortTake = Duration.milliseconds(1_500)
+    private static let shortPCM = 48_000 // 1.5 seconds of 16 kHz, 16-bit mono.
     private var active: UUID?
+    private var recordingBegan: ContinuousClock.Instant?
+    private var quietIfShort = false
+    private var quietUntil: ContinuousClock.Instant?
+    var isQuietTake: Bool { quietUntil != nil }
+    @ObservationIgnored private var quietTimeout: Task<Void, Never>?
     private var unfinished: Unfinished?
     private var sendsWhenDone = false
     private(set) var stopAfterCapture = false
@@ -422,6 +464,7 @@ final class OCDictationControl {
     @ObservationIgnored private var passageRest: ContinuousClock.Instant?
     @ObservationIgnored private var passage: (clip: OCLiveDictation.Clip, words: String)?
     @ObservationIgnored private var pace = Pace(patience: .zero)
+    @ObservationIgnored private var possibleSpeech = false
     private(set) var phase = Phase.idle {
         didSet { if phase != oldValue { onPhase?(phase) } }
     }
@@ -432,33 +475,44 @@ final class OCDictationControl {
     @ObservationIgnored var onLive: (@MainActor (String, LivePosition) -> Bool)?
     /// Called once when a dictation ends by itself, with no outcome if it was canceled.
     @ObservationIgnored var onEnd: (@MainActor (Outcome?) -> Void)?
+    @ObservationIgnored var onQuietStop: (@MainActor () -> Void)?
 
-    init(recorder: any OCDictationRecording, liveInterval: Duration = .seconds(1)) {
+    init(recorder: any OCDictationRecording, liveInterval: Duration = .seconds(1),
+         connectionWait: Duration = .seconds(4), quietWait: Duration = .seconds(4)) {
         self.recorder = recorder
         self.liveInterval = liveInterval
+        self.connectionWait = connectionWait
+        self.quietWait = quietWait
     }
 
     /// `stalled` runs when a live clip gets no answer, before the next one is sent.
     func start(scope: Scope, keeping kept: OCKeptRecording? = nil, resolve: @escaping Resolve,
-               transcribe: @escaping Transcribe, waitForModel: Bool = false,
+               transcribe: @escaping Transcribe, waitForModel: Bool = false, probe: Probe? = nil,
                stalled: @escaping @MainActor () -> Void = {}) {
         guard phase == .idle, outcome == nil else { return }
+        discardQuietTake()
         let id = UUID()
         active = id
         unfinished = nil
         dictation = OCLiveDictation()
         shownEnd = 0
         edits = 0
+        possibleSpeech = false
         phase = .checking
-        let transcriber = Transcriber(resolve: resolve, transcribe: transcribe)
-        let patience = liveInterval * 2
+        let transcriber = Transcriber(resolve: resolve, transcribe: transcribe, probe: probe, usesServer: !waitForModel)
+        let patience = min(liveInterval * 2, connectionWait)
         operation = Task { [weak self] in
             do {
                 // While the server reloads, its models are missing or the answer takes long. The words can wait for it, the owner can't.
+                // If the server can't be reached yet, the recording still happens and can be kept for another try.
                 if waitForModel {
                     _ = try await transcriber.findModel()
                 } else {
-                    do { _ = try await Self.answer(within: patience) { try await transcriber.findModel() } } catch OCTranscriptionError.modelLoading {}
+                    do {
+                        _ = try await Self.answer(within: patience) { try await transcriber.findModel() }
+                    } catch let error as OCTranscriptionError where error == .modelLoading || error.isTemporaryConnection {
+                        // The draft can record while the server is unavailable.
+                    }
                 }
                 try Task.checkCancellation()
                 guard let self, active == id else { return }
@@ -467,6 +521,7 @@ final class OCDictationControl {
                     self?.recordingEnded(result, id: id, scope: scope, transcriber: transcriber)
                 }
                 if active == id, phase == .preparing {
+                    recordingBegan = .now
                     phase = .recording
                     liveOperation = Task { [weak self] in
                         await self?.transcribeLive(id: id, scope: scope, transcriber: transcriber, stalled: stalled)
@@ -478,11 +533,25 @@ final class OCDictationControl {
         }
     }
 
-    func stop() {
-        guard phase == .recording else { return }
-        phase = .finishing
-        stopLive()
-        recorder.stop()
+    func stop(quietIfShort: Bool = false) {
+        switch phase {
+        case .idle:
+            return
+        case .checking, .preparing:
+            cancel()
+            onEnd?(nil)
+        case .recording:
+            self.quietIfShort = quietIfShort && !sendsWhenDone && !hasLiveWords
+            stopLive()
+            if self.quietIfShort, let recordingBegan, recordingBegan.duration(to: .now) <= Self.shortTake {
+                beginQuietStop()
+            } else {
+                phase = .finishing
+            }
+            recorder.stop()
+        case .finishing, .transcribing:
+            stopTranscribing()
+        }
     }
 
     /// Finishes the dictation and marks its outcome to send. Returns true if nothing
@@ -497,7 +566,7 @@ final class OCDictationControl {
             sendsWhenDone = true
             stop()
         case .finishing, .transcribing:
-            sendsWhenDone = true
+            if !stopAfterCapture { sendsWhenDone = true }
         }
         return false
     }
@@ -512,29 +581,45 @@ final class OCDictationControl {
 
     func clearOutcome() { outcome = nil }
 
+    func discardQuietTake() {
+        guard isQuietTake else { return }
+        cancel()
+        onEnd?(nil)
+    }
+
+    var canStop: Bool { phase != .idle && !stopAfterCapture }
     var canRetry: Bool { unfinished != nil && phase == .idle }
 
     /// Continues from the first passage that isn't transcribed.
-    func retry() {
+    func retry(using service: Service? = nil, onDevice: Bool = false) {
         guard canRetry, let unfinished else { return }
         let id = UUID()
         active = id
         outcome = nil
-        unfinished.transcriber.missingSince = nil
-        finish(unfinished, id: id)
+        let transcriber: Transcriber
+        if let service {
+            transcriber = Transcriber(resolve: service.resolve, transcribe: service.transcribe,
+                                      probe: service.probe, usesServer: !onDevice)
+        } else {
+            unfinished.transcriber.missingSince = nil
+            transcriber = unfinished.transcriber
+        }
+        finish(Unfinished(scope: unfinished.scope, transcriber: transcriber, recording: unfinished.recording), id: id)
     }
 
     /// Finishes a recording from an earlier run of the app, after the words that are already in the draft.
     /// Ends with no outcome if the server can't take it yet.
-    func recover(_ pcm: Data, from restart: Int, shown: Int, scope: Scope, resolve: @escaping Resolve, transcribe: @escaping Transcribe) {
-        guard phase == .idle, outcome == nil, unfinished == nil else { return }
+    func recover(_ pcm: Data, from restart: Int, shown: Int, scope: Scope,
+                 resolve: @escaping Resolve, transcribe: @escaping Transcribe,
+                 probe: Probe? = nil, onDevice: Bool = false) {
+        guard phase == .idle, !isQuietTake, outcome == nil, unfinished == nil else { return }
         let id = UUID()
         active = id
         dictation = OCLiveDictation(from: restart)
         shownEnd = shown
         // The rest may be silence, which is no failure.
         edits = 1
-        let transcriber = Transcriber(resolve: resolve, transcribe: transcribe)
+        let transcriber = Transcriber(resolve: resolve, transcribe: transcribe, probe: probe, usesServer: !onDevice)
         operation = Task { [weak self] in
             let found = (try? await transcriber.findModel()) != nil
             guard let self, active == id else { return }
@@ -565,6 +650,7 @@ final class OCDictationControl {
     func stopTranscribing() {
         if phase == .finishing {
             // Let the recorder return its audio, then keep it without starting transcription.
+            sendsWhenDone = false
             stopAfterCapture = true
             return
         }
@@ -631,6 +717,7 @@ final class OCDictationControl {
         passageFailures = 0
         passageRest = nil
         await withDiscardingTaskGroup { clips in
+            var checkedFrom = 0
             while !Task.isCancelled, active == id, phase == .recording {
                 let next = ContinuousClock.now + liveInterval / 2
                 if let passage {
@@ -638,8 +725,26 @@ final class OCDictationControl {
                     self.passage = nil
                 }
                 let edit = edits
-                let pcm = await recorder.capturedAudio(from: dictation.base)
-                guard edit == edits else { continue }
+                let offset = possibleSpeech ? dictation.base : checkedFrom
+                var pcm = await recorder.capturedAudio(from: offset)
+                guard !Task.isCancelled, active == id, phase == .recording, edit == edits else { continue }
+                if !possibleSpeech {
+                    guard pcm.count >= OCLiveDictation.liveMinimum else {
+                        try? await Task.sleep(for: liveInterval / 10)
+                        continue
+                    }
+                    if OCLiveDictation.isSilence(pcm) {
+                        // Look at overlapping snippets instead of rereading an ever-growing silent take.
+                        checkedFrom += pcm.count - OCLiveDictation.liveMinimum / 2
+                        try? await Task.sleep(for: liveInterval / 10)
+                        continue
+                    }
+                    possibleSpeech = true
+                    if offset != dictation.base {
+                        pcm = await recorder.capturedAudio(from: dictation.base)
+                        guard !Task.isCancelled, active == id, phase == .recording, edit == edits else { continue }
+                    }
+                }
                 let passages = passageOperation == nil && passage == nil
                     && (passageRest.map { $0 <= .now } ?? true)
                 guard pace.hasRoom,
@@ -713,13 +818,83 @@ final class OCDictationControl {
 
     private func recordingEnded(_ result: Result<OCVoiceRecorder.Recording, Error>, id: UUID, scope: Scope, transcriber: Transcriber) {
         guard active == id, phase != .transcribing else { return }
+        stopLive()
+        if isQuietTake {
+            guard case let .success(recording) = result else { return drop(id: id, scope: scope) }
+            finishQuietly(recording, id: id, scope: scope, transcriber: transcriber)
+            return
+        }
         switch result {
         case let .failure(error):
-            fail(error, id: id, scope: scope)
+            if (error as? OCVoiceRecorder.Issue) == .empty {
+                // A tap that captured no audio at all said nothing.
+                drop(id: id, scope: scope)
+            } else {
+                fail(error, id: id, scope: scope)
+            }
         case let .success(recording):
-            stopLive()
-            finish(Unfinished(scope: scope, transcriber: transcriber, recording: recording), id: id)
-            if stopAfterCapture { stopTranscribing() }
+            let work = Unfinished(scope: scope, transcriber: transcriber, recording: recording)
+            // Nothing said: an accidental tap or a silent start leaves the draft and cursor alone.
+            if recording.issue == nil, !hasLiveWords, !possibleSpeech, OCLiveDictation.isSilence(recording.pcm) {
+                drop(id: id, scope: scope)
+                return
+            }
+            if stopAfterCapture {
+                unfinished = work
+                complete(.failure("You stopped the transcription."), id: id, scope: scope,
+                         notice: recording.issue?.errorDescription)
+                return
+            }
+            if quietIfShort, !sendsWhenDone, recording.issue == nil, recording.pcm.count <= Self.shortPCM {
+                beginQuietStop()
+                finishQuietly(recording, id: id, scope: scope, transcriber: transcriber)
+            } else {
+                finish(work, id: id)
+            }
+        }
+    }
+
+    private var hasLiveWords: Bool { shownEnd > 0 || !dictation.text.isEmpty || live?.text.isEmpty == false }
+
+    private func beginQuietStop() {
+        let deadline = ContinuousClock.now + quietWait
+        quietUntil = deadline
+        operation = nil
+        quietTimeout = Task { [weak self] in
+            guard (try? await Task.sleep(until: deadline, clock: .continuous)) != nil else { return }
+            // A timer may have woken just before its task was cancelled.
+            guard let self, quietUntil == deadline, !Task.isCancelled else { return }
+            discardQuietTake()
+        }
+        phase = .idle
+        onQuietStop?()
+    }
+
+    private func finishQuietly(_ recording: OCVoiceRecorder.Recording, id: UUID, scope: Scope, transcriber: Transcriber) {
+        guard let deadline = quietUntil, recording.issue == nil, !OCLiveDictation.isSilence(recording.pcm) else {
+            return drop(id: id, scope: scope)
+        }
+        operation = Task { [weak self] in
+            let words = try? await transcriber.words(in: OCVoiceWAV.file(recording.pcm))
+            guard let self, active == id, !Task.isCancelled else { return }
+            guard ContinuousClock.now <= deadline, let text = words?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+                return drop(id: id, scope: scope)
+            }
+            complete(.transcript(text), id: id, scope: scope, quiet: true)
+        }
+    }
+
+    /// Ends a recording that yielded no words without touching the draft.
+    private func drop(id: UUID, scope: Scope) {
+        guard active == id else { return }
+        unfinished = nil
+        if sendsWhenDone {
+            // The owner asked to send the draft as it already is.
+            complete(.transcript(""), id: id, scope: scope)
+        } else {
+            clear()
+            outcome = nil
+            onEnd?(nil)
         }
     }
 
@@ -733,17 +908,35 @@ final class OCDictationControl {
                 while let self, let clip = dictation.remaining(in: pcm.subdata(in: min(dictation.base, pcm.count)..<pcm.count)) {
                     let edit = edits
                     let range = dictation.base + clip.range.lowerBound..<dictation.base + clip.range.upperBound
-                    let part = try await self.words(in: OCVoiceWAV.file(pcm.subdata(in: range)), for: work)
+                    let audio = pcm.subdata(in: range)
+                    let part = try await self.words(in: OCVoiceWAV.file(audio), for: work)
                     try Task.checkCancellation()
                     guard active == id else { return }
                     guard edit == edits else { continue }
+                    // An empty answer only needs a retry if this passage may have had speech.
+                    if part.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        let plausible: Bool
+                        if pcm.count > Self.shortPCM && !OCLiveDictation.isSilence(audio) {
+                            plausible = await OCLiveDictation.risesAboveNoiseFloor(audio)
+                        } else {
+                            plausible = !OCLiveDictation.isSilence(audio)
+                        }
+                        try Task.checkCancellation()
+                        guard active == id else { return }
+                        guard edit == edits else { continue }
+                        if plausible { throw OCTranscriptionError.noSpeech }
+                    }
                     _ = dictation.accept(part, for: clip)
                 }
                 guard let self, active == id else { return }
-                unfinished = nil
                 let transcript = dictation.text
                 // After an edit, the draft may already hold everything that was said.
-                guard !transcript.isEmpty || edits > 0 else { throw OCTranscriptionError.noSpeech }
+                // With no text, the owner may already have saved or edited the live words.
+                if transcript.isEmpty, edits == 0, shownEnd == 0, work.recording.issue == nil {
+                    return drop(id: id, scope: work.scope)
+                }
+                guard !transcript.isEmpty || edits > 0 || shownEnd > 0 else { throw OCTranscriptionError.noSpeech }
+                unfinished = nil
                 complete(.transcript(transcript), id: id, scope: work.scope, notice: work.recording.issue?.errorDescription)
             } catch {
                 self?.fail(error, id: id, scope: work.scope, notice: work.recording.issue?.errorDescription)
@@ -752,21 +945,53 @@ final class OCDictationControl {
         phase = .transcribing
     }
 
+    /// A quick check of OpenCode can fail promptly without treating a slow, cold model as offline.
+    private func words(in wav: Data, with transcriber: Transcriber) async throws -> String {
+        if transcriber.usesServer, transcriber.needsModel {
+            guard try await Self.answer(within: connectionWait, { try await transcriber.findModel() }) != nil else {
+                throw OCTranscriptionError.connection
+            }
+        }
+        guard let probe = transcriber.probe else { return try await transcriber.words(in: wav) }
+        let budget = connectionWait
+        return try await withThrowingTaskGroup(of: String?.self) { requests in
+            requests.addTask { try await transcriber.words(in: wav) }
+            requests.addTask {
+                try await Task.sleep(for: budget / 4)
+                guard try await Self.answer(within: budget * 3 / 4, { try await probe(); return true }) != nil else {
+                    throw OCTranscriptionError.connection
+                }
+                return nil
+            }
+            defer { requests.cancelAll() }
+            while let result = try await requests.next() {
+                if let result { return result }
+            }
+            throw CancellationError()
+        }
+    }
+
     /// Rides out a brief connection problem, and a server that reloads, before asking the owner to retry.
     private func words(in wav: Data, for work: Unfinished) async throws -> String {
         var attempt = 1
+        var began = ContinuousClock.now
         while true {
             do {
-                return try await work.transcriber.words(in: wav)
+                return try await words(in: wav, with: work.transcriber)
             } catch let error as OCTranscriptionError {
                 switch error {
                 case .modelLoading:
-                    // Three minutes, about twice what a reload takes.
+                    // A known reload gets longer to recover than a server that never answers.
                     guard let since = work.transcriber.missingSince, since.duration(to: .now) < liveInterval * 180 else { throw error }
                     try await Task.sleep(for: liveInterval * 2)
+                    // The reload is not a network failure. If the server does disappear next,
+                    // it gets the short connection window, not the rest of the reload window.
+                    began = .now
+                    attempt = 1
                 case .connection, .timedOut, .server(500...):
-                    guard attempt < 3 else { throw error }
-                    try await Task.sleep(for: liveInterval * attempt)
+                    let pause = liveInterval * attempt
+                    guard attempt < 3, began.duration(to: .now) + pause < connectionWait else { throw error }
+                    try await Task.sleep(for: pause)
                     attempt += 1
                 default: throw error
                 }
@@ -784,20 +1009,27 @@ final class OCDictationControl {
         let message = (error as? OCTranscriptionError)?.errorDescription
             ?? (error as? OCVoiceRecorder.Issue)?.errorDescription
             ?? "Dictation couldn’t finish. Try again."
-        complete(.failure(message), id: id, scope: scope, notice: notice)
+        let unreachable = (error as? OCTranscriptionError)?.isTemporaryConnection == true
+        complete(.failure(message), id: id, scope: scope, notice: notice, unreachable: unreachable)
     }
 
-    private func complete(_ result: Outcome.Result, id: UUID, scope: Scope, notice: String? = nil) {
+    private func complete(_ result: Outcome.Result, id: UUID, scope: Scope, notice: String? = nil,
+                          unreachable: Bool = false, quiet: Bool = false) {
         guard active == id else { return }
         var send = false
         if case .transcript = result { send = sendsWhenDone && notice == nil }
         clear()
-        outcome = Outcome(id: id, scope: scope, result: result, notice: notice, send: send)
+        outcome = Outcome(id: id, scope: scope, result: result, notice: notice, send: send, unreachable: unreachable, quiet: quiet)
         onEnd?(outcome)
     }
 
     private func clear() {
         active = nil
+        quietTimeout?.cancel()
+        quietTimeout = nil
+        quietUntil = nil
+        quietIfShort = false
+        recordingBegan = nil
         sendsWhenDone = false
         stopAfterCapture = false
         phase = .idle

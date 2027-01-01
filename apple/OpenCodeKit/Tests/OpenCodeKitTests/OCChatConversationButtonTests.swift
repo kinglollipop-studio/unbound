@@ -386,7 +386,7 @@ struct OCChatConversationButtonTests {
     }
 
     private func finishDictation(in thread: OCThread, recorder: StubDictationRecorder) async {
-        recorder.completion?(.success(.init(pcm: Data([1, 2]))))
+        recorder.completion?(.success(.init(pcm: OCDictationTestAudio.speech())))
         await thread.dictation.settled()
     }
 }

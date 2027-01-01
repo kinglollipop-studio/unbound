@@ -58,7 +58,7 @@ struct OCDictationMovesTests {
     }
 
     private func finish(_ thread: OCThread) async {
-        recorder.completion?(.success(.init(pcm: Data([1, 2]))))
+        recorder.completion?(.success(.init(pcm: OCDictationTestAudio.speech())))
         await thread.dictation.settled()
     }
 
@@ -370,7 +370,7 @@ struct OCDictationMovesTests {
         #expect(workspace.spokenDraft?.dictation === chat.dictation)
         workspace.spokenDraft?.dictation.leaveApp()
         #expect(second.stops == 1)
-        second.completion?(.success(.init(pcm: Data([1, 2]))))
+        second.completion?(.success(.init(pcm: OCDictationTestAudio.speech())))
         await chat.dictation.settled()
         #expect(chat.composer.text == "later words")
         chat.composer.text = ""

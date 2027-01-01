@@ -284,6 +284,7 @@ final class OCTaskDraftState {
     }
 
     func submit(_ send: (OCTaskLaunch) async throws -> Void) async -> Bool {
+        dictation.discardQuietTake()
         guard ready, !submitting else { return false }
         let isRetry = draft.pending != nil
         let launch: OCTaskLaunch

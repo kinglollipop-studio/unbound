@@ -50,11 +50,14 @@ public final class OCMicrophoneStop {
 
 /// Says that the last words are still coming, above the message box they go into.
 struct OCSlowDictation: View {
+    var sending = false
     @Environment(\.duetPalette) private var palette
 
     var body: some View {
-        Text("Still writing out your words. You don’t have to wait here.")
-            .font(.footnote).foregroundStyle(palette.muted)
+        let message: LocalizedStringKey = sending
+            ? "Sending when dictation finishes. Tap Stop transcribing to cancel."
+            : "Still writing out your words. You don’t have to wait here."
+        Text(message).font(.footnote).foregroundStyle(palette.muted)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("dictation.slow")
     }
@@ -74,6 +77,8 @@ final class OCDictation {
         let send: (@MainActor () async -> Bool)?
         /// Keeps the recording on this device until the words are saved here.
         var place: OCKeptRecording.Place?
+        /// A best-effort short take may write only to the same draft that is still open.
+        var acceptsQuietWords: @MainActor () -> Bool = { true }
         /// Chat can change underneath the final transcription. Take its message at Send, not on completion.
         var capture: (@MainActor () -> Submission)?
     }
@@ -87,10 +92,14 @@ final class OCDictation {
     private(set) var issue: String?
     /// The owner chose Send. The draft goes once the last words are in it.
     private(set) var sending = false
+    /// The server couldn't be reached, and Apple's on-device dictation can try the kept recording instead.
+    private(set) var canRetryWithApple = false
     @ObservationIgnored var onSettled: (@MainActor () -> Void)?
     private(set) var delivery: Task<Void, Never>?
     @ObservationIgnored private var destination: Destination?
+    @ObservationIgnored private var apple: OCDictationControl.Service?
     @ObservationIgnored private var submission: Submission?
+    @ObservationIgnored private var sendSettled: (@MainActor () -> Void)?
     @ObservationIgnored private var words = OCLiveDraft()
     @ObservationIgnored private var kept: OCKeptRecording?
     @ObservationIgnored private var pendingPreview: OCDictationControl.LivePosition?
@@ -120,25 +129,29 @@ final class OCDictation {
         self.control.onPhase = { [weak self] in self?.phaseChanged($0) }
         self.control.onLive = { [weak self] in self?.show($0, at: $1) ?? true }
         self.control.onEnd = { [weak self] in self?.ended($0) }
+        self.control.onQuietStop = { [weak self] in self?.endKeeping(finished: true) }
     }
 
     var busy: Bool { control.phase != .idle }
     /// Send finishes a recording that has started. Before that it would send an empty draft.
-    var canSend: Bool { [.recording, .finishing, .transcribing].contains(control.phase) }
+    var canSend: Bool { !control.stopAfterCapture && [.recording, .finishing, .transcribing].contains(control.phase) }
     /// The microphone is on, or about to be.
     var listening: Bool { [.checking, .preparing, .recording].contains(control.phase) }
     var onScreen: Bool { !boxes.isEmpty }
     /// The draft must stay in memory: words, a message or a kept recording belong to it.
-    var needsDraft: Bool { busy || delivery != nil || issue != nil || control.canRetry }
+    var needsDraft: Bool { busy || control.isQuietTake || delivery != nil || issue != nil || control.canRetry }
     var hasUnsavedPreview: Bool { pendingPreview != nil }
 
     func start(scope: OCDictationControl.Scope, to destination: Destination,
                resolve: @escaping OCDictationControl.Resolve, transcribe: @escaping OCDictationControl.Transcribe,
-               choice: OCDictationChoice? = nil,
-               stalled: @escaping @MainActor () -> Void = {}) {
+               choice: OCDictationChoice? = nil, apple: OCDictationControl.Service? = nil,
+               probe: OCDictationControl.Probe? = nil, stalled: @escaping @MainActor () -> Void = {}) {
         guard !busy, delivery == nil else { return }
+        discardQuietTake()
         if control.canRetry { return retry() }
         self.destination = destination
+        self.apple = apple
+        canRetryWithApple = false
         words = OCLiveDraft()
         sending = false
         issue = nil
@@ -149,12 +162,13 @@ final class OCDictation {
         kept = destination.place.flatMap { OCKeptRecording.create(for: $0, dictation: choice) }
         pendingPreview = nil
         control.start(scope: scope, keeping: kept, resolve: resolve, transcribe: transcribe,
-                      waitForModel: choice == .apple, stalled: stalled)
+                      waitForModel: choice == .apple, probe: probe, stalled: stalled)
     }
 
     /// Finishes a dictation the app was closed during. Returns false if there is nothing to do here now.
     func recover(_ recording: OCKeptRecording, scope: OCDictationControl.Scope, to destination: Destination,
-                 resolve: @escaping OCDictationControl.Resolve, transcribe: @escaping OCDictationControl.Transcribe) -> Bool {
+                 resolve: @escaping OCDictationControl.Resolve, transcribe: @escaping OCDictationControl.Transcribe,
+                 probe: OCDictationControl.Probe? = nil) -> Bool {
         guard !needsDraft, let (pcm, shown, replay) = recording.read() else { return false }
         let restart = replay?.offset ?? shown
         guard pcm.count > restart else {
@@ -164,18 +178,26 @@ final class OCDictation {
         recording.claim()
         kept = recording
         recovering = true
+        apple = nil
+        canRetryWithApple = false
         self.destination = destination
         words = OCLiveDraft()
         if let tail = replay?.tail, tail.matches(destination.text.wrappedValue) { words = tail }
         sending = false
         arrivedUnseen = false
-        control.recover(pcm, from: restart, shown: shown, scope: scope, resolve: resolve, transcribe: transcribe)
+        control.recover(pcm, from: restart, shown: shown, scope: scope, resolve: resolve, transcribe: transcribe,
+                        probe: probe, onDevice: recording.dictation == .apple)
         return true
     }
 
-    /// Finishes the dictation, then sends the draft.
-    func send() {
-        guard let destination, destination.send != nil || destination.capture != nil, busy, !sending else { return }
+    /// Finishes the dictation, then sends the draft. A pending editor action
+    /// can clear itself before the editor sees the final state.
+    func send(whenSettled: (@MainActor () -> Void)? = nil) {
+        guard let destination, destination.send != nil || destination.capture != nil, busy, !sending, !control.stopAfterCapture else {
+            whenSettled?()
+            return
+        }
+        sendSettled = whenSettled
         submission = destination.capture?()
         sending = true
         // Nothing was recorded yet, so the draft goes as it is.
@@ -189,6 +211,7 @@ final class OCDictation {
     func shows(_ visible: Bool, in box: UUID) {
         guard boxes.contains(box) != visible else { return }
         if visible { boxes.insert(box) } else { boxes.remove(box) }
+        if boxes.isEmpty { discardQuietTake() }
         if visible, arrivedUnseen { arrivedUnseen = false }
     }
 
@@ -216,7 +239,8 @@ final class OCDictation {
         case .recording:
             control.stop()
             save()
-        case .idle, .finishing, .transcribing: break
+        case .idle: discardQuietTake()
+        case .finishing, .transcribing: break
         }
     }
 
@@ -230,13 +254,19 @@ final class OCDictation {
     }
 
     /// Stops waiting for the last words. The recording stays, so nothing said is lost.
-    func stopTranscribing() { control.stopTranscribing() }
+    func stopTranscribing() {
+        if control.phase == .finishing {
+            sending = false
+            submission = nil
+        }
+        control.stopTranscribing()
+    }
 
     /// Waits until the last words are in the draft, or couldn't be.
     func settled() async {
-        while busy || delivery != nil {
+        while busy || control.isQuietTake || delivery != nil {
             // Stopping the microphone has no task to wait for.
-            if control.phase == .transcribing { await control.operation?.value }
+            if control.phase == .transcribing, let task = control.operation { await task.value }
             else { try? await Task.sleep(for: .milliseconds(20)) }
         }
     }
@@ -244,6 +274,7 @@ final class OCDictation {
     /// Leaves a recording that was already made for the next connection.
     func cancel() {
         submission = nil
+        canRetryWithApple = false
         let recorded = recovering || delivery != nil || control.canRetry || [.recording, .finishing, .transcribing].contains(control.phase)
         // Closing the workspace can beat the composer’s deferred save.
         if pendingPreview != nil { save() }
@@ -257,7 +288,22 @@ final class OCDictation {
     func retry() {
         guard control.canRetry else { return }
         issue = nil
+        canRetryWithApple = false
         control.retry()
+    }
+
+    /// Writes out the kept recording with Apple's on-device dictation instead of the server.
+    func retryWithApple() {
+        guard canRetryWithApple, control.canRetry, let apple else { return }
+        do {
+            if let kept { self.kept = try kept.choosingDeviceDictation() }
+        } catch {
+            issue = "This device couldn’t save the change to Apple dictation. Your recording is kept."
+            return
+        }
+        issue = nil
+        canRetryWithApple = false
+        control.retry(using: apple, onDevice: true)
     }
 
     func dismissIssue() {
@@ -266,10 +312,14 @@ final class OCDictation {
         settle()
     }
 
+    func discardQuietTake() { control.discardQuietTake() }
+
     /// The draft went out as an ordinary message. A leftover recording no longer belongs to it.
     func draftWasSent() {
+        discardQuietTake()
         guard !busy, delivery == nil, control.canRetry || issue != nil else { return }
         issue = nil
+        canRetryWithApple = false
         control.discardUnfinished()
         endKeeping(finished: true)
         settle()
@@ -278,6 +328,7 @@ final class OCDictation {
     func discardRecording() {
         guard !busy, control.canRetry || issue != nil else { return }
         issue = nil
+        canRetryWithApple = false
         control.discardUnfinished()
         endKeeping(finished: true)
         settle()
@@ -343,9 +394,19 @@ final class OCDictation {
     private func ended(_ outcome: OCDictationControl.Outcome?) {
         control.clearOutcome()
         sending = false
+        canRetryWithApple = false
         if outcome?.send != true { submission = nil }
         guard let outcome, let destination else {
             endKeeping(finished: !recovering)
+            return settle()
+        }
+        if outcome.quiet {
+            if onScreen, destination.acceptsQuietWords(), case let .transcript(transcript) = outcome.result,
+               let text = words.apply(transcript, to: destination.text.wrappedValue) {
+                destination.text.wrappedValue = text
+                arrivals += 1
+                save()
+            }
             return settle()
         }
         switch outcome.result {
@@ -391,8 +452,9 @@ final class OCDictation {
                 if saved { endKeeping(finished: true) } else { keepForNextRun() }
             }
             issue = [outcome.notice, message, words.hasText ? "The live text is still in your draft." : nil,
-                     control.canRetry ? "Try again now, or later with the arrow in the message box." : nil]
+                     control.canRetry ? "Your recording is kept." : nil]
                 .compactMap(\.self).joined(separator: " ")
+            canRetryWithApple = control.canRetry && outcome.unreachable && apple != nil
         }
         settle()
     }
@@ -433,11 +495,17 @@ final class OCDictation {
     private func settle() {
         guard !busy, delivery == nil else { return }
         onRecording = nil
-        if !control.canRetry { destination = nil }
+        if !control.canRetry {
+            destination = nil
+            apple = nil
+        }
         #if os(iOS)
         backgroundTime?.end()
         backgroundTime = nil
         #endif
+        let sendSettled = self.sendSettled
+        self.sendSettled = nil
+        sendSettled?()
         onSettled?()
     }
 

@@ -45,9 +45,9 @@ enum OCTranscriptionError: LocalizedError, Equatable {
         case .invalidResponse:
             "OpenCode returned an unexpected transcription response."
         case .connection:
-            "Couldn’t reach OpenCode to transcribe audio. Check your connection and try again."
+            "Couldn’t reach the transcription server. Check your connection, then try again."
         case .timedOut:
-            "OpenCode’s transcription timed out. Check the transcription provider and try again."
+            "The transcription server took too long to answer. Try again."
         case .server(401):
             "Pair with OpenCode again to transcribe audio."
         case .server(403):
@@ -238,6 +238,19 @@ struct OCTranscriptionClient: Sendable {
             let transcript = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !transcript.isEmpty else { throw OCTranscriptionError.noSpeech }
             return transcript
+        }
+    }
+
+    /// Only checks the OpenCode connection. It does not ask the model or upload audio.
+    func checkDictationConnection() async throws {
+        do { _ = try await api.get("/api/info") }
+        catch is CancellationError { throw CancellationError() }
+        catch let error as OCError where error.status != nil {
+            // A server replied, even if it won't serve this request.
+            if [502, 503, 504].contains(error.status ?? 0) { throw OCTranscriptionError.connection }
+        } catch {
+            try Task.checkCancellation()
+            throw OCTranscriptionError.connection
         }
     }
 
