@@ -5,7 +5,7 @@ import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
-import { setImmediate } from "node:timers/promises"
+import { setImmediate, setTimeout as sleep } from "node:timers/promises"
 import plugin from "./index.mjs"
 
 const page = "https://login.example.test/sign-in"
@@ -120,6 +120,65 @@ test("a late automatic code after a reload closes the web card without using the
   assert.deepEqual(cleared, [id])
   assert.deepEqual(chrome.entered, [])
   await assert.rejects(call, { message: changed })
+})
+
+for (const fixture of [
+  {
+    name: "a hosted verification mail sent to a plus alias",
+    url: "https://tenant.cloudflareaccess.com/cdn-cgi/access/verify-code/private.example.test",
+    sender: "Cloudflare Access <no-reply@notify.cloudflare.com>",
+    subject: "Your Cloudflare Access login code",
+    body: `<p>Use this code for private.example.test.</p><h1>${code}</h1><p>https://tenant.cloudflareaccess.com/</p>`,
+  },
+  {
+    name: "an ordinary branded sign-in mail",
+    url: "https://signin.northwind.example.test/sign-in",
+    sender: "Northwind <no-reply@mailer.example.test>",
+    subject: "Northwind sign-in",
+    body: `Your signin.northwind.example.test code is ${code}.`,
+  },
+]) {
+  test(`${fixture.name} fills after the card opens and clears the card`, { timeout: 2000 }, async (t) => {
+    // Make the old five-minute cutoff expire without making the fixture run for five minutes.
+    const timeout = AbortSignal.timeout.bind(AbortSignal)
+    t.mock.method(AbortSignal, "timeout", (ms) => timeout(ms === 300_000 ? 0 : ms))
+    const inbox = Promise.withResolvers()
+    const account = "owner+fixture@gmail.com"
+    const message = {
+      messageId: "late", sender: fixture.sender, to: account, subject: fixture.subject,
+      preview: { body: fixture.body.slice(0, 30) },
+    }
+    const mail = async ({ tools }) => {
+      await inbox.promise
+      const response = ({ arguments: { verbose } }) => ({ data: { messages: [{
+        ...message, messageTimestamp: new Date().toISOString(), ...(verbose && { messageText: fixture.body }),
+      }] } })
+      return { output: { data: { results: tools.map((tool) => ({ response: response(tool) })) } } }
+    }
+    const { call, card, cleared, chrome, rpc } = await setup(t, { url: fixture.url, kind: "code", mail, account })
+    const id = await card
+    await sleep(10)
+    assert.equal((await rpc.pending()).items[0]?.id, id)
+    assert.deepEqual(chrome.entered, [])
+    inbox.resolve()
+    assert.match((await call).content, /code sent to the owner is filled in/)
+    assert.deepEqual(chrome.entered, [code])
+    assert.deepEqual((await rpc.pending()).items, [])
+    assert.deepEqual(cleared, [id])
+  })
+}
+
+test("with no code the existing card stays open and can still be answered", { timeout: 2000 }, async (t) => {
+  const mail = async () => ({ output: { data: { results: [{ response: { data: { messages: [] } } }] } } })
+  const { call, card, cleared, chrome, rpc } = await setup(t, { kind: "code", mail })
+  const id = await card
+  assert.equal((await rpc.pending()).items[0]?.id, id)
+  assert.deepEqual(chrome.entered, [])
+  assert.deepEqual(cleared, [])
+  assert.deepEqual(await rpc.answer({ id, value: code }), { status: "filled" })
+  assert.match((await call).content, /owner's code is filled in/)
+  assert.deepEqual(chrome.entered, [code])
+  assert.deepEqual(cleared, [id])
 })
 
 test("a correctable length problem keeps the web card for a shorter answer", { timeout: 2000 }, async (t) => {

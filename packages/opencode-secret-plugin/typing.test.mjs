@@ -22,6 +22,7 @@ const pages = {
   inert: `${boxes}<div inert><input id=p type=password></div>`,
   // Puts the owner's place back in the email box, as some sign-in pages do.
   jumpy: `${boxes}<input id=p type=password><script>p.onfocus = () => email.focus()</script>`,
+  routeOnFocus: `${boxes}<input id=p type=password value=old><script>p.onfocus = () => history.pushState({}, "", "/another-app")</script>`,
   // The box is in a form from the same site, from another site, or two levels down.
   near: `${boxes}<iframe src="/form"></iframe>`,
   far: `${boxes}<iframe src="FAR/form"></iframe>`,
@@ -194,6 +195,17 @@ browserTest("the owner's Chrome: a reload between inspection and atomic entry re
 })
 
 for (const [name, use] of Object.entries(chromes)) {
+  browserTest(`${name}: code stays out when a checked verifier switches apps on focus`, async (t) => {
+    const browser = use()
+    if (!browser) return t.skip("Playwright isn't installed")
+    const { target, contents } = await open("routeOnFocus")
+    const input = { ...target, kind: "code" }
+    const destination = await browser.inspect(input)
+    assert.equal(destination.pathname, "/routeOnFocus")
+    await assert.rejects(browser.fill({ ...input, destination, pathname: destination.pathname, value }), pageChanged)
+    assert.equal((await contents())[1], "old")
+  })
+
   browserTest(`${name}: refuses top-level about:blank even when it inherits its opener's web origin`, async (t) => {
     const browser = use()
     if (!browser) return t.skip("Playwright isn't installed")

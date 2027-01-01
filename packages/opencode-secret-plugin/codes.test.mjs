@@ -69,6 +69,67 @@ test("the top host contributes no other sender or body evidence", () => {
   assert.equal(codeFor({ text: "Your code is 482913", sender: "noreply@apple.com" }, destination), undefined)
 })
 
+test("a delegated mail must name both the protected app and the exact hosted sign-in", () => {
+  const issuer = "https://tenant.cloudflareaccess.com"
+  const app = "private.example.test"
+  const path = `/cdn-cgi/access/verify-code/${app}`
+  const message = {
+    text: `Your Cloudflare Access login code\nUse this code for ${app}.\n\n${"4".repeat(6)}\n\n${issuer}/`,
+    sender: "Cloudflare Access <no-reply@notify.cloudflare.com>", fromMail: true,
+  }
+  const form = at(issuer, "Cloudflare Access", issuer, path)
+  assert.equal(codeFor(message, form), "4".repeat(6))
+  for (const wrong of [
+    { ...message, text: message.text.replace(app, "another.example.test") },
+    { ...message, text: message.text.replace(issuer, "https://sibling.cloudflareaccess.com") },
+    { ...message, text: message.text.replace(issuer, `${issuer}.example.test`) },
+    { ...message, sender: "Cloudflare Access <no-reply@example.test>" },
+    { ...message, fromMail: false },
+  ]) assert.equal(codeFor(wrong, form), undefined)
+  assert.equal(codeFor(message, at(issuer, "", issuer, "/unrelated/" + app)), undefined)
+  assert.equal(codeFor(message, at("https://fake.example.test", "", issuer, path)), undefined)
+})
+
+test("code lookup recovers after the source fails twice", async () => {
+  const started = Date.now()
+  let attempts = 0
+  const source = () => ({
+    pause: 1,
+    look: async () => {
+      if (++attempts <= 2) throw new Error("temporary source failure")
+      return [{ at: started, text: "Your verification code is " + "4".repeat(6) + "." }]
+    },
+    close() {},
+  })
+  const search = searchCodes([source], at("https://sms.example.test", "", "https://sms.example.test"), {
+    since: started - 1000, started, used: new Map(),
+  })
+  try {
+    assert.equal((await search.next(AbortSignal.timeout(250)))?.code, "4".repeat(6))
+  } finally { search.close() }
+})
+
+test("a reader that never answers does not block the other source", async (t) => {
+  const timeout = AbortSignal.timeout.bind(AbortSignal)
+  t.mock.method(AbortSignal, "timeout", (ms) => timeout(ms === 30_000 ? 10 : ms))
+  const started = Date.now()
+  let closed = false
+  const stalled = () => ({ pause: 1000, look: () => new Promise(() => {}), close: () => { closed = true } })
+  const ready = () => ({
+    pause: 1000,
+    look: async () => [{ at: started, text: "Your code is " + "4".repeat(6) + "." }],
+    close() {},
+  })
+  const search = searchCodes([stalled, ready], at("https://sms.example.test", "", "https://sms.example.test"), {
+    since: started - 1000, started, used: new Map(),
+  })
+  const keepAlive = setTimeout(() => {}, 300)
+  try {
+    assert.ok(await search.next(AbortSignal.timeout(250)))
+    assert.equal(closed, true)
+  } finally { clearTimeout(keepAlive); search.close() }
+})
+
 test("a mail footer cannot use the two-host SMS format", async () => {
   const timestamp = "2026-01-01T12:00:00.000Z"
   const message = {

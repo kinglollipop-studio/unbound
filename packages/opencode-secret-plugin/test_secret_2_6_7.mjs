@@ -40,6 +40,8 @@ let typedCode
 const browserOrigin = "https://site.fixture.test"
 const frameOrigin = "https://signin.embedded.test"
 const smsOrigin = "https://sms.fixture.test"
+const accessOrigin = "https://unbound-fixture.cloudflareaccess.com"
+const accessApp = "private-app.example.test"
 const handle = async (request, response) => {
   let body = ""
   for await (const part of request) body += part
@@ -55,7 +57,7 @@ const handle = async (request, response) => {
   }
   if (request.url === "/verify") return response.setHeader("content-type", "text/html").end(`<iframe src="${frameOrigin}/form"></iframe>`)
   if (request.url === "/verify-same") return response.setHeader("content-type", "text/html").end(`<iframe src="/form"></iframe>`)
-  if (request.url === "/form") return response.setHeader("content-type", "text/html").end(`<input id=sms inputmode=numeric><script>
+  if (request.url === "/form" || request.url === `/cdn-cgi/access/verify-code/${accessApp}`) return response.setHeader("content-type", "text/html").end(`<input id=sms inputmode=numeric><script>
     sms.oninput = () => fetch("/typed", { method: "POST", body: sms.value })</script>`)
   if (request.method === "GET") {
     response.setHeader("content-type", "text/html")
@@ -167,7 +169,7 @@ const text = (text, minutes = 0) => writeFileSync(inbox, JSON.stringify([
 const chromeState = join(root, "server-chrome")
 mkdirSync(chromeState)
 const chrome = spawn(chromium, ["--headless", "--no-sandbox", "--ignore-certificate-errors", "--no-proxy-server",
-  `--host-resolver-rules=${[browserOrigin, frameOrigin, smsOrigin].map((url) =>
+  `--host-resolver-rules=${[browserOrigin, frameOrigin, smsOrigin, accessOrigin].map((url) =>
     `MAP ${new URL(url).host} 127.0.0.1:${web.address().port}`).join(", ")}, MAP private.fixture.test 127.0.0.1, MAP * ~NOTFOUND`,
   `--remote-debugging-port=${debugging}`, `--user-data-dir=${root}/chrome`, page], { stdio: "ignore" })
 // Tools that fail with whatever is in a file, each in its own way. One can only be called from a script.
@@ -468,6 +470,22 @@ try {
   assert.equal(grants.at(-1), "refresh_token")
   passed("a mailed code goes in the same way, also after the sign-in ran out")
 
+  const accessTab = `${accessOrigin}/cdn-cgi/access/verify-code/${accessApp}`
+  const accessCode = "6".repeat(6)
+  writeFileSync(inbox, "[]")
+  await fetch(`http://127.0.0.1:${debugging}/json/new?${accessTab}`, { method: "PUT" })
+  await say("fill_password", fill({
+    kind: "code", service: "Cloudflare Access", tab: accessTab, account: "owner+access@gmail.com", selectors: ["#sms"],
+  }))
+  request = await card()
+  mail("Cloudflare Access <no-reply@notify.cloudflare.com>",
+    `<p>Your Cloudflare Access login code</p><p>Use this code for ${accessApp}.</p><h1>${accessCode}</h1><p>${accessOrigin}/</p>`)
+  await until("the hosted verifier received its own code", () => typedCode === accessCode)
+  await done()
+  await quiet()
+  assert.deepEqual(await rpc("answer", { id: request.id, value: "unused-fixture" }), { status: "gone" })
+  passed("Cloudflare Access mail for the verified app fills and closes the card")
+
   const asked = composioCalls.length
   await say("fill_password", fill({ kind: "code", tab: verify, selectors: ["#sms"], from_app: true }))
   await rpc("decline", { id: (await card()).id })
@@ -565,7 +583,7 @@ try {
   await sleep(1000)
   assert.ok(live.length > 0)
   const everything = { "model requests": requests.join("\n"), history: messages, "live events": live, "server log": output }
-  for (const value of [...values, ...texts, ...mailed]) {
+  for (const value of [...values, ...texts, ...mailed, accessCode]) {
     const forms = [value, JSON.stringify(value).slice(1, -1), encodeURIComponent(value), Buffer.from(value).toString("base64").replace(/=+$/, "")]
     for (const [place, content] of Object.entries(everything)) {
       for (const form of forms) assert.ok(!content.includes(form), `a value is in ${place}`)
