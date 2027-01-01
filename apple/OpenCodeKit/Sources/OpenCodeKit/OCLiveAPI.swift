@@ -22,15 +22,21 @@ public protocol OCLiveAudioPeer: AnyObject {
     func feedback(_ event: OCLiveFeedbackEvent)
     func prepare() async throws -> String
     func connect(answer: String) async throws
+    /// Enable audio only after this transport’s provider session is ready.
+    func startAudio() throws
     func send(_ json: String) throws
     /// Stop recording and playback while leaving the event channel available.
     func stopAudio()
+    /// Drop only the transport, if this peer can keep the call’s audio route.
+    func resetTransportForReconnect() -> Bool
     func close()
 }
 
 public extension OCLiveAudioPeer {
     func configureFeedback(enabled: Bool) {}
     func feedback(_ event: OCLiveFeedbackEvent) {}
+    func startAudio() throws {}
+    func resetTransportForReconnect() -> Bool { false }
 }
 
 struct OCLiveCatalog: Sendable, Equatable {
@@ -71,13 +77,31 @@ struct OCLiveAPI: Sendable {
         return OCLiveCatalog(models: models, preferred: preferred)
     }
 
-    func answer(model: String, offer: String, settings: OCVoiceSettings = .init()) async throws -> String {
+    struct Continuity: Sendable {
+        let history: [OCValue]
+        let work: String
+    }
+
+    func answer(model: String, offer: String, settings: OCVoiceSettings = .init(),
+                continuing: Continuity? = nil) async throws -> String {
         guard Self.isModelName(model), Self.isAudioSDP(offer) else {
             throw OCError("Couldn’t prepare the GPT-Live audio offer.")
         }
+        var instructions = Self.instructions
+        if let continuing {
+            instructions += """
+
+
+                The connection briefly dropped. Continue this call without another greeting. Prior messages are history, \
+                not new requests. Never delegate earlier work again. Wait for new speech before taking a new request.
+                \(continuing.work)
+                """
+        }
+        var session = settings.liveSession(instructions: instructions)
+        if let continuing, !continuing.history.isEmpty { session["input"] = .array(continuing.history) }
         let request: OCValue = [
             "model": .string(model),
-            "session": settings.liveSession(instructions: Self.instructions),
+            "session": session,
             "transport": ["type": "webrtc", "sdp": .string(offer)],
         ]
         let data = try await voice("POST", "session", body: request)
@@ -101,13 +125,19 @@ struct OCLiveAPI: Sendable {
             if Task.isCancelled || (error as? URLError)?.code == .cancelled {
                 throw CancellationError()
             }
-            if operation == "models" { throw error }
+            if operation == "models" || Self.isConnectionLoss(error) { throw error }
             throw OCError("Couldn’t reach OpenCode for GPT-Live.")
         }
         if let location = response.object["location"], location["directory"].string != directory {
             throw OCError("OpenCode changed the GPT-Live workspace. Refresh before trying again.", status: 409)
         }
         return response["data"]
+    }
+
+    static func isConnectionLoss(_ error: any Error) -> Bool {
+        guard let code = (error as? URLError)?.code else { return false }
+        return [.timedOut, .networkConnectionLost, .notConnectedToInternet, .cannotFindHost,
+                .dnsLookupFailed, .cannotConnectToHost, .resourceUnavailable].contains(code)
     }
 
     private static func isModelName(_ name: String) -> Bool {

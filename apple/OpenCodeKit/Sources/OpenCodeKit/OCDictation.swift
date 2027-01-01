@@ -26,8 +26,14 @@ public protocol OCMicrophoneSign: AnyObject {
     func show(_ heading: String, detail: String, limit: Date?, stop: @escaping @MainActor () -> Void) -> String?
     /// Checks current system state, not whether a person can see the activity on their Lock Screen.
     func isActive(_ id: String) -> Bool
+    /// Updates the detail on the existing sign, if it still belongs to this microphone use.
+    func updateDetail(_ detail: String, for id: String)
     /// The microphone is off. `notice` stays for a while to say why.
     func hide(_ id: String, notice: String?)
+}
+
+public extension OCMicrophoneSign {
+    func updateDetail(_ detail: String, for id: String) {}
 }
 
 /// Routes the system's Stop action to exactly one recording or call.
