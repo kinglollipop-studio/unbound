@@ -120,6 +120,33 @@ import SwiftUI
     }
 }
 
+@Test func publicCopyLabelsBundledWAVWithTheBrowserMediaType() throws {
+    let copy = try OCPublicCopy(title: "Audio", entry: "index.html",
+                                files: ["index.html": #"<audio controls src="clips/tone.WAV"></audio>"#],
+                                others: ["clips/tone.WAV": Data([1, 2, 3])])
+    let html = try #require(copy.files["index.html"])
+    #expect(html.contains(#"src="data:audio/wav;base64,AQID""#))
+    #expect(!html.contains("clips/tone.WAV"))
+}
+
+@Test func aCloudflarePublicCopyExplainsWhenInlinedAudioIsTooLarge() throws {
+    let wav = #"<audio src="clip.wav"></audio>"#
+    let exactRawCap = 25 * 1_024 * 1_024 * 3 / 4
+    let over = try OCPublicCopy(title: "Audio", entry: "index.html", files: ["index.html": wav],
+                               others: ["clip.wav": Data(repeating: 0xff, count: exactRawCap)])
+    do {
+        try over.checkAudioSize(for: "cloudflare")
+        Issue.record("The oversized audio must not be sent to Cloudflare.")
+    } catch let error as OCError {
+        #expect(error.localizedDescription.contains("Shorten or compress"))
+    }
+    try over.checkAudioSize(for: "another-provider")
+
+    let short = try OCPublicCopy(title: "Audio", entry: "index.html", files: ["index.html": wav],
+                                 others: ["clip.wav": Data([0xff])])
+    try short.checkAudioSize(for: "cloudflare")
+}
+
 @Test func aDeckIsAsWideAsItsSlides() {
     #expect(OCArtifactSandbox.published("<section class=\"slide\">1</section><section class=\"slide\">2</section>").contains("content=\"width=1280\""))
     #expect(OCArtifactSandbox.published("<p>Hi</p>").contains("content=\"width=device-width,initial-scale=1\""))

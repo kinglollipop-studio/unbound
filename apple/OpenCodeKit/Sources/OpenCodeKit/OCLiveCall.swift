@@ -236,6 +236,7 @@ final class OCLiveCall {
     @ObservationIgnored private var watching = false
     @ObservationIgnored var onEnded: (@MainActor () -> Void)?
     @ObservationIgnored private var peer: (any OCLiveAudioPeer)?
+    @ObservationIgnored private var artifactAudio: OCArtifactPlayback.Hold?
     @ObservationIgnored private var connecting: Task<Void, Never>?
     @ObservationIgnored private var connection: UInt64 = 0
     @ObservationIgnored private var reconnectLimit: Task<Void, Never>?
@@ -400,6 +401,8 @@ final class OCLiveCall {
         phase = .connecting
         callModel = model
         transcript = .init(sessionID: thread.id, title: thread.session.sidebarTitle)
+        artifactAudio?.release()
+        artifactAudio = OCArtifactPlayback.shared.holdForVoice()
         if let store = workspace.voiceSettings {
             // Don’t hold the call for the sidecar or play a cue before knowing a cold device’s preference.
             feedbackEnabled = store.resolvedCallFeedback(api: workspace.api) == true
@@ -415,6 +418,7 @@ final class OCLiveCall {
         connecting = Task { [weak self] in
             guard let self else { return }
             do {
+                if let hold = artifactAudio { await hold.ready() }
                 if delay > .zero { try await Task.sleep(for: delay) }
                 try checkCall(generation)
                 let replacement = phase == .reconnecting
@@ -855,6 +859,8 @@ final class OCLiveCall {
         peer?.onEvent = nil
         peer?.close()
         peer = nil
+        artifactAudio?.release()
+        artifactAudio = nil
         if feedbackEnabled, began != nil { OCTap.light() }
         let saving = writer?.saveFinal(transcript)
         phase = .ended

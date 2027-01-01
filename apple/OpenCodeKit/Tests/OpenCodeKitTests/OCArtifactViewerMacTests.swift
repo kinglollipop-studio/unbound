@@ -258,6 +258,301 @@ private final class OCSchemeTask: NSObject, WKURLSchemeTask {
         #expect(resumed.time > 1.75)
     }
 
+    @Test(.timeLimit(.minutes(1))) func artifactCannotStartAudioBeforeSomeoneClicks() async throws {
+        let wav = OCVoiceWAV.file(Data(count: 16_000 * 2 * 2))
+        let playback = OCArtifactPlayback()
+        let html = """
+        <audio id="clip" preload="none" src="clip.wav"></audio>
+        <button id="play">Play</button>
+        <script>
+        const clip = document.getElementById("clip");
+        window.autoplay = "pending";
+        clip.play().then(() => window.autoplay = "played", error => window.autoplay = error.name);
+        document.getElementById("play").addEventListener("click", () => clip.play());
+        </script>
+        """
+        let (view, coordinator) = try await open(html, playback: playback, read: { path in
+            guard path == "clip.wav" else { throw URLError(.fileDoesNotExist) }
+            return wav
+        })
+        defer { coordinator.end(view) }
+        let window = try host(view)
+        defer { window.close() }
+
+        try await waitUntil { try await value(view, "window.autoplay") != "pending" }
+        #expect(try await value(view, "window.autoplay") == "NotAllowedError")
+        #expect(try await value(view, "clip.paused && clip.currentTime === 0") == "true")
+
+        try await click(view, window, selector: "#play")
+        try await waitUntil { try await value(view, "!clip.paused && clip.currentTime > 0.2") == "true" }
+    }
+    @Test(.timeLimit(.minutes(1))) func closingArtifactPausesAudioEvenWhileTheWebViewIsRetained() async throws {
+        let wav = OCVoiceWAV.file(Data(count: 16_000 * 2 * 8))
+        let playback = OCArtifactPlayback()
+        let html = """
+        <audio id="clip" preload="none" src="clip.wav"></audio>
+        <button id="play">Play</button>
+        <script>
+        const clip = document.getElementById("clip");
+        let graph;
+        document.getElementById("play").addEventListener("click", async () => {
+          const playing = clip.play();
+          graph = new AudioContext();
+          const source = graph.createOscillator();
+          const muted = graph.createGain();
+          muted.gain.value = 0;
+          source.connect(muted).connect(graph.destination);
+          source.start();
+          await graph.resume();
+          await playing;
+        });
+        </script>
+        """
+        let (view, coordinator) = try await open(html, playback: playback, read: { path in
+            guard path == "clip.wav" else { throw URLError(.fileDoesNotExist) }
+            return wav
+        })
+        let window = try host(view)
+        defer { window.close() }
+
+        defer { view.stopLoading() }
+        try await click(view, window, selector: "#play")
+        try await waitUntil {
+            try await value(view, "clip.currentTime > 0.2 && graph?.currentTime > 0.2") == "true"
+        }
+        coordinator.end(view)
+        try await waitUntil {
+            try await value(view, "clip.paused && graph.state !== 'running'") == "true"
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func voiceHoldAndLeavingPauseArtifactAudioUntilAnotherClick() async throws {
+        let wav = OCVoiceWAV.file(Data(count: 16_000 * 2 * 16))
+        let playback = OCArtifactPlayback()
+        let html = """
+        <audio id="clip" preload="none" src="clip.wav"></audio>
+        <button id="play">Play</button>
+        <script>
+        const clip = document.getElementById("clip");
+        document.getElementById("play").addEventListener("click", () => clip.play());
+        </script>
+        """
+        let (view, coordinator) = try await open(html, playback: playback, read: { path in
+            guard path == "clip.wav" else { throw URLError(.fileDoesNotExist) }
+            return wav
+        })
+        defer { coordinator.end(view) }
+        let window = try host(view)
+        defer { window.close() }
+
+        try await click(view, window, selector: "#play")
+        try await waitUntil { try await value(view, "!clip.paused && clip.currentTime > 0.15") == "true" }
+
+        let hold = playback.holdForVoice()
+        defer { hold.release() }
+        await hold.ready()
+        try await waitUntil { try await value(view, "clip.paused") == "true" }
+        // WebKit settles the element's clock shortly after the pause and suspension complete.
+        try await Task.sleep(for: .milliseconds(250))
+        let stopped = try await value(view, "clip.currentTime")
+        try await Task.sleep(for: .milliseconds(250))
+        let later = try await value(view, "clip.currentTime")
+        let paused = try await value(view, "clip.paused")
+        #expect(later == stopped, "Audio advanced after pause: \(stopped) → \(later) (paused: \(paused))")
+        hold.release()
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(try await value(view, "clip.paused") == "true")
+
+        func waitPlaying(after what: String) async throws {
+            let deadline = ContinuousClock.now + .seconds(12)
+            while ContinuousClock.now < deadline {
+                try await click(view, window, selector: "#play")
+                try await Task.sleep(for: .milliseconds(120))
+                if try await value(view, "!clip.paused") == "true" { return }
+            }
+            Issue.record("Audio did not start after \(what).")
+        }
+        try await waitPlaying(after: "the voice hold ended")
+
+        playback.sceneChanged(view, active: false)
+        try await waitUntil { try await value(view, "clip.paused") == "true" }
+        playback.sceneChanged(view, active: true)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(try await value(view, "clip.paused") == "true")
+
+        try await waitPlaying(after: "the page became active again")
+    }
+
+    private let audioPage = """
+    <audio id="clip" preload="none" src="clip.wav"></audio>
+    <button id="play">Play</button>
+    <script>
+    const clip = document.getElementById("clip");
+    document.getElementById("play").addEventListener("click", () => clip.play());
+    </script>
+    """
+
+    private func audioRead() -> OCArtifactRead {
+        let wav = OCVoiceWAV.file(Data(count: 16_000 * 2 * 8))
+        return { path in
+            guard path == "clip.wav" else { throw URLError(.fileDoesNotExist) }
+            return wav
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func pageOpenedDuringVoiceHoldStaysSuspendedUntilHoldEnds() async throws {
+        let playback = OCArtifactPlayback()
+        let hold = playback.holdForVoice()
+        defer { hold.release() }
+        let (view, coordinator) = try await open(audioPage, playback: playback, read: audioRead())
+        defer { coordinator.end(view) }
+        let window = try host(view)
+        defer { window.close() }
+
+        try await expectStaysPaused(view, window, "while the voice hold is active")
+        hold.release()
+        try await waitForPlay(view, window, after: "the voice hold ended")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func pageOpenedWhileSceneIsInactivePlaysOnceActive() async throws {
+        let playback = OCArtifactPlayback()
+        let (view, coordinator) = try await open(audioPage, playback: playback, sceneActive: false, read: audioRead())
+        defer { coordinator.end(view) }
+        let window = try host(view)
+        defer { window.close() }
+
+        try await expectStaysPaused(view, window, "while the scene is inactive")
+        playback.sceneChanged(view, active: true)
+        try await waitForPlay(view, window, after: "the scene became active")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func newDocumentLoadedDuringVoiceHoldStaysSuspended() async throws {
+        let playback = OCArtifactPlayback()
+        let (view, coordinator) = try await open(audioPage, playback: playback, read: audioRead())
+        defer { coordinator.end(view) }
+        let window = try host(view)
+        defer { window.close() }
+
+        try await click(view, window, selector: "#play")
+        try await waitUntil { try await value(view, "!clip.paused && clip.currentTime > 0.15") == "true" }
+
+        let hold = playback.holdForVoice()
+        defer { hold.release() }
+        await hold.ready()
+        try await waitUntil { try await value(view, "clip.paused") == "true" }
+
+        _ = try await view.callAsyncJavaScript("window.__unboundBeforeReload = true; return true;",
+                                               arguments: [:], in: nil, contentWorld: .page)
+        _ = view.reload()
+        try await waitUntil(timeout: .seconds(10)) {
+            try await value(view, "typeof window.__unboundBeforeReload === 'undefined' && document.readyState === 'complete' && !!document.getElementById('play')") == "true"
+        }
+
+        try await expectStaysPaused(view, window, "in a document loaded during the voice hold")
+        hold.release()
+        try await waitForPlay(view, window, after: "the reloaded document's voice hold ended")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func audioInterruptionEndsOnActiveSceneWithoutResumptionRecommendationAndVoiceHoldStillWins() async throws {
+        let playback = OCArtifactPlayback()
+        let (view, coordinator) = try await open(audioPage, playback: playback, read: audioRead())
+        defer { coordinator.end(view) }
+        let window = try host(view)
+        defer { window.close() }
+
+        try await click(view, window, selector: "#play")
+        try await waitUntil { try await value(view, "!clip.paused && clip.currentTime > 0.15") == "true" }
+
+        // A system interruption deactivates the audio session before the scene changes, and iOS may
+        // never recommend resuming it after an answered call or another app taking the audio.
+        playback.audioSessionInterrupted(true)
+        try await waitUntil { try await value(view, "clip.paused") == "true" }
+
+        playback.sceneChanged(view, active: false)
+        try await expectStaysPaused(view, window, "while the interrupted scene was inactive")
+        playback.sceneChanged(view, active: true)
+        try await waitForPlay(view, window, after: "the interrupted scene became active again")
+
+        // A voice hold keeps sound blocked even though the interruption ended with the active scene.
+        let hold = playback.holdForVoice()
+        defer { hold.release() }
+        await hold.ready()
+        try await waitUntil { try await value(view, "clip.paused") == "true" }
+        playback.sceneChanged(view, active: true)
+        try await expectStaysPaused(view, window, "during a voice hold with the scene active")
+        hold.release()
+        try await waitForPlay(view, window, after: "the voice hold ended")
+
+        // A resumption recommendation also ends an interruption before the scene changes.
+        playback.audioSessionInterrupted(true)
+        try await waitUntil { try await value(view, "clip.paused") == "true" }
+        playback.audioSessionInterrupted(false)
+        try await waitForPlay(view, window, after: "a resumption recommendation")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func closingAndReopeningWhileBlockedBalancesSuspension() async throws {
+        let playback = OCArtifactPlayback()
+        let (view, coordinator) = try await open(audioPage, playback: playback, read: audioRead())
+        defer { coordinator.end(view) }
+        let window = try host(view)
+        defer { window.close() }
+
+        try await click(view, window, selector: "#play")
+        try await waitUntil { try await value(view, "!clip.paused && clip.currentTime > 0.15") == "true" }
+
+        // Close while a voice hold is active, then end the hold: the closed page must stay paused.
+        let firstHold = playback.holdForVoice()
+        defer { firstHold.release() }
+        await firstHold.ready()
+        try await waitUntil { try await value(view, "clip.paused") == "true" }
+        playback.close(view)
+        firstHold.release()
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(try await value(view, "clip.paused") == "true")
+
+        // Reopening the same view while active resumes the suspension correctly.
+        playback.register(view, sceneActive: true)
+        try await waitForPlay(view, window, after: "reopening the view")
+
+        // Close and reopen while still blocked: the page stays suspended until the hold ends.
+        let secondHold = playback.holdForVoice()
+        defer { secondHold.release() }
+        await secondHold.ready()
+        try await waitUntil { try await value(view, "clip.paused") == "true" }
+        playback.close(view)
+        playback.register(view, sceneActive: true)
+        try await expectStaysPaused(view, window, "after reopening while still blocked")
+        secondHold.release()
+        try await waitForPlay(view, window, after: "reopening while blocked and ending the hold")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func closingWhileBlockedLeavesClosedViewSilentAndNewViewPlayable() async throws {
+        let playback = OCArtifactPlayback()
+        let (first, firstCoordinator) = try await open(audioPage, playback: playback, read: audioRead())
+        let firstWindow = try host(first)
+        defer { firstWindow.close() }
+
+        try await click(first, firstWindow, selector: "#play")
+        try await waitUntil { try await value(first, "!clip.paused && clip.currentTime > 0.15") == "true" }
+
+        let hold = playback.holdForVoice()
+        defer { hold.release() }
+        await hold.ready()
+        try await waitUntil { try await value(first, "clip.paused") == "true" }
+
+        // Closing while blocked still tears the coordinator down and keeps the retained view silent after the hold ends.
+        firstCoordinator.end(first)
+        hold.release()
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(try await value(first, "clip.paused") == "true")
+
+        let (second, secondCoordinator) = try await open(audioPage, playback: playback, read: audioRead())
+        defer { secondCoordinator.end(second) }
+        let secondWindow = try host(second)
+        defer { secondWindow.close() }
+        try await waitForPlay(second, secondWindow, after: "opening a new view after closing one while blocked")
+    }
+
     // MARK: Helpers
 
     private struct Design: Decodable { let title: String; let tint: String; let result: String }
@@ -276,13 +571,14 @@ private final class OCSchemeTask: NSObject, WKURLSchemeTask {
         return task
     }
 
-    private func open(_ html: String, path: String = "index.html",
+    private func open(_ html: String, path: String = "index.html", playback: OCArtifactPlayback = OCArtifactPlayback(),
+                      sceneActive: Bool = true,
                       read: @escaping OCArtifactRead = { _ in throw URLError(.fileDoesNotExist) }) async throws -> (OCPageView, OCArtifactPage.Coordinator) {
         var ready = false, failed = false
         let page = OCArtifactPage(path: path, html: Data(html.utf8), read: read,
-                                  onReady: { _ in ready = true }, onFailure: { failed = true })
+                                  onReady: { _ in ready = true }, onFailure: { failed = true }, playback: playback)
         let coordinator = page.makeCoordinator()
-        let view = page.makeWebView(coordinator)
+        let view = page.makeWebView(coordinator, sceneActive: sceneActive)
         do {
             let deadline = ContinuousClock.now + .seconds(10)
             while !ready, !failed, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(25)) }
@@ -326,6 +622,22 @@ private final class OCSchemeTask: NSObject, WKURLSchemeTask {
         target.mouseDown(with: down)
         try await Task.sleep(for: .milliseconds(60))
         target.mouseUp(with: up)
+    }
+
+    private func expectStaysPaused(_ view: OCPageView, _ window: NSWindow, _ when: String) async throws {
+        try await click(view, window, selector: "#play")
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(try await value(view, "clip.paused") == "true", "Audio started \(when).")
+    }
+
+    private func waitForPlay(_ view: OCPageView, _ window: NSWindow, after what: String) async throws {
+        let deadline = ContinuousClock.now + .seconds(12)
+        while ContinuousClock.now < deadline {
+            try await click(view, window, selector: "#play")
+            try await Task.sleep(for: .milliseconds(120))
+            if try await value(view, "!clip.paused") == "true" { return }
+        }
+        Issue.record("Audio did not start after \(what).")
     }
 
     private func pressReturn(_ window: NSWindow) throws {
