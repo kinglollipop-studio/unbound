@@ -2,6 +2,30 @@
 # Runs one part of the server's Chrome. Each part has its own systemd service.
 set -eu
 umask 077
+
+mac_host() {
+    host=${SERVER_MAC_SSH_HOST:?Set SERVER_MAC_SSH_HOST to the Mac SSH host}
+    case "$host" in
+        -*|*[!A-Za-z0-9._@:%-]*) echo "Invalid SERVER_MAC_SSH_HOST." >&2; return 1 ;;
+    esac
+    printf '%s\n' "$host"
+}
+
+mac_home() {
+    home=$(ssh -T -n -S none -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes \
+        -o UpdateHostKeys=no -o ClearAllForwardings=yes -o PermitLocalCommand=no -- "$1" "$2") || return 1
+    case "$home" in
+        /*) printf '%s\n' "$home" ;;
+        *) echo "The Mac didn't name its home folder." >&2; return 1 ;;
+    esac
+}
+
+if [ "$1" = check-mac-host ]; then
+    host=$(mac_host)
+    mac_home "$host" 'test "$(uname -s)" = Darwin && printf %s "$HOME"' >/dev/null
+    exit
+fi
+
 here=$(dirname "$(readlink -f "$0")")
 : "${SERVER_CHROME_STATE:?}"
 : "${SERVER_CHROME_DISPLAY:=:21}"
@@ -70,13 +94,13 @@ desktop)
 mac)
     # The Mac's screen, from Unbound's background part there. Its socket opens to the user's account only, and so does
     # this end. Nothing listens on the Mac's network.
-    host=${SERVER_MAC_SSH_HOST:?Set SERVER_MAC_SSH_HOST to the Mac SSH host}
+    host=$(mac_host)
+    home=$(mac_home "$host" 'printf %s "$HOME"')
     rm -f "$state/mac.sock"
-    home=$(ssh -T -n -o BatchMode=yes -o ConnectTimeout=10 "$host" 'printf %s "$HOME"')
-    case "$home" in /*) ;; *) echo "The Mac didn't name its home folder." >&2; exit 1 ;; esac
     exec ssh -N -T -n -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 \
         -o ExitOnForwardFailure=yes -o StreamLocalBindUnlink=yes -o StreamLocalBindMask=0177 -o ControlPath=none \
-        -L "$state/mac.sock:$home/Library/Application Support/Unbound/Tools/screen.sock" "$host"
+        -o StrictHostKeyChecking=yes -o UpdateHostKeys=no \
+        -L "$state/mac.sock:$home/Library/Application Support/Unbound/Tools/screen.sock" -- "$host"
     ;;
 tool)
     wait_for curl -fsS "http://127.0.0.1:$SERVER_CHROME_DEBUG_PORT/json/version"

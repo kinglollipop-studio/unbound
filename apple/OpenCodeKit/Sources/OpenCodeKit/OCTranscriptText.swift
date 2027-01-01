@@ -2,15 +2,15 @@ import Foundation
 import SwiftUI
 
 extension OCTranscriptBlock {
-    /// `files` keeps links to the project's files, for a place that can open them.
+    /// Keep private links only when the rendering surface can handle them.
     static func styled(_ value: String, files: Bool = false, artifacts: Bool = false,
-                       detectBareLinks: Bool = true) -> AttributedString {
+                       settingsLinks: Bool = false, detectBareLinks: Bool = true) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace,
                                                                failurePolicy: .returnPartiallyParsedIfPossible)
         guard var rich = try? AttributedString(markdown: value, options: options) else { return AttributedString(value) }
         let others = rich.runs.compactMap { run -> (range: Range<AttributedString.Index>, link: URL)? in
             guard let link = run.link, !["http", "https"].contains(link.scheme?.lowercased() ?? ""),
-                  !OCSettingsLink.isSettingsURL(link) else { return nil }
+                  !(settingsLinks && OCSettingsLink.isSettingsURL(link)) else { return nil }
             return (run.range, link)
         }
         for other in others {
@@ -26,18 +26,18 @@ extension OCTranscriptBlock {
 
     static func links(_ reference: OCTranscriptReplyLink, in text: String, alongside others: [OCTranscriptReplyLink]) -> Bool {
         guard let url = reference.url else { return false }
-        return linkedProse(parse(text), taskLinks: others + [reference]).values.contains { prose in
+        return linkedProse(parse(text), taskLinks: others + [reference], settingsLinks: true).values.contains { prose in
             prose.runs.contains { $0.link == url }
         }
     }
 
-    static func linkedProse(_ blocks: [Self], taskLinks: [OCTranscriptReplyLink]) -> [Int: AttributedString] {
+    static func linkedProse(_ blocks: [Self], taskLinks: [OCTranscriptReplyLink], settingsLinks: Bool = false) -> [Int: AttributedString] {
         guard !taskLinks.isEmpty else { return [:] }
         var pending = taskLinks
         var rendered: [Int: AttributedString] = [:]
         for (index, block) in blocks.enumerated() where !pending.isEmpty {
             guard let value = block.linkable, plainProse(value) else { continue }
-            var rich = styled(value, files: true)
+            var rich = styled(value, files: true, settingsLinks: settingsLinks)
             let text = String(rich.characters)
             var linked = Set<String>()
             for reference in pending {
@@ -97,6 +97,7 @@ struct OCMessageText: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
     @Environment(\.ocWindowCovered) private var covered
+    @Environment(\.ocOpenChatSettingsLink) private var openSettingsLink
     @State private var frames = OCReplyFrames()
     @State private var parts = OCReadingParts()
     // The reply body follows source changes, not reveal frames.
@@ -110,6 +111,7 @@ struct OCMessageText: View {
         let writing: Bool
         let completesLiveText: Bool
         let animates: Bool
+        let settingsLinks: Bool
     }
     private struct ActiveDrawing {
         let placed: OCReplyFrames.Drawing
@@ -122,10 +124,11 @@ struct OCMessageText: View {
             OCPlainMessageText(text: text).ocTexts(of: 0, finding: finding).ocReadingPlainText(text, key: key, parts: parts)
         } else {
             let current = drawing
-            let layout = current?.placed.layout ?? OCReplyLayout.of(text, taskLinks: links)
+            let settingsLinks = openSettingsLink != nil
+            let layout = current?.placed.layout ?? OCReplyLayout.of(text, taskLinks: links, settingsLinks: settingsLinks)
             let animated = animates && (writing || completesLiveText)
             let source = Source(text: text, links: links, writing: writing, completesLiveText: completesLiveText,
-                                animates: animates)
+                                animates: animates, settingsLinks: settingsLinks)
             OCReadingStack(spacing: 10, parts: parts) {
                 ForEach(layout.pieces) { piece in
                     let slot = animated ? current?.placed.slots[piece.id] : nil
@@ -150,7 +153,7 @@ struct OCMessageText: View {
 
     private func place(_ source: Source) {
         if source.writing {
-            let layout = OCReplyLayout(source.text, taskLinks: source.links, writing: true)
+            let layout = OCReplyLayout(source.text, taskLinks: source.links, writing: true, settingsLinks: source.settingsLinks)
             let placed = source.animates
                 ? frames.place(layout, reveal: frames.reveal ?? OCReplyReveal(existing: layout.count))
                 : frames.suspend(layout)
@@ -158,7 +161,7 @@ struct OCMessageText: View {
             return
         }
         if source.completesLiveText, source.animates, let reveal = frames.reveal {
-            let layout = OCReplyLayout.of(source.text, taskLinks: source.links)
+            let layout = OCReplyLayout.of(source.text, taskLinks: source.links, settingsLinks: source.settingsLinks)
             if reveal.needsFinish(layout.count) {
                 drawing = ActiveDrawing(placed: frames.place(layout, reveal: reveal), writing: false, animates: true)
                 return
@@ -256,6 +259,7 @@ private struct OCMessageBlock: View, @MainActor Equatable {
     let taskLinks: [OCTranscriptReplyLink]
     let openTask: ((OCSession) -> Void)?
     @Environment(\.duetPalette) private var palette
+    @Environment(\.ocOpenChatSettingsLink) private var openSettingsLink
 
     static func == (one: Self, other: Self) -> Bool {
         one.block == other.block && one.words == other.words && one.code == other.code
@@ -286,7 +290,8 @@ private struct OCMessageBlock: View, @MainActor Equatable {
                     Capsule().fill(palette.border).frame(width: 3).accessibilityHidden(true)
                 }
         case .table(let table):
-            OCTranscriptTableView(table: code.map(table.prefix) ?? table, growing: growing, files: true)
+            OCTranscriptTableView(table: code.map(table.prefix) ?? table, growing: growing,
+                                  files: true, settingsLinks: openSettingsLink != nil)
         case .rule:
             Divider().padding(.vertical, 4).accessibilityHidden(true)
         case .heading(let level, _):

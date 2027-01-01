@@ -326,8 +326,8 @@ struct OCTranscriptTable: Equatable, Sendable {
             let plain: String
             let hasLink: Bool
 
-            init(_ text: String, files: Bool) {
-                let styled = OCTranscriptBlock.styled(text, files: files)
+            init(_ text: String, files: Bool, settingsLinks: Bool = false) {
+                let styled = OCTranscriptBlock.styled(text, files: files, settingsLinks: settingsLinks)
                 words = styled
                 plain = String(styled.characters)
                 hasLink = styled.runs.contains { $0.link != nil }
@@ -342,9 +342,9 @@ struct OCTranscriptTable: Equatable, Sendable {
         }
     }
 
-    func styled(files: Bool = false) -> Styled {
-        Styled(header: header.map { Styled.Cell($0, files: files) },
-               rows: rows.map { $0.map { Styled.Cell($0, files: files) } })
+    func styled(files: Bool = false, settingsLinks: Bool = false) -> Styled {
+        Styled(header: header.map { Styled.Cell($0, files: files, settingsLinks: settingsLinks) },
+               rows: rows.map { $0.map { Styled.Cell($0, files: files, settingsLinks: settingsLinks) } })
     }
 }
 
@@ -354,6 +354,7 @@ struct OCTranscriptTableView: View {
     /// Without a box around it, as in a finished document.
     var open = false
     var files = false
+    var settingsLinks = false
     @Environment(\.duetPalette) private var palette
     @ScaledMetric(relativeTo: .callout) private var narrowest = 96.0
     @ScaledMetric(relativeTo: .callout) private var widest = 300.0
@@ -367,20 +368,22 @@ struct OCTranscriptTableView: View {
     private final class Cache {
         private var source: OCTranscriptTable?
         private var files = false
+        private var settingsLinks = false
         private var rendered: OCTranscriptTable.Styled?
 
-        func styled(for table: OCTranscriptTable, files: Bool) -> OCTranscriptTable.Styled {
-            if source == table, self.files == files, let rendered { return rendered }
-            let next = table.styled(files: files)
+        func styled(for table: OCTranscriptTable, files: Bool, settingsLinks: Bool) -> OCTranscriptTable.Styled {
+            if source == table, self.files == files, self.settingsLinks == settingsLinks, let rendered { return rendered }
+            let next = table.styled(files: files, settingsLinks: settingsLinks)
             source = table
             self.files = files
+            self.settingsLinks = settingsLinks
             rendered = next
             return next
         }
     }
 
     var body: some View {
-        let styled = cache.styled(for: table, files: files)
+        let styled = cache.styled(for: table, files: files, settingsLinks: settingsLinks)
         ScrollView(.horizontal) {
             OCTableLayout(columns: table.header.count, space: space, narrowest: narrowest, widest: widest) {
                 ForEach(styled.header.indices, id: \.self) { column in

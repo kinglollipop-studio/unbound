@@ -1,6 +1,6 @@
 {
   "name": "@unbound/opencode-server-chrome",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "description": "Lets you take over the server's desktop and the Chrome that conversations use there, on stock OpenCode 2.6.6.",
   "type": "module",
   "main": "./index.mjs",

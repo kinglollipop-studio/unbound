@@ -55,6 +55,10 @@ Only `POST /apple-delivery/register` requires the identity header. `GET /info` i
 
 Before restarting, set `APPLE_PUSH_TOPIC` to the bundle ID the installed relay already uses. Keep its APNs credential path, persistent route key, proxy identity, and service sandbox. The units below are examples, not replacements for existing customized units.
 
+### Upgrading an existing relay
+
+Before restarting, set `APPLE_PUSH_TOPIC` to the bundle ID the installed relay already uses. Keep its APNs credential path, persistent route key, proxy identity, and service sandbox. The units below are examples, not replacements for existing customized units.
+
 ### Service examples
 
 The [systemd unit](unbound-apple-delivery.service) is an example for a single service. Put the configuration in the referenced environment file, supply the two credentials with `LoadCredential=` or explicit path variables, and adapt paths to your host. The unit runs as a dynamic user with a restricted filesystem and network sandbox; `APPLE_DELIVERY_LOG` defaults to `stderr`, which goes to the journal.

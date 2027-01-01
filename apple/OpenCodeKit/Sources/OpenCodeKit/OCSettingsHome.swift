@@ -8,6 +8,14 @@ enum OCProjectRoute: String, CaseIterable, Identifiable {
     case channel, models, goal, schedules, usage, context, notifications, activity, changes, permissions, instructions, coordinator, repositories, configuration
     var id: Self { self }
 
+    func canOpen(in session: OCSession) -> Bool {
+        switch self {
+        case .coordinator, .repositories, .configuration, .models, .notifications:
+            session.parentID == nil
+        default: true
+        }
+    }
+
     var keywords: [String] {
         switch self {
         case .channel: ["Project settings", "Channel settings", "Conversation", "Rename", "Icon", "Color", "Pin", "Archive", "Delete"]
@@ -366,7 +374,8 @@ struct OCSettingsHome: View {
 
     private var selection: OCSettingsPage { navigation.selection }
     private var api: OCAPI { workspace.api }
-    private var directory: String { workspace.thread?.directory ?? workspace.home ?? "" }
+    private var settingsThread: OCThread? { app.sheetThread ?? workspace.thread }
+    private var directory: String { settingsThread?.directory ?? workspace.home ?? "" }
     private var search: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var advancedSearch: String {
         matches(.advanced) || hits.contains { $0.page == .advanced && $0.anchor == nil } ? "" : search
@@ -384,13 +393,13 @@ struct OCSettingsHome: View {
     private var projectCatalog: OCModelCatalog? {
         // The chat picker already has this scoped catalog for account attribution on some projects.
         // Don't load a location or wait for a second catalog just to show a hint or search result.
-        guard workspace.isOnline, !workspace.catalogs.reloading, let thread = workspace.thread,
+        guard workspace.isOnline, !workspace.catalogs.reloading, let thread = settingsThread,
               thread.session.isSidebarRoot, thread.session.workspaceID == nil else { return nil }
         return workspace.catalogs.claudeProjectModels[thread.directory]?.catalog
     }
 
     private var projectRoles: OCModelSettings.ProjectRoles? {
-        guard let thread = workspace.thread, let catalog = projectCatalog else { return nil }
+        guard let thread = settingsThread, let catalog = projectCatalog else { return nil }
         return .init(name: thread.session.sidebarTitle, catalog: catalog) { roles in
             let coordinator = catalog.defaultAgent?.id
             let roleIDs = Set(roles.map(\.id))
@@ -458,11 +467,6 @@ struct OCSettingsHome: View {
                 }
             }
             .environment(edit)
-            .onChange(of: app.settingsLinkRequest) { _, request in
-                guard let request else { return }
-                app.settingsLinkRequest = nil
-                open(link: request.link)
-            }
             .interactiveDismissDisabled(voiceExit != .dismiss)
             .onChange(of: voiceExit, initial: true) { _, _ in
                 voiceEditScope.update(in: edit, changed: voiceEdits.hasUnsavedChanges, saving: voiceEdits.saving) { [weak voiceEdits = voiceEdits] in
@@ -501,15 +505,6 @@ struct OCSettingsHome: View {
     private enum Way {
         case out
         case to(OCSettingsPage, anchor: String? = nil)
-        case link(OCSettingsLink)
-    }
-
-    /// A link that arrives while Settings is open. It navigates like a tap and
-    /// asks before dropping unsaved voice edits; it never changes other state.
-    private func open(link: OCSettingsLink) {
-        guard !edit.saving else { return }
-        let way = Way.link(link)
-        if edit.changed { leaving = way } else { go(way) }
     }
 
     private func leave(_ way: Way) {
@@ -528,10 +523,6 @@ struct OCSettingsHome: View {
             if page == .advanced { advancedQuery = advancedSearch }
             navigation.select(page)
             selectedJump = anchor.map { OCSettingsJump(row: $0) }
-        case .link(let link):
-            navigation.open(link)
-            selectedJump = nil
-            if case .page(.advanced) = link { advancedQuery = advancedSearch }
         }
     }
 
@@ -602,9 +593,9 @@ struct OCSettingsHome: View {
                   pages: [.connections, .usage, .server, .lostDevice])
         ]
         // The open project has its own settings page, so its rows appear here only when they are searched for.
-        if !search.isEmpty, let session = workspace.thread?.session {
+        if !search.isEmpty, let session = settingsThread?.session {
             all.append(Batch(id: "project", title: session.sidebarTitle, pages: OCProjectRoute.allCases
-                .filter { ![.coordinator, .repositories, .configuration, .models, .notifications].contains($0) || session.parentID == nil }
+                .filter { $0.canOpen(in: session) }
                 .map(OCSettingsPage.project)))
         }
         return all.compactMap { group in
@@ -623,7 +614,7 @@ struct OCSettingsHome: View {
         var rows = OCSettingsSearch.hits(search, usage: usage?.limits != nil, planLimit: usage?.offersPlanLimit == true,
                                          catalog: model?.catalog)
             .filter { !listed.contains($0.title) }
-        if let session = workspace.thread?.session {
+        if let session = settingsThread?.session {
             let keys = OCSettingsSchema.bundled.map { Set($0.properties.keys) } ?? []
             rows += OCSettingsSearch.projectHits(search, name: session.sidebarTitle, task: session.parentID != nil,
                                                  nativeKeys: keys, catalog: projectCatalog)
@@ -640,7 +631,7 @@ struct OCSettingsHome: View {
     }
 
     private func title(_ page: OCSettingsPage) -> String {
-        if case .project(let route) = page { return workspace.thread.map { route.title($0.session) } ?? "" }
+        if case .project(let route) = page { return settingsThread.map { route.title($0.session) } ?? "" }
         return page.title
     }
 
@@ -711,7 +702,7 @@ struct OCSettingsHome: View {
         case .advanced: OCServerSettings(api: api, initialQuery: beside ? advancedQuery : advancedSearch,
                                          directory: directory, serverName: app.server.name, initialKey: anchor)
         case .project(let route):
-            if let thread = workspace.thread {
+            if let thread = settingsThread, route.canOpen(in: thread.session) {
                 OCProjectPage(app: app, workspace: workspace, thread: thread, route: route, anchor: anchor)
             }
         }

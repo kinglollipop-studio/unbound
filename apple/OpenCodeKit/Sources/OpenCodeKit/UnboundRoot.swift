@@ -20,8 +20,6 @@ public final class OpenCodeApplication {
         let focus: String?
     }
     var widgetChatRequest: WidgetChatRequest?
-    /// A settings page link that arrived while the Settings sheet was already open.
-    var settingsLinkRequest: OCSettingsLinkRequest?
     /// The comment a tapped alert opens in its artifact, until the reader has shown it.
     var visitorFocus: OCVisitorFocus?
     /// The verified comment scope of an alert, so its inbox starts without another publication read.
@@ -730,17 +728,19 @@ public final class OpenCodeApplication {
     public func settings() { if canOpenSettings { present(.settings) } }
     func openDictationSettings() { present(.settings, settingsPage: .dictation) }
 
-    /// Opens a settings page or connection destination from a link. Navigation
-    /// only: if Settings is already open it forwards the request to that view,
-    /// which asks before dropping unsaved edits.
-    func requestSettingsLink(_ link: OCSettingsLink) {
-        closeArtifact()
-        if sheet == .settings {
-            settingsLinkRequest = OCSettingsLinkRequest(link: link)
-            return
+    /// Only a visible chat can navigate to Settings. Keep any side-by-side
+    /// reader open, including when Connections still has to resolve the name.
+    func openChatSettingsLink(_ url: URL, from thread: OCThread) -> Bool {
+        guard let destination = OCSettingsLink(url: url),
+              let workspace, workspace.thread === thread || workspace.boardThread === thread,
+              tab == .chat || tab == .tasks, !coversChat, artifactCover == nil,
+              canPresentPanel, link == nil, queuedPanel == nil else { return false }
+        if case .page(.project(let route)) = destination {
+            guard route.canOpen(in: thread.session),
+                  route != .repositories || workspace.home != nil else { return false }
         }
-        guard sheet == nil, self.link == nil else { return }
-        present(.settings, settingsLink: link)
+        present(.settings, in: thread, settingsLink: destination)
+        return sheet == .settings
     }
     public func newProject() { presentIfFree(.project) }
     public func newChannel() { presentIfFree(.newChannel) }
@@ -864,7 +864,6 @@ public struct UnboundRoot: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var phase
     @State private var sceneID = UUID()
-    @State private var pendingSettingsLink: OCSettingsLink?
     #if os(macOS)
     @State private var choosesComputer = false
     #else
@@ -1086,10 +1085,6 @@ public struct UnboundRoot: View {
             app.synchronizeWorkspace(api: app.server.api, profile: app.server.selectedKey,
                                      restoredScope: app.server.restoredScope,
                                      snapshot: app.server.takeLaunchSnapshot())
-            if let pending = pendingSettingsLink, app.workspace != nil {
-                pendingSettingsLink = nil
-                app.requestSettingsLink(pending)
-            }
         }
         .onChange(of: phase == .active && app.canOfferSetupChecklist, initial: true) { _, offer in
             if offer { app.present(.setupChecklist) }
@@ -1121,16 +1116,9 @@ public struct UnboundRoot: View {
                 return
             }
             #endif
-            // Navigation only. Enrollment and every other change always requires
-            // the button on the destination page.
-            if let link = OCSettingsLink(url: url) {
-                app.closeArtifact()
-                guard app.sheet == nil || app.sheet == .settings, app.link == nil else { return }
-                if app.workspace == nil { pendingSettingsLink = link }
-                else { app.requestSettingsLink(link) }
-                return
-            }
-            if app.openPairingLink(url) { pendingSettingsLink = nil }
+            // Internal Settings links are handled inside chat, never from another app.
+            if OCSettingsLink.isSettingsURL(url) { return }
+            _ = app.openPairingLink(url)
         }
         .onDisappear { app.sceneClosed(sceneID) }
     }

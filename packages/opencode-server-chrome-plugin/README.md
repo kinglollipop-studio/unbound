@@ -1,4 +1,4 @@
-# `@unbound/opencode-server-chrome` 0.4.3
+# `@unbound/opencode-server-chrome` 0.4.4
 
 Gives conversations a Chrome on the server that you can watch and take over from Unbound, along with the server's own desktop. For stock OpenCode 2.6.6 on Ubuntu 24.04.
 
@@ -63,14 +63,18 @@ This is an optional server-side add-on for stock OpenCode. It needs no hosted ac
 - A Linux server (Ubuntu 24.04) with Google Chrome installed.
 - systemd and private Unix sockets for the individual services (see `server/systemd/`), Node.js 22 or newer, and Playwright MCP. `server/install.sh` installs the Ubuntu packages, including Playwright MCP, and the service files; it also links noVNC into `server/view/novnc` at install time. The package does not commit that link, so a manual checkout needs `cd server && npm ci --ignore-scripts && ln -sfn ../node_modules/@novnc/novnc view/novnc`. The service files and `server/install.sh` use a neutral layout: `/opt/unbound` for releases, `/var/lib/unbound/opencode` for state and home (`HOME=/var/lib/unbound/opencode/home`, state `/var/lib/unbound/opencode/server-chrome`), and the `unbound` user and group. Override the state root and account with `SERVER_CHROME_STATE_ROOT`, `SERVER_CHROME_USER` and `SERVER_CHROME_GROUP`; for a server created by the first-server setup (`unbound-opencode` at `/var/lib/unbound-opencode`), pass `SERVER_CHROME_STATE_ROOT=/var/lib/unbound-opencode SERVER_CHROME_USER=unbound-opencode SERVER_CHROME_GROUP=unbound-opencode`.
 - [Tailscale](https://tailscale.com/) Serve on the server if paired devices should reach the view over the app's private address. Tailscale is your own account.
-- Optional: a Mac reachable over SSH from the server's `unbound` account for the live Mac picture, with Unbound's access and Screen Recording allowed on that Mac. Set `SERVER_MAC_SSH_HOST` to its SSH host name.
+- Optional: a Mac reachable over SSH from the installed service account for the live Mac picture, with Unbound's access and Screen Recording allowed on that Mac. Set `SERVER_MAC_SSH_HOST` to its SSH host name and set up key authentication and a trusted host key under that account.
 
 ## Install
 
-Unpack the package on the server and run `server/install.sh` as root. To update, do the same with the newer package, then change the version in the plugin entry below; saving the settings is enough. An update keeps the state root already used by the installed `unbound-server-chrome-*` units unless `SERVER_CHROME_STATE_ROOT` is set. Put local unit changes in `systemctl edit`; `install.sh` replaces the unit files and accepts earlier `Description=` wording, but refuses other edits it would overwrite. Since 0.4.0 `index.mjs` has a call for the Mac, so the entry has to name 0.4.0 or newer. Chrome and its tabs stay open. On a first install, add both entries to OpenCode's settings (use the same state root you installed with):
+Unpack the package on the server and run `server/install.sh` as root. To update from 0.4.3, run the newer installer, then change the version in the plugin entry below without changing its `stateDir`. Saving the OpenCode settings is enough. An update uses the state root, user and group in the existing `unbound-server-chrome-*` units and leaves the existing profile tree alone. Put local unit changes in `systemctl edit`; the installer preserves drop-ins and accepts earlier `Description=` wording, but refuses other edits to unit files that it would overwrite. Chrome and its tabs stay open.
+
+If the optional Mac bridge is running, set the SSH host explicitly before upgrading: add an `Environment=SERVER_MAC_SSH_HOST=your-mac-alias` line under `[Service]` in its drop-in and run `systemctl daemon-reload`. The installer uses Python 3 to read the loaded environment and verifies a non-interactive SSH connection to that Mac as the installed service account before switching releases. It stops if the host is missing, unreachable, or not a Mac, if there are unreviewed changes waiting for a daemon reload, or if other environment sources could override the host. An inactive Mac bridge need not be configured to update Chrome.
+
+On a first install, add both entries to OpenCode's settings (use the same state root you installed with):
 
 ```jsonc
-"plugins": [{ "package": "/opt/unbound/releases/server-chrome-0.4.3", "options": { "stateDir": "/var/lib/unbound/opencode/server-chrome" } }],
+"plugins": [{ "package": "/opt/unbound/releases/server-chrome-0.4.4", "options": { "stateDir": "/var/lib/unbound/opencode/server-chrome" } }],
 "mcp": { "servers": { "server-chrome": { "type": "remote", "url": "http://127.0.0.1:8931/mcp" } } }
 ```
 
@@ -80,7 +84,7 @@ Carry the view over the app's own private address:
 tailscale serve --bg --https=17423 --set-path /server-chrome http://127.0.0.1:6081
 ```
 
-For a live picture of your Mac, set `SERVER_MAC_SSH_HOST` to its SSH host name with `systemctl edit unbound-server-chrome-mac`, which updates leave alone. The `unbound` account on the server reaches that Mac over SSH. Turn on Unbound's access on that Mac and allow Screen Recording. Then run `systemctl enable --now unbound-server-chrome-mac`. Add `"macName": "Mac Studio"` to the plugin's options, matching the tool's name as OpenCode spells it (for example `mac-studio` or `my-mac-studio`), and change it whenever the SSH host or tool name changes. The app shows the live picture only for a tool with that name, so a conversation on another Mac never shows this one. Leave it out only if the tool's name has no Mac in it.
+For a live picture of your Mac, set `SERVER_MAC_SSH_HOST` to its SSH host name with `systemctl edit unbound-server-chrome-mac`, which updates leave alone. The installed service account reaches that Mac over SSH. Turn on Unbound's access on that Mac and allow Screen Recording. Then run `systemctl enable --now unbound-server-chrome-mac`. Add `"macName": "Editing Mac"` to the plugin's options, matching the tool's name as OpenCode spells it (for example `editing-mac`), and change it whenever the SSH host or tool name changes. The app shows the live picture only for a tool with that name, so a conversation on another Mac never shows this one. Leave it out only if the tool's name has no Mac in it.
 
 To remove it, take out both entries, run `tailscale serve --https=17423 --set-path /server-chrome off`, and turn off each `unbound-server-chrome-*` service with `systemctl disable --now`. The profile, with its sign-ins, is in `/var/lib/unbound/opencode/server-chrome/profile`.
 
