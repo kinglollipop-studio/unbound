@@ -1,6 +1,6 @@
 {
   "name": "@unbound/opencode-fallback",
-  "version": "0.2.15",
+  "version": "0.2.16",
   "description": "Moves a conversation to a chosen fallback model when its model fails, and asks when a plan runs out, on stock OpenCode.",
   "type": "module",
   "main": "./index.mjs",

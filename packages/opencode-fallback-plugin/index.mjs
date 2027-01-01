@@ -91,11 +91,35 @@ export function shouldWait(event, hosted = false) {
   return event.attempt <= (hosted ? 3 : 2) && event.decision.retry && event.decision.delay <= PATIENCE && isTransient(event.error, hosted)
 }
 
-function isOpenScaleCapacity({ model, error }) {
-  if (model.providerID !== "openscale-plan" || !model.id.startsWith("deepseek/") ||
-      error.type !== "provider.rate-limit" || error.status !== 200) return false
-  try { return JSON.parse(error.response?.body ?? "")?.error?.code === "model_at_capacity" }
+/** OpenScale Unlimited plans share the plan key prefix; the first plan's provider id stays valid. */
+export const isOpenScalePlan = (providerID, key) =>
+  providerID === "openscale-plan" ||
+  (typeof key === "string" && key.startsWith("sk-openscale-plan-"))
+
+/** Reads a provider's key without returning it to logs. */
+async function providerKey(ctx, providerID) {
+  const provider = (await ctx.provider.get({ providerID }).catch(() => null))?.data
+  const settings = isObject(provider?.settings) ? provider.settings : {}
+  if (typeof settings.apiKey === "string" && settings.apiKey.trim()) return settings.apiKey.trim()
+  const integrationID = provider?.integrationID ?? providerID
+  try {
+    const connection = await ctx.integration?.connection?.active(integrationID)
+    if (!connection) return null
+    const credential = await ctx.integration.connection.resolve(connection)
+    if (typeof credential?.key === "string" && credential.key.trim() && (!credential.type || credential.type === "key")) return credential.key.trim()
+  } catch {}
+  return null
+}
+
+export async function isOpenScaleCapacity(ctx, { model, error }) {
+  if (!model?.id?.startsWith("deepseek/") ||
+      error?.type !== "provider.rate-limit" || error?.status !== 200) return false
+  let capacity = false
+  try { capacity = JSON.parse(error.response?.body ?? "")?.error?.code === "model_at_capacity" }
   catch { return false }
+  if (!capacity) return false
+  if (model.providerID === "openscale-plan") return true
+  return isOpenScalePlan(model.providerID, await providerKey(ctx, model.providerID))
 }
 
 /** A sleeping computer on a private network accepts nothing, and OpenCode would wait five minutes for it. */
@@ -298,7 +322,7 @@ export default {
     const watched = new Set()
     await ctx.session.hook("retry", quietly("retry", async (event) => {
       if (KEEP_MODEL.has(event.error.type) || await pause.onRetry(event)) return
-      if (ctx.options?.waitForOpenScaleCapacity === true && isOpenScaleCapacity(event)) {
+      if (ctx.options?.waitForOpenScaleCapacity === true && await isOpenScaleCapacity(ctx, event)) {
         // Keep this turn on the plan. Stock keeps its ten-retry cap and owns the step's tool history.
         // 5, 10, 20, 40, 80, then five 150 second waits, plus a little jitter.
         if (event.decision.retry) {

@@ -1686,7 +1686,7 @@ struct OCChat: View {
                         .onChange(of: thread.composer.editing?.correction) { _, message in if message != nil, isVisible { focused = true } }
                 }
             }
-            .sheet(item:$messagePanel) { $0.content(api:workspace.api).preferredColorScheme(forcedScheme) }
+            .sheet(item:$messagePanel) { $0.content(api:workspace.api).environment(\.ocDecisionApp, app).preferredColorScheme(forcedScheme) }
             .alert(quoteIssue ?? "", isPresented: Binding(get: { quoteIssue != nil }, set: { if !$0 { quoteIssue = nil } })) {
                 Button("OK") {}
             }

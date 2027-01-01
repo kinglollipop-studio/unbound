@@ -40,12 +40,12 @@
     "title": "Unbound Fallback",
     "summary": "Move to another model when one fails, and ask before using credits when a plan runs out.",
     "source": "Bundled with Unbound",
-    "version": "0.2.15",
-    "target": "@unbound/opencode-fallback@0.2.15",
-    "pin": "0.2.15",
+    "version": "0.2.16",
+    "target": "@unbound/opencode-fallback@0.2.16",
+    "pin": "0.2.16",
     "publisher": "Unbound",
     "notice": "Changes models only after you choose a fallback. The fallback model can cost money or run at another provider.",
-    "bundleSHA256": "326f5b28c2f081c0e4a34c03c1033bc3c95b44fb42f8b5313eb912d1b6966b66"
+    "bundleSHA256": "6c2f88f5125831ad36d33ebcf9ceb1a0def1769307748cc0cee1fed8ffa54eb2"
   },
   {
     "id": "unbound.limits",

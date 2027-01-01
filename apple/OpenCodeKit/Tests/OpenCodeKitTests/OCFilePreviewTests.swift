@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreGraphics
 import Foundation
 import Synchronization
@@ -42,6 +43,75 @@ import UniformTypeIdentifiers
         return
     }
     #expect(try Data(contentsOf: OCFileDocument(original.file).file.url) == bytes)
+}
+
+@Test @MainActor func chatLinkedAudioHasAPlayableFilePreview() async throws {
+    let directory = "/Projects/Fixture"
+    let markdown = "[Listen](<clips/Synthetic tone - sample.wav>)"
+    let link = try #require(OCReplyLayout(markdown).pieces.first?.words?.runs.compactMap(\.link).first)
+    let raw = try #require(OCFileLink.path(of: link))
+    let path = try #require(OCFileLink.inProject(raw, directory: directory))
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [FileReadProtocol.self]
+    let api = try OCAPI(baseURL: #require(URL(string: "https://files-fixture.invalid")),
+                        token: "fixture-only", transport: URLSession(configuration: configuration))
+    let original = try await OCFileOriginal.download(api: api, directory: directory, path: path)
+    #expect(original.kind.conforms(to: .audio))
+    #expect(await OCMediaPreview.playbackItem(original.file) != nil)
+    guard case .audio = try original.preview() else {
+        Issue.record("The playable audio reached the file reader, but it did not offer playback.")
+        return
+    }
+}
+
+@Test func emptyAudioReadDoesNotLookLikeAReadyPreview() throws {
+    let file = try OCMediaFile(filename: "Unreadable.m4a", bytes: Data())
+    let original = OCFileOriginal(file: file, byteCount: 0, kind: .mpeg4Audio)
+    #expect(throws: OCError.self) { try original.preview() }
+}
+
+#if os(macOS)
+@Test @MainActor func fileAudioFollowsPlayerPausesAndYieldsTheMicrophone() async throws {
+    let file = try OCMediaFile(filename: "Synthetic sample.wav", bytes: OCVoiceWAV.file(Data(count: 320_000)))
+    let playback = OCFileAudioPlayback()
+    await playback.load(file)
+    let player = try #require(playback.player)
+    playback.play()
+    let clock = ContinuousClock()
+    let started = clock.now + .seconds(3)
+    while player.timeControlStatus != .playing, clock.now < started {
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    try #require(player.timeControlStatus == .playing)
+    player.pause()
+    let stopped = clock.now + .seconds(2)
+    while playback.playing, clock.now < stopped {
+        try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(!playback.playing)
+    playback.play()
+    #expect(playback.playing)
+    await OCVoiceRecorder.stopForVoice()
+    #expect(!playback.playing)
+    #expect(player.rate == 0)
+    playback.play()
+    playback.close()
+    #expect(playback.player == nil)
+    #expect(player.rate == 0)
+}
+#endif
+
+@Test func droppedAudioReadNamesTheFileReadFailure() async throws {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [FileReadProtocol.self]
+    let api = try OCAPI(baseURL: #require(URL(string: "https://files-fixture.invalid")),
+                        token: "fixture-only", transport: URLSession(configuration: configuration))
+    do {
+        _ = try await OCFileOriginal.download(api: api, directory: "/Projects/Fixture", path: "Dropped.m4a")
+        Issue.record("The audio read that stopped partway should fail.")
+    } catch let error as OCError {
+        #expect(error.localizedDescription == "OpenCode couldn’t finish reading this audio file. Try again.")
+    }
 }
 
 @Test func extensionlessExportKeepsItsFilenameDespiteThePreviewType() throws {
@@ -217,6 +287,7 @@ private actor ExportGate {
 
 private final class FileReadProtocol: URLProtocol {
     static let payload = Data(repeating: 42, count: OCFileOriginal.textLimit + 240)
+    private static let audio = OCVoiceWAV.file(Data(count: 32_000))
 
     override class func canInit(with request: URLRequest) -> Bool {
         request.url?.host == "files-fixture.invalid"
@@ -227,6 +298,10 @@ private final class FileReadProtocol: URLProtocol {
     override func startLoading() {
         guard let url = request.url,
               let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return }
+        if url.path == "/api/fs/read/Dropped.m4a" {
+            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            return
+        }
         let status: Int
         let bytes: Data
         if request.httpMethod == "GET", request.value(forHTTPHeaderField: "Range") == nil,
@@ -234,6 +309,11 @@ private final class FileReadProtocol: URLProtocol {
            url.path == "/api/fs/read/Docs/Notes & Plans.txt" {
             status = 200
             bytes = Self.payload
+        } else if request.httpMethod == "GET",
+                  query.contains(URLQueryItem(name: "location[directory]", value: "/Projects/Fixture")),
+                  url.path == "/api/fs/read/clips/Synthetic tone - sample.wav" {
+            status = 200
+            bytes = Self.audio
         } else if url.path == "/api/fs/read/Docs/Partial.txt" {
             status = 206
             bytes = Self.payload.prefix(32)

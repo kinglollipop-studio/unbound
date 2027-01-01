@@ -9,9 +9,11 @@ enum OCFileLink {
         if let artifact = OCArtifactViewLink.transcriptURL(for: link) { return artifact }
         // `Notes.md:12` reads like a scheme with a dot in it.
         guard link.scheme == nil || link.isFileURL || link.scheme?.contains(".") == true else { return nil }
+        // A fragment-only URL is not a file, but a percent-encoded leading # is part of its name.
+        guard !link.absoluteString.hasPrefix("#") else { return nil }
         let raw = link.isFileURL ? link.path(percentEncoded: false)
             : link.absoluteString.removingPercentEncoding ?? link.absoluteString
-        guard !raw.isEmpty, !raw.hasPrefix("#"), !raw.hasPrefix("//"), !raw.hasSuffix("/") else { return nil }
+        guard !raw.isEmpty, !raw.hasPrefix("//"), !raw.hasSuffix("/") else { return nil }
         var components = URLComponents()
         components.scheme = scheme
         components.host = "open"

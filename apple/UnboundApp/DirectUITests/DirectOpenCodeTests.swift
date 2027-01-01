@@ -5141,6 +5141,67 @@ final class DirectOpenCodeTests: XCTestCase {
         XCTAssertTrue(app.buttons["channel.settings.done"].firstMatch.waitForNonExistence(timeout: 8))
     }
 
+    func testChatFileLinkPlaysAudio() throws {
+        continueAfterFailure = false
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["OC_TEST_CHAT_AUDIO_PAIR"] != nil,
+                          "Use the isolated --chat-audio fixture.")
+        try launchAndPair("OC_TEST_CHAT_AUDIO_PAIR")
+
+        // The preview's container identifier wraps these controls, so match the labels people see.
+        let toggle = app.buttons.matching(NSPredicate(format: "label IN {'Play', 'Pause'}")).firstMatch
+        let position = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Elapsed:'")).firstMatch
+        let duration = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Duration:'")).firstMatch
+        let progress = app.sliders.matching(NSPredicate(format: "label == 'Playback position'")).firstMatch
+
+        func playFromChat(_ linkName: String, shot: String) throws {
+            let link = app.links[linkName].firstMatch
+            try waitForControl(link, named: "audio link in the stored reply: " + linkName, timeout: 20)
+            link.tap()
+            XCTAssertTrue(toggle.waitForExistence(timeout: 12), "The audio preview should open for " + linkName)
+            XCTAssertEqual(toggle.label, "Play")
+            XCTAssertEqual(position.label, "Elapsed: 0:00")
+            XCTAssertEqual(duration.label, "Duration: 0:08")
+            capture(shot + "-paused")
+            toggle.tap()
+            let advancing = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "label != 'Elapsed: 0:00'"), object: position)
+            XCTAssertEqual(XCTWaiter.wait(for: [advancing], timeout: 5), .completed,
+                           "The decoded audio must actually advance for " + linkName)
+            XCTAssertEqual(toggle.label, "Pause")
+            capture(shot + "-playing")
+            toggle.tap()
+            XCTAssertEqual(toggle.label, "Play")
+            progress.adjust(toNormalizedSliderPosition: 0.75)
+            let seeked = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "label IN {'Elapsed: 0:05', 'Elapsed: 0:06', 'Elapsed: 0:07'}"),
+                object: position)
+            XCTAssertEqual(XCTWaiter.wait(for: [seeked], timeout: 4), .completed)
+            toggle.tap()
+            let later = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "label IN {'Elapsed: 0:07', 'Elapsed: 0:08'}"), object: position)
+            XCTAssertEqual(XCTWaiter.wait(for: [later], timeout: 4), .completed,
+                           "Playback should resume from the seek position.")
+            try tapVisibleButton("Done")
+            XCTAssertTrue(toggle.waitForNonExistence(timeout: 8), "Closing the preview should stop its player.")
+        }
+
+        try playFromChat("Play WAV sample", shot: "audio-wav")
+        try playFromChat("Play M4A sample", shot: "audio-m4a")
+        let wavLink = app.links["Play WAV sample"].firstMatch
+        try waitForControl(wavLink, named: "audio link after closing its preview")
+        wavLink.tap()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 8))
+        XCTAssertEqual(toggle.label, "Play")
+        XCTAssertEqual(position.label, "Elapsed: 0:00", "Reopening must start a fresh player.")
+        try tapVisibleButton("Done")
+        let missing = app.links["Missing sample"].firstMatch
+        try waitForControl(missing, named: "link to a missing file")
+        missing.tap()
+        XCTAssertTrue(app.staticTexts["OpenCode couldn’t find this file in the selected workspace."].firstMatch
+            .waitForExistence(timeout: 8))
+        capture("audio-missing")
+    }
+
     func testPrivateServerAndConversation() throws {
         continueAfterFailure = false
         let orientation = ProcessInfo.processInfo.environment["OC_TEST_WIDE"]

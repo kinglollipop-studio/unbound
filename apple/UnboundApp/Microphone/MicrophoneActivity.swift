@@ -4,11 +4,18 @@ import Foundation
 
 /// What the Lock Screen and the Dynamic Island show while the microphone is on.
 struct MicrophoneAttributes: ActivityAttributes {
-    struct ContentState: Codable, Hashable {
+    struct ContentState: Codable, Hashable, Sendable {
         var heading: String
         var detail: String
         /// Nil once the microphone is off.
         var since: Date?
+    }
+
+    /// Looks up the activity here so only the ID and content cross the actor boundary.
+    nonisolated static func update(_ id: String, with content: ActivityContent<ContentState>) async {
+        guard let activity = Activity<Self>.activities.first(where: { $0.id == id }),
+              activity.activityState == .active, !Task.isCancelled else { return }
+        await activity.update(content)
     }
 
     /// Finds them by ID, because an `Activity` can't leave the main actor.

@@ -11,8 +11,9 @@ CAPACITY_ERROR = {"error": {
     "type": "rate_limit_error", "code": "model_at_capacity", "status": 429,
 }}
 DEEPSEEK = "deepseek/deepseek-v4.1-flash"
+PLAN_MODELS = ("openscale-plan", "openscale-plan-2", "openscale")
 UNIT = r'''
-import { fallbackFor, isAboutConversation, isPrivateHost, mergeSettings, reasonFor, refOf, restFor, shouldWait } from "./index.mjs"
+import { fallbackFor, isAboutConversation, isOpenScalePlan, isPrivateHost, mergeSettings, reasonFor, refOf, restFor, shouldWait } from "./index.mjs"
 import { combine, isPlanLimit, keepsGoing, question } from "./pause.mjs"
 const base = { fallback: "a/default", agents: { explore: "b/own#high", plan: "off" }, planLimit: "ask" }
 const bad = (patch) => { try { mergeSettings(base, patch); return false } catch { return true } }
@@ -44,6 +45,8 @@ const checks = {
     (attempt) => ({ attempt, decision: { retry: true, delay: 2000 }, error: { type: "provider.transport", message: "Connection timed out" } })),
   conversation: isAboutConversation({ type: "provider.invalid-request", status: 400 }) && !isAboutConversation({ type: "provider.invalid-request", status: 404 }) && !isAboutConversation({ type: "provider.auth" }),
   reasons: reasonFor({ type: "provider.internal", message: "Insufficient memory" }) === "memory" && reasonFor({ type: "provider.chatgpt-limit" }) === "limit" && reasonFor({ type: "provider.auth" }) === "sign_in",
+  plans: isOpenScalePlan("openscale-plan", null) && isOpenScalePlan("openscale-plan-2", "sk-openscale-plan-fixture")
+    && !isOpenScalePlan("openscale", "sk-openscale-payg-fixture") && !isOpenScalePlan("openscale-plan-2", "fixture"),
 }
 console.log(JSON.stringify(checks))
 '''
@@ -106,7 +109,7 @@ class Models:
                     chunk = {"id": "x", "object": "chat.completion.chunk", "created": 1, "model": "m", "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
                     if finish and "FILL" in json.dumps(body["messages"][-1]): chunk["usage"] = {"prompt_tokens": 199500, "completion_tokens": 1, "total_tokens": 199501}
                     self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode()); self.wfile.flush()
-                if name == "openscale-plan" and body.get("tools") and body["messages"][-1]["role"] == "tool":
+                if name in PLAN_MODELS and body.get("tools") and body["messages"][-1]["role"] == "tool":
                     duration = owner.capacity_duration
                     now = int(self.headers.get("x-fixture-time", 0))
                     owner.capacity_attempts.append(now)
@@ -124,7 +127,7 @@ class Models:
                 if call:
                     send({"role": "assistant", "tool_calls": [{"index": 0, "id": f"c{count}", "type": "function", "function": {"name": call[0], "arguments": json.dumps(call[1])}}]})
                     send({}, "tool_calls")
-                    if name == "openscale-plan" and owner.capacity_after_tool_call:
+                    if name in PLAN_MODELS and owner.capacity_after_tool_call:
                         owner.capacity_after_tool_call = False
                         self.wfile.write(f"data: {json.dumps(CAPACITY_ERROR)}\n\n".encode())
                         return
@@ -164,7 +167,7 @@ def scenario(opencode, part):
     models = Models()
     for name in ("good", "other", "chat", "blip", "broken", "silent", "cut", "filtered", "openai", "later", "lost", "gone", *ERRORS): models.serve(name)
     if part == "capacity":
-        models.serve("openscale-plan")
+        for name in PLAN_MODELS: models.serve(name)
         models.serve("paid-model")
     with socket.socket() as s: s.bind(("127.0.0.1", 0)); models.ports["refused"] = s.getsockname()[1]
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as raw:
@@ -187,15 +190,15 @@ def scenario(opencode, part):
             probe.write_text(probe.read_text().replace("async setup(ctx) {", """async setup(ctx) {
               // Keep the native attempt count and feed the selected waits to the fixture clock.
               const time = new Map()
-              const filter = { providerID: "openscale-plan" }
+              const plans = new Set(["openscale-plan", "openscale-plan-2", "openscale"])
               await ctx.session.hook("retry", (event) => {
-                if (!event.decision.retry) return
+                if (!event.decision.retry || !plans.has(event.model?.providerID)) return
                 time.set(event.sessionID, (time.get(event.sessionID) ?? 0) + event.decision.delay)
                 event.decision = { retry: true, delay: 0 }
-              }, filter)
+              })
               await ctx.session.hook("http.request", (event) => {
                 event.request.headers.set("x-fixture-time", String(time.get(event.sessionID) ?? 0))
-              }, filter)
+              })
             """))
         def provider(name, address=None):
             settings = {"baseURL": f"http://{address or f'{"0.0.0.0" if name in ("lost", "gone") else "127.0.0.1"}:{models.ports[name]}'}/v1", "apiKey": "fixture"}
@@ -204,6 +207,10 @@ def scenario(opencode, part):
         providers = {name: provider(name) for name in models.ports}
         if part == "capacity":
             providers["openscale-plan"]["models"][DEEPSEEK] = providers["openscale-plan"]["models"].pop("m")
+            for name, key in (("openscale-plan-2", "sk-openscale-plan-fixture"), ("openscale", "sk-openscale-payg-fixture")):
+                providers[name] = provider(name)
+                providers[name]["models"][DEEPSEEK] = providers[name]["models"].pop("m")
+                providers[name]["settings"]["apiKey"] = key
         providers["good"]["models"]["m"]["variants"] = [{"id": "medium"}]
         providers["asleep"] = provider("asleep", "10.255.255.1:8002")
         options = {"keepGoing": [str(root / "paid")], "waitForOpenScaleCapacity": part == "capacity"}
@@ -370,9 +377,9 @@ def scenario(opencode, part):
 def capacity(models, project, chat, ask, call, rpc, messages, answers, switches, restart, config):
     parent = chat("good")
     rpc("updateFallbacks", {"settings": {"fallback": "paid-model/m"}})
-    def worker():
+    def worker(provider_id="openscale-plan"):
         return call("POST", "/api/session", {"title": "Capacity fixture", "parentID": parent, "agent": "general",
-                    "model": {"providerID": "openscale-plan", "id": DEEPSEEK}})["data"]["id"]
+                    "model": {"providerID": provider_id, "id": DEEPSEEK}})["data"]["id"]
 
     for minutes in (2, 10, 15, 20, 0, -2):
         models.capacity_after_tool_call = minutes == 0
@@ -407,6 +414,34 @@ def capacity(models, project, chat, ask, call, rpc, messages, answers, switches,
         else:
             check("a different OpenScale rate-limit code still uses the configured fallback",
                   switches(sid) == [("openscale-plan", "paid-model")] and side_effects == ["x"], switches(sid))
+
+    # A second OpenScale Unlimited plan waits the same way.
+    models.capacity_after_tool_call = False
+    models.capacity_duration = 120_000
+    models.capacity_attempts.clear()
+    paid_before = models.calls.get("paid-model", 0)
+    sid = worker("openscale-plan-2")
+    ask(sid, "RUN")
+    times = models.capacity_attempts[:]
+    output = project / "ran.txt"
+    side_effects = output.read_text().splitlines() if output.exists() else []
+    output.unlink(missing_ok=True)
+    check("second plan: waits and answers on the plan",
+          answers(sid)[-1:] == ["Answer from openscale-plan-2"] and times and 120_000 <= times[-1] < 280_000
+          and not switches(sid) and models.calls.get("paid-model", 0) == paid_before and side_effects == ["x"],
+          [times, answers(sid), switches(sid), side_effects])
+
+    # Pay-as-you-go OpenScale keeps its configured fallback when the model is at capacity.
+    models.capacity_attempts.clear()
+    paid_before = models.calls.get("paid-model", 0)
+    sid = worker("openscale")
+    ask(sid, "RUN")
+    side_effects = output.read_text().splitlines() if output.exists() else []
+    output.unlink(missing_ok=True)
+    check("pay-as-you-go OpenScale uses the configured fallback",
+          answers(sid)[-1:] == ["Answer from paid-model"] and switches(sid) == [("openscale", "paid-model")]
+          and models.calls.get("paid-model", 0) == paid_before + 1 and side_effects == ["x"],
+          [times, answers(sid), switches(sid), side_effects])
 
     settings = json.loads(config.read_text())
     del settings["plugins"][0]["options"]["waitForOpenScaleCapacity"]

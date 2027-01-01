@@ -80,6 +80,7 @@ final class OCVoiceRecorder {
             try verifyStart(take)
             guard granted else { throw Issue.permission }
 
+            OCFileAudioPlayback.yieldToMicrophone()
             try await capture.start()
             try verifyStart(take)
             take.phase = .recording
@@ -134,6 +135,7 @@ final class OCVoiceRecorder {
 
     /// Frees the microphone for a voice call. A recording ends but keeps what was said.
     static func stopForVoice() async {
+        OCFileAudioPlayback.yieldToMicrophone()
         repeat {
             if active?.take?.phase == .starting { active?.cancel() } else { active?.stop() }
             await MicrophoneCapture.waitForTeardown()
