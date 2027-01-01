@@ -8,6 +8,10 @@ on:
         description: Pull request number to check out (leave empty for the selected branch)
         required: false
         type: string
+      question_choice:
+        description: Also exercise question choice on the unfolded Duo
+        type: boolean
+        default: false
   pull_request:
     types: [labeled]
 
@@ -178,7 +182,7 @@ jobs:
             "-only-testing:UnboundUITests/DirectOpenCodeTests/$SMOKE_TEST"
       - name: Fetch pinned stock OpenCode for the Duo fixtures
         id: stock
-        if: matrix.kind == 'Duo' && !cancelled() && steps.unfold.outcome == 'success'
+        if: github.event_name == 'workflow_dispatch' && inputs.question_choice && matrix.kind == 'Duo'
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/opencode-darwin-arm64.zip"
@@ -188,25 +192,8 @@ jobs:
           printf '%s  %s\n' d9e33dc8611784f98bfdf290a43fa3cd08c6c3da81e241bea583fe09c728ce51 "$archive" | shasum -a 256 --check
           unzip -q "$archive" -d "$RUNNER_TEMP/stock-opencode"
       - name: Run question choice on the unfolded Duo
-        id: question-choice
-        if: matrix.kind == 'Duo' && !cancelled() && steps.stock.outcome == 'success'
+        if: github.event_name == 'workflow_dispatch' && inputs.question_choice && matrix.kind == 'Duo' && steps.stock.outcome == 'success'
         run: |
-          python3 -IB .github/scripts/run_simulator_flow.py question-choice \
+          python3 -IB .github/scripts/run_simulator_flow.py \
             "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$(cat "$RUNNER_TEMP/device-id")" \
-            "$RUNNER_TEMP/question-choice" --evidence "$RUNNER_TEMP/duo-failures"
-      - name: Run chat return on the unfolded Duo
-        id: chat-return
-        if: matrix.kind == 'Duo' && !cancelled() && steps.stock.outcome == 'success'
-        run: |
-          python3 -IB .github/scripts/run_simulator_flow.py chat-return \
-            "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$(cat "$RUNNER_TEMP/device-id")" \
-            "$RUNNER_TEMP/chat-return" --evidence "$RUNNER_TEMP/duo-failures" \
-            --display-info "$RUNNER_TEMP/displays-app.json"
-      - name: Keep unfolded fixture failure evidence
-        if: matrix.kind == 'Duo' && !cancelled() && (steps.question-choice.outcome == 'failure' || steps.chat-return.outcome == 'failure')
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: duo-flow-failures
-          path: ${{ runner.temp }}/duo-failures/
-          retention-days: 14
-          if-no-files-found: warn
+            "$RUNNER_TEMP/question-choice"

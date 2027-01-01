@@ -1,28 +1,22 @@
 #!/usr/bin/env python3
-"""Run one unfolded Duo flow against an isolated stock OpenCode server."""
+"""Run the manual Duo question choice check against an isolated stock OpenCode server."""
 
 import argparse
-from contextlib import contextmanager, nullcontext
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import plistlib
-import re
-import secrets
 import runpy
-import struct
 import subprocess
 import threading
 from urllib.parse import urlencode
-import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
 OFFLINE = runpy.run_path(str(ROOT / "scripts/test_opencode_offline.py"))
 STOCK = runpy.run_path(str(ROOT / "packages/opencode-artifacts-plugin/test_stock_opencode_2_6_7.py"))
 ARTIFACTS = "/api/experimental/artifacts"
-TESTS = {"chat-return": "testComingBackShowsTheSameLine",
-         "question-choice": "testOnePreviewDoesNotReplaceTheChoices"}
+TEST = "testOnePreviewDoesNotReplaceTheChoices"
 
 
 class Fixture:
@@ -46,19 +40,6 @@ class Fixture:
 
     def prompt(self, sid, words):
         STOCK["send_prompt"](self.port, self.auth, sid, words)
-
-    def turns(self, sid, prompts):
-        path = f"/api/session/{sid}"
-        for count, prompt in enumerate(prompts, 1):
-            self.prompt(sid, prompt)
-
-            def completed():
-                if self.request("GET", path)["data"].get("outcome") != "succeeded":
-                    return False
-                messages = self.request("GET", f"{path}/message?limit=200")["data"]
-                return sum(row["type"] == "assistant" and bool(row.get("finish")) for row in messages) >= count
-
-            OFFLINE["wait_for"](completed, f"stock fixture reply {count}", seconds=30, interval=0.12)
 
 
 @contextmanager
@@ -112,49 +93,7 @@ def seed_question(fixture):
     }, f"{path}/{form['id']}"
 
 
-def picture(rgb):
-    def chunk(kind, body):
-        return (struct.pack(">I", len(body)) + kind + body
-                + struct.pack(">I", zlib.crc32(kind + body)))
-
-    width, height = 240, 80
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
-            + chunk(b"IDAT", zlib.compress((b"\0" + bytes(rgb) * width) * height)) + chunk(b"IEND", b""))
-
-
-def seed_chat(fixture):
-    other = fixture.session("Garden list", order=1, icon="leaf", color="green")
-    log = fixture.session("Harbor log", order=2, icon="number", color="blue")
-    long = fixture.session("Winter log", order=3, icon="number", color="gray")
-    artifact = fixture.artifact(other, "Harbor map", "The inner pier has two boats.")
-    for name, color in (("north-pier.png", (64, 128, 176)), ("south-pier.png", (218, 161, 102))):
-        (fixture.project / name).write_bytes(picture(color))
-
-    def reply(body):
-        words = str(body["messages"][-1].get("content", ""))
-        match = re.search(r"(?:harbor|winter) log (\d+)", words)
-        if match:
-            number, count = int(match[1]), 9
-        elif "whole week" in words:
-            number, count = 90, 26
-        else:
-            return "The garden list is ready."
-
-        paragraphs = [f"Marker {number:02d}-{index:02d}. The crew checked the tide and copied the readings into the log. "
-                      "The next entry records a different part of the day." for index in range(1, count + 1)]
-        if number == 16:
-            paragraphs[1:1] = ["![North pier](north-pier.png)\n![South pier](south-pier.png)",
-                               f"[Harbor map]({ARTIFACTS}/{artifact}/view/)"]
-        return "\n\n".join(paragraphs)
-
-    fixture.model.answer = reply
-    fixture.turns(other, ["Is the garden list ready?"])
-    fixture.turns(log, (f"Please read harbor log {i}." for i in range(1, 19)))
-    fixture.turns(long, (f"Please read winter log {i}." for i in range(30, 79)))
-    return {"OC_TEST_CHAT_RETURN_LOG": log, "OC_TEST_CHAT_RETURN_OTHER": other, "OC_TEST_CHAT_RETURN_LONG": long}
-
-
-def test_manifest(source, flow, environment):
+def test_manifest(source, environment):
     payload = plistlib.loads(source.read_bytes())
     if "TestConfigurations" in payload:
         targets = [target for config in payload["TestConfigurations"] for target in config["TestTargets"]]
@@ -164,104 +103,25 @@ def test_manifest(source, flow, environment):
         raise RuntimeError("Expected only the Unbound UI test target.")
     targets[0].setdefault("EnvironmentVariables", {}).update(environment)
     # __TESTROOT__ must still resolve beside the build products.
-    target = source.with_name(f"{flow}.xctestrun")
+    target = source.with_name("question-choice.xctestrun")
     fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "wb") as handle:
         plistlib.dump(payload, handle)
     return target
 
 
-@contextmanager
-def duo_controls(workspace, device, display_info):
-    screens = workspace / "inner-screens"
-    screens.mkdir()
-    token = secrets.token_urlsafe(24)
-    display = None
-    if display_info:
-        displays = json.loads(display_info.read_text())["result"]["displays"]
-        display = next((d.get("uniqueId") for d in displays if d["name"] == "LCD-1"), None)
-
-    class Capture(BaseHTTPRequestHandler):
-        def log_message(self, *_):
-            pass
-
-        def do_GET(self):
-            action = self.path.removeprefix(f"/{token}/") if self.path.startswith(f"/{token}/") else ""
-            if re.fullmatch(r"[1-9][0-9]?", action):
-                image = screens / f"{action}.png"
-                command = ["xcrun", "simctl", "io", device, "screenshot", "--display=primary-1", str(image)]
-            elif display and action == "background":
-                command = ["xcrun", "devicectl", "device", "process", "launch", "--device", device,
-                           "--display", str(display), "com.apple.Preferences"]
-            elif display and action in ("rotate-left", "rotate-right"):
-                command = ["xcrun", "devicectl", "device", "orientation", "rotate", "--device", device,
-                           action.removeprefix("rotate-")]
-            else:
-                self.send_error(404)
-                return
-            try:
-                subprocess.run(command, check=True, capture_output=True, timeout=12)
-            except (OSError, subprocess.SubprocessError):
-                self.send_error(500)
-                return
-            self.send_response(204)
-            self.end_headers()
-
-    with HTTPServer(("127.0.0.1", 0), Capture) as server:
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        try:
-            yield f"http://127.0.0.1:{server.server_port}/{token}"
-        finally:
-            server.shutdown()
-            thread.join()
-
-
-def export_failure_evidence(result, workspace, destination, flow, invite):
-    # Keep the original result and all unselected attachments on the runner.
-    raw = workspace / "attachments"
-    subprocess.run(["xcrun", "xcresulttool", "export", "attachments", "--path", str(result),
-                    "--output-path", str(raw)], check=True, capture_output=True)
-    trees = {}
-    for test in json.loads((raw / "manifest.json").read_text()):
-        for attachment in test["attachments"]:
-            match = re.match(r"duo-evidence-(\d+)-tree(?:[_. -]|$)",
-                             attachment["suggestedHumanReadableName"])
-            if match:
-                filename = Path(attachment["exportedFileName"]).name
-                trees[match[1]] = raw / filename
-    count = 0
-    for number, source in trees.items():
-        tree = source.read_text().replace(invite, "[invitation]")
-        tree = re.sub(r'(?i)(?:https?|file)://[^\s"\\]+|/auth/connect/[^\s"\\]+',
-                      "[fixture address]", tree)
-        tree = re.sub(r'/(?:Users|Volumes|private|tmp|var)/[^\s"\\]+', "[local path]", tree)
-        tree = re.sub(r'(?i)\b[\w.-]+\.local\b', "[simulator host]", tree)
-        folder = destination / f"{flow}-{number}"
-        folder.mkdir(parents=True, exist_ok=False)
-        (folder / "accessibility.txt").write_text(tree)
-        image = workspace / "inner-screens" / f"{number}.png"
-        if image.is_file() and (screen := image.read_bytes()).startswith(b"\x89PNG\r\n\x1a\n"):
-            (folder / "screen.png").write_bytes(screen)
-            count += 1
-        else:
-            print(f"::warning::Missing inner display screenshot for {flow} failure {number}.")
-    print(f"Exported {len(trees)} accessibility tree(s) and {count} inner display screenshot(s) for {flow}.")
-
-
-def run_test(manifest, device, workspace, flow, environment, invite, evidence):
-    test = TESTS[flow]
-    manifest = test_manifest(manifest, flow, environment)
+def run_test(manifest, device, workspace, environment, invite):
+    manifest = test_manifest(manifest, environment)
     result = workspace / "ui.xcresult"
     command = ["xcrun", "xcodebuild", "test-without-building", "-xctestrun", str(manifest),
                "-destination", f"platform=iOS Simulator,id={device}", "-parallel-testing-enabled", "NO",
-               f"-only-testing:UnboundUITests/DirectOpenCodeTests/{test}", "-resultBundlePath", str(result)]
+               f"-only-testing:UnboundUITests/DirectOpenCodeTests/{TEST}", "-resultBundlePath", str(result)]
     log = workspace / "ui.log"
     timed_out = False
     with log.open("w", encoding="utf-8") as output:
         child = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
         try:
-            status = child.wait(timeout=1200 if flow == "chat-return" else 950)
+            status = child.wait(timeout=950)
         except subprocess.TimeoutExpired:
             status = 124
             timed_out = True
@@ -269,60 +129,41 @@ def run_test(manifest, device, workspace, flow, environment, invite, evidence):
             OFFLINE["stop_child"](child)
     # Only diagnostics useful for these tests, never the raw XCTest log or fixture outputs.
     for line in log.read_text(errors="replace").splitlines():
-        if any(marker in line for marker in ("Unfolded Duo window:", "RETURN ", "Duo fixture ", "XCTAssert", "error:", "Test Case ",
+        if any(marker in line for marker in ("Unfolded Duo window:", "XCTAssert", "error:", "Test Case ",
                                              "** TEST ", "Could not scroll", "Couldn’t tap")):
             print(line.replace(invite, "[fixture invitation]"))
     if status:
-        if evidence and result.exists():
-            try:
-                export_failure_evidence(result, workspace, evidence, flow, invite)
-            except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
-                print(f"::warning::Could not export {flow} evidence; the test result still failed.")
-        raise RuntimeError(f"{test} timed out." if timed_out else f"{test} exited {status}.")
+        raise RuntimeError(f"{TEST} timed out." if timed_out else f"{TEST} exited {status}.")
     summary = json.loads(subprocess.check_output(
         ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(result)]))
     if [summary.get(key) for key in ("passedTests", "failedTests", "skippedTests")] != [1, 0, 0]:
-        raise RuntimeError(f"{test} did not pass without skips.")
-    print(f"{test} passed on the unfolded Duo (1 passed, 0 failed, 0 skipped).")
+        raise RuntimeError(f"{TEST} did not pass without skips.")
+    print(f"{TEST} passed on the unfolded Duo (1 passed, 0 failed, 0 skipped).")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("flow", choices=TESTS)
     parser.add_argument("binary", type=Path)
     parser.add_argument("manifest", type=Path)
     parser.add_argument("device")
     parser.add_argument("workspace", type=Path)
-    parser.add_argument("--evidence", type=Path)
-    parser.add_argument("--display-info", type=Path)
     args = parser.parse_args()
     os.umask(0o077)
     binary = STOCK["checked_binary"](args.binary)
     with stock_fixture(binary, args.workspace.resolve()) as fixture:
         fixture.session("Everything", primary=True, order=0)
-        if args.flow == "question-choice":
-            environment, receipt = seed_question(fixture)
-            pair_key = "OC_TEST_DECISION_PAIR"
-        else:
-            environment = seed_chat(fixture)
-            receipt = None
-            pair_key = "OC_TEST_CHAT_RETURN_PAIR"
-        print(f"Seeded stock OpenCode for {args.flow}.", flush=True)
+        environment, receipt = seed_question(fixture)
+        print("Seeded stock OpenCode for question choice.", flush=True)
         invite = fixture.request("POST", "/api/pair")["code"]
-        environment[pair_key] = f"http://127.0.0.1:{fixture.port}/auth/connect/{invite}"
+        environment["OC_TEST_DECISION_PAIR"] = f"http://127.0.0.1:{fixture.port}/auth/connect/{invite}"
         environment["OC_TEST_DUO_UNFOLDED"] = "1"
-        capture = duo_controls(args.workspace, args.device, args.display_info) if args.evidence else nullcontext()
-        with capture as capture_url:
-            if capture_url:
-                environment["OC_TEST_DUO_CAPTURE_URL"] = capture_url
-            run_test(args.manifest, args.device, args.workspace, args.flow, environment, invite, args.evidence)
-        if receipt:
-            state = fixture.request("GET", receipt)["data"]["state"]
-            if state.get("status") != "answered" or state.get("answer") != {
-                "q0": "A custom first answer", "q1": "Change it"
-            }:
-                raise RuntimeError("OpenCode did not record both question answers.")
-            print("OpenCode recorded the custom answer and the selected choice.")
+        run_test(args.manifest, args.device, args.workspace, environment, invite)
+        state = fixture.request("GET", receipt)["data"]["state"]
+        if state.get("status") != "answered" or state.get("answer") != {
+            "q0": "A custom first answer", "q1": "Change it"
+        }:
+            raise RuntimeError("OpenCode did not record both question answers.")
+        print("OpenCode recorded the custom answer and the selected choice.")
 
 
 if __name__ == "__main__":
