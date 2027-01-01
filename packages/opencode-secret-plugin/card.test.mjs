@@ -60,7 +60,7 @@ async function setup(t, { url = page, kind = "password", options, account, mail 
   const cleared = []
   let tool, rpc
   await plugin.setup({
-    options: { serverChrome: "http://fixture.invalid", ...options, ...(mail && { mail: { server: "fixture" }, codeWaitMs: 0 }) },
+    options: { serverChrome: "http://fixture.invalid", ...options, ...(mail && { mail: { server: "fixture" }, codeWaitMs: options?.codeWaitMs ?? 0 }) },
     session: { hook: async () => {}, get: async () => undefined },
     tool: {
       hook: async () => {},
@@ -72,16 +72,21 @@ async function setup(t, { url = page, kind = "password", options, account, mail 
     }),
     experimental: { push: { send: async (alert) => shown.resolve(alert.id), clear: async (ids) => cleared.push(...ids) } },
   })
-  const stop = new AbortController()
-  // The plugin's hunt deadline is unref'ed; the test's all-in-memory Chrome and mail don't keep Node open.
-  const deadline = setTimeout(() => stop.abort(), 1000)
-  const call = tool.execute(
-    { kind, service: "Example", reason: "Sign in", browser: "server", tab: url, selectors: ["#secret"], account },
-    { sessionID: "ses_fixture", signal: stop.signal },
-  )
-  call.catch(() => {})
-  t.after(async () => { clearTimeout(deadline); stop.abort(); await call.catch(() => {}) })
-  return { call, card: shown.promise, cleared, chrome, rpc }
+  const fill = () => {
+    const stop = new AbortController()
+    // The plugin's hunt deadline is unref'ed; an all-in-memory fixture doesn't keep Node open.
+    const deadline = setTimeout(() => stop.abort(), 1000)
+    const call = tool.execute(
+      { kind, service: "Example", reason: "Sign in", browser: "server", tab: url, selectors: ["#secret"], account },
+      { sessionID: "ses_fixture", signal: stop.signal },
+    )
+    const clear = () => clearTimeout(deadline)
+    call.then(clear, clear)
+    t.after(async () => { stop.abort(); await call.catch(() => {}) })
+    return call
+  }
+  const call = fill()
+  return { call, fill, card: shown.promise, cleared, chrome, rpc }
 }
 
 test("an owner answer after a reload closes the web card and reports that the page changed", { timeout: 2000 }, async (t) => {
@@ -167,6 +172,58 @@ for (const fixture of [
     assert.deepEqual(cleared, [id])
   })
 }
+
+test("uses a matching mail under ten minutes old without opening the card", { timeout: 2000 }, async (t) => {
+  const now = Date.now()
+  const message = (id, age, digits) => {
+    const text = `Your sign-in code is ${digits}.`
+    return {
+      messageId: id, sender: "no-reply@login.example.test", subject: "Sign-in",
+      messageTimestamp: new Date(now - age).toISOString(), preview: { body: text }, messageText: text,
+    }
+  }
+  const inbox = [message("expired", 601_000, "147258"), message("first", 590_000, code)]
+  const mail = async ({ tools }) => ({ output: { data: { results: tools.map(() => ({
+    response: { data: { messages: inbox } },
+  })) } } })
+  const { call, fill, chrome, cleared } = await setup(t, { kind: "code", mail, options: { codeWaitMs: 150 } })
+  assert.match((await call).content, /code sent to the owner is filled in/)
+  assert.ok(chrome.entered.length === 1 && chrome.entered[0] === code, "the recent matching code was entered")
+  assert.equal(cleared.length, 0, "the first fill never opened a card")
+
+  // A retry sees the first message again, plus a later copy of the same code and a different new code.
+  const replacement = "392718"
+  inbox.push(message("new", 8000, replacement), message("redelivered", 1000, code))
+  assert.match((await fill()).content, /code sent to the owner is filled in/)
+  assert.ok(chrome.entered.length === 2 && chrome.entered[1] === replacement, "the retry entered a different, newer code")
+  assert.equal(cleared.length, 0, "the retry never opened a card")
+})
+
+test("an old code cannot fill through a redelivery that is still in the search window", { timeout: 2000 }, async (t) => {
+  const now = Date.now()
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now })
+  const url = "https://replay.example.test/sign-in"
+  const first = "647239"
+  const replacement = "958269"
+  const message = (id, after, digits) => {
+    const text = `Your sign-in code is ${digits}.`
+    return {
+      messageId: id, sender: "no-reply@replay.example.test", subject: "Sign-in",
+      messageTimestamp: new Date(now + after).toISOString(), preview: { body: text }, messageText: text,
+    }
+  }
+  const inbox = [message("first", 0, first)]
+  const mail = async ({ tools }) => ({ output: { data: { results: tools.map(() => ({
+    response: { data: { messages: inbox } },
+  })) } } })
+  const { call, fill, chrome } = await setup(t, { url, kind: "code", mail, options: { codeWaitMs: 150 } })
+  await call
+  t.mock.timers.tick(11 * 60_000)
+  inbox.push(message("new", 4 * 60_000, replacement), message("redelivery", 5 * 60_000, first))
+  await fill()
+
+  assert.ok(chrome.entered.length === 2 && chrome.entered[1] === replacement, "a redelivery didn't extend the old code's lifetime")
+})
 
 test("with no code the existing card stays open and can still be answered", { timeout: 2000 }, async (t) => {
   const mail = async () => ({ output: { data: { results: [{ response: { data: { messages: [] } } }] } } })

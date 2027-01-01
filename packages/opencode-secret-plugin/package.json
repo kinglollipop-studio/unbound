@@ -1,6 +1,6 @@
 {
   "name": "@unbound/opencode-secret",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "description": "Lets the owner enter passwords and codes without putting them in a chat message.",
   "type": "module",
   "main": "./index.mjs",
