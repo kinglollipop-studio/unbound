@@ -480,9 +480,9 @@ struct OCMessageView: View {
                     if choosing, finding == key { finder(text, key: key, mine: mine, quote: quote) }
                 }
                 .ocMessageMenu(text: text, press: press, key: key, ink: mine ? palette.userBubbleInk : palette.ink,
-                               fill: mine ? palette.userBubble : palette.assistantBubble) {
+                               fill: mine ? palette.userBubble : palette.assistantBubble, active: !choosing) {
                     // While words are being selected, a long press belongs to the text.
-                    if !choosing { menu(text, key: key, mine: mine, canReact: canReact) }
+                    menu(text, key: key, mine: mine, canReact: canReact)
                 }
                 .popover(isPresented: Binding(get: { choosingEmoji == key }, set: { if !$0 { choosingEmoji = nil } })) {
                     OCReactionGrid(current: owner) { emoji in
@@ -701,13 +701,19 @@ struct OCMessageMenuActions: View {
 extension View {
     /// Keep the system menu and its actions, without asking iOS to scale a whole transcript bubble into the preview.
     @MainActor @ViewBuilder func ocMessageMenu<Items: View>(text: String, press: OCPress, key: String, ink: Color, fill: Color,
+                                                           active: Bool = true,
                                                            @ViewBuilder items: () -> Items) -> some View {
         #if os(iOS)
-        contextMenu(menuItems: items) {
-            OCMessageMenuPreview(text: text, press: press, key: key, ink: ink, fill: fill)
+        // Without a menu, a long press belongs to text selection; an empty menu would still show the preview.
+        if active {
+            contextMenu(menuItems: items) {
+                OCMessageMenuPreview(text: text, press: press, key: key, ink: ink, fill: fill)
+            }
+        } else {
+            self
         }
         #else
-        contextMenu(menuItems: items)
+        if active { contextMenu(menuItems: items) } else { self }
         #endif
     }
 }
@@ -731,6 +737,7 @@ private struct OCMessageMenuPreview: View {
             .padding(.horizontal, 16).padding(.vertical, 13)
             .frame(maxWidth: 320, alignment: .leading)
             .background(fill)
+            .accessibilityIdentifier("message.menu.preview")
     }
 
     private var excerpt: String {

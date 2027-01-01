@@ -215,12 +215,29 @@ struct OCTranscriptArrivalState {
     }
 }
 
+/// The exact message and part an answer quotes.
+struct OCQuotedTarget: Equatable {
+    let messageID: String
+    let partID: String
+
+    init(_ reply: OCReplyTo) {
+        messageID = reply.messageID
+        partID = reply.partID
+    }
+
+    init(messageID: String, partID: String) {
+        self.messageID = messageID
+        self.partID = partID
+    }
+}
+
 struct OCTranscriptDeparture {
     var wentAway = false
     var clipped = false
 
-    mutating func jump(to id: String, in messages: [OCMessage], nearBottom: Bool?) throws {
-        guard messages.contains(where: { $0.id == id }) else { throw OCThread.unavailableQuote }
+    mutating func jump(to id: String, in messages: [OCMessage], also known: Set<String> = [],
+                       nearBottom: Bool?) throws {
+        guard known.contains(id) || messages.contains(where: { $0.id == id }) else { throw OCThread.unavailableQuote }
         // A jump starting at the end is recorded only when the scroll actually leaves it.
         wentAway = nearBottom == false
     }
@@ -603,7 +620,7 @@ struct OCChat: View {
     @State private var position = ScrollPosition()
     @State private var newReply = OCNewReply()
     /// The message an answer points to, outlined for a moment.
-    @State private var quoted: String?
+    @State private var quoted: OCQuotedTarget?
     @State private var quoteIssue: String?
     @State private var openedPart: OCOpenedPart?
     /// When the newest brief that was on screen here arrived.
@@ -1819,9 +1836,10 @@ struct OCChat: View {
             }
             await Task.yield()
             guard !Task.isCancelled else { return }
-            quoted = reply.messageID
+            let target = OCQuotedTarget(reply)
+            quoted = target
             try? await Task.sleep(for: .seconds(1.6))
-            if quoted == reply.messageID { quoted = nil }
+            if quoted == target { quoted = nil }
         }
     }
 
@@ -1865,8 +1883,8 @@ struct OCChat: View {
                         OCUpdatingLabel(suppressed: hidesFloatingStatus)
                     }
                 }
-                .onChange(of: quoted) { _, id in
-                    if let id { scrollToQuote(id, in: messages, using: proxy) }
+                .onChange(of: quoted) { _, target in
+                    if let target { scrollToQuote(target, in: messages, using: proxy) }
                 }
                 #if os(iOS)
                 .modifier(OCRevealNotificationDecision(
@@ -1913,9 +1931,49 @@ struct OCChat: View {
     }
     #endif
 
-    private func scrollToQuote(_ messageID: String, in messages: [OCMessage], using proxy: ScrollViewProxy) {
-        let id = layout.items.first { $0.correctionIDs.contains(messageID) }?.id ?? messageID
-        do { try viewport.departure.jump(to: id, in: messages, nearBottom: viewport.nearBottom) }
+    private struct OCQuoteLocation {
+        /// The item or row that proves the quote is available and, when folded, owns the disclosure.
+        let id: String
+        /// The rendered entry inside that disclosure, which can be smaller than the whole item.
+        let scroll: String
+        let disclosure: String?
+    }
+
+    /// Where a quoted part is actually shown: its own row, a folded note, or a message inside a disclosure.
+    private func quoteLocation(for target: OCQuotedTarget) -> OCQuoteLocation? {
+        let items = layout.items
+        let corrected = items.first { $0.correctionIDs.contains(target.messageID) }?.id
+        let messageID = corrected ?? target.messageID
+        if let item = items.first(where: { $0.notes.contains { $0.id == target.partID } }),
+           let note = item.notes.first(where: { $0.id == target.partID }) {
+            return .init(id: item.id, scroll: note.id, disclosure: note.handoff.map { "handoff-" + $0 } ?? item.id)
+        }
+        if let item = items.first(where: { $0.id == messageID || $0.messages.contains { $0.id == messageID } }) {
+            guard let row = item.messages.first(where: { $0.id == messageID }) else {
+                return .init(id: item.id, scroll: item.id, disclosure: item.compact || !item.showsMessage ? item.id : nil)
+            }
+            if item.compact || !item.showsMessage {
+                let shownRow = messageID == item.id && item.showsMessage
+                    || OCInternalMessages.backgroundText(row)?.contains(where: { !$0.isWhitespace }) == true
+                return .init(id: item.id, scroll: shownRow ? messageID : item.id, disclosure: item.id)
+            }
+            if row.type == "user", OCInternalMessages.isInternalInput(row) {
+                return .init(id: messageID, scroll: messageID, disclosure: messageID)
+            }
+            return .init(id: messageID, scroll: messageID, disclosure: nil)
+        }
+        return nil
+    }
+
+    private func scrollToQuote(_ target: OCQuotedTarget, in messages: [OCMessage], using proxy: ScrollViewProxy) {
+        let location = quoteLocation(for: target)
+        let id = location?.id ?? layout.items.first { $0.correctionIDs.contains(target.messageID) }?.id ?? target.messageID
+        let scroll = location?.scroll ?? id
+        let disclosure = location?.disclosure
+        let wasOpen = disclosure.map { expanded.contains($0) } ?? true
+        if let disclosure { expanded.insert(disclosure) }
+        let known = Set(layout.items.map(\.id))
+        do { try viewport.departure.jump(to: id, in: messages, also: known, nearBottom: viewport.nearBottom) }
         catch {
             quoted = nil
             quoteIssue = error.localizedDescription
@@ -1924,9 +1982,9 @@ struct OCChat: View {
         let ready = layout.items.indices.filter { !layout.part.range.contains($0) }
             .allSatisfy { index in !layout.items[index].messages.contains { $0.id == id } }
         if !ready { lay(.init(place: [id])) }
-        go(when: ready) {
+        go(when: ready && wasOpen) {
             jump()
-            withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) { proxy.scrollTo(id, anchor: .center) }
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) { proxy.scrollTo(scroll, anchor: .center) }
         }
     }
 
@@ -2010,13 +2068,15 @@ struct OCChat: View {
             OCPlacedSuggestions.place($0, in: messages, hasEarlier: thread.older != nil)
         } : nil
         let suggested = placedSuggestions(messages)
-        let quoteTargets = Set(rows.compactMap { row in
-            row.text.flatMap { OCSentText.read(row.raw, text: $0).reply?.messageID }
-        })
+        let quotes = rows.compactMap { row in
+            row.text.flatMap { OCSentText.read(row.raw, text: $0).reply }
+        }
+        let quoteTargets = Set(quotes.map(\.messageID))
+        let quoteParts = Set(quotes.map(\.partID))
         let coordinator = thread.session.parentID == nil
         let keeping = Set(messages.compactMap { message -> String? in
             let id = message.id
-            if id == quoted || quoteTargets.contains(id) { return id }
+            if id == quoted?.messageID || quoteTargets.contains(id) { return id }
             if placement.before[id] != nil { return id }
             if OCInternalMessages.keepsMetadata(on: message, updated: updates[id] != nil,
                                                 reacted: reactions[id].agent != nil, linked: !childLinks[id].isEmpty,
@@ -2038,6 +2098,7 @@ struct OCChat: View {
                                                     releasedParts: thread.releasedBackgroundParts, gaps: historyGaps,
                                                     watchingHandoff: watches ? priorPage?.visibleParts ?? [] : [],
                                                     correctionHistory: thread.messageDeletions.removedIDs.isEmpty ? nil : thread.transcriptRows,
+                                                    quotedParts: quoteParts,
                                                     taskLinks: childLinks.taskLinks(in:))
         let newest = OCTranscriptArrival.newest(in: projection.items, shown: shown)
         let newestReply = newest?.type == "assistant" ? newest?.id : nil
@@ -2155,7 +2216,7 @@ struct OCChat: View {
                                                            maskVersion: maskVersion, rows: layout.rows,
                                                            shown: { layout.top...(layout.top + max(0, layout.current?.viewport ?? 0)) }, grew: keepEnd))
                                 .overlay {
-                                    if let quoted, quoted == anchor.id || item.correctionIDs.contains(quoted) {
+                                    if let quoted, quoted.messageID == anchor.id || item.correctionIDs.contains(quoted.messageID) {
                                         RoundedRectangle(cornerRadius: 24, style: .continuous)
                                             .strokeBorder(palette.accent, lineWidth: 2).padding(-4)
                                             .allowsHitTesting(false).accessibilityHidden(true)
@@ -2467,6 +2528,7 @@ struct OCChat: View {
             return .init(id: row.id, sender: title, text: text, updates: updates[row.id] ?? [],
                          reaction: emojis.agent, target: open ? .init(messageID: row.id, partID: row.id) : nil,
                          date: open ? row.createdAt : nil, ownerReaction: emojis.owner[row.id],
+                         highlighted: quoted?.messageID == row.id && quoted?.partID == row.id,
                          delivery: .init(session: thread.id, message: row.id))
         }
         let sourceEntries = sources.map { (item.positions[$0.id] ?? 0, -1, $0) }
@@ -2476,6 +2538,7 @@ struct OCChat: View {
                                                              taskLinks: childLinks.replyLinks(for: $0.id),
                                                              target: open ? .init(messageID: $0.sourceMessage, partID: $0.id) : nil,
                                                              ownerReaction: open ? reactions[$0.sourceMessage].owner[$0.id] : nil,
+                                                             highlighted: quoted?.messageID == $0.sourceMessage && quoted?.partID == $0.id,
                                                              delivery: .init(session: thread.id, message: $0.sourceMessage)))
         }
         let inspections = item.inspections.map {

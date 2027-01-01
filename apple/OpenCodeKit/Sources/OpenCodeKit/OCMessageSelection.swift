@@ -312,6 +312,19 @@ final class OCSelectionTextView: UITextView {
             if let pressed {
                 stayUnderFinger()
                 selectedRange = pressed
+            } else if press?.key != nil {
+                // A touched message waits for the place under the finger instead of briefly selecting everything.
+                let deadline = ContinuousClock.now + .seconds(1)
+                while self.pressed == nil, ContinuousClock.now < deadline, self.window != nil {
+                    try? await Task.sleep(for: .milliseconds(25))
+                }
+                guard self.window != nil else { return }
+                if let pressed = self.pressed {
+                    stayUnderFinger()
+                    selectedRange = pressed
+                } else {
+                    selectAll(nil)
+                }
             } else {
                 selectAll(nil)
             }

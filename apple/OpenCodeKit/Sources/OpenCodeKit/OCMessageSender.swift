@@ -128,6 +128,7 @@ struct OCAgentMessageRow: View {
         var target: OCReactionTarget?
         var date: Date?
         var ownerReaction: String?
+        var highlighted = false
         var pictures: [OCMediaItem] = []
         var task: OCInternalMessages.TaskLink? = nil
         var delivery: OCArtifactItem.Delivery?
@@ -206,27 +207,30 @@ struct OCAgentMessageRow: View {
                     message(.init(id: key, sender: title, text: text, target: target, date: date, ownerReaction: ownerReaction))
                 } else {
                     ForEach(entries) { entry in
-                        if let task = entry.task, let taskRow {
-                            taskRow(task)
-                        } else {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(verbatim: entry.sender).font(.caption.weight(.semibold)).foregroundStyle(palette.muted)
-                                if !entry.text.isEmpty {
-                                    message(entry)
-                                        .environment(\.ocArtifactDelivery, entry.delivery)
-                                }
-                                if let pictureAPI, let openPictures, !entry.pictures.isEmpty {
-                                    OCPictureGroup(api: pictureAPI, items: entry.pictures, wideSingle: false, open: openPictures)
-                                }
-                                ForEach(entry.updates.indices, id: \.self) { index in
-                                    Label(entry.updates[index].now, systemImage: "arrow.turn.down.right")
-                                        .font(.footnote).foregroundStyle(palette.muted)
-                                }
-                                if entry.text.isEmpty, let reaction = entry.reaction {
-                                    OCReactionPills(agent: reaction, owner: nil, remove: nil)
+                        Group {
+                            if let task = entry.task, let taskRow {
+                                taskRow(task)
+                            } else {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(verbatim: entry.sender).font(.caption.weight(.semibold)).foregroundStyle(palette.muted)
+                                    if !entry.text.isEmpty {
+                                        message(entry)
+                                            .environment(\.ocArtifactDelivery, entry.delivery)
+                                    }
+                                    if let pictureAPI, let openPictures, !entry.pictures.isEmpty {
+                                        OCPictureGroup(api: pictureAPI, items: entry.pictures, wideSingle: false, open: openPictures)
+                                    }
+                                    ForEach(entry.updates.indices, id: \.self) { index in
+                                        Label(entry.updates[index].now, systemImage: "arrow.turn.down.right")
+                                            .font(.footnote).foregroundStyle(palette.muted)
+                                    }
+                                    if entry.text.isEmpty, let reaction = entry.reaction {
+                                        OCReactionPills(agent: reaction, owner: nil, remove: nil)
+                                    }
                                 }
                             }
                         }
+                        .id(entry.id)
                     }
                 }
             }
@@ -305,8 +309,9 @@ private struct OCAgentMessageText: View {
                     }
                 }
                 #endif
-                .ocMessageMenu(text: entry.text, press: press, key: entry.id, ink: palette.ink, fill: palette.subtle) {
-                    if !selecting { menu }
+                .ocMessageMenu(text: entry.text, press: press, key: entry.id, ink: palette.ink, fill: palette.subtle,
+                               active: !selecting) {
+                    menu
                 }
                 .popover(isPresented: $choosingEmoji) {
                     OCReactionGrid(current: entry.ownerReaction) { emoji in
@@ -321,6 +326,8 @@ private struct OCAgentMessageText: View {
             }
         }
         #if os(macOS)
+        // Keep the hover buttons in their own gutter beside the text, as ordinary messages do.
+        .padding(.trailing, entry.target == nil ? 0 : 76)
         .modifier(OCMessageHover(enabled: canReply, canReact: canReact, mine: false, reply: { reply() }) { menu })
         #endif
         .onChange(of: choosingEmoji) { _, choosing in openedParts?.choosing = choosing }
@@ -349,6 +356,13 @@ private struct OCAgentMessageText: View {
         .padding(.horizontal, 14).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(palette.subtle, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay {
+            if entry.highlighted, !selecting, !finding {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(palette.accent, lineWidth: 2).padding(-3)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
     }
 
     @ViewBuilder private var menu: some View {
