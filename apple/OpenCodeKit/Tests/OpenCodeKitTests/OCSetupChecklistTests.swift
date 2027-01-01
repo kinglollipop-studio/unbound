@@ -107,6 +107,17 @@ struct OCSetupChecklistTests {
         #expect(entries.first { $0.id == "openai" }?.isModelAccount == true)
     }
 
+    @Test func failedAlertAttemptUsesRelayCopyWhenAlertsCannotBeDelivered() {
+        #expect(OCSetupChecklistStatus.resolvedNotifications(.unavailable, relayReady: false) == .relayUnavailable)
+        #expect(OCSetupChecklistStatus.resolvedNotifications(.notEnabled, relayReady: false) == .relayUnavailable)
+        #expect(OCSetupChecklistStatus.resolvedNotifications(.unavailable, relayReady: true) == .unavailable)
+        #expect(OCSetupChecklistStatus.resolvedNotifications(.notEnabled, relayReady: true) == .notEnabled)
+        #expect(OCSetupChecklistStatus.resolvedNotifications(.notEnabled, relayReady: nil) == .notEnabled)
+        #expect(OCSetupChecklistStatus.resolvedNotifications(.ready, relayReady: false) == .ready)
+        #expect(OCAlertSetupCopy.relayDetails(pushTopic: nil) == [OCAlertSetupCopy.requirement, OCAlertSetupCopy.without])
+        #expect(OCAlertSetupCopy.relayDetails(pushTopic: "net.fixture.App") == [OCAlertSetupCopy.serverUnavailable])
+    }
+
     @Test func skipIgnoresOnlyOptionalRows() {
         var status = OCSetupChecklistStatus(server: .online, provider: .ready("ChatGPT"),
                                             dictation: .microphoneOff, notifications: .notEnabled)

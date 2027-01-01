@@ -450,7 +450,7 @@
             "Under **To start chatting**, check **Server** (badge **Connected**; **Check connection** if offline) and the provider row. A paired server initially shows **AI provider** → **Not connected**; tap **Connect an AI provider** to open **Connections** with **Models** selected under **Model providers**.",
             "For Claude choose **Claude Agent** → **Use Claude Code sign-in** (see provider-claude); for other providers choose one under **Model providers** and follow the browser, device-code, or API-key prompt when offered, or follow OpenCode provider setup on the server. Charges may apply; Claude Code is not needed.",
             "Return to **Setup checklist** and look for **2 of 2 ready**; the AI provider row then shows the provider name and **Connected**.",
-            "Under **Optional**, use **Dictation** → **Open Dictation settings** (or **Open microphone settings** when microphone access is off) and **Notifications** → **Enable notifications** / **Open Notifications settings** (push is iPhone/iPad only; Mac says **Push alerts are available on iPhone and iPad**). This test version does not send push alerts yet.",
+            "Under **Optional**, use **Dictation** → **Open Dictation settings** (or **Open microphone settings** when microphone access is off) and **Notifications** → **Set up alerts** / **Open Notifications settings** (push is iPhone/iPad only; Mac says **Unbound push notifications are available on iPhone and iPad**). This test version does not send push alerts yet.",
             "On the first-day card, choose **Skip optional steps** once chat is ready or **Not now**; the checklist closes by itself when every applicable check is ready."
           ]
         }
@@ -2193,7 +2193,7 @@
           "heading": "",
           "items": [
             "On each device: **Settings** → **Notifications** → **On this device** and allow Apple's permission.",
-            "The setup checklist may offer **Enable notifications**; an onboarding card may say **Allow notifications**.",
+            "The setup checklist may offer **Set up alerts**; an onboarding card may say **Turn on alerts**.",
             "Choose **Send me** → **Everything** or **Only what needs me**.",
             "Per project: open its name/icon → **Notifications** → **Notify me about this [project/channel]** → **Every reply** / **Only what needs me**.",
             "Optional **Unbound Quiet Alerts** suppresses alerts for the conversation already visible/some replies; **Proactive** → **Quiet hours** is separate.",

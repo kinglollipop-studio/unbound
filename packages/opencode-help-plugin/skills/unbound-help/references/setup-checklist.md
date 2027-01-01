@@ -14,7 +14,7 @@ You need: A local Mac workspace or a paired server; no separate charge. About 30
 - Under **To start chatting**, check **Server** (badge **Connected**; **Check connection** if offline) and the provider row. A paired server initially shows **AI provider** → **Not connected**; tap **Connect an AI provider** to open **Connections** with **Models** selected under **Model providers**.
 - For Claude choose **Claude Agent** → **Use Claude Code sign-in** (see provider-claude); for other providers choose one under **Model providers** and follow the browser, device-code, or API-key prompt when offered, or follow OpenCode provider setup on the server. Charges may apply; Claude Code is not needed.
 - Return to **Setup checklist** and look for **2 of 2 ready**; the AI provider row then shows the provider name and **Connected**.
-- Under **Optional**, use **Dictation** → **Open Dictation settings** (or **Open microphone settings** when microphone access is off) and **Notifications** → **Enable notifications** / **Open Notifications settings** (push is iPhone/iPad only; Mac says **Push alerts are available on iPhone and iPad**). This test version does not send push alerts yet.
+- Under **Optional**, use **Dictation** → **Open Dictation settings** (or **Open microphone settings** when microphone access is off) and **Notifications** → **Set up alerts** / **Open Notifications settings** (push is iPhone/iPad only; Mac says **Unbound push notifications are available on iPhone and iPad**). This test version does not send push alerts yet.
 - On the first-day card, choose **Skip optional steps** once chat is ready or **Not now**; the checklist closes by itself when every applicable check is ready.
 
 ## Check that it worked

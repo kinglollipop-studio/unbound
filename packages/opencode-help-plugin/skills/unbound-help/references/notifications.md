@@ -10,7 +10,7 @@ You need: A supported private HTTPS-paired OpenCode server with native push conf
 
 ## Steps
 - On each device: **Settings** → **Notifications** → **On this device** and allow Apple's permission.
-- The setup checklist may offer **Enable notifications**; an onboarding card may say **Allow notifications**.
+- The setup checklist may offer **Set up alerts**; an onboarding card may say **Turn on alerts**.
 - Choose **Send me** → **Everything** or **Only what needs me**.
 - Per project: open its name/icon → **Notifications** → **Notify me about this [project/channel]** → **Every reply** / **Only what needs me**.
 - Optional **Unbound Quiet Alerts** suppresses alerts for the conversation already visible/some replies; **Proactive** → **Quiet hours** is separate.
