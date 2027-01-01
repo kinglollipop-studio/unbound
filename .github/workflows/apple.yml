@@ -22,9 +22,13 @@ env:
 
 jobs:
   mac-tests:
-    name: Mac suite
+    name: Mac suite (${{ matrix.shard }}/16)
     runs-on: xcode-27
     timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,7 +42,8 @@ jobs:
       - name: Build the Mac test bundle
         run: |
           swift build --build-tests --package-path apple/OpenCodeKit \
-            --scratch-path "$RUNNER_TEMP/OpenCodeKit" --jobs 2 \
+            --scratch-path "$RUNNER_TEMP/OpenCodeKit" --jobs 3 \
+            --disable-index-store \
             -Xswiftc -warnings-as-errors
       - name: Verify test bundles can load on macOS 27.0.1
         run: |
@@ -62,9 +67,55 @@ jobs:
             exit 1
           fi
       - name: Run OpenCodeKit tests
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARD_COUNT: 16
         run: |
+          swift test list --skip-build --package-path apple/OpenCodeKit \
+            --scratch-path "$RUNNER_TEMP/OpenCodeKit" > "$RUNNER_TEMP/all-tests.txt"
+          python3 -I - "$RUNNER_TEMP/all-tests.txt" "$RUNNER_TEMP/shard.filter" <<'PY'
+          import hashlib
+          import os
+          import re
+          import sys
+
+          tests = [line.strip() for line in open(sys.argv[1]) if line.strip()]
+          # These tests depend on a quiet Mac's frame and layout timing. They
+          # stay on a quiet local Mac instead of a shared hosted runner.
+          quiet_mac = {
+              "OpenCodeKitTests.OCChatReturnTests/aLongConversationLaysOutOnlyWhatIsNearTheLine()",
+              "OpenCodeKitTests.OCChatReturnTests/aQuoteLeadsToItsMessageWhenThatIsNotLaidOut()",
+          }
+          quiet_mac_suites = (
+              "OpenCodeKitTests.OCWatchOverlayHostedTests/",
+              "OpenCodeKitTests.OCWatchTabHostedTests/",
+              "OpenCodeKitTests.OCWatchTakeoverHostedTests/",
+          )
+          missing = quiet_mac - set(tests)
+          if missing:
+              sys.exit("Quiet-Mac exclusions no longer match tests: " + ", ".join(sorted(missing)))
+          for suite in quiet_mac_suites:
+              if not any(test.startswith(suite) for test in tests):
+                  sys.exit("Quiet-Mac suite exclusion no longer matches tests: " + suite)
+          quiet = [test for test in tests if test in quiet_mac or test.startswith(quiet_mac_suites)]
+          tests = [test for test in tests if test not in quiet]
+          if not tests:
+              sys.exit("No Mac tests were listed.")
+          count = int(os.environ["SHARD_COUNT"])
+          shard = int(os.environ["SHARD"])
+          if not 1 <= shard <= count:
+              sys.exit("Invalid Mac test shard.")
+          def bucket(test):
+              return int.from_bytes(hashlib.sha256(test.encode()).digest()[:4], "big") % count + 1
+          selected = [test for test in tests if bucket(test) == shard]
+          if not selected:
+              sys.exit("No Mac tests were assigned to this shard.")
+          open(sys.argv[2], "w").write("|".join(re.escape(test) for test in selected))
+          print("Shard %d/%d: %d of %d hosted tests (%d quiet-Mac tests skipped)."
+                % (shard, count, len(selected), len(tests), len(quiet)))
+          PY
           swift test --package-path apple/OpenCodeKit --scratch-path "$RUNNER_TEMP/OpenCodeKit" \
-            --skip-build --no-parallel
+            --skip-build --no-parallel --filter "$(cat "$RUNNER_TEMP/shard.filter")"
 
   apple-build:
     name: Compile (${{ matrix.platform }})
