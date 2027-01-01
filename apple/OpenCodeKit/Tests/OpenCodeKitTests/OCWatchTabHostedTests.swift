@@ -735,24 +735,77 @@ struct OCWatchTabHostedTests {
         fixture.assertPictureOnly("After the pending destination ended or failed to provide a frame")
     }
 
-    @Test func cyclingFromAnEndedPictureCanReachActivePictures() async throws {
+    @Test(arguments: [false, true])
+    func anEndedPictureHandsOffToAnAlreadyDecodedPicture(_ sameConversation: Bool) async throws {
         let fixture = try await WatchTabHost(.folded)
         defer { fixture.close() }
-        try fixture.seedStill(session: "ses_watch_tab_sidebar")
-        try #require(try await fixture.wait { fixture.hasStillPixels() })
-        try fixture.seedStill(session: "ses_watch_tab_other")
-        try #require(try await fixture.wait { fixture.frame("watch.next") != nil })
+        if !sameConversation {
+            try fixture.seedStill(session: "ses_watch_tab_sidebar")
+            try #require(try await fixture.wait { fixture.hasStillPixels() })
+            try fixture.seedStill(session: "ses_watch_tab_other")
+            try #require(try await fixture.wait { fixture.frame("watch.next") != nil })
+        }
         try fixture.seedStill(ink: NSColor(deviceRed: 0, green: 1, blue: 1, alpha: 1))
+        if sameConversation { try #require(try await fixture.wait { fixture.hasCyanPixels() }) }
         try await fixture.tuck()
         try #require(try await fixture.wait { fixture.label("watch.show")?.contains("Watch fixture") == true })
         try fixture.press("watch.show")
         try #require(try await fixture.wait { fixture.hasCyanPixels() })
         fixture.watch.accept("session.execution.succeeded", ["sessionID": "ses_watch_tab"])
-        try #require(try await fixture.wait { fixture.hasCyanPixels() && fixture.frame("watch.next") != nil })
-        try fixture.press("watch.next")
-        try #require(try await fixture.wait { fixture.hasStillPixels() },
-                     "A retained picture is no longer in the active roster, but cycling must still reach an active picture.")
-        fixture.assertPictureOnly("Cycling from the last picture of an ended source")
+        if sameConversation {
+            try #require(try await fixture.wait { fixture.value("watch.open")?.hasSuffix("Last picture · Finished") == true })
+            try fixture.seedStill()
+        }
+        var wentBlank = false
+        try #require(try await fixture.wait {
+            wentBlank = wentBlank || !fixture.hasDrawnPixels() || fixture.frame("watch.show") != nil
+            return fixture.hasStillPixels()
+        }, "A ready source should replace the finished picture without a tap.")
+        #expect(!wentBlank, "There must be real pixels until the replacement draws.")
+        fixture.assertPictureOnly("After the displayed source finished")
+    }
+
+    @Test func restoringAnEndedPictureKeepsTheSourceNamedByTheTab() async throws {
+        let fixture = try await WatchTabHost(.folded)
+        defer { fixture.close() }
+        try fixture.seedStill(session: "ses_watch_tab_sidebar")
+        try #require(try await fixture.wait { fixture.hasStillPixels() })
+        try fixture.seedStill(ink: NSColor(deviceRed: 0, green: 1, blue: 1, alpha: 1))
+        try await fixture.tuck()
+        fixture.watch.accept("session.execution.succeeded", ["sessionID": "ses_watch_tab"])
+        try #require(try await fixture.wait { fixture.label("watch.show")?.contains("Watch fixture") == true })
+        try fixture.press("watch.show")
+        try #require(try await fixture.wait { fixture.hasCyanPixels() })
+        #expect(fixture.value("watch.open")?.hasSuffix("Last picture · Finished") == true)
+    }
+
+    @Test(arguments: WatchCountAppearance.allCases)
+    func tallPicturesKeepAllThreeControlsInsideTheWindow(_ appearance: WatchCountAppearance) async throws {
+        let fixture = try await WatchTabHost(.folded, appearance: appearance.scheme, size: CGSize(width: 390, height: 500))
+        defer { fixture.close() }
+        if let source = ProcessInfo.processInfo.environment["OC_WATCH_TAB_PORTRAIT_SOURCE"] {
+            let png = try Data(contentsOf: URL(fileURLWithPath: source))
+            fixture.seed("browse_screenshot", picture: "data:image/png;base64," + png.base64EncodedString())
+        } else {
+            try fixture.seedStill(width: 46, height: 100)
+        }
+        try #require(try await fixture.wait { fixture.hasStillPixels() && fixture.frame("watch.stop") != nil })
+        try fixture.press("watch.open")
+        let picture = try #require(fixture.frame("watch.open"))
+        let controls = try ["watch.hide", "watch.expand", "watch.stop"].map { try #require(fixture.frame($0)) }
+        for control in controls {
+            #expect(control.width >= 47 && control.height >= 47)
+            #expect(picture.insetBy(dx: -0.5, dy: -0.5).contains(control))
+        }
+        for (i, control) in controls.enumerated() {
+            for other in controls.dropFirst(i + 1) {
+                #expect(control.intersection(other).width <= 0.5, "All three controls must have their own hit area.")
+            }
+        }
+        if ProcessInfo.processInfo.environment["OC_WATCH_TAB_CAPTURE"] != nil {
+            try await Task.sleep(for: .milliseconds(320))
+        }
+        try fixture.capture("tall-screen-\(appearance)")
     }
 
     @Test(arguments: WatchTabViewport.allCases)
@@ -843,7 +896,7 @@ struct OCWatchTabHostedTests {
             let grip = try #require(fixture.frame("artifact.divider"))
             #expect(abs(tab.maxX - grip.minX) < 1, "The tab and resize grip must meet without sharing hit space.")
 
-            let resize = CGPoint(x: grip.minX + grip.width / 4, y: tab.midY)
+            let resize = CGPoint(x: grip.minX + grip.width / 4, y: grip.midY)
             _ = try await fixture.drag(from: resize, to: CGPoint(x: resize.x - 40, y: resize.y))
             try #require(try await fixture.wait { (fixture.frame("watch.show")?.maxX ?? tab.maxX) < tab.maxX - 30 })
             #expect(fixture.putAway)
@@ -972,7 +1025,7 @@ private final class WatchTabHost {
     private var sequence = 0
 
     init(_ viewport: WatchTabViewport, appearance: ColorScheme = .dark, namesReview: Bool = false,
-         preferences: UserDefaults? = nil, assistiveControls: Bool = true) async throws {
+         preferences: UserDefaults? = nil, assistiveControls: Bool = true, size: CGSize? = nil) async throws {
         let application = NSApplication.shared
         let profile = "watch-tab-fixture-" + UUID().uuidString
         self.application = application
@@ -1011,7 +1064,7 @@ private final class WatchTabHost {
         self.app = app
         app.workspace = workspace
         app.tab = .chat
-        let size = viewport.size
+        let size = size ?? viewport.size
         let palette = DuetPalette.resolved(for: appearance, theme: .unbound)
         host = NSHostingView(rootView: AnyView(WatchTabSceneHost(scene: scene, content: OCWorkbench(app: app, workspace: workspace)
             .safeAreaInset(edge: .trailing, spacing: 0) { Color.clear.frame(width: viewport.gutter) }
