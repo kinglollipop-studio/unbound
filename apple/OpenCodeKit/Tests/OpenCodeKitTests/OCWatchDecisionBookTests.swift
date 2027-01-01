@@ -59,6 +59,41 @@ struct OCWatchDecisionBookTests {
         #expect(book.permissionIDs(for: "ses_child").isEmpty)
     }
 
+    @Test func openingOneAlertRequestKeepsOtherRowsAndReplacesAnOlderFolder() {
+        var book = OCWatchDecisionBook()
+        let other: OCValue = ["id": "per_b", "sessionID": "ses_child", "action": "edit"]
+        book.merge(.init(permissions: [other], forms: nil), in: folder)
+        book.open(.permission, in: "/fixture/other", item: request)
+        #expect(book.rows[folder]?.permissions == [other])
+        #expect(book.rows["/fixture/other"]?.permissions == [request])
+        book.open(.permission, in: folder, item: request)
+        #expect(book.rows[folder]?.permissions == [other, request])
+        #expect(book.rows["/fixture/other"]?.permissions == [])
+    }
+
+    @Test func requestOpenedFromAnAlertSurvivesSnapshotMergeAndRetain() {
+        var book = OCWatchDecisionBook()
+        book.beginSnapshot()
+        book.open(.permission, in: folder, item: request)
+        book.merge(.init(permissions: [], forms: nil), in: folder)
+        book.endSnapshot()
+        #expect(book.rows[folder]?.permissions == [request])
+
+        book.beginSnapshot()
+        book.open(.permission, in: folder, item: request)
+        book.retain(folders: ["/elsewhere"])
+        book.merge(.init(permissions: [], forms: nil), in: "/elsewhere")
+        book.endSnapshot()
+        #expect(book.rows[folder]?.permissions == [request])
+    }
+
+    @Test func folderlessAlertRequestIsNotDroppedWhenInventoryArrives() {
+        var book = OCWatchDecisionBook()
+        book.open(.permission, in: "", item: request)
+        book.retain(folders: [folder])
+        #expect(book.rows[""]?.permissions == [request])
+    }
+
     @Test func watchQuestionsKeepTheirFolderAndWaitForRevealedFollowUps() throws {
         #expect(OCWatchQuestionFlow.answerDirectory(sessionID: "global", folder: "/work") == "/work")
         #expect(OCWatchQuestionFlow.answerDirectory(sessionID: "ses_1", folder: "/work") == nil)
@@ -112,5 +147,89 @@ struct OCWatchDecisionBookTests {
         await callers.value
         marks.finish()
         #expect(await reads.next() == nil)
+    }
+
+    @Test func aRequestReadBeforeAnInterruptionIsNotTrustedAfterIt() {
+        let folder = "/fixture/app"
+        let request: OCValue = ["id": "per_a", "sessionID": "ses_task"]
+        var book = OCWatchDecisionBook()
+        let before = book.revision
+        book.interrupt(owner: "ses_other")
+        let unrelated = book.open(.permission, in: folder, item: request, since: before)
+        #expect(unrelated, "Another chat's interruption changes nothing.")
+
+        let again = book.revision
+        book.interrupt(owner: "ses_task")
+        #expect(book.permissionIDs(for: "ses_task") == ["per_a"], "An interruption alone settles nothing.")
+        let stale = book.open(.permission, in: folder, item: request, since: again)
+        #expect(!stale)
+        // The same request, read again afterwards, is live.
+        let live = book.open(.permission, in: folder, item: request, since: book.revision)
+        #expect(live)
+    }
+    @Test func lookupDoesNotResurrectARequestClosedWhileItRan() {
+        var book = OCWatchDecisionBook()
+        let before = book.revision
+        book.accept(["type": "permission.replied", "data": ["requestID": "per_a", "sessionID": "ses_child"]])
+        let stale = book.open(.permission, in: folder, item: request, since: before)
+        #expect(!stale)
+        #expect(book.rows.isEmpty)
+
+        var fresh = OCWatchDecisionBook()
+        let opened = fresh.open(.permission, in: folder, item: request, since: fresh.revision)
+        #expect(opened)
+        #expect(fresh.rows[folder]?.permissions == [request])
+    }
+
+    @Test func lookupKeepsANewerOpenEvent() {
+        var book = OCWatchDecisionBook()
+        let before = book.revision
+        let newer: OCValue = ["id": "per_a", "sessionID": "ses_child", "action": "edit"]
+        book.accept(["type": "permission.asked", "location": ["directory": .string(folder)], "data": newer])
+        let stale = book.open(.permission, in: folder, item: request, since: before)
+        #expect(!stale)
+        #expect(book.rows[folder]?.permissions?.first?["action"] == "edit")
+    }
+
+    @Test func lookupDoesNotReopenIntoARemovedFolder() {
+        var book = OCWatchDecisionBook()
+        let before = book.revision
+        book.accept(["type": "location.shutdown", "location": ["directory": .string(folder)]])
+        let opened = book.open(.permission, in: folder, item: request, since: before)
+        #expect(!opened)
+        #expect(book.rows.isEmpty)
+    }
+
+}
+
+@Suite("Watch folder sweep")
+struct OCWatchSweepTests {
+    @Test func pendingFoldersDoNotStarveOtherFoldersInABoundedSweep() {
+        let now = ContinuousClock.now
+        let pending = Set((0..<12).map { "/fixture/pending-\($0)" })
+        let quiet = "/fixture/quiet"
+        var remaining = pending.union([quiet])
+        var readAt: [String: ContinuousClock.Instant] = [:]
+        var sweeps = 0
+        while !remaining.isEmpty && sweeps < 3 {
+            let order = OCWatchReads.sweepOrder(Array(remaining), open: nil, pending: pending,
+                                                readAt: readAt, now: now)
+            let batch = Array(order.prefix(8))
+            #expect(batch.count == min(8, remaining.count))
+            remaining.subtract(batch)
+            for folder in batch { readAt[folder] = now.advanced(by: .seconds(Double(sweeps + 1))) }
+            sweeps += 1
+        }
+        #expect(remaining.isEmpty)
+        #expect(sweeps == 2)
+        #expect(readAt[quiet] != nil)
+    }
+
+    @Test func openChatFolderComesBeforeOlderFolders() {
+        let now = ContinuousClock.now
+        let order = OCWatchReads.sweepOrder(["/fixture/a", "/fixture/b"], open: "/fixture/b",
+                                            pending: [], readAt: ["/fixture/a": now - .seconds(30)],
+                                            now: now)
+        #expect(order == ["/fixture/b", "/fixture/a"])
     }
 }

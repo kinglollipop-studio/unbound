@@ -207,58 +207,6 @@ public final class OpenCodeApplication {
         }
     }
 
-    #if os(iOS)
-    /// Opens the server that sent a notification tap. Shared by every view
-    /// that mounts the notification lifecycle.
-    @discardableResult
-    func openNotificationServer(_ origin: String, from workspace: OCWorkspace) -> Bool {
-        guard let candidate = server.servers.first(where: {
-            (try? OCPushClient.origin(of: $0)) == origin
-        }) else { return false }
-        cancelArtifactReturn()
-        let current = workspace
-        // Connecting replaces this workspace, so it must outlive this view's task.
-        Task {
-            let connected = await server.connect(candidate)
-            if !connected {
-                let message = server.loading
-                    ? String(localized: "Another server is still opening. Try again in a moment.")
-                    : (server.error ?? String(localized: "Couldn’t reach that server to open this notification."))
-                if self.workspace === current { current.error = message }
-                OCNotificationDelegate.resetOtherOrigin()
-            }
-        }
-        return true
-    }
-
-    /// Opens the chat a notification tap names, pausing the tutorial first so
-    /// its overlay can't hide the conversation or consume the decision hint.
-    func openNotificationSession(_ sessionID: String, alert: OCVisitorAlert?,
-                                 in workspace: OCWorkspace) async -> OCNotificationOpenResult {
-        guard self.workspace === workspace, sheet == nil, !learnSheetOpen,
-              server.api?.scopeID == workspace.api.scopeID,
-              // A listed conversation opens before the connection is ready.
-              workspace.isOnline || workspace.sessions.contains(where: { $0.id == sessionID })
-        else { return .notReady }
-        pauseLearnForChat()
-        if let alert {
-            // Like a widget's chat request, this keeps a split visit from bouncing to Tasks.
-            widgetChatRequest = .init(focus: nil)
-            return await openVisitorAlert(alert, in: workspace) ? .opened : .notReady
-        }
-        cancelArtifactReturn()
-        await workspace.open(sessionID)
-        guard !Task.isCancelled, self.workspace === workspace,
-              server.api?.scopeID == workspace.api.scopeID else { return .notReady }
-        guard workspace.activeID == sessionID else { return .failed }
-        // The chat may have been open already, behind a pane.
-        widgetChatRequest = .init(focus: nil)
-        closeArtifact()
-        uncoverChat()
-        tab = .chat
-        return .opened
-    }
-    #endif
     var panelThread: OCThread? { sheetThread ?? workspace?.thread }
 
     func dismissPanel() {
@@ -1008,6 +956,114 @@ enum OCPanel: String, Identifiable {
     }
 }
 
+
+#if os(iOS)
+/// Notification actions and taps run at the root, so they keep working behind any sheet or tutorial.
+private struct OCNotificationHost: ViewModifier {
+    let app: OpenCodeApplication
+
+    func body(content: Content) -> some View {
+        // The lifecycle lives in a hidden background so the root content keeps its identity
+        // when the workspace appears or changes servers.
+        content.background {
+            if let workspace = app.workspace, workspace.api.scopeID == app.server.api?.scopeID {
+                Color.clear
+                    .frame(width: 0, height: 0)
+                    .ocNotificationLifecycle(
+                        api: workspace.api, isOnline: workspace.isOnline,
+                        conversationID: workspace.thread != nil && (app.tab == .chat || app.tab == .tasks)
+                            ? workspace.activeID : nil,
+                        canOpen: app.sheet == nil && !app.learnSheetOpen,
+                        makeRoom: { if app.sheet?.yieldsToNotification == true { app.dismissPanel() } },
+                        openServer: { origin, approvalID in
+                            guard let server = app.server.servers.first(where: {
+                                (try? OCPushClient.origin(of: $0)) == origin
+                            }) else { return false }
+                            app.cancelArtifactReturn()
+                            let current = workspace
+                            // Connecting replaces this workspace, so it must outlive this view's task.
+                            Task {
+                                while await !app.server.connect(server) {
+                                    let message = app.server.loading
+                                        ? String(localized: "Another server is still opening. Try again in a moment.")
+                                        : (app.server.error ?? String(localized: "Couldn’t reach that server to open this notification."))
+                                    OCNotificationDelegate.switchFailed(message, approvalID: approvalID, origin: origin)
+                                    guard let approvalID else {
+                                        if app.workspace === current { current.error = message }
+                                        return
+                                    }
+                                    // An answer waits a while for its server and then shows what went wrong itself.
+                                    try? await Task.sleep(for: .seconds(1))
+                                    guard app.workspace === current, OCNotificationDelegate.isAnswering(approvalID) else { return }
+                                }
+                            }
+                            return true
+                        }
+                    ) { sessionID, alert, decision in
+                        guard app.workspace === workspace, app.sheet == nil, !app.learnSheetOpen,
+                              app.server.api?.scopeID == workspace.api.scopeID,
+                              // A decision alert needs only its native chat, not the general connection checks.
+                              decision != nil || workspace.isOnline || workspace.sessions.contains(where: { $0.id == sessionID })
+                        else { return .notReady }
+                        if let alert {
+                            // Like a widget's chat request, this keeps a split visit from bouncing to Tasks.
+                            app.widgetChatRequest = .init(focus: nil)
+                            let opened = await app.openVisitorAlert(alert, in: workspace)
+                            guard opened, app.workspace === workspace, app.sheet == nil, !app.learnSheetOpen
+                            else { return .notReady }
+                            workspace.watch.bringToFront()
+                            app.pauseLearnForChat()
+                            return .opened
+                        }
+                        app.cancelArtifactReturn()
+                        if decision != nil {
+                            await OCAPI.$readTimeout.withValue(workspace.reconnectTimeout) { await workspace.open(sessionID) }
+                        } else {
+                            await workspace.open(sessionID)
+                        }
+                        guard !Task.isCancelled, app.workspace === workspace,
+                              app.sheet == nil, !app.learnSheetOpen,
+                              app.server.api?.scopeID == workspace.api.scopeID else { return .notReady }
+                        guard workspace.activeID == sessionID else { return decision != nil && !workspace.isOnline ? .notReady : .failed }
+                        workspace.watch.bringToFront()
+                        // Pause the tutorial only once the chat really opened, so its own sheets aren't destroyed mid-open.
+                        app.pauseLearnForChat()
+                        // The chat may have been open already, behind a pane.
+                        app.widgetChatRequest = .init(focus: nil)
+                        app.closeArtifact()
+                        app.uncoverChat()
+                        app.tab = .chat
+                        return .opened
+                    }
+            }
+        }
+    }
+}
+#endif
+
+#if os(iOS)
+/// Hands the Watch the current server's origin whenever the iPhone has one, so a link
+/// saved before origins were carried learns it without linking again.
+private struct OCWatchOriginPublisher: ViewModifier {
+    let app: OpenCodeApplication
+    @Environment(\.scenePhase) private var phase
+
+    private struct Moment: Hashable {
+        let scope: UUID?
+        let online: Bool
+        let active: Bool
+    }
+
+    func body(content: Content) -> some View {
+        let moment = Moment(scope: app.server.api?.scopeID, online: app.workspace?.isOnline == true, active: phase == .active)
+        content.task(id: moment) {
+            guard moment.online, moment.active, let api = app.server.api else { return }
+            await OCWatchHost.shared.publishOrigin(using: api)
+        }
+    }
+}
+#endif
+
 public struct UnboundRoot: View {
     @Bindable private var app: OpenCodeApplication
     @Environment(\.colorScheme) private var scheme
@@ -1243,56 +1299,6 @@ public struct UnboundRoot: View {
                         if let message = notice.message { Text(verbatim: message) }
                     }
                     #if os(iOS)
-                    .ocNotificationLifecycle(api: workspace.api, isOnline: workspace.isOnline,
-                                             conversationID: workspace.thread != nil && (app.tab == .chat || app.tab == .tasks)
-                                                ? workspace.activeID : nil,
-                                             canOpen: app.sheet == nil && !app.learnSheetOpen,
-                                             makeRoom: { if app.sheet?.yieldsToNotification == true { app.dismissPanel() } },
-                                             openServer: { origin in
-                        guard let server = app.server.servers.first(where: {
-                            (try? OCPushClient.origin(of: $0)) == origin
-                        }) else { return false }
-                        app.cancelArtifactReturn()
-                        let current = workspace
-                        // Connecting replaces this workspace, so it must outlive this view's task.
-                        Task {
-                            let connected = await app.server.connect(server)
-                            if !connected {
-                                let message = app.server.loading
-                                    ? String(localized: "Another server is still opening. Try again in a moment.")
-                                    : (app.server.error ?? String(localized: "Couldn’t reach that server to open this notification."))
-                                if app.workspace === current { current.error = message }
-                                OCNotificationDelegate.resetOtherOrigin()
-                            }
-                        }
-                        return true
-                    }) { sessionID, alert, decision in
-                        guard app.workspace === workspace, app.sheet == nil, !app.learnSheetOpen,
-                              app.server.api?.scopeID == workspace.api.scopeID,
-                              // A decision alert needs only its native chat, not the general connection checks.
-                              decision != nil || workspace.isOnline || workspace.sessions.contains(where: { $0.id == sessionID })
-                        else { return .notReady }
-                        if let alert {
-                            // Like a widget's chat request, this keeps a split visit from bouncing to Tasks.
-                            app.widgetChatRequest = .init(focus: nil)
-                            return await app.openVisitorAlert(alert, in: workspace) ? .opened : .notReady
-                        }
-                        app.cancelArtifactReturn()
-                        if decision != nil {
-                            await OCAPI.$readTimeout.withValue(workspace.reconnectTimeout) { await workspace.open(sessionID) }
-                        } else {
-                            await workspace.open(sessionID)
-                        }
-                        guard !Task.isCancelled, app.workspace === workspace,
-                              app.server.api?.scopeID == workspace.api.scopeID else { return .notReady }
-                        guard workspace.activeID == sessionID else { return decision != nil && !workspace.isOnline ? .notReady : .failed }
-                        // The chat may have been open already, behind a pane.
-                        app.widgetChatRequest = .init(focus: nil)
-                        app.closeArtifact()
-                        app.uncoverChat()
-                        app.tab = .chat
-                        return .opened
-                    }
                     .fullScreenCover(item: displayedCover, onDismiss: { app.panelClosed(in:workspace.api.scopeID) }) { panel in
                         OCPanelView(app: app, workspace: workspace, panel: panel)
                             .id(panel.usesSession ? workspace.activeID : nil)
@@ -1326,6 +1332,9 @@ public struct UnboundRoot: View {
                 }
             }
         }
+        #if os(iOS)
+        .modifier(OCNotificationHost(app: app))
+        #endif
         .tint(palette.accentInk)
         .environment(\.duetPalette, palette)
         .environment(\.colorScheme, forcedScheme ?? scheme)
@@ -1353,6 +1362,7 @@ public struct UnboundRoot: View {
         }
         #if os(iOS)
         .modifier(OCHomeWidgetNavigation(app: app, launch: $homeWidgetLaunch))
+        .modifier(OCWatchOriginPublisher(app: app))
         // Observe before the workbench mounts, and only release its keyboard
         // tuck once the keyboard has actually left the screen.
         .environment(\.ocWatchKeyboardVisible, watchKeyboardVisible)

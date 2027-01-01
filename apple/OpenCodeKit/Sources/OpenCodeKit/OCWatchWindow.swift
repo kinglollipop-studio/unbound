@@ -67,8 +67,8 @@ private struct OCWatchWindow<Content: View>: View {
     @State private var cycleArrival: CycleFrame?
     @State private var cycleControlsUntil: Date?
     @State private var cyclePanelAspect: CGFloat?
-    @State private var picking: OCWatchPickerPresentation?
     @State private var afterPicker: OCWatchRoster.Entry?
+    @State private var pickerForeground = 0
     @State private var openShared: OCWatchRoster.Entry?
     @AppStorage("unbound.watch.putAway") private var putAway = false
     @AppStorage("unbound.watch.dock.portrait.right") private var portraitRight = true
@@ -160,7 +160,7 @@ private struct OCWatchWindow<Content: View>: View {
     }
 
     private var showsOverlay: Bool {
-        scenePhase != .background && app.tab != .sessions && watch.turn == nil && watch.opened == nil && picking == nil
+        scenePhase != .background && app.tab != .sessions && watch.turn == nil && watch.opened == nil && watch.picker == nil
     }
 
     private var restoredEntry: OCWatchRoster.Entry? {
@@ -357,6 +357,12 @@ private struct OCWatchWindow<Content: View>: View {
             for ask in asks { watch.readOwner(ask.sessionID) }
         }
         .onChange(of: watch.screenPickerRequests) { _, _ in showPicker() }
+        .onChange(of: watch.foregroundRequests) { _, _ in
+            // An alert brought its request to the front; drop pending detail and picker choices.
+            afterPicker = nil
+            openShared = nil
+            stopCycling()
+        }
         .sheet(item: Bindable(watch).openedUse, onDismiss: { watch.largerViewClosed(directory: directory) }) { opened in
             if opened.id.hasPrefix("shared.") {
                 let active = entries.first(where: { $0.id == opened.id })
@@ -375,7 +381,9 @@ private struct OCWatchWindow<Content: View>: View {
                               fallbackUse: heldPicture?.entry.use.flatMap { $0.id == opened.id ? $0 : nil })
             }
         }
-        .sheet(item: $picking, onDismiss: {
+        .sheet(item: Bindable(watch).picker, onDismiss: {
+            // An alert brought its request to the front while the picker was open: don't reopen the picked detail over it.
+            guard watch.foregroundRequests == pickerForeground else { afterPicker = nil; return }
             if let entry = afterPicker { afterPicker = nil; openDetail(entry) }
         }) { picker(selected: $0.selected) }
         #if os(iOS)
@@ -932,7 +940,7 @@ private struct OCWatchWindow<Content: View>: View {
         let deliberateDetail = app.tab == .sessions || issue(entry) != nil || putAway
         if deliberateDetail {
             clearChoice()
-            if picking != nil { afterPicker = entry }
+            if watch.picker != nil { afterPicker = entry }
             else { openDetail(entry) }
         } else {
             selection = roster
@@ -940,7 +948,7 @@ private struct OCWatchWindow<Content: View>: View {
             if resumeLive != previewID(entry) { resumeLive = nil }
             picked = ready(entry) ? nil : previewID(entry)
         }
-        picking = nil
+        watch.picker = nil
     }
 
     private func openDetail(_ entry: OCWatchRoster.Entry) {
@@ -956,10 +964,11 @@ private struct OCWatchWindow<Content: View>: View {
     }
 
     private func showPicker(displaying entry: String? = nil) {
-        guard picking == nil else { return }
+        guard watch.picker == nil else { return }
         // Opening the sheet suspends the preview. Remember what was on screen
         // first, even if Watch temporarily picked it over an unavailable choice.
-        picking = OCWatchPickerPresentation(displayed: entry ?? candidate?.id, preferred: roster.selected)
+        pickerForeground = watch.foregroundRequests
+        watch.picker = OCWatchPickerPresentation(displayed: entry ?? candidate?.id, preferred: roster.selected)
     }
 
     private func picker(selected: String?) -> some View {
@@ -978,14 +987,14 @@ private struct OCWatchWindow<Content: View>: View {
                                  members: entry.screen == nil ? [] : identity.members(in: entry, name: name),
                                  lastUsedBy: identity.spoken)
         }
-        return OCWatchPicker(rows: rows, selected: selected, close: { picking = nil },
+        return OCWatchPicker(rows: rows, selected: selected, close: { watch.picker = nil },
                              openChat: openMember) { id in
             if let entry = entries.first(where: { $0.id == id }) { choose(entry) }
         }
     }
 
     private func openMember(_ id: String) {
-        picking = nil
+        watch.picker = nil
         watch.opened = nil
         Task {
             if workspace.activeID != id { await workspace.open(id) }

@@ -75,6 +75,8 @@ targets:
       - path: ../OpenCodeKit/Sources/OpenCodeKit
         includes:
           - OCAPI.swift
+          - OCApprovalActions.swift
+          - OCApprovalResponder.swift
           - OCBuildProfile.swift
           - OCArtifactViewLink.swift
           - OCCallFeedback.swift
@@ -94,6 +96,7 @@ targets:
           - OCPermissionGrant.swift
           - OCPushIdentity.swift
           - OCPushMessage.swift
+          - OCPushRequest.swift
           - OCPushSummary.swift
           - OCQuietTurns.swift
           - OCReplyMarkup.swift
