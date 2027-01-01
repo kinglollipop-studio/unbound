@@ -2289,9 +2289,7 @@ struct OCChat: View {
             .frame(maxWidth:760).frame(maxWidth:.infinity)
             .coordinateSpace(.named(OCOpenedPart.space))
             .environment(\.ocOpenedParts, layout.parts)
-            .environment(\.ocOpenChatSettingsLink, { url in
-                isVisible && app.openChatSettingsLink(url, from: thread)
-            })
+            .environment(\.ocOpenChatSettingsLink, OCOpenChatSettingsLink(app: app, thread: thread, isVisible: isVisible))
             .environment(\.ocOutOfSight, !isVisible)
             OCTranscriptFoldTail(minimum: max(suggestionTail?.minimum ?? 0, folds.isEmpty ? 0 : priorPage?.size.height ?? 0)) {
                 VStack(spacing: 0) {

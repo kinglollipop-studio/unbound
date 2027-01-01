@@ -1,8 +1,24 @@
 import Foundation
 import SwiftUI
 
+/// A settings link from a chat. References keep the value comparable without
+/// rebuilding a closure for every message on each view update.
+struct OCOpenChatSettingsLink: Equatable {
+    let app: OpenCodeApplication
+    let thread: OCThread
+    let isVisible: Bool
+
+    static func == (one: Self, other: Self) -> Bool {
+        one.app === other.app && one.thread === other.thread && one.isVisible == other.isVisible
+    }
+
+    @MainActor func open(_ url: URL) -> Bool {
+        isVisible && app.openChatSettingsLink(url, from: thread)
+    }
+}
+
 extension EnvironmentValues {
-    @Entry var ocOpenChatSettingsLink: ((URL) -> Bool)?
+    @Entry var ocOpenChatSettingsLink: OCOpenChatSettingsLink?
 }
 
 /// In chat and in the cards it contains, a private link uses the paired reader rather than the browser.
@@ -18,7 +34,7 @@ struct OCTranscriptLinks: ViewModifier {
     func body(content: Content) -> some View {
         content.environment(\.openURL, OpenURLAction { url in
             if OCSettingsLink.isSettingsURL(url) {
-                return openSettingsLink?(url) == true ? .handled : .discarded
+                return openSettingsLink?.open(url) == true ? .handled : .discarded
             }
             if parts?.openArtifact?(url, words.flatMap { Self.labels(in: $0)[url] }, delivery) == true { return .handled }
             if url.scheme == OCArtifactViewLink.scheme { return .discarded }
