@@ -259,15 +259,25 @@ extension OCWorkspace {
                     self.thread === thread && thread.session.directory == folder && thread.session.archivedAt == nil
             }
             let children = thread.refreshChildren()
-            async let loaded = try? api.loadedLocations()
-            await readVisibleWorkerDecisions(in: folder, thread: thread, stillOpening: current)
-            guard current(), let locations = await loaded else { return }
+            var loaded: Set<String>?
+            if let known = taskLocationScope?.loadedLocal {
+                loaded = known
+                if known.contains(folder) {
+                    await readVisibleWorkerDecisions(in: folder, thread: thread, stillOpening: current)
+                }
+            } else {
+                async let fetched = try? api.loadedLocations()
+                await readVisibleWorkerDecisions(in: folder, thread: thread, stillOpening: current)
+                guard current(), let locations = await fetched else { return }
+                loaded = locations.local
+            }
+            guard current(), let locations = loaded else { return }
             let knownLocations = taskDirectory?.decisionLocations(channelID: thread.id) ?? [:]
             @MainActor func childrenFolders() -> Set<String> {
                 Set(thread.childSessions.lazy.filter { $0.archivedAt == nil }.compactMap(\.directory))
             }
             @MainActor func scan(_ candidates: Set<String>) async {
-                for directory in candidates.intersection(locations.local).subtracting([folder]).sorted()
+                for directory in candidates.intersection(locations).subtracting([folder]).sorted()
                     where current() && taskLocationScope?.closed.contains(directory) != true {
                     await readVisibleWorkerDecisions(in: directory, thread: thread, stillOpening: current)
                 }
