@@ -525,7 +525,7 @@ final class OCThread: Identifiable {
     /// Texts that are complete while their reply goes on. History only marks the reply as a whole.
     private var finishedTexts: [OCWrittenText: String] = [:]
     @ObservationIgnored private var syncTask: Task<Void, Never>?
-    @ObservationIgnored private var replyPromptTask: Task<Void, Never>?
+    @ObservationIgnored private var replyPromptTask: (epoch: UInt64, task: Task<Void, Never>)?
     @ObservationIgnored private var decisionReads: [OCPushRequest.Kind: (id: UUID, task: Task<Void, Never>)] = [:]
     @ObservationIgnored private var missedDecisionLists = Set<OCPushRequest.Kind>()
     var hasMissedDecisionLists: Bool { !missedDecisionLists.isEmpty }
@@ -1131,6 +1131,8 @@ final class OCThread: Identifiable {
         changedChildren.removeAll()
         syncTask?.cancel()
         syncTask = nil
+        replyPromptTask?.task.cancel()
+        replyPromptTask = nil
         queued = false
         // Words can be missed from here on, and OpenCode doesn't send them again.
         writing.removeAll()
@@ -1501,13 +1503,17 @@ final class OCThread: Identifiable {
     }
 
     private func refreshReplyTaskPrompts() {
-        guard replyPromptTask == nil else { return }
         let epoch = connectionEpoch
-        replyPromptTask = Task { [weak self] in
-            defer { self?.replyPromptTask = nil }
+        if let current = replyPromptTask, current.epoch == epoch { return }
+        replyPromptTask?.task.cancel()
+        let task = Task { [weak self] in
+            defer {
+                if self?.replyPromptTask?.epoch == epoch { self?.replyPromptTask = nil }
+            }
             guard let self, epoch == connectionEpoch, !Task.isCancelled else { return }
             await readReplyTaskPrompts(in: self.rows, epoch: epoch)
         }
+        replyPromptTask = (epoch, task)
     }
 
     /// `afterEvent` reads only the newest messages when the connection has announced everything since the last read.
@@ -1531,7 +1537,9 @@ final class OCThread: Identifiable {
         }
         if waitForDecisions {
             for task in decisions { await task.value }
-            await replyPromptTask?.value
+            if let current = replyPromptTask, current.epoch == connectionEpoch {
+                await current.task.value
+            }
         }
     }
 
