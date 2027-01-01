@@ -156,11 +156,28 @@ public final class OpenCodeApplication {
             hasVoice: voice != nil, waitingForUser: waiting, pendingDecision: pendingDecision)
     }
 
+    /// A workspace that already has a conversation open or saved, so untouched
+    /// first-run setup must not be treated as covering it.
+    var hasExistingChats: Bool {
+        guard let workspace else { return false }
+        if workspace.thread != nil { return true }
+        return workspace.sessions.contains { $0.parentID == nil && $0.archivedAt == nil }
+    }
+
+    /// Existing chats mean an untouched first-run setup is already behind the
+    /// person; finish it so it never replaces the workbench or returns later.
+    func finishUntouchedSetupIfChatsExist() {
+        guard hasExistingChats, server.learn.isUntouchedSetup else { return }
+        server.learn.finish()
+        server.setupChecklist.finish(for: server.selectedKey)
+    }
+
     /// Something on top hides the conversation, so a reply that arrives there wasn't seen.
     var coversChat: Bool {
         let learn = server.learn
+        let setupCovers = learn.showsSetup && !(hasExistingChats && learn.isUntouchedSetup)
         return OCLearnGuideSurface.coversChat(
-            learnActive: (learn.showsSetup || learn.active) && [.setup, .goals, .guide, .done].contains(learn.progress.phase),
+            learnActive: (setupCovers || learn.active) && [.setup, .goals, .guide, .done].contains(learn.progress.phase),
             phase: learn.progress.phase,
             yielding: learnGuideYields,
             sheet: sheet != nil,
@@ -1040,7 +1057,8 @@ public struct UnboundRoot: View {
     /// A fresh install that has not finished, skipped or paused the tutorial.
     private var learnActive: Bool {
         let learn = app.server.learn
-        return learn.showsSetup && app.incomingLink == nil && app.link == nil
+        let setupCovers = learn.showsSetup && !(app.hasExistingChats && learn.isUntouchedSetup)
+        return setupCovers && app.incomingLink == nil && app.link == nil
     }
 
     @ViewBuilder private func learnCoach(_ workspace: OCWorkspace) -> some View {
@@ -1344,6 +1362,9 @@ public struct UnboundRoot: View {
             if offer && !learnActive && app.server.learn.progress.finished { app.present(.setupChecklist) }
         }
         .task { await app.restoreServer() }
+        .task(id: app.hasExistingChats) {
+            if !previewRequested { app.finishUntouchedSetupIfChatsExist() }
+        }
         // Started while the device was locked, the app opens its server once it can.
         .onChange(of: phase) { _, phase in
             if phase == .active { Task { await app.restoreServer() } }

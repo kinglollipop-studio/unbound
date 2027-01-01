@@ -635,6 +635,21 @@ struct OCLearnTests {
             currentStep: "start", handled: false, hasChats: false,
             replaying: false, isLocal: false) == .ignore)
         #expect(OCLearnFlowDecision.connectionReady(
+            currentStep: "start", handled: false, hasChats: true,
+            replaying: false, isLocal: false) == .finishTutorial)
+        #expect(OCLearnFlowDecision.connectionReady(
+            currentStep: "start", handled: false, hasChats: true,
+            replaying: false, isLocal: true) == .finishTutorial)
+        #expect(OCLearnFlowDecision.connectionReady(
+            currentStep: "start", handled: false, hasChats: true,
+            replaying: true, isLocal: false) == .ignore)
+        #expect(OCLearnFlowDecision.connectionReady(
+            currentStep: "start", handled: false, hasChats: true,
+            replaying: false, isLocal: false, untouched: false) == .ignore)
+        #expect(OCLearnFlowDecision.connectionReady(
+            currentStep: "start", handled: true, hasChats: true,
+            replaying: false, isLocal: false) == .ignore)
+        #expect(OCLearnFlowDecision.connectionReady(
             currentStep: "newServer", handled: false, hasChats: false,
             replaying: false, isLocal: false) == .ignore)
         #expect(OCLearnFlowDecision.connectionReady(
@@ -649,6 +664,78 @@ struct OCLearnTests {
         #expect(OCLearnFlowDecision.connectionReady(
             currentStep: "provider", handled: false, hasChats: true,
             replaying: false, isLocal: false) == .goToProvider)
+    }
+
+    @Test func anExistingChatIsNotCoveredByAnUntouchedFirstRunTutorial() throws {
+        let store = defaults()
+        let server = OCServerSelection(loadToken: { _ in nil }, transport: nil, defaults: store)
+        let app = OpenCodeApplication(server: server)
+        #expect(app.server.learn.showsSetup)
+        #expect(app.server.learn.isUntouchedSetup)
+        // Without a workspace, the genuine first-run setup still covers the app.
+        #expect(app.coversChat)
+        let api = try OCAPI(baseURL: #require(URL(string: "https://fixture.invalid")),
+                            token: "fixture-only", transport: URLSession(configuration: .ephemeral))
+        let workspace = OCWorkspace(api: api, profile: "learn-fixture-" + UUID().uuidString)
+        let session = try OCSession(raw: ["id": "ses_existing", "title": "Existing chat",
+                                          "location": ["directory": "/fixture"]])
+        workspace.thread = OCThread(client: workspace.client, session: session, profile: workspace.profile)
+        app.workspace = workspace
+        defer { workspace.deactivate() }
+        #expect(app.hasExistingChats)
+        #expect(!app.coversChat)
+        // Finishing persists, so later launches never show setup over existing work.
+        app.finishUntouchedSetupIfChatsExist()
+        #expect(app.server.learn.progress.finished)
+        #expect(!app.server.learn.showsSetup)
+        #expect(!app.coversChat)
+    }
+
+    @Test func aPairedServerWithoutStoredTutorialStateIsNotCovered() {
+        let store = defaults()
+        store.set(["https://fixture.invalid"], forKey: "unbound.openCode.origins")
+        let server = OCServerSelection(loadToken: { _ in nil }, transport: nil, defaults: store)
+        #expect(server.learn.progress.finished)
+        #expect(!server.learn.showsSetup)
+        let app = OpenCodeApplication(server: server)
+        #expect(!app.coversChat)
+    }
+
+    @Test func untouchedSetupExcludesMovedPausedAndReplayedTutorials() {
+        let moved = OCLearnVisit(defaults: defaults(), alreadyPaired: false)
+        #expect(moved.isUntouchedSetup)
+        moved.update { $0.setupPage = "pair" }
+        #expect(!moved.isUntouchedSetup)
+        let paused = OCLearnVisit(defaults: defaults(), alreadyPaired: false)
+        paused.pause(label: "Your first message")
+        #expect(!paused.isUntouchedSetup)
+        paused.resume()
+        #expect(paused.showsSetup && !paused.isUntouchedSetup)
+        let replay = OCLearnVisit(defaults: defaults(), alreadyPaired: true)
+        replay.replay()
+        #expect(replay.showsSetup && !replay.isUntouchedSetup)
+    }
+
+    @Test func existingChatsStillShowPausedResumedAndReplayedTutorial() throws {
+        let app = OpenCodeApplication(server: OCServerSelection(loadToken: { _ in nil }, transport: nil,
+                                                                defaults: defaults()))
+        let api = try OCAPI(baseURL: #require(URL(string: "https://fixture.invalid")),
+                            token: "fixture-only", transport: URLSession(configuration: .ephemeral))
+        let workspace = OCWorkspace(api: api, profile: "learn-fixture-" + UUID().uuidString)
+        let session = try OCSession(raw: ["id": "ses_existing", "title": "Existing chat",
+                                          "location": ["directory": "/fixture"]])
+        workspace.thread = OCThread(client: workspace.client, session: session, profile: workspace.profile)
+        app.workspace = workspace
+        defer { workspace.deactivate() }
+        app.server.learn.pause(label: "Your first message")
+        app.server.learn.resume()
+        #expect(app.server.learn.showsSetup && !app.server.learn.isUntouchedSetup)
+        #expect(app.coversChat)
+        app.server.learn.replay()
+        #expect(app.server.learn.showsSetup && !app.server.learn.isUntouchedSetup)
+        #expect(app.coversChat)
+        app.finishUntouchedSetupIfChatsExist()
+        #expect(!app.server.learn.progress.finished)
     }
 
     @Test func slowProviderReloadOnlyChangesTheListAndAlwaysEnds() async {

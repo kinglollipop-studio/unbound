@@ -197,7 +197,7 @@ struct OCLearnFlow: View {
 
     private var connectionKey: String {
         guard let workspace else { return "none" }
-        return "\(workspace.api.scopeID.uuidString)-\(workspace.isOnline)-\(workspace.hasDirectorySnapshot)-\(workspace.home ?? "")-\(app.server.isSettingUp)-\(app.server.local)"
+        return "\(workspace.api.scopeID.uuidString)-\(workspace.isOnline)-\(workspace.hasDirectorySnapshot)-\(workspace.home ?? "")-\(app.server.isSettingUp)-\(app.server.local)-\(app.hasExistingChats)"
     }
 
     /// The provider task belongs to the ready workspace and an explicit refresh
@@ -483,10 +483,10 @@ struct OCLearnFlow: View {
 
     private func connectionBecameReady() async {
         guard let workspace, isReady(workspace) else { return }
-        let hasChats = workspace.sessions.contains { $0.parentID == nil && $0.archivedAt == nil }
         let result = OCLearnFlowDecision.connectionReady(
             currentStep: step.rawValue, handled: handledScope == workspace.api.scopeID,
-            hasChats: hasChats, replaying: visit.progress.replaying, isLocal: app.server.local)
+            hasChats: app.hasExistingChats, replaying: visit.progress.replaying,
+            isLocal: app.server.local, untouched: visit.isUntouchedSetup)
         switch result {
         case .ignore:
             return

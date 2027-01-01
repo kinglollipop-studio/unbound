@@ -174,9 +174,15 @@ enum OCLearnFlowDecision {
 
     /// The connection becoming ready moves setup once per server. It never
     /// moves someone who is not on a connecting step or already handled it.
+    /// Untouched first-run setup also gives way when a workspace already has
+    /// chats, instead of covering the app people are already using.
     static func connectionReady(currentStep: String, handled: Bool, hasChats: Bool,
-                                replaying: Bool, isLocal: Bool) -> OCLearnConnectionResult {
+                                replaying: Bool, isLocal: Bool,
+                                untouched: Bool = true) -> OCLearnConnectionResult {
         guard !handled else { return .ignore }
+        if currentStep == "start" {
+            return hasChats && !replaying && untouched ? .finishTutorial : .ignore
+        }
         guard ["pair", "review", "whereToWork", "provider"].contains(currentStep) else { return .ignore }
         if currentStep != "provider", !replaying, !isLocal, hasChats { return .finishTutorial }
         return .goToProvider
@@ -472,6 +478,14 @@ final class OCLearnVisit {
     /// Whether the setup screens (opening message, connecting, choosing AI)
     /// should replace the app right now.
     var showsSetup: Bool { !progress.finished && !progress.paused && progress.phase == .setup }
+
+    /// First-run setup that has not moved past its opening screen, been paused
+    /// or been replayed. A live workspace with chats means the person is
+    /// already using the app and must not be covered by this untouched setup.
+    var isUntouchedSetup: Bool {
+        showsSetup && !progress.replaying && progress.setupPage == nil
+            && progress.pausedPage == nil && progress.pausedLabel == nil
+    }
 
     /// The tutorial in progress after setup, shown over the normal app.
     var active: Bool { !progress.finished && !progress.paused && progress.phase != .setup }
