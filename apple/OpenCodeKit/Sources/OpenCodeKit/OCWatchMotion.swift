@@ -125,6 +125,8 @@ struct OCWatchEdgePull: Equatable {
 }
 
 enum OCWatchPictureSize {
+    static let controlTarget: CGFloat = 48
+
     static func fit(aspect: CGFloat, preferredWidth: CGFloat, minimumWidth: CGFloat = 236, room: CGSize) -> CGSize {
         let aspect = aspect.isFinite && aspect > 0 ? aspect : 1.6
         let margin = 2 * OCWatchSpot.margin
@@ -132,8 +134,11 @@ enum OCWatchPictureSize {
         // shrinking it into a tiny, still-interactive patch.
         let minimum = minimumWidth * min(1, aspect / 1.6)
         let available = min(room.width - margin, (room.height - margin) * aspect)
-        let width = min(preferredWidth, max(minimum, available)).rounded(.down)
-        return CGSize(width: width, height: (width / aspect).rounded(.down))
+        let pictureWidth = min(preferredWidth, max(minimum, available)).rounded(.down)
+        // The image fits within the panel; a portrait image cannot squeeze
+        // the three top controls together or force the panel to grow taller.
+        let panelWidth = max(pictureWidth, 3 * controlTarget + 32)
+        return CGSize(width: panelWidth, height: (pictureWidth / aspect).rounded(.down))
     }
 }
 

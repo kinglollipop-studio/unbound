@@ -163,6 +163,25 @@ private struct OCWatchWindow<Content: View>: View {
         scenePhase != .background && app.tab != .sessions && watch.turn == nil && watch.opened == nil && picking == nil
     }
 
+    private var restoredEntry: OCWatchRoster.Entry? {
+        guard let restored, restored.chat == chat else { return nil }
+        return availableEntries.first { restored.matches(previewID($0)) }
+            ?? heldPicture.flatMap { restored.matches($0.id) ? $0.entry : nil }
+    }
+
+    private func sourceHasEnded(_ entry: OCWatchRoster.Entry) -> Bool {
+        ended(entry) || (entry.screen != nil && !entry.broadcasting)
+    }
+
+    private var readyAfterEnd: OCWatchRoster.Entry? {
+        guard workspace.isOnline, !putAway, cycleHandoff == nil, restored?.advancesWhenEnded == true,
+              let current = restoredEntry, sourceHasEnded(current) else { return nil }
+        let currentID = previewID(current)
+        let ready = entries.filter { previewID($0) != currentID && canCycleTo($0) && self.ready($0) }
+        let selected = roster.selected
+        return ready.first { $0.id == selected } ?? ready.first
+    }
+
     private var candidate: OCWatchRoster.Entry? {
         guard showsOverlay else { return nil }
         if !putAway, let handoff = cycleHandoff, handoff.chat == chat, handoff.originID.scope == workspace.api.scopeID,
@@ -175,10 +194,7 @@ private struct OCWatchWindow<Content: View>: View {
                 return last
             }
         }
-        if !putAway, let restored, restored.chat == chat {
-            if let entry = availableEntries.first(where: { restored.matches(previewID($0)) }) { return entry }
-            if let held = heldPicture, restored.matches(held.id) { return held.entry }
-        }
+        if !putAway, let entry = restoredEntry { return readyAfterEnd ?? entry }
         guard workspace.isOnline else { return putAway ? tabTarget : nil }
         let roster = roster
         let possible = entries.filter { issue($0) == nil }
@@ -302,11 +318,23 @@ private struct OCWatchWindow<Content: View>: View {
             lastPicture = nil
         }
         .onChange(of: candidate.map(previewID)) { _, id in
+            if let id, let next = readyAfterEnd, previewID(next) == id {
+                // Commit the ready handoff so an older held picture cannot win
+                // again as the replacement's roster entry changes.
+                restored = PresentedPicture(chat: chat, id: id)
+                selection = roster
+                selection.choose(next.id)
+            }
             mountGeneration = UUID()
             if live != id { live = nil }
             if reconnecting != id { reconnecting = nil }
             if displayedFrame?.id != id { displayedFrame = nil }
             if cycleArrival?.id != id { cycleArrival = nil }
+        }
+        .onChange(of: restoredEntry.map(sourceHasEnded)) { _, hasEnded in
+            if hasEnded == false, restored?.advancesWhenEnded == false {
+                restored?.advancesWhenEnded = true
+            }
         }
         .onChange(of: chat) { _, _ in
             restored = nil
@@ -548,7 +576,9 @@ private struct OCWatchWindow<Content: View>: View {
             // keeps this tucked until the picture has room. Never open a sheet.
             clearChoice()
             stopCycling()
-            restored = PresentedPicture(chat: chat, id: previewID(target))
+            // Restore the source named by the tab, even when it's already a
+            // held picture. Only advance automatically if a shown source ends.
+            restored = PresentedPicture(chat: chat, id: previewID(target), advancesWhenEnded: !sourceHasEnded(target))
             queuedRestore = !fits
             putAway = false
             if !fits, !keyboardVisible || hasDecision {
@@ -713,6 +743,7 @@ private struct OCWatchWindow<Content: View>: View {
     private struct PresentedPicture: Equatable {
         let chat: String
         let id: OCWatchPreviewID
+        var advancesWhenEnded = true
 
         func matches(_ current: OCWatchPreviewID, in chat: String? = nil) -> Bool {
             (chat == nil || chat == self.chat) && id == current
@@ -1747,11 +1778,14 @@ private struct OCWatchCard: View {
     }
 
     @ViewBuilder private var identityOverlay: some View {
-        if controlsShown, pictured, !ended {
+        let leading = 52.0, trailing = 100.0
+        // The spoken identity remains on the card even where the glass tag
+        // would be too narrow to show a name between the controls.
+        if controlsShown, pictured, !ended, width >= leading + trailing + 56 {
             identityTag
                 .padding(.top, 9)
-                .padding(.leading, 52)
-                .padding(.trailing, 100)
+                .padding(.leading, leading)
+                .padding(.trailing, trailing)
                 .transition(.opacity)
         }
     }
@@ -1852,7 +1886,8 @@ private struct OCWatchCard: View {
             .contentShape(Circle())
             .glassEffect(.regular.interactive(), in: Circle())
             .padding(8)
-            .frame(width: 48, height: 48).contentShape(Rectangle())
+            .frame(width: OCWatchPictureSize.controlTarget, height: OCWatchPictureSize.controlTarget)
+            .contentShape(Rectangle())
     }
 }
 

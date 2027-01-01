@@ -56,21 +56,25 @@ struct OCArtifactPanel: ViewModifier {
         content
             .frame(width: fills ? window : dragged ?? width)
             .background(palette.background.ignoresSafeArea())
-            .overlay(alignment: .leading) { if !fills { divider } }
+            .overlay(alignment: .leading) {
+                if !fills {
+                    Rectangle().fill(palette.border.opacity(0.8)).frame(width: 0.65).ignoresSafeArea()
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+            .overlay(alignment: .leading) { if !fills { resizeGrip } }
     }
 
     private func moved(_ drag: DragGesture.Value) -> CGFloat {
         OCSidePane.width(Double(width - drag.translation.width), in: window)
     }
 
-    private var divider: some View {
-        // Keep the drag target on the artifact side of the divider. Watch can
-        // dock flush against the same divider on the chat side.
-        Rectangle().fill(palette.border.opacity(0.8)).frame(width: 0.65).ignoresSafeArea()
-        .frame(width: Self.grip, alignment: .leading)
-        .overlay {
-            Capsule().fill(dragged == nil ? palette.border : palette.muted).frame(width: 5, height: 40)
-        }
+    private var resizeGrip: some View {
+        // The seam can be shared with Watch, but a full-height target on
+        // the artifact side covers toolbar actions and leading page content.
+        Capsule().fill(dragged == nil ? palette.border : palette.muted)
+        .frame(width: 5, height: 40)
+        .frame(width: Self.grip, height: 56)
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
             .updating($dragged) { drag, width, _ in width = moved(drag) }

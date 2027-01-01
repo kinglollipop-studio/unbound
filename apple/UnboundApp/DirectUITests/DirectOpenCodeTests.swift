@@ -189,7 +189,7 @@ final class DirectOpenCodeTests: XCTestCase {
 
     private func launchAndPair(_ key: String, screenshot: String? = nil, arguments: [String] = [],
                                verifyDisplayedAddress: Bool = false, pasteLink: Bool = false,
-                               showsFirstDay: Bool = false) throws {
+                               showsFirstDay: Bool = false, pauseTutorial: Bool = false) throws {
         let link = try XCTUnwrap(ProcessInfo.processInfo.environment[key],
                                  "Run apple/Tests/StockOpenCode/run-ui.py with the required stock fixture.")
         let address = try XCTUnwrap(URLComponents(string: link), "Invalid isolated fixture link.")
@@ -204,6 +204,9 @@ final class DirectOpenCodeTests: XCTestCase {
         if !showsFirstDay { app.launchArguments += ["-unbound.setupChecklist.profile", "finished"] }
         app.launch()
         if ProcessInfo.processInfo.environment["OC_TEST_DUO_UNFOLDED"] == "1" { try requireUnfoldedDuo() }
+        if pauseTutorial, app.buttons["learn.later"].firstMatch.waitForExistence(timeout: 4) {
+            try tap("learn.later")
+        }
         if reviewingSettingsOnPad {
             try requireSettingsPortrait("before pairing")
             print("Verified the disposable iPad is in portrait before pairing.")
@@ -5901,7 +5904,7 @@ extension DirectOpenCodeTests {
             XCUIDevice.shared.orientation = .portrait
         }
         defer { if kind != "phone" { XCUIDevice.shared.orientation = .portrait } }
-        try launchAndPair("OC_TEST_ARTIFACT_EDGE_PAIR")
+        try launchAndPair("OC_TEST_ARTIFACT_EDGE_PAIR", pauseTutorial: true)
         let window = app.windows.firstMatch
         if kind == "landscape" {
             XCUIDevice.shared.orientation = .landscapeLeft
@@ -5951,6 +5954,32 @@ extension DirectOpenCodeTests {
                 let overlap = frame.intersection(next)
                 XCTAssertTrue(overlap.isNull || overlap.width <= 1 || overlap.height <= 1, "Artifact controls overlap.")
             }
+        }
+
+        if kind == "tablet" {
+            func at(_ point: CGPoint) -> XCUICoordinate {
+                let bounds = window.frame
+                return window.coordinate(withNormalizedOffset: CGVector(
+                    dx: (point.x - bounds.minX) / bounds.width, dy: (point.y - bounds.minY) / bounds.height))
+            }
+
+            let expand = app.buttons[prefix + "expand"].firstMatch
+            let target = expand.frame
+            let overlap = target.intersection(divider.frame)
+            print("ARTIFACT_EDGE tablet expand=\(target) divider=\(divider.frame) overlap=\(overlap)")
+            XCTAssertFalse(target.intersects(divider.frame), "The resize target must not cover Expand.")
+            at(CGPoint(x: target.minX + 5, y: target.midY)).tap()
+            XCTAssertTrue(divider.waitForNonExistence(timeout: 5), "Expand must respond at its leading edge.")
+            try tapVisibleButton(prefix + "expand")
+            try waitForVisibleFrame(divider, named: "resize-grip")
+            let grip = divider.frame
+            XCTAssertLessThanOrEqual(grip.height, 64, "Only the visible grip should resize, not the full edge of the page.")
+            let start = CGPoint(x: grip.midX, y: grip.midY)
+            at(start).press(forDuration: 0.1, thenDragTo: at(CGPoint(x: start.x + 48, y: start.y)))
+            let resized = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                divider.frame.minX > grip.minX + 30
+            }, object: divider)
+            XCTAssertEqual(XCTWaiter.wait(for: [resized], timeout: 5), .completed, "The centered grip must still resize.")
         }
 
         if kind == "duo" {
