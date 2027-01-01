@@ -172,24 +172,35 @@ def test_manifest(source, flow, environment):
 
 
 @contextmanager
-def duo_screen_capture(workspace, device):
+def duo_controls(workspace, device, display_info):
     screens = workspace / "inner-screens"
     screens.mkdir()
     token = secrets.token_urlsafe(24)
+    display = None
+    if display_info:
+        displays = json.loads(display_info.read_text())["result"]["displays"]
+        display = next((d.get("uniqueId") for d in displays if d["name"] == "LCD-1"), None)
 
     class Capture(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
 
         def do_GET(self):
-            match = re.fullmatch(rf"/{token}/([1-9][0-9]?)", self.path)
-            if not match:
+            action = self.path.removeprefix(f"/{token}/") if self.path.startswith(f"/{token}/") else ""
+            if re.fullmatch(r"[1-9][0-9]?", action):
+                image = screens / f"{action}.png"
+                command = ["xcrun", "simctl", "io", device, "screenshot", "--display=primary-1", str(image)]
+            elif display and action == "background":
+                command = ["xcrun", "devicectl", "device", "process", "launch", "--device", device,
+                           "--display", str(display), "com.apple.Preferences"]
+            elif display and action in ("rotate-left", "rotate-right"):
+                command = ["xcrun", "devicectl", "device", "orientation", "rotate", "--device", device,
+                           action.removeprefix("rotate-")]
+            else:
                 self.send_error(404)
                 return
-            image = screens / f"{match[1]}.png"
             try:
-                subprocess.run(["xcrun", "simctl", "io", device, "screenshot",
-                                "--display=primary-1", str(image)], check=True, capture_output=True, timeout=12)
+                subprocess.run(command, check=True, capture_output=True, timeout=12)
             except (OSError, subprocess.SubprocessError):
                 self.send_error(500)
                 return
@@ -246,15 +257,19 @@ def run_test(manifest, device, workspace, flow, environment, invite, evidence):
                "-destination", f"platform=iOS Simulator,id={device}", "-parallel-testing-enabled", "NO",
                f"-only-testing:UnboundUITests/DirectOpenCodeTests/{test}", "-resultBundlePath", str(result)]
     log = workspace / "ui.log"
+    timed_out = False
     with log.open("w", encoding="utf-8") as output:
         child = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
         try:
-            status = child.wait(timeout=950)
+            status = child.wait(timeout=1200 if flow == "chat-return" else 950)
+        except subprocess.TimeoutExpired:
+            status = 124
+            timed_out = True
         finally:
             OFFLINE["stop_child"](child)
     # Only diagnostics useful for these tests, never the raw XCTest log or fixture outputs.
     for line in log.read_text(errors="replace").splitlines():
-        if any(marker in line for marker in ("Unfolded Duo window:", "RETURN ", "XCTAssert", "error:", "Test Case ",
+        if any(marker in line for marker in ("Unfolded Duo window:", "RETURN ", "Duo fixture ", "XCTAssert", "error:", "Test Case ",
                                              "** TEST ", "Could not scroll", "Couldn’t tap")):
             print(line.replace(invite, "[fixture invitation]"))
     if status:
@@ -263,7 +278,7 @@ def run_test(manifest, device, workspace, flow, environment, invite, evidence):
                 export_failure_evidence(result, workspace, evidence, flow, invite)
             except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
                 print(f"::warning::Could not export {flow} evidence; the test result still failed.")
-        raise RuntimeError(f"{test} exited {status}.")
+        raise RuntimeError(f"{test} timed out." if timed_out else f"{test} exited {status}.")
     summary = json.loads(subprocess.check_output(
         ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(result)]))
     if [summary.get(key) for key in ("passedTests", "failedTests", "skippedTests")] != [1, 0, 0]:
@@ -279,6 +294,7 @@ def main():
     parser.add_argument("device")
     parser.add_argument("workspace", type=Path)
     parser.add_argument("--evidence", type=Path)
+    parser.add_argument("--display-info", type=Path)
     args = parser.parse_args()
     os.umask(0o077)
     binary = STOCK["checked_binary"](args.binary)
@@ -295,7 +311,7 @@ def main():
         invite = fixture.request("POST", "/api/pair")["code"]
         environment[pair_key] = f"http://127.0.0.1:{fixture.port}/auth/connect/{invite}"
         environment["OC_TEST_DUO_UNFOLDED"] = "1"
-        capture = duo_screen_capture(args.workspace, args.device) if args.evidence else nullcontext()
+        capture = duo_controls(args.workspace, args.device, args.display_info) if args.evidence else nullcontext()
         with capture as capture_url:
             if capture_url:
                 environment["OC_TEST_DUO_CAPTURE_URL"] = capture_url

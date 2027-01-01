@@ -46,9 +46,21 @@ final class DirectOpenCodeTests: XCTestCase {
         // fixture to photograph the inner panel while this state is still up.
         let captured = XCTestExpectation(description: "Capture the inner Duo display")
         let request = URLRequest(url: duoCaptureURL.appendingPathComponent(String(duoEvidenceCount)), timeoutInterval: 15)
-        let task = URLSession.shared.dataTask(with: request) { _, _, _ in captured.fulfill() }
+        let task = URLSession.shared.dataTask(with: request) { _, response, _ in
+            print("Duo fixture inner screenshot: HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)")
+            captured.fulfill()
+        }
         task.resume()
         if XCTWaiter.wait(for: [captured], timeout: 16) != .completed { task.cancel() }
+    }
+
+    private func duoStimulus(_ action: String) async -> Bool {
+        guard let duoCaptureURL else { return false }
+        let request = URLRequest(url: duoCaptureURL.appendingPathComponent(action), timeoutInterval: 15)
+        let response = (try? await URLSession.shared.data(for: request))?.1 as? HTTPURLResponse
+        let status = response?.statusCode ?? 0
+        print("Duo fixture \(action): HTTP \(status)")
+        return status == 204
     }
 
     private var reviewingSettingsOnPad: Bool {
@@ -608,19 +620,32 @@ final class DirectOpenCodeTests: XCTestCase {
             capture("return-" + place)
             // Nothing happens here. A difference means the measuring itself is off.
             try await check(place + "-control", still, atEnd: atEnd) { try await Task.sleep(for: .seconds(1)) }
-            try await check(place + "-left-the-app", still, atEnd: atEnd) {
-                if unfolded {
-                    // The Duo may ignore a simulated Home press. Open another app and prove it took focus.
-                    let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
-                    settings.activate()
-                    XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 8))
-                    XCTAssertNotEqual(app.state, .runningForeground)
-                } else {
-                    XCUIDevice.shared.press(.home)
+            func waitForBackground(_ timeout: TimeInterval) -> Bool {
+                let off = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    self.app.state == .runningBackground || self.app.state == .runningBackgroundSuspended
+                }, object: app)
+                return XCTWaiter.wait(for: [off], timeout: timeout) == .completed
+            }
+            var left = true
+            if unfolded {
+                XCUIDevice.shared.press(.home)
+                left = waitForBackground(3)
+                if !left {
+                    _ = await duoStimulus("background")
+                    left = waitForBackground(4)
                 }
-                try await Task.sleep(for: .seconds(3))
-                app.activate()
-                _ = header.waitForExistence(timeout: 10)
+            }
+            if left {
+                try await check(place + "-left-the-app", still, atEnd: atEnd) {
+                    if !unfolded { XCUIDevice.shared.press(.home) }
+                    try await Task.sleep(for: .seconds(3))
+                    app.activate()
+                    _ = header.waitForExistence(timeout: 10)
+                }
+            } else {
+                captureDuoFailure(place + "-could-not-background")
+                XCTFail("Simulator could not take Unbound out of the foreground for \(place), state \(app.state).")
+                if app.state != .runningForeground { app.activate() }
             }
             try await check(place + "-other-chat", still, atEnd: atEnd) {
                 try openSession(other)
@@ -628,27 +653,65 @@ final class DirectOpenCodeTests: XCTestCase {
                 try openSession(log)
                 XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Marker '")).firstMatch.waitForExistence(timeout: 10))
             }
-            try await check(place + "-turned", still, atEnd: atEnd) {
-                XCUIDevice.shared.orientation = .landscapeLeft
-                try await Task.sleep(for: .seconds(1))
-                let sideways = try await settled(place + "-sideways")
-                XCTAssertGreaterThan(sideways.size.width, sideways.size.height, "The screen must really turn.")
-                if unfolded { XCTAssertNotEqual(sideways.size, still.size, "The inner window must really turn.") }
-                let line = try atEnd ? XCTUnwrap(still.lines.last) : top(still)
-                let edge = header.frame.maxY + 8, found = sideways.lines.first { $0.marker == line.marker }
-                let result = "RETURN \(place)-sideways: \(line.marker) y=\(found?.y ?? -1) height=\(found?.height ?? -1) edge=\(edge)"
-                report.append(result)
-                print(result)
-                capture("return-" + place + "-sideways")
-                if atEnd {
-                    XCTAssertFalse(sideways.away, result)
-                } else if let found {
-                    XCTAssertTrue(found.y < edge + 60 && found.y + found.height > edge - 30, result)
-                } else {
-                    XCTFail(result)
+            func waitForWindow(_ size: CGSize) -> Bool {
+                let changed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    let actual = self.layoutWindow.frame.size
+                    return abs(actual.width - size.width) <= 3 && abs(actual.height - size.height) <= 3
+                }, object: layoutWindow)
+                return XCTWaiter.wait(for: [changed], timeout: 6) == .completed
+            }
+            let wasLandscape = still.size.width > still.size.height
+            var usedHostRotation = false
+            var turned = true
+            if unfolded {
+                usedHostRotation = await duoStimulus("rotate-left")
+                if !usedHostRotation { XCUIDevice.shared.orientation = wasLandscape ? .portrait : .landscapeLeft }
+                turned = waitForWindow(CGSize(width: still.size.height, height: still.size.width))
+            }
+            if turned {
+                try await check(place + "-turned", still, atEnd: atEnd) {
+                    if !unfolded {
+                        XCUIDevice.shared.orientation = .landscapeLeft
+                        try await Task.sleep(for: .seconds(1))
+                    }
+                    let sideways = try await settled(place + "-sideways")
+                    if !unfolded {
+                        XCTAssertGreaterThan(sideways.size.width, sideways.size.height, "The screen must really turn.")
+                    } else {
+                        XCTAssertNotEqual(sideways.size, still.size, "The inner window must really turn.")
+                    }
+                    let line = try atEnd ? XCTUnwrap(still.lines.last) : top(still)
+                    let edge = header.frame.maxY + 8, found = sideways.lines.first { $0.marker == line.marker }
+                    let result = "RETURN \(place)-sideways: \(line.marker) y=\(found?.y ?? -1) height=\(found?.height ?? -1) edge=\(edge)"
+                    report.append(result)
+                    print(result)
+                    capture("return-" + place + "-sideways")
+                    let retained = atEnd ? !sideways.away
+                        : found.map { $0.y < edge + 60 && $0.y + $0.height > edge - 30 } ?? false
+                    if !retained { captureDuoFailure(place + "-position-after-rotation") }
+                    XCTAssertTrue(retained, result)
+                    if usedHostRotation {
+                        _ = await duoStimulus("rotate-right")
+                    } else {
+                        XCUIDevice.shared.orientation = unfolded && wasLandscape ? .landscapeLeft : .portrait
+                    }
+                    if unfolded {
+                        if !waitForWindow(still.size) {
+                            captureDuoFailure(place + "-could-not-restore-orientation")
+                            XCTFail("Simulator did not restore \(still.size) for \(place).")
+                        }
+                    } else {
+                        try await Task.sleep(for: .seconds(1))
+                    }
                 }
-                XCUIDevice.shared.orientation = .portrait
-                try await Task.sleep(for: .seconds(1))
+            } else {
+                captureDuoFailure(place + "-could-not-turn")
+                XCTFail("Simulator did not turn the unfolded window for \(place): \(still.size) to \(layoutWindow.frame.size).")
+                if usedHostRotation {
+                    _ = await duoStimulus("rotate-right")
+                } else {
+                    XCUIDevice.shared.orientation = wasLandscape ? .landscapeLeft : .portrait
+                }
             }
             try await check(place + "-restart", still, atEnd: atEnd) {
                 XCUIDevice.shared.press(.home)
@@ -664,6 +727,7 @@ final class DirectOpenCodeTests: XCTestCase {
         let last = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Marker 18-'")).firstMatch
         try waitForVisibleFrame(last, named: "the end of the harbor log", timeout: 25)
         if latest.exists { latest.tap() }
+        if unfolded { captureDuoFailure("before-background-and-rotation") }
         try await everyWay("end", atEnd: true)
 
         for distance in [230, 420] as [CGFloat] {
@@ -746,7 +810,8 @@ final class DirectOpenCodeTests: XCTestCase {
         print("RETURN steady scroll starts")
         var now = try page(), drags = 0
         while now.away, drags < 110 {
-            drag(-440)
+            // A 440-point drag on the short inner window can start in the composer.
+            drag(unfolded ? -310 : -440)
             drags += 1
             let next = try page()
             if shown(next).isEmpty { capture("return-blank-\(drags)") }
