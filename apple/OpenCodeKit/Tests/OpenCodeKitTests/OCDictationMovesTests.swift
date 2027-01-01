@@ -425,6 +425,74 @@ struct OCDictationMovesTests {
         await finish(source)
     }
 
+    @Test func aQuietTakeDoesNotBlockWritingAVisitorNote() async throws {
+        defer { cleanUp() }
+        let thread = try await speak()
+        defer { thread.dictation.cancel() }
+        thread.dictation.control.stop(quietIfShort: true)
+        #expect(thread.dictation.control.isQuietTake)
+        try thread.writeVisitorFeedback("A visitor note.")
+        #expect(thread.composer.text == "A visitor note.")
+        #expect(!thread.dictation.control.isQuietTake)
+        // Dropping the quiet take does not hand the microphone to a player early.
+        #expect(!workspace.canListen)
+        recorder.completion?(.success(.init(pcm: OCDictationTestAudio.speech(seconds: 0.25))))
+        #expect(workspace.canListen)
+        await thread.dictation.settled()
+    }
+
+    @Test func aQuietTakeDoesNotBlockWritingAVisitorReview() async throws {
+        defer { cleanUp() }
+        let thread = try await speak()
+        defer { thread.dictation.cancel() }
+        thread.dictation.control.stop(quietIfShort: true)
+        #expect(thread.dictation.control.isQuietTake)
+        let comment = OCVisitorComment(id: "1", publicationID: "art_release", version: 2, release: "release",
+                                       entry: "walk.html", author: "Guest", text: "More shade, please.",
+                                       createdAt: "2026-12-28T12:00:00Z", anchor: nil)
+        let batch = OCVisitorFeedbackBatch(artifactID: "art_walk", artifactTitle: "A walk",
+                                          quotes: [.init(comment: comment)], note: "Please check.")
+        try thread.writeVisitorFeedback(batch)
+        #expect(thread.composer.visitorFeedback?.quotes.first?.text == "More shade, please.")
+        #expect(thread.composer.text == "Please check.")
+        #expect(!thread.dictation.control.isQuietTake)
+        await thread.dictation.settled()
+    }
+
+    @Test func aQuietStopOnlyHoldsCanListenUntilTheMicrophoneIsBack() async throws {
+        defer { cleanUp() }
+        let thread = try #require(workspace.thread)
+        thread.dictation = OCDictation(control: OCDictationControl(recorder: recorder, liveInterval: .seconds(60)))
+        defer { thread.dictation.cancel() }
+        let box = UUID()
+        thread.dictation.shows(true, in: box)
+        let response = AsyncStream<Void>.makeStream()
+        defer { response.continuation.finish() }
+        let destination = OCDictation.Destination(
+            text: Binding(get: { thread.composer.text }, set: { thread.composer.text = $0 }),
+            save: { thread.saveDraft() }, send: { false })
+        thread.dictation.start(scope: .init(server: UUID(), directory: "/fixture", context: thread.id), to: destination,
+                               resolve: { OCModelReference(providerID: "studio-dictation", modelID: "cohere") },
+                               transcribe: { _, _ in
+                                   for await _ in response.stream {}
+                                   return "Yes."
+                               })
+        workspace.dictate(into: destination, in: thread)
+        await thread.dictation.control.operation?.value
+        #expect(thread.dictation.control.phase == .recording)
+
+        thread.dictation.control.stop(quietIfShort: true)
+        #expect(thread.dictation.control.phase == .idle && thread.dictation.control.isQuietTake)
+        #expect(!workspace.canListen)
+        recorder.completion?(.success(.init(pcm: OCDictationTestAudio.speech(seconds: 0.25))))
+        // The microphone is back; waiting for the short take's words must not hold playback.
+        #expect(workspace.canListen)
+        response.continuation.finish()
+        await thread.dictation.settled()
+        #expect(thread.composer.text == "Yes.")
+        #expect(workspace.canListen)
+    }
+
     @Test func spokenWordsDoNotMoveIntoAChatWithVisitorFeedback() async throws {
         defer { cleanUp() }
         let source = try await speak()

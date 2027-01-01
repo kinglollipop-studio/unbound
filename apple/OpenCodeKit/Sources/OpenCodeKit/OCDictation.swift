@@ -137,6 +137,10 @@ final class OCDictation {
     var canSend: Bool { !control.stopAfterCapture && [.recording, .finishing, .transcribing].contains(control.phase) }
     /// The microphone is on, or about to be.
     var listening: Bool { [.checking, .preparing, .recording].contains(control.phase) }
+    /// The microphone is on, or still being handed back after a short Stop.
+    var holdsMicrophone: Bool {
+        listening || control.phase == .finishing || control.isReleasingMicrophone
+    }
     var onScreen: Bool { !boxes.isEmpty }
     /// The draft must stay in memory: words, a message or a kept recording belong to it.
     var needsDraft: Bool { busy || control.isQuietTake || delivery != nil || issue != nil || control.canRetry }

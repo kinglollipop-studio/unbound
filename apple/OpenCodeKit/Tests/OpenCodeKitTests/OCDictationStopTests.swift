@@ -200,6 +200,35 @@ struct OCDictationStopTests {
         #expect(control.canRetry)
     }
 
+    @Test func anEmptyLastClipAfterAcceptedWordsFinishesWithThoseWords() async throws {
+        let recorder = StopRecorder()
+        let control = OCDictationControl(recorder: recorder, liveInterval: .seconds(60))
+        let dictation = OCDictation(control: control)
+        var draft = "Existing words"
+        var requests = 0
+        let destination = OCDictation.Destination(text: Binding(get: { draft }, set: { draft = $0 }),
+                                                   save: { true }, send: nil)
+        defer { dictation.cancel() }
+        // More than a minute splits into two passages. The first gives words; the second is
+        // room silence followed by speech that rises above its floor, but comes back empty.
+        let pcm = OCDictationTestAudio.longSpeech(seconds: 55)
+            + OCDictationTestAudio.silence(seconds: 8)
+            + OCDictationTestAudio.speech(seconds: 3)
+        dictation.start(scope: scope, to: destination, resolve: { model }, transcribe: { _, _ in
+            requests += 1
+            return requests == 1 ? "Hello." : ""
+        })
+        await control.operation?.value
+        try #require(control.phase == .recording)
+        control.stop()
+        recorder.completion?(.success(.init(pcm: pcm)))
+        await dictation.settled()
+        #expect(requests >= 2)
+        #expect(draft == "Existing words Hello.")
+        #expect(dictation.issue == nil)
+        #expect(!control.canRetry)
+    }
+
     @Test func replayingSilenceAfterLiveWordsDoesNotFailTheDraft() async throws {
         let control = OCDictationControl(recorder: StopRecorder())
         let pcm = OCDictationTestAudio.silence(seconds: 2)

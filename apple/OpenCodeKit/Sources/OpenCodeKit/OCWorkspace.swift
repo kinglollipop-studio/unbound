@@ -319,11 +319,11 @@ final class OCWorkspace {
         trackedDictations[ObjectIdentifier(dictation)] = dictation
     }
     private func pruneDictations() {
-        trackedDictations = trackedDictations.filter { $0.value.needsDraft || $0.value.busy }
+        trackedDictations = trackedDictations.filter { $0.value.needsDraft || $0.value.holdsMicrophone }
     }
     private func dictationHoldsMicrophone(except dictation: OCDictation? = nil) -> Bool {
         trackedDictations.values.contains {
-            $0 !== dictation && ($0.listening || $0.control.phase == .finishing)
+            $0 !== dictation && $0.holdsMicrophone
         }
     }
     func leaveAppDictations() {
@@ -337,7 +337,7 @@ final class OCWorkspace {
     var canListen: Bool {
         guard !deactivated, voice?.hasMicrophone != true, editorDictation?.busy != true else { return false }
         guard let dictation = spokenDraft?.dictation else { return !dictationHoldsMicrophone() }
-        return !dictation.listening && dictation.control.phase != .finishing && !dictationHoldsMicrophone(except: dictation)
+        return !dictation.holdsMicrophone && !dictationHoldsMicrophone(except: dictation)
     }
 
     func listen(to message: OCMessage) {
@@ -944,7 +944,7 @@ final class OCWorkspace {
 
     /// Dictation goes on while the owner moves around the app, so it is known here.
     var editorHoldsMicrophone: Bool {
-        editorDictation?.listening == true || editorDictation?.control.phase == .finishing
+        editorDictation?.holdsMicrophone == true
     }
 
     func dictating(_ draft: OCSpokenDraft) {

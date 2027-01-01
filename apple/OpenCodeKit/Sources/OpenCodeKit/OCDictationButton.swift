@@ -468,6 +468,10 @@ final class OCDictationControl {
     private(set) var phase = Phase.idle {
         didSet { if phase != oldValue { onPhase?(phase) } }
     }
+    /// A short Stop releases the draft at once, but the recorder still holds the
+    /// microphone until it returns the audio and restores the audio session.
+    private(set) var isReleasingMicrophone = false
+    private var releasingTake: UUID?
     private(set) var live: Live?
     private(set) var outcome: Outcome?
     @ObservationIgnored var onPhase: (@MainActor (Phase) -> Void)?
@@ -544,6 +548,8 @@ final class OCDictationControl {
             self.quietIfShort = quietIfShort && !sendsWhenDone && !hasLiveWords
             stopLive()
             if self.quietIfShort, let recordingBegan, recordingBegan.duration(to: .now) <= Self.shortTake {
+                releasingTake = active
+                isReleasingMicrophone = true
                 beginQuietStop()
             } else {
                 phase = .finishing
@@ -573,10 +579,13 @@ final class OCDictationControl {
 
     func cancel() {
         let wasBusy = active != nil
+        let releasing = isReleasingMicrophone
         clear()
         outcome = nil
         unfinished = nil
-        if wasBusy { recorder.cancel() }
+        // A quiet Stop already told the recorder to stop. Let it finish handing the
+        // microphone back so listeners wait for the audio session to be restored.
+        if wasBusy, !releasing { recorder.cancel() }
     }
 
     func clearOutcome() { outcome = nil }
@@ -817,6 +826,10 @@ final class OCDictationControl {
     }
 
     private func recordingEnded(_ result: Result<OCVoiceRecorder.Recording, Error>, id: UUID, scope: Scope, transcriber: Transcriber) {
+        if releasingTake == id {
+            releasingTake = nil
+            isReleasingMicrophone = false
+        }
         guard active == id, phase != .transcribing else { return }
         stopLive()
         if isQuietTake {
@@ -924,7 +937,11 @@ final class OCDictationControl {
                         try Task.checkCancellation()
                         guard active == id else { return }
                         guard edit == edits else { continue }
-                        if plausible { throw OCTranscriptionError.noSpeech }
+                        // Earlier words are already done. Retrying only this tail would
+                        // fail again and hide the words that came before it.
+                        if plausible, dictation.text.isEmpty {
+                            throw OCTranscriptionError.noSpeech
+                        }
                     }
                     _ = dictation.accept(part, for: clip)
                 }
