@@ -21,8 +21,55 @@ env:
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
 
 jobs:
+  changes:
+    name: Check Apple changes
+    runs-on: ubuntu-24.04
+    outputs:
+      needed: ${{ steps.changes.outputs.needed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Detect Apple-relevant changes
+        id: changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_HEAD: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          needed=true
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            range="$PR_BASE...$PR_HEAD"
+          else
+            if [[ "$PUSH_BEFORE" =~ ^0+$ ]]; then
+              range=""
+            else
+              range="$PUSH_BEFORE..$PUSH_HEAD"
+            fi
+          fi
+          changed=""
+          if [[ -n "$range" ]]; then
+            if ! changed=$(git diff --name-only "$range"); then
+              echo "Could not compare revisions; running Apple checks." >&2
+              changed=""
+              needed=true
+            fi
+          fi
+          if [[ -n "$changed" ]] && ! grep -Eq '^(apple/|\.github/workflows/apple\.yml$|packages/opencode-artifacts-plugin/)' <<< "$changed"; then
+            needed=false
+          fi
+          echo "Changed files:"
+          printf '%s\n' "${changed:-(none)}"
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+
   mac-tests:
     name: Mac suite (${{ matrix.shard }}/16)
+    needs: changes
+    if: needs.changes.outputs.needed == 'true'
     runs-on: xcode-27
     timeout-minutes: 35
     strategy:
@@ -119,7 +166,8 @@ jobs:
 
   apple-build:
     name: Compile (${{ matrix.platform }})
-    runs-on: xcode-27
+    needs: changes
+    runs-on: ${{ needs.changes.outputs.needed == 'true' && 'xcode-27' || 'ubuntu-24.04' }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -133,9 +181,11 @@ jobs:
             destination: generic/platform=iOS
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.outputs.needed == 'true'
         with:
           persist-credentials: false
       - name: Install pinned XcodeGen
+        if: needs.changes.outputs.needed == 'true'
         env:
           XCODEGEN_VERSION: 2.49.1
           XCODEGEN_SHA256: ff0f326038509375ba0406181d6c3c395250c0a451e0a4cf4e7f918a6ee27529
@@ -150,9 +200,11 @@ jobs:
           unzip -q "$archive" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/xcodegen.artifactbundle/xcodegen-$XCODEGEN_VERSION-macosx/bin" >> "$GITHUB_PATH"
       - name: Generate the neutral unsigned project
+        if: needs.changes.outputs.needed == 'true'
         working-directory: apple/UnboundApp
         run: ./generate.sh --with-companions
       - name: Resolve the pinned Swift packages before building
+        if: needs.changes.outputs.needed == 'true'
         working-directory: apple/UnboundApp
         run: |
           xcodebuild -resolvePackageDependencies -project Unbound.xcodeproj -scheme Unbound \
@@ -168,6 +220,7 @@ jobs:
               sys.exit("Resolved packages do not match the committed pins.")
           ' Package.resolved Unbound.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
       - name: Build
+        if: needs.changes.outputs.needed == 'true'
         working-directory: apple/UnboundApp
         env:
           DESTINATION: ${{ matrix.destination }}
@@ -179,7 +232,7 @@ jobs:
             -disableAutomaticPackageResolution -jobs 2 \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO GCC_GENERATE_DEBUGGING_SYMBOLS=NO build
       - name: Verify iPhone and iPad support and Watch embedding
-        if: matrix.destination == 'generic/platform=iOS'
+        if: needs.changes.outputs.needed == 'true' && matrix.destination == 'generic/platform=iOS'
         run: |
           app="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/Unbound.app"
           info=$(/usr/libexec/PlistBuddy -c 'Print :UIDeviceFamily' "$app/Info.plist")
