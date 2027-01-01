@@ -2663,11 +2663,7 @@ final class OCThread: Identifiable {
         next.advanceDelivery()
         // Persist the dependency in the same write that retires the delivered draft.
         // Once admitted, only the forms need retrying, not the message itself.
-        if let captured = item.questionIDs, !captured.isEmpty {
-            var waiting = next.admittedQuestionIDs ?? []
-            for question in captured where !waiting.contains(question) { waiting.append(question) }
-            next.admittedQuestionIDs = waiting
-        }
+        if let captured = item.questionIDs { Self.addQuestionsToClose(captured, to: &next) }
         guard saveDraft(next) else { return }
         for row in rows.reversed() {
             guard let offer = OCReplyFollowUps.offer(in: row, requiringTask: true),
@@ -2689,6 +2685,28 @@ final class OCThread: Identifiable {
         } else {
             onDeliverySettled?(id)
         }
+    }
+
+    /// A call can prove native admission through a receipt or a later read. Use the
+    /// same durable cleanup as typed prompts; this never sends the prompt again.
+    func closeQuestionsAfterPromptAdmission(_ questions: [String]) async {
+        guard !deactivated else { return }
+        var next = composer
+        Self.addQuestionsToClose(questions, to: &next)
+        if saveDraft(next) {
+            composer = next
+            await retryQuestionClosures()?.value
+        } else {
+            // A local draft-write failure must not leave a confirmed native prompt blocked.
+            _ = await client.leaveOpen(questions, in: id)
+        }
+    }
+
+    private static func addQuestionsToClose(_ captured: [String], to draft: inout OCDraftFile) {
+        guard !captured.isEmpty else { return }
+        var waiting = draft.admittedQuestionIDs ?? []
+        for question in captured where !waiting.contains(question) { waiting.append(question) }
+        draft.admittedQuestionIDs = waiting
     }
 
     @discardableResult

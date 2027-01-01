@@ -498,7 +498,8 @@ extension OCWebRTCPeer: LKRTCAudioSessionDelegate {
             routeCheck = nil
             let checkForInterruption = routeNeedsAvailabilityCheck
             routeNeedsAvailabilityCheck = false
-            guard state != .closed else { return }
+            // An empty route can be normal before activation. Reconnect keeps its lease.
+            guard state != .closed, hasAudioActivationLease else { return }
             let route = LKRTCAudioSession.sharedInstance().currentRoute
             if checkForInterruption && (route.inputs.isEmpty || route.outputs.isEmpty) { audioInterrupted() }
             else { updateFeedbackOutput() }

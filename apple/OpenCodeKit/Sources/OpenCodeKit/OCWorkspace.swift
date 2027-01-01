@@ -650,6 +650,7 @@ final class OCWorkspace {
     var navigationGeneration: UUID? { pendingOpen == nil ? openGeneration : nil }
     @ObservationIgnored private var streamOwner: UUID?
     @ObservationIgnored private var streamSentInitialSnapshot = false
+    @ObservationIgnored private var backgroundStreamGreeting: OCValue?
     @ObservationIgnored private var streamReadReceiptEpoch: UInt64 = 0
     @ObservationIgnored var reconnectTimeout: TimeInterval = 10
     private(set) var connectionEpoch: UInt64 = 0
@@ -1953,11 +1954,15 @@ final class OCWorkspace {
         // A live voice stream stays open while other foreground events are discarded.
         mockupDeliveryRevision &+= 1
         for chat in [thread, shownOrigin].compactMap({ $0 }) { chat.messageDeletions.invalidate() }
+        defer { backgroundStreamGreeting = nil }
         if streamOwner != nil {
             // If the stream survived, it won't send another initial snapshot.
             taskWaitPlanConfig &+= 1
             changed(Set(RefreshKind.allCases))
-            if streamSentInitialSnapshot { visitorChanges.refreshOpenInboxes() }
+            if streamSentInitialSnapshot {
+                if let backgroundStreamGreeting { visitorChanges.accept(backgroundStreamGreeting) }
+                else { visitorChanges.refreshOpenInboxes() }
+            }
         } else {
             // Background EOF can finish the task before the view sees its disabled state.
             eventReaderGeneration &+= 1
@@ -2526,7 +2531,7 @@ final class OCWorkspace {
     ]
 
     func follow() async {
-        guard !deactivated, !sceneInBackground, !Task.isCancelled else { return }
+        guard !deactivated, !Task.isCancelled, !sceneInBackground || voice?.isOngoing == true else { return }
         let owner = UUID()
         streamOwner = owner
         streamSentInitialSnapshot = false
@@ -2544,13 +2549,13 @@ final class OCWorkspace {
         // soon, then allow a slow server the usual time.
         var limit = reconnectTimeout
         while streamOwner == owner && !Task.isCancelled {
-            if sceneInBackground {
-                voice?.end("Live voice ended because OpenCode disconnected.")
-                return
-            }
             let allowed = limit
             limit = min(limit * 2, 40)
-            await OCAPI.$readTimeout.withValue(allowed) { await synchronize() }
+            if sceneInBackground {
+                guard voice?.isOngoing == true else { return }
+            } else {
+                await OCAPI.$readTimeout.withValue(allowed) { await synchronize() }
+            }
             do {
                 try Task.checkCancellation()
                 guard streamOwner == owner else { return }
@@ -2568,6 +2573,7 @@ final class OCWorkspace {
                 delay = 1
                 limit = reconnectTimeout
                 retries.removeAll()
+                voice?.recoverAfterEventStreamBreak(checkPlace: sceneInBackground)
                 // The first server.connected frame also refreshes open catalogs.
                 if !sceneInBackground {
                     changed([.list, .activity, .thread, .secrets, .takeovers, .others])
@@ -2585,7 +2591,10 @@ final class OCWorkspace {
                         }
                     case .event(let event):
                         let type = event["type"].string
-                        if type == "server.connected" { streamSentInitialSnapshot = true }
+                        if type == "server.connected" {
+                            streamSentInitialSnapshot = true
+                            backgroundStreamGreeting = sceneInBackground ? event : nil
+                        }
                         if !sceneInBackground,
                            let id = event["data"]["sessionID"].string,
                            type == "session.reasoning.delta" || type == "session.step.first-token"
@@ -2602,10 +2611,10 @@ final class OCWorkspace {
                 if Task.isCancelled || streamOwner != owner { return }
                 streamSentInitialSnapshot = false
                 announcedSteps.end()
-                markDisconnected(reason: self.error ?? OCServerSelection.explain(error))
-                if sceneInBackground {
-                    voice?.end("Live voice ended because OpenCode disconnected.")
-                    return
+                // SSE carries native results, not the call. Only the voice transport decides
+                // whether to replace its provider session.
+                if !sceneInBackground {
+                    markDisconnected(reason: self.error ?? OCServerSelection.explain(error))
                 }
             }
             try? await Task.sleep(for: .seconds(delay))

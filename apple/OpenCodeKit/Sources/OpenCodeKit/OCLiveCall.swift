@@ -22,7 +22,7 @@ struct OCLiveRequests {
     private(set) var lastRequestStart = 0
     private(set) var lastRequestEnd = 0
     private(set) var lastRequestHasUntimedSpeech = false
-    private(set) var pending: [(messageID: String, delegationID: String)] = []
+    private(set) var pending: [(messageID: String, delegationID: String?)] = []
     var consumedThrough: Int { max(lastOffset, lastRequestEnd, lateThrough) }
 
     mutating func heard(_ delta: String, start: Int?, end: Int?) {
@@ -89,7 +89,7 @@ struct OCLiveRequests {
         pending = work
     }
 
-    mutating func track(_ messageID: String, for delegation: String) { pending.append((messageID, delegation)) }
+    mutating func track(_ messageID: String, for delegation: String?) { pending.append((messageID, delegation)) }
     mutating func finish(_ messageID: String) { pending.removeAll { $0.messageID == messageID } }
 
     /// Only speak the final assistant text in the accepted native turn. Never
@@ -187,7 +187,7 @@ final class OCLiveCall {
         let message = OCSessionClient.newMessageID()
         let text: String
         let place: Place
-        var delegationID: String
+        var delegationID: String?
         var state: State = .sending
         var connection: UInt64 = 0
         var questions: [String]?
@@ -1057,7 +1057,7 @@ final class OCLiveCall {
         return nil
     }
 
-    private func submit(_ delivery: Delivery, id: String) -> Task<Void, Never>? {
+    private func submit(_ delivery: Delivery, id: String?) -> Task<Void, Never>? {
         let place = delivery.place, thread = place.thread, message = delivery.message
         guard place.isUnchanged else {
             reportRequestIssue("That conversation changed, so the request wasn’t sent.", id: id)
@@ -1090,10 +1090,8 @@ final class OCLiveCall {
                 submittedMessageIDs.insert(message)
                 deliveries[message] = delivery
                 try await thread.client.send(thread.id, messageID: message, text: delivery.text, delivery: .queue,
-                                             offers: thread.outgoingStyle, leavingQuestions: .only(delivery.questions ?? []))
-                try checkOrigin(place)
-                guard origins[message] === place else { return }
-                admit(delivery)
+                                             offers: thread.outgoingStyle)
+                await admit(delivery)
                 if phase == .live {
                     if backgrounded {
                         refreshBackgroundAnswers(in: thread.id)
@@ -1108,9 +1106,8 @@ final class OCLiveCall {
                     delivery.state = .failed
                     deliveries[message] = nil
                     origins[message] = nil
-                    if generation == connection {
-                        reportRequestIssue("The request wasn’t sent to the chat.", id: id, delivery: delivery)
-                    }
+                    reportRequestIssue("The request wasn’t sent to the chat.",
+                                       id: generation == connection ? id : nil, delivery: delivery)
                     letGo(thread)
                 } else {
                     // A lost or invalid receipt says nothing about whether OpenCode queued the prompt.
@@ -1126,9 +1123,18 @@ final class OCLiveCall {
 
     private static let uncertainRequest = "The chat didn’t confirm it received the request. Check there before asking again."
 
-    private func admit(_ delivery: Delivery) {
-        guard delivery.state != .admitted, delivery.state != .answered else { return }
+    private func admit(_ delivery: Delivery) async {
+        let origin = delivery.place
+        guard delivery.state != .admitted, delivery.state != .answered,
+              origin.isUnchanged, origins[delivery.message] === origin,
+              origin.thread.client.api.scopeID == workspace.api.scopeID else { return }
+        // The receipt and the native inbox/history prove the same admission. In either
+        // case settle only the questions captured before that POST, even if the caller hung up.
         delivery.state = .admitted
+        if let questions = delivery.questions, !questions.isEmpty {
+            await origin.thread.closeQuestionsAfterPromptAdmission(questions)
+        }
+        guard isOngoing, origin.isUnchanged, origins[delivery.message] === origin else { return }
         if failedDelivery == nil || failedDelivery === delivery { dismissRequestIssue() }
         requests.track(delivery.message, for: delivery.delegationID)
         guard phase == .live else { return }
@@ -1226,12 +1232,12 @@ final class OCLiveCall {
         if let item = inbox?.first(where: { $0["id"].string == id }),
            item["sessionID"].string == thread.id, item["type"] == "user",
            let text = item["payload"]["text"].string, text.utf8.elementsEqual(delivery.text.utf8) {
-            return admit(delivery)
+            return await admit(delivery)
         }
         let row = try? await OCAPI.$readTimeout.withValue(2) { try await thread.client.message(thread.id, messageID: id) }
         guard stillCurrent(), row?.type == "user", let text = row?.text,
               text.utf8.elementsEqual(delivery.text.utf8) else { return }
-        admit(delivery)
+        await admit(delivery)
     }
 
     private func noteRecoveredWork(_ delivery: Delivery) {
@@ -1293,7 +1299,8 @@ final class OCLiveCall {
             guard let self, failedDelivery === delivery else { return }
             defer { if failedDelivery === delivery { requestRetryPending = false } }
             guard phase == .live, generation == connection, !Task.isCancelled, case .failed = delivery.state else { return }
-            await submit(delivery, id: delivery.delegationID)?.value
+            let id = delivery.connection == generation ? delivery.delegationID : nil
+            await submit(delivery, id: id)?.value
         }
     }
 
@@ -1312,7 +1319,11 @@ final class OCLiveCall {
         for delivery in Array(deliveries.values) where delivery.state == .unconfirmed {
             if let row = delivery.place.thread.transcriptRows.first(where: { $0.id == delivery.message && $0.type == "user" }),
                let text = row.text, text.utf8.elementsEqual(delivery.text.utf8) {
-                admit(delivery)
+                Task { [weak self] in
+                    guard let self else { return }
+                    await admit(delivery)
+                    refreshForegroundAnswers()
+                }
             }
         }
         watch()
@@ -1411,6 +1422,31 @@ final class OCLiveCall {
         }
     }
 
+    /// The voice connection can survive an SSE gap, but native receipts and a
+    /// change to the call’s conversation may have gone by while the stream was down.
+    func recoverAfterEventStreamBreak(checkPlace: Bool) {
+        guard phase == .live, reconciling == nil else { return }
+        let candidates = deliveries.values.filter { $0.state == .sending || $0.state == .unconfirmed }
+        guard checkPlace || !candidates.isEmpty else { return }
+        let generation = connection
+        let origin = place
+        reconciling = Task { [weak self] in
+            guard let self else { return }
+            defer { if generation == connection { reconciling = nil } }
+            if checkPlace {
+                // A failed read is not proof of a move or deletion.
+                try? await OCAPI.$readTimeout.withValue(2) { try await validateOrigin(origin) }
+            }
+            for delivery in candidates {
+                guard phase == .live, generation == connection, !Task.isCancelled else { return }
+                await recoverReceipt(for: delivery, generation: generation)
+            }
+            guard phase == .live, generation == connection, !Task.isCancelled else { return }
+            if backgrounded { recoverBackgroundAnswers() }
+            else { refreshForegroundAnswers() }
+        }
+    }
+
     func recoverBackgroundAnswers() {
         for thread in threads { refreshBackgroundAnswers(in: thread.id, retry: false) }
     }
@@ -1492,7 +1528,7 @@ final class OCLiveCall {
               let request = requests.pending.first(where: { origins[$0.messageID]?.thread === thread }),
               let origin = origins[request.messageID],
               result(for: request.messageID, rows: rows ?? thread.transcriptRows, outOfRange: outOfRange) != nil {
-            let currentDelegation = deliveries[request.messageID]?.connection == generation
+            let currentDelegation = deliveries[request.messageID]?.connection == generation && request.delegationID != nil
             do {
                 try await OCAPI.$readTimeout.withValue(5) { try await validateOrigin(origin) }
             } catch let error as OCError where currentDelegation && (500...599).contains(error.status ?? 0) {

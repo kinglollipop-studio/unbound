@@ -636,6 +636,133 @@ struct OCLiveCallTests {
         #expect(!fixture.call.requests.pending.contains { $0.messageID == message })
     }
 
+    @Test func reviewBackgroundStreamBreakDoesNotEndOrReplaceHealthyVoice() async throws {
+        let fixture = try LiveCallFixture()
+        defer { fixture.finish() }
+        let sign = LiveCallMicrophoneSign()
+        fixture.workspace.microphoneSign = sign
+        let (call, follower, stream) = try await startFollowingVoice(fixture)
+        defer { follower.cancel() }
+        let activity = try #require(sign.id)
+        fixture.workspace.enterBackground(requiresVoiceStopControl: true)
+        stream.finish()
+
+        try await eventually {
+            !call.isOn || fixture.wire.state.withLock { $0.requests.filter { $0.path == "/api/event" }.count == 2 }
+        }
+        #expect(call.phase == .live && call.ownsActivity(activity))
+        #expect(fixture.wire.state.withLock { $0.requests.filter { $0.path == "/api/experimental/voice/session" }.count } == 1)
+        #expect(fixture.wire.state.withLock { $0.requests.filter { $0.path == "/api/event" }.count } == 2)
+    }
+
+    @Test func reviewBackgroundReaderChecksForAChatDeletedDuringTheGap() async throws {
+        let fixture = try LiveCallFixture()
+        defer { fixture.finish() }
+        let (call, follower, stream) = try await startFollowingVoice(fixture)
+        defer { follower.cancel() }
+        fixture.workspace.enterBackground(requiresVoiceStopControl: false)
+        fixture.wire.state.withLock { $0.scopeStatus = 404 }
+        stream.finish()
+
+        try await eventually { !call.isOn }
+        #expect(call.issue == "Live voice ended because its conversation was deleted.")
+    }
+
+    @Test func reviewOldInFlightFailureRetainsItsNoticeAfterReconnect() async throws {
+        let replacement = LiveCallPeer()
+        replacement.earlyStart = true
+        replacement.pauseConnect = true
+        let fixture = try LiveCallFixture(replacement: replacement)
+        defer { fixture.finish() }
+        try await makeLive(fixture)
+        fixture.wire.state.withLock { $0.holdPrompt = true; $0.promptVisibility = .delayed }
+        try fixture.peer.emit(["type": "session.input_transcript.delta", "delta": "Find the lantern.",
+                               "start_ms": 100, "end_ms": 240])
+        try fixture.peer.emit(delegation(id: "old", event: "old", offset: 260))
+        let delivery = fixture.call.delegation
+        try await eventually { fixture.wire.heldPrompt.withLock { $0 != nil } }
+        fixture.peer.onEvent?(.disconnected)
+        try await eventually { replacement.didEnterConnect }
+        fixture.wire.failPrompt(.notConnectedToInternet)
+        await delivery?.value
+        fixture.wire.state.withLock { $0.holdPrompt = false }
+        replacement.releaseConnect()
+
+        try await eventually { fixture.call.phase == .live }
+        #expect(fixture.call.requestIssue == "The request wasn’t sent to the chat.")
+        #expect(fixture.call.canRetryRequest)
+        #expect(fixture.wire.state.withLock { $0.requests.filter { $0.path.hasSuffix("/prompt") }.count } == 1)
+    }
+
+    @Test func reviewExplicitRetryKeepsNativeIDButNotTheOldDelegation() async throws {
+        let replacement = LiveCallPeer()
+        replacement.earlyStart = true
+        let fixture = try LiveCallFixture(replacement: replacement)
+        defer { fixture.finish() }
+        try await makeLive(fixture)
+        fixture.wire.state.withLock { $0.refusePrompt = true }
+        try fixture.peer.emit(["type": "session.input_transcript.delta", "delta": "Find the lantern.",
+                               "start_ms": 100, "end_ms": 240])
+        try fixture.peer.emit(delegation(id: "old", event: "old", offset: 260))
+        await fixture.call.delegation?.value
+        try #require(fixture.call.canRetryRequest)
+        fixture.peer.onEvent?(.disconnected)
+        try await eventually { fixture.call.phase == .live }
+
+        fixture.call.retryRequest()
+        await fixture.call.delegation?.value
+        let posts = fixture.wire.state.withLock { $0.requests.filter { $0.path.hasSuffix("/prompt") }.compactMap(\.body) }
+        #expect(posts.count == 2 && posts.first?["id"] == posts.last?["id"])
+        fixture.wire.state.withLock { state in
+            state.history += [["id": "lanternAnswer", "type": "assistant",
+                               "content": [["type": "text", "text": "The lantern is blue."]]],
+                              ["id": "lanternIdle", "type": "idle", "outcome": "succeeded"]]
+        }
+        await fixture.thread.synchronize()
+        await fixture.call.update()
+        let commentary = try #require(replacement.sent.first { $0["content"] == "The lantern is blue." })
+        #expect(commentary["delegation_id"] == .null)
+    }
+
+    @Test(arguments: [true, false])
+    func reviewRecoveringQueuedPromptClosesOnlyTheOriginalQuestion(replaceVoice: Bool) async throws {
+        let replacement = LiveCallPeer()
+        replacement.earlyStart = true
+        let fixture = try LiveCallFixture(replacement: replacement)
+        defer { fixture.finish() }
+        let call: OCLiveCall
+        let follower: Task<Void, Never>?
+        let stream: LiveCallProtocol.Stream?
+        if replaceVoice {
+            try await makeLive(fixture)
+            (call, follower, stream) = (fixture.call, nil, nil)
+        } else {
+            (call, follower, stream) = try await startFollowingVoice(fixture)
+            fixture.workspace.enterBackground(requiresVoiceStopControl: false)
+        }
+        defer { follower?.cancel() }
+        func question(_ id: String) -> OCValue {
+            ["id": .string(id), "metadata": ["kind": "question", "tool": ["id": .string(id)]]]
+        }
+        fixture.wire.state.withLock {
+            $0.promptVisibility = .inbox
+            $0.losePromptReceipt = true
+            $0.forms = [question("frm_original")]
+        }
+        try fixture.peer.emit(["type": "session.input_transcript.delta", "delta": "Never mind.",
+                               "start_ms": 100, "end_ms": 240])
+        try fixture.peer.emit(delegation(id: "old", event: "old", offset: 260))
+        await call.delegation?.value
+        fixture.wire.state.withLock { $0.forms.append(question("frm_later")) }
+        if let stream { stream.finish() }
+        else { fixture.peer.onEvent?(.disconnected) }
+        try await eventually { call.phase == .live && call.requests.pending.count == 1 }
+        try await eventually { fixture.wire.state.withLock { $0.forms.map { $0["id"].string } == ["frm_later"] } }
+        let requests = fixture.wire.state.withLock { $0.requests }
+        #expect(requests.filter { $0.path.hasSuffix("/prompt") }.count == 1)
+        #expect(requests.filter { $0.method == "DELETE" }.map(\.path) == [fixture.wire.sessionPath + "/form/frm_original"])
+    }
+
     @Test func reconnectHasOneDeadlineEvenWhenAVoiceHandshakeStalls() async throws {
         let replacement = LiveCallPeer()
         replacement.pauseConnect = true
@@ -1060,7 +1187,7 @@ struct OCLiveCallTests {
         #expect(fixture.wire.state.withLock { $0.requests.filter { $0.path == "/api/event" }.count == 1 })
     }
 
-    @Test func foregroundImmediatelyAfterBackgroundEOFRequestsExactlyOneNewReader() async throws {
+    @Test func foregroundImmediatelyAfterBackgroundEOFReusesTheCallReader() async throws {
         let fixture = try LiveCallFixture()
         defer { fixture.finish() }
         let (call, follower, stream) = try await startFollowingVoice(fixture)
@@ -1069,19 +1196,16 @@ struct OCLiveCallTests {
         fixture.workspace.enterBackground(requiresVoiceStopControl: false)
         #expect(fixture.workspace.eventReaderID(sceneOutsideBackground: false) == initial)
         stream.finish()
-        await follower.value
 
-        // Do not render an intermediate false ID. The same view must still restart.
+        // Returning during the reader’s reconnect should not start a competing loop.
         fixture.workspace.enterForeground()
-        let restarted = try #require(fixture.workspace.eventReaderID(sceneOutsideBackground: true))
-        #expect(restarted != initial && call.phase == .ending)
-        let replacement = Task { await fixture.workspace.follow() }
-        defer { replacement.cancel() }
+        #expect(fixture.workspace.eventReaderID(sceneOutsideBackground: true) == initial)
         try await eventually {
             fixture.wire.state.withLock { $0.requests.filter { $0.path == "/api/event" }.count == 2 }
         }
         fixture.workspace.enterForeground()
-        #expect(fixture.workspace.eventReaderID(sceneOutsideBackground: true) == restarted)
+        #expect(call.phase == .live)
+        #expect(fixture.workspace.eventReaderID(sceneOutsideBackground: true) == initial)
         #expect(fixture.wire.state.withLock { $0.requests.filter { $0.path == "/api/event" }.count == 2 })
     }
 
@@ -1117,12 +1241,13 @@ struct OCLiveCallTests {
         #expect(inbox.comments.isEmpty && inbox.readRevision == 1)
         if !streamSurvives {
             stream.finish()
-            await follower.value
+            try await eventually {
+                fixture.wire.state.withLock { $0.requests.filter { $0.path == "/api/event" }.count == 2 }
+            }
+            #expect(inbox.comments.isEmpty)
         }
 
         workspace.enterForeground()
-        let replacement = streamSurvives ? nil : Task { await workspace.follow() }
-        defer { replacement?.cancel() }
         try await eventually { inbox.comments.map(\.id) == ["comment_first"] }
         workspace.enterForeground()
         try await Task.sleep(for: .milliseconds(100))
@@ -2567,6 +2692,11 @@ private final class LiveCallWire: Sendable {
         hold?.reply(hold?.payload)
     }
 
+    func failPrompt(_ code: URLError.Code) {
+        let hold = heldPrompt.withLock { let value = $0; $0 = nil; return value }
+        hold?.fail(code)
+    }
+
     func releaseForms() {
         let hold = heldForms.withLock { let value = $0; $0 = nil; return value }
         hold?.reply(hold?.payload)
@@ -2601,6 +2731,11 @@ private final class LiveCallProtocol: URLProtocol {
         let source: LiveCallProtocol
         let url: URL
         let payload: OCValue?
+
+        func fail(_ code: URLError.Code) {
+            guard !source.cancelled.withLock({ $0 }) else { return }
+            source.client?.urlProtocol(source, didFailWithError: URLError(code))
+        }
 
         func reply(_ payload: OCValue?) {
             guard !source.cancelled.withLock({ $0 }) else { return }
