@@ -103,6 +103,19 @@ test("only the reviewed audience switch can remember and restore closed recipien
   assert.equal(f.written[2].payload.restoreRecipients, true)
 })
 
+test("packing failures explain known compatibility problems without returning private error text", async () => {
+  for (const [problem, explanation] of [
+    ["missing local dependency in the approved snapshot", "A file this page needs isn’t included in the artifact."],
+    ["parser failed on a private file at a private path", "This page uses files or interactions that can’t be shared with specific people yet."],
+  ]) {
+    const f = fixture()
+    const methods = producer.namedMethods({ ...f, directory, namespace, pack: async () => { throw new Error(problem) } })
+    for (const method of [methods.prepareNamedLink, methods.publishNamedLink]) {
+      await assert.rejects(method(publish), { message: explanation })
+    }
+    assert.deepEqual(f.written, [])
+  }
+})
 test("only the reviewed native bytes go to the packer; only packed bytes go to the authority", async () => {
   const f = fixture()
   const handle = producer.namedMethods({ ...f, directory, namespace })

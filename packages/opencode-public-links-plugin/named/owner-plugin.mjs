@@ -1,7 +1,7 @@
 import { readNativeArtifact } from "../public-owner.mjs"
 import { namedAuthority, readNamedFile } from "./owner-connection.mjs"
 import { installNamedFeedback, namedFeedbackTransport } from "./named-feedback.mjs"
-import { NamedSharingProblem, namedMethods, stopAfterNativeDelete } from "./producer.mjs"
+import { NamedSharingProblem, namedDeleteRevocations, namedMethods, stopAfterNativeDelete } from "./producer.mjs"
 import { injectWorkspace } from "./workspace.mjs"
 
 const text = { type: "string" }
@@ -87,8 +87,11 @@ export default {
         await rpc.events.emit("visitorCommentsChanged", payload)
       },
     })
+    const authority = namedAuthority(settings)
+    const deletions = namedDeleteRevocations({ storage: ctx.storage, namespace: settings.authorityID,
+      directory, native, authority })
     const producer = {
-      directory, namespace: settings.authorityID, native, authority: namedAuthority(settings),
+      directory, namespace: settings.authorityID, native, authority, revocations: deletions,
       pack: async (entry, files) => injectWorkspace(await packNamed(entry, files)),
       recordRelease: feedback.recordRelease, confirmRelease: feedback.confirmRelease,
       receiptFor: feedback.receiptFor, sourceForRelease: feedback.sourceForRelease, alertDestination: feedback.alertDestination,
@@ -119,10 +122,15 @@ export default {
         }
         if (notice) event.result = { ...event.result, output: { ...event.result?.output, namedPage: notice } }
       })
+      deletions.start()
     } catch (error) {
       feedback.dispose()
+      deletions.dispose()
       throw error
     }
-    return feedback.dispose
+    return () => {
+      feedback.dispose()
+      deletions.dispose()
+    }
   },
 }

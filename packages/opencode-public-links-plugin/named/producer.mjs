@@ -78,6 +78,13 @@ function management(input) {
   throw new NamedSharingProblem("Invalid named sharing change")
 }
 
+// A packer can fail on private paths or source text. Only map exact, code-authored reasons.
+const packProblemCopy = new Map([
+  ["missing local dependency in the approved snapshot", "A file this page needs isn’t included in the artifact."],
+  ["unsupported URL", "A link or resource on this page isn’t available in a private share."],
+  ["unsupported runtime-generated markup assignment",
+    "This page creates content in a way private links don’t support."],
+])
 export function namedMethods({ directory, namespace, native, authority, pack, recordRelease = async () => {},
   receiptFor = async () => undefined, confirmRelease, sourceForRelease, commentDestination = async () => undefined,
   alertDestination = async () => undefined }) {
@@ -122,7 +129,10 @@ export function namedMethods({ directory, namespace, native, authority, pack, re
     }
     let html
     try { html = await pack(data.info.entry, files) }
-    catch { throw new NamedSharingProblem("This page uses files or interactions that can’t be shared with specific people yet.") }
+    catch (error) {
+      const safe = error instanceof Error ? packProblemCopy.get(error.message) : undefined
+      throw new NamedSharingProblem(safe ?? "This page uses files or interactions that can’t be shared with specific people yet.")
+    }
     if (typeof html !== "string" || !html || Buffer.byteLength(html) > maxPacked)
       throw new NamedSharingProblem("This page is too large to share with specific people")
     if (!sameSource(data, (await source(artifactID)).data)) throw new NamedSharingProblem("The artifact changed during verification")
@@ -237,7 +247,177 @@ export function namedMethods({ directory, namespace, native, authority, pack, re
   }
 }
 
-export async function stopAfterNativeDelete({ namespace, native, authority, directory }, id) {
+const systemClock = { now: Date.now, set: setTimeout, clear: clearTimeout }
+const pageLimit = 100
+
+// Pending deletions are keyed by the immutable native artifact ID in this authority.
+const deletionPrefix = (namespace) => `named:delete:${namespace}:`
+const deletionKey = (namespace, key) => deletionPrefix(namespace) + key
+const directoryPath = (value) => typeof value === "string" && value.startsWith("/") &&
+  value.length <= 4096 && !value.includes("\0")
+// Each native location loads the same plugin and shares its persistent store.
+const deletionLocks = new Map()
+async function scanPages(storage, prefix) {
+  const entries = []
+  const seen = new Set()
+  let after
+  for (;;) {
+    const page = await storage.scan({ prefix, ...(after === undefined ? {} : { after }), limit: pageLimit })
+    entries.push(...(page?.entries ?? []))
+    const next = page?.next
+    if (next === undefined || next === null || next === after || seen.has(next)) break
+    seen.add(next)
+    after = next
+  }
+  return entries
+}
+
+export function namedDeleteRevocations({ storage, namespace, directory, native, authority,
+  clock = systemClock, retryDelay = 2_000, maxRetry = 60_000 }) {
+  const prefix = deletionPrefix(namespace)
+  const keyFor = (key) => deletionKey(namespace, key)
+  let disposed = false, timer, due, running = false, retry = retryDelay
+
+  const serialize = (key, task) => {
+    const previous = deletionLocks.get(key) ?? Promise.resolve()
+    const next = previous.then(task, task)
+    const settled = next.then(() => {}, () => {})
+    deletionLocks.set(key, settled)
+    settled.finally(() => { if (deletionLocks.get(key) === settled) deletionLocks.delete(key) })
+    return next
+  }
+
+  const validRecord = (record, key) =>
+    record?.version === 1 && isUUID(record.token) &&
+    typeof record.artifactID === "string" && ARTIFACT_ID.test(record.artifactID) &&
+    record.shareKey === key && shareKey(namespace, record.artifactID) === key &&
+    directoryPath(record.directory)
+
+  const readRecord = async (key) => {
+    const record = await storage.get(keyFor(key))
+    return validRecord(record, key) ? record : undefined
+  }
+  const settleRecord = async (record) => {
+    const current = await storage.get(keyFor(record.shareKey))
+    if (!current) return true
+    if (current.token !== record.token)
+      throw new NamedSharingProblem("Private link closure is still pending")
+    await storage.remove(keyFor(record.shareKey))
+    return true
+  }
+  function arm() {
+    if (disposed || running || due === undefined) return
+    clock.clear(timer)
+    timer = clock.set(async () => {
+      if (disposed) return
+      due = undefined
+      running = true
+      try { await reconcile() } catch { /* kept durable for the next retry */ }
+      finally { running = false; arm() }
+    }, Math.max(0, due - clock.now()))
+    timer?.unref?.()
+  }
+  function schedule(delay) {
+    if (disposed) return
+    due = Math.min(due ?? Infinity, clock.now() + delay)
+    arm()
+  }
+
+  async function attempt(record) {
+    // Only the typed native lookup result for this exact ID establishes absence.
+    // An artifact recreated before the retry is left alone and clears the queue.
+    if (await native(record.artifactID, record.directory) !== undefined) {
+      await settleRecord(record)
+      return false
+    }
+    const state = await authority("state", record.shareKey)
+    if (!state?.share) {
+      await settleRecord(record)
+      return false
+    }
+    const { share } = state
+    if (!isUUID(share.id) || !isUUID(share.release) || !isUUID(share.version))
+      throw new NamedSharingProblem("Private link closure was not confirmed")
+    // This artifact ID is never reused. A publish may have finished during
+    // deletion; take down the latest observed version for this same ID.
+    // Re-check native absence immediately before the guarded stop.
+    if (await native(record.artifactID, record.directory) !== undefined) {
+      await settleRecord(record)
+      return false
+    }
+    const stopped = await authority("manage", record.shareKey,
+      { operation: "stop", expectedVersion: share.version })
+    if (stopped?.share || !isUUID(stopped?.stoppedVersion))
+      throw new NamedSharingProblem("Private link closure was not confirmed")
+    await settleRecord(record)
+    return true
+  }
+
+  async function reconcile() {
+    let failed = false, firstError
+    try {
+      for (const entry of await scanPages(storage, prefix)) {
+        if (!entry.key.startsWith(prefix)) continue
+        const key = entry.key.slice(prefix.length)
+        if (!validRecord(entry.value, key)) continue
+        try {
+          await serialize(key, async () => {
+            const current = await readRecord(key)
+            if (current) await attempt(current)
+          })
+        } catch (error) {
+          failed = true
+          firstError ??= error
+        }
+      }
+    } catch (error) {
+      failed = true
+      firstError ??= error
+    }
+    if (failed) {
+      schedule(retry)
+      retry = Math.min(retry * 2, maxRetry)
+    } else {
+      retry = retryDelay
+      if (!running) { clock.clear(timer); timer = undefined; due = undefined }
+    }
+    if (firstError) throw firstError
+  }
+
+  return {
+    async closeAfterNativeDelete(id) {
+      if (typeof id !== "string" || !ARTIFACT_ID.test(id)) return false
+      const key = shareKey(namespace, id)
+      return serialize(key, async () => {
+        let record = await readRecord(key)
+        if (!record) {
+          record = { version: 1, token: randomUUID(), artifactID: id, shareKey: key, directory }
+          await storage.set(keyFor(key), record)
+        }
+        try {
+          const closed = await attempt(record)
+          retry = retryDelay
+          return closed
+        } catch (error) {
+          schedule(retry)
+          retry = Math.min(retry * 2, maxRetry)
+          throw error
+        }
+      })
+    },
+    reconcile,
+    start() { schedule(0) },
+    dispose() {
+      disposed = true
+      clock.clear(timer)
+      timer = undefined
+      due = undefined
+    },
+  }
+}
+
+export async function stopAfterNativeDelete({ namespace, native, authority, directory, revocations }, id) {
+  if (revocations) return revocations.closeAfterNativeDelete(id)
   if (typeof id !== "string" || !ARTIFACT_ID.test(id)) return false
   // Only the typed native lookup result for this exact ID establishes absence.
   if (await native(id, directory) !== undefined) return false

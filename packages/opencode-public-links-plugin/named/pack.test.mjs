@@ -48,9 +48,8 @@ test("never resolves external, excluded, or reserved dependencies", async () => 
   await assert.rejects(packNamed(entry, { [entry]: html("not bytes") }), /byte array/)
 })
 
-test("requires separately reviewed runtime markup, never changes unsupported interactions or accepts known WebRTC references", async () => {
+test("keeps separately reviewed markup available and refuses unsupported interactions and known WebRTC references", async () => {
   const content = bytes({ [entry]: html('<div id="view"></div><script>document.querySelector("#view").innerHTML = "<b>Page</b>"</script>') })
-  await assert.rejects(packNamed(entry, content), /runtime-generated markup/)
   assert.match(await packNamed(entry, content, { allowReviewedRuntimeMarkup: true }), /innerHTML/)
   for (const [source, reason] of [
     ["const moduleFile = './page.mjs'; import(moduleFile)", /non-literal dynamic import/],
@@ -67,6 +66,30 @@ test("requires separately reviewed runtime markup, never changes unsupported int
   await assert.rejects(packNamed(entry, bytes({ [entry]: html('<link rel="alternate stylesheet" href="theme.css">') })), /unsupported URL attribute/)
 })
 
+test("packs ordinary generated markup and geometric styles without requesting a markup exception", async () => {
+  const packed = await packNamed(entry, bytes({
+    [entry]: html('<svg><g id="shape"></g></svg><div id="view"></div><script src="card.js"></script>'),
+    "pages/card.js": `
+      const node = document.querySelector("#view")
+      const labels = ["First", "Second"]
+      const rendered = (node.innerHTML = labels.map(label => '<button type="button">' + label + '</button>').join(""))
+      ;(document.querySelector("#shape")).innerHTML = '<circle cx="3" cy="3" r="3"/>'
+      const width = 10
+      node.style.cssText = \`width:\${width}px;left:\${width + 2}px\`
+      document.body.dataset.rendered = rendered.length
+    `,
+  }))
+  assert.match(packed, /__unboundNamedDOM\.markup\(/)
+  assert.match(packed, /__unboundNamedDOM\.style\(/)
+  assert.ok(packed.indexOf("Content-Security-Policy") < packed.indexOf("const __unboundNamedDOM"))
+  assert.ok(packed.indexOf("const __unboundNamedDOM") < packed.indexOf("const labels"))
+  await assert.rejects(packNamed(entry, bytes({
+    [entry]: html('<script>document.body.style.cssText = "background-image:url(private.png)"</script>'),
+  })), /unsupported .*CSS URL/)
+  await assert.rejects(packNamed(entry, bytes({
+    [entry]: html('<script>document.body.innerHTML += "<p>New</p>"</script>'),
+  })), /runtime-generated markup/)
+})
 test("size checks count UTF-8 bytes and reserve room for the workspace bridge", async () => {
   const nearLimit = bytes({ [entry]: html("界".repeat(Math.floor((MAX_DOCUMENT_BYTES - 300) / 3))) })
   await assert.rejects(packNamed(entry, nearLimit), /size limit/)

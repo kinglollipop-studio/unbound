@@ -89,7 +89,8 @@ def git_fixture(project, *args):
                    check=True, capture_output=True)
 
 
-def main(binary, plugin_dir=HERE, also_public=False, worktree=False, cross_project=False, live_upgrade=None, contract=None):
+def main(binary, plugin_dir=HERE, also_public=False, worktree=False, cross_project=False, live_upgrade=None,
+         contract=None, delete_retry=False):
     with open(binary, "rb") as file:
         assert hashlib.file_digest(file, "sha256").hexdigest() == STOCK
     def server_entry(package):
@@ -132,6 +133,10 @@ def main(binary, plugin_dir=HERE, also_public=False, worktree=False, cross_proje
         checkpoint, claims = "0", set()
         exact_reader, deleted = threading.Event(), set()
         ending = threading.Event()
+        failing_stops = threading.Event()
+        delete_target = None
+        delete_messages = []
+        stop_attempts = []
         class Owner(http.server.BaseHTTPRequestHandler):
             def log_message(self, *_):
                 pass
@@ -224,6 +229,33 @@ def main(binary, plugin_dir=HERE, also_public=False, worktree=False, cross_proje
             def do_POST(self):
                 nonlocal checkpoint
                 if self.path.startswith("/v1/"):
+                    if delete_target:
+                        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                        tool = request["messages"][-1]
+                        if tool["role"] == "tool":
+                            delete_messages.append(tool)
+                            chunks = ({"delta": {"role": "assistant", "content": "Deleted."}, "finish_reason": None},
+                                      {"delta": {}, "finish_reason": "stop"})
+                        else:
+                            names = {item["function"]["name"] for item in request.get("tools", [])}
+                            name = "opencode_artifact_delete" if "opencode_artifact_delete" in names else "execute"
+                            args = {"id": delete_target}
+                            if name == "execute":
+                                args = {"code": "return await tools.opencode.artifact_delete(" + json.dumps(args) + ")"}
+                            tool_call = {"index": 0, "id": "call_delete_fixture", "type": "function",
+                                         "function": {"name": name, "arguments": json.dumps(args)}}
+                            chunks = ({"delta": {"role": "assistant", "tool_calls": [tool_call]}, "finish_reason": None},
+                                      {"delta": {}, "finish_reason": "tool_calls"})
+                        frames = "".join("data: " + json.dumps({"id": "fixture", "object": "chat.completion.chunk",
+                                        "created": 1, "model": "m", "choices": [{"index": 0, **chunk}]}) + "\n\n"
+                                         for chunk in chunks) + "data: [DONE]\n\n"
+                        data = frames.encode()
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/event-stream")
+                        self.send_header("Content-Length", str(len(data)))
+                        self.end_headers()
+                        self.wfile.write(data)
+                        return
                     model_calls.append(self.path)
                     self.reply({}, status=403)
                     return
@@ -250,6 +282,10 @@ def main(binary, plugin_dir=HERE, also_public=False, worktree=False, cross_proje
                 elif self.path.startswith("/shares/") and self.path.endswith("/manage"):
                     share = shares[self.path.split("/")[2]]
                     assert request["operation"] == "stop" and request["expectedVersion"] == share["version"]
+                    stop_attempts.append((share["release"], request["expectedVersion"], failing_stops.is_set()))
+                    if failing_stops.is_set():
+                        self.reply({}, status=503)
+                        return
                     share.update(stopped=True, allowComments=False)
                     del share["url"]
                     self.reply({"share": share})
@@ -315,9 +351,10 @@ def main(binary, plugin_dir=HERE, also_public=False, worktree=False, cross_proje
                 (home / ".config/opencode/opencode.json").write_text(json.dumps({
                     "plugins": plugins,
                     "experimental": {"artifacts": True}, "model": "fixture/m",
+                    **({"permissions": [{"action": "*", "resource": "*", "effect": "allow"}]} if delete_retry else {}),
                     "providers": {"fixture": {"package": "@opencode/ai/providers/openai-compatible",
                         "settings": {"baseURL": f"https://127.0.0.1:{owner.server_port}/v1", "apiKey": "unused"},
-                        "models": {"m": {"name": "Fixture"}}}}}))
+                        "models": {"m": {"name": "Fixture", **({"capabilities": {"tools": True}} if delete_retry else {})}}}}}))
                 env = {"HOME": str(home), "TMPDIR": str(run), "PATH": os.environ["PATH"],
                        "OPENCODE_PASSWORD": PASSWORD, "OPENCODE_DISABLE_AUTOUPDATE": "1",
                        "OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_MODELS_URL": f"http://127.0.0.1:{port}/never",
@@ -594,6 +631,22 @@ def main(binary, plugin_dir=HERE, also_public=False, worktree=False, cross_proje
                         assert rpc("namedLinkState", identity)[1]["output"].get("stoppedVersion") == active["output"]["share"]["version"]
                         print("Stock Git worktree: pinned main followed native ancestry across project moves; "
                               "an archived, removed worker still reached it; an archived main and an unrelated chat did not")
+                    if delete_retry:
+                        failing_stops.set()
+                        delete_target = aid
+                        status, response = call(port, "POST", "/api/session/" + control_id + "/prompt",
+                                                {"text": "Delete the fixture artifact."})
+                        assert status in (200, 204), response
+                        warning = until(lambda: delete_messages, "agent did not see native delete result")
+                        assert "couldn’t confirm that its link for specific people closed" in json.dumps(
+                            warning, ensure_ascii=False), warning
+                        assert call(port, "GET", base + "/" + aid)[0] == 404
+                        assert stop_attempts and stop_attempts[0] == (release, IDENTITY, True), stop_attempts
+                        assert not shares[share_id]["stopped"]
+                        failing_stops.clear()
+                        until(lambda: shares[share_id]["stopped"], "the durable retry did not close the deleted artifact's link")
+                        assert stop_attempts[-1] == (release, IDENTITY, False), stop_attempts
+                        print("Stock native delete closed its exact named release after an authority outage")
                     assert not model_calls, model_calls
                     assert TOKEN not in log.read_text()
                 finally:
@@ -615,6 +668,10 @@ if __name__ == "__main__":
     parser.add_argument("--cross-project", action="store_true", help="move a native child of a plain-folder main into another repository")
     parser.add_argument("--live-upgrade", type=Path,
                         help="start on this prior package, then save the candidate without a restart")
+    parser.add_argument("--delete-retry", action="store_true",
+                        help="exercise native agent deletion and recovery after a temporary authority outage")
     args = parser.parse_args()
+    if args.delete_retry and (args.worktree or args.cross_project):
+        parser.error("--delete-retry requires the plain folder fixture")
     main(args.stock_binary, args.plugin_dir, args.also_public, args.worktree or args.cross_project, args.cross_project,
-         args.live_upgrade)
+         args.live_upgrade, delete_retry=args.delete_retry)

@@ -15,7 +15,8 @@ import tarfile
 PLUGIN = "packages/opencode-public-links-plugin/"
 OWNER_MODULES = (
     "comment-wire.mjs", "http-boundary.mjs", "named-feedback.mjs", "owner-connection.mjs",
-    "owner-plugin.mjs", "pack.mjs", "producer.mjs", "seat-admin.mjs", "seat-ledger.mjs", "workspace.mjs",
+    "owner-plugin.mjs", "pack.mjs", "producer.mjs", "runtime-dom.mjs", "seat-admin.mjs",
+    "seat-ledger.mjs", "workspace.mjs",
 )
 
 
