@@ -23,17 +23,21 @@ enum OCLearnChat {
         thread.submitTutorialMessage(question) != nil
     }
 
-    /// Asking only works in a normal chat, never during setup or Replay.
+    /// Asking only works in a normal chat, never while setup is still
+    /// running or during Replay. A paused tutorial may ask only once setup is
+    /// no longer running, so a hidden sign-in setup never sends to nothing.
     @MainActor
-    static func canAsk(hasWorkspace: Bool, visit: OCLearnVisit) -> Bool {
-        hasWorkspace && (visit.progress.finished || visit.progress.phase != .setup || visit.progress.paused)
+    static func canAsk(hasWorkspace: Bool, visit: OCLearnVisit, setupRunning: Bool = false) -> Bool {
+        guard hasWorkspace, !setupRunning else { return false }
+        return visit.progress.finished || visit.progress.phase != .setup || visit.progress.paused
     }
 
     /// Sends the question as a normal message in General and shows the chat.
     @MainActor
     static func ask(_ question: String, in workspace: OCWorkspace, visit: OCLearnVisit,
                     app: OpenCodeApplication? = nil) async -> Bool {
-        guard canAsk(hasWorkspace: true, visit: visit), let thread = await general(in: workspace) else { return false }
+        guard canAsk(hasWorkspace: true, visit: visit, setupRunning: app?.server.isSettingUp ?? false),
+              let thread = await general(in: workspace) else { return false }
         guard submit(question, to: thread) else { return false }
         if let app {
             app.cancelArtifactReturn()
@@ -95,7 +99,7 @@ struct OCSettingsHelpPage: View {
     @State private var sampleConnectPending = false
 
     private var canAsk: Bool {
-        OCLearnChat.canAsk(hasWorkspace: true, visit: visit)
+        OCLearnChat.canAsk(hasWorkspace: true, visit: visit, setupRunning: app.server.isSettingUp)
     }
 
     var body: some View {
@@ -237,7 +241,8 @@ struct OCLearnHelpSheet: View {
     @State private var note: String?
 
     private var canAsk: Bool {
-        OCLearnChat.canAsk(hasWorkspace: workspace != nil, visit: visit)
+        OCLearnChat.canAsk(hasWorkspace: workspace != nil, visit: visit,
+                           setupRunning: app.server.isSettingUp)
     }
 
     var body: some View {

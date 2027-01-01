@@ -116,16 +116,44 @@ enum OCLearnFlowSendAction: Equatable, Sendable {
 }
 
 enum OCLearnLocalChoice: Equatable, Sendable {
-    case goToProvider, startMac
+    case goToProvider, startMac, restartMac
 }
 
 enum OCLearnConnectionResult: Equatable, Sendable {
     case ignore, finishTutorial, goToProvider
 }
 
+/// What the first-run tutorial's setup should show in place of the normal app.
+enum OCLearnSetupScreen: Equatable, Sendable {
+    /// The tutorial's own setup screens cover the app.
+    case tutorial
+    /// The normal app is shown: opening, server list, welcome or workbench.
+    case app
+    /// The normal app is shown and the first directory read found chats, so
+    /// setup is already behind the person and is marked done outside it.
+    case finishOutsideTutorial
+}
+
 enum OCLearnFlowDecision {
     static func sendAction(hasWorkspace: Bool) -> OCLearnFlowSendAction {
         hasWorkspace ? .continueWithServer : .askForServer
+    }
+
+    /// One rule for the first-run setup screens at the app root. While a
+    /// pairing link, saved server, engine start or connection is resolving,
+    /// show the normal app rather than the tutorial. Only a finished first
+    /// directory read decides: chats finish setup outside the tutorial, none
+    /// show the tutorial. A tutorial already moved through, paused, resumed or
+    /// replayed stays in the tutorial.
+    static func setupScreen(showsSetup: Bool, untouched: Bool, linkActive: Bool,
+                            serverActive: Bool, directoryReadFinished: Bool,
+                            hasChats: Bool) -> OCLearnSetupScreen {
+        guard showsSetup else { return .app }
+        if linkActive { return .app }
+        guard untouched else { return .tutorial }
+        guard serverActive else { return .tutorial }
+        guard directoryReadFinished else { return .app }
+        return hasChats ? .finishOutsideTutorial : .tutorial
     }
 
     /// Where "Back to connecting" returns: a fresh Mac first chooses where to
@@ -139,9 +167,12 @@ enum OCLearnFlowDecision {
     }
 
     /// "Use this Mac" continues straight to Choose your AI when the Mac is
-    /// already connected; otherwise it starts the local engine.
-    static func localChoice(alreadyConnected: Bool) -> OCLearnLocalChoice {
-        alreadyConnected ? .goToProvider : .startMac
+    /// already connected; otherwise it starts the local engine. If the engine
+    /// is still marked local but its workspace is offline, retrying restarts it
+    /// instead of letting startMac return without doing anything.
+    static func localChoice(alreadyConnected: Bool, localRunning: Bool = false) -> OCLearnLocalChoice {
+        if alreadyConnected { return .goToProvider }
+        return localRunning ? .restartMac : .startMac
     }
 
     /// A saved setup page is restored only when its screen can do something:
@@ -158,34 +189,44 @@ enum OCLearnFlowDecision {
     /// Leaving the sample returns to the step it was opened from. A connection
     /// step that has become ready moves on to Choose your AI; an unknown or
     /// stale saved page (or a relaunch on the sample) falls back to the
-    /// connected provider step or the platform's connecting step.
+    /// connected provider step or the platform's connecting step. An offline
+    /// local Mac goes back to "Where should I work?" rather than to an empty
+    /// provider screen.
     static func sampleConnectPage(remembered: String?, hasConnection: Bool,
                                   fallback: String) -> String {
         let connectSteps: Set<String> = ["pair", "review", "newServer", "whereToWork"]
+        let offline = fallback == "provider" ? "whereToWork" : fallback
         if let remembered {
-            if remembered == "provider" { return hasConnection ? "provider" : fallback }
+            if remembered == "provider" { return hasConnection ? "provider" : offline }
             if connectSteps.contains(remembered) {
                 return hasConnection ? "provider" : remembered
             }
             if remembered == "start" { return "start" }
         }
-        return hasConnection ? "provider" : fallback
+        return hasConnection ? "provider" : offline
     }
 
     /// The connection becoming ready moves setup once per server. It never
-    /// moves someone who is not on a connecting step or already handled it.
-    /// Untouched first-run setup also gives way when a workspace already has
-    /// chats, instead of covering the app people are already using.
+    /// moves someone who is not on a connecting step or already handled it,
+    /// except when they came back from the sample to a connecting fallback
+    /// while offline: the reconnected device belongs on Choose your AI, not
+    /// stranded on pairing.
     static func connectionReady(currentStep: String, handled: Bool, hasChats: Bool,
                                 replaying: Bool, isLocal: Bool,
-                                untouched: Bool = true) -> OCLearnConnectionResult {
+                                resumedFromProvider: Bool = false) -> OCLearnConnectionResult {
+        let connectSteps: Set<String> = ["pair", "review", "newServer", "whereToWork"]
+        if resumedFromProvider, connectSteps.contains(currentStep) { return .goToProvider }
         guard !handled else { return .ignore }
-        if currentStep == "start" {
-            return hasChats && !replaying && untouched ? .finishTutorial : .ignore
-        }
         guard ["pair", "review", "whereToWork", "provider"].contains(currentStep) else { return .ignore }
         if currentStep != "provider", !replaying, !isLocal, hasChats { return .finishTutorial }
         return .goToProvider
+    }
+
+    /// The success banner above Choose your AI appears only while the
+    /// workspace is actually connected, never from a cached offline one.
+    static func connectedNote(connected: Bool, isLocal: Bool) -> String? {
+        guard connected else { return nil }
+        return isLocal ? String(localized: "Running on this Mac.") : String(localized: "Your computer is connected.")
     }
 }
 

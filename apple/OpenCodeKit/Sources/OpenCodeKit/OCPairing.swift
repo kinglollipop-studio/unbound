@@ -257,11 +257,23 @@ final class OCServerSelection {
             || (last == Self.localID && !savedSettingUp)
         setupChecklist = OCSetupChecklistVisit(defaults: defaults, alreadyPaired: alreadyPaired)
         learn = OCLearnVisit(defaults: defaults, alreadyPaired: alreadyPaired)
-        opening = savedServer != nil
+        #if os(macOS)
+        let savedLocal = last == Self.localID
+        #else
+        let savedLocal = false
+        #endif
+        opening = savedServer != nil || savedLocal
     }
     var selectedKey: String? {
         guard let api else { return nil }
         return local ? Self.localID : api.baseURL.absoluteString
+    }
+
+    /// A saved, selected or connecting server, or one whose last connection
+    /// failed with a message. First-run setup waits for it rather than covering it.
+    var hasKnownOrConnectingServer: Bool {
+        api != nil || loading || opening || isSettingUp
+            || defaults?.string(forKey: Self.lastKey) != nil || !servers.isEmpty || !known.isEmpty
     }
 
     private var savedServer: URL? {
@@ -542,6 +554,16 @@ final class OCServerSelection {
             host.stop()
             if attempt == mine { self.error = Self.explain(error) }
         }
+    }
+    /// Starts this Mac's engine again when it is marked local but its
+    /// workspace never became connected, so Use this Mac / Retry is not a no-op.
+    func restartMac() async {
+        guard !loading else { return }
+        host.stop()
+        local = false
+        api = nil
+        error = nil
+        await startMac()
     }
     func stopMac() { host.stop() }
     #endif

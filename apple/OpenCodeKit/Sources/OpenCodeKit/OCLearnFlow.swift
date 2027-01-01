@@ -28,6 +28,7 @@ struct OCLearnFlow: View {
     @State private var providerList = OCLearnProviderList()
     @State private var providerReloadToken = 0
     @State private var handledScope: UUID?
+    @State private var resumeFromProviderOnConnect = false
     @State private var sending = false
     @State private var sendTask: Task<Void, Never>?
     @State private var signInEntry: OCProviderEntry?
@@ -123,8 +124,11 @@ struct OCLearnFlow: View {
             }
             .onChange(of: hasConnection) { _, connected in
                 if !connected {
+                    pickedLocalModel = nil
                     signInEntry = nil
                     showOtherProviders = false
+                    pendingProvider = nil
+                    localSetup = nil
                 }
             }
             .onDisappear {
@@ -173,10 +177,10 @@ struct OCLearnFlow: View {
                 .environment(\.duetPalette, palette)
             }
             .sheet(isPresented: $showOtherProviders, onDismiss: {
-                if let entry = pendingProvider {
-                    pendingProvider = nil
+                if hasConnection, let entry = pendingProvider {
                     signInEntry = entry
                 }
+                pendingProvider = nil
                 requestProviderReload()
             }) {
                 OCLearnAllProvidersSheet(entries: allProviderEntries, directory: directory) { entry in
@@ -197,7 +201,7 @@ struct OCLearnFlow: View {
 
     private var connectionKey: String {
         guard let workspace else { return "none" }
-        return "\(workspace.api.scopeID.uuidString)-\(workspace.isOnline)-\(workspace.hasDirectorySnapshot)-\(workspace.home ?? "")-\(app.server.isSettingUp)-\(app.server.local)-\(app.hasExistingChats)"
+        return "\(workspace.api.scopeID.uuidString)-\(workspace.isOnline)-\(workspace.hasDirectorySnapshot)-\(workspace.home ?? "")-\(app.server.isSettingUp)-\(app.server.local)"
     }
 
     /// The provider task belongs to the ready workspace and an explicit refresh
@@ -333,13 +337,19 @@ struct OCLearnFlow: View {
 
     private func leaveSample() {
         issue = nil
+        let remembered = stepBeforeSample?.rawValue
         let page = OCLearnFlowDecision.sampleConnectPage(
-            remembered: stepBeforeSample?.rawValue, hasConnection: hasConnection,
+            remembered: remembered, hasConnection: hasConnection,
             fallback: serverStep().rawValue)
-        if hasConnection, page == Step.provider.rawValue, let workspace {
+        let landing = Step(rawValue: page) ?? serverStep()
+        if hasConnection, landing == .provider, let workspace {
             handledScope = workspace.api.scopeID
+            resumeFromProviderOnConnect = false
+        } else if remembered == "provider" {
+            let connectSteps: Set<Step> = [.pair, .review, .newServer, .whereToWork]
+            resumeFromProviderOnConnect = connectSteps.contains(landing)
         }
-        step = Step(rawValue: page) ?? serverStep()
+        step = landing
     }
 
     private var canScan: Bool {
@@ -351,9 +361,7 @@ struct OCLearnFlow: View {
     }
 
     private var connectedNote: String? {
-        if workspace != nil && app.server.local { return String(localized: "Running on this Mac.") }
-        if workspace != nil { return String(localized: "Your computer is connected.") }
-        return nil
+        OCLearnFlowDecision.connectedNote(connected: hasConnection, isLocal: app.server.local)
     }
 
     private var providerRows: [OCLearnProviderRow] {
@@ -449,24 +457,50 @@ struct OCLearnFlow: View {
         #if os(macOS)
         guard !localBusy else { return }
         issue = nil
-        if OCLearnFlowDecision.localChoice(alreadyConnected: app.server.local && hasConnection) == .goToProvider {
+        let choice = OCLearnFlowDecision.localChoice(
+            alreadyConnected: app.server.local && hasConnection,
+            localRunning: app.server.local)
+        if choice == .goToProvider {
             if let workspace, hasConnection { handledScope = workspace.api.scopeID }
             step = .provider
             return
         }
         localBusy = true
         Task {
-            await app.server.startMac()
+            if choice == .restartMac {
+                await app.server.restartMac()
+            } else {
+                await app.server.startMac()
+            }
+            // startMac returns once the engine is up; the workspace is created
+            // and filled in afterwards. Wait for that separately rather than
+            // showing an error while it is still arriving.
+            let ready = await waitForLocalConnection()
+            guard !Task.isCancelled else { return }
             localBusy = false
-            if let workspace, app.server.local, isReady(workspace) {
+            if ready, app.server.local, let workspace, isReady(workspace) {
                 handledScope = workspace.api.scopeID
                 if step == .whereToWork { step = .provider }
-            } else if app.server.error != nil || (app.server.local && !hasConnection) {
+                issue = nil
+            } else if step == .whereToWork {
                 issue = String(localized: "Couldn’t get this Mac ready. Try again, or choose Another computer.")
             }
         }
         #endif
     }
+
+    #if os(macOS)
+    private func waitForLocalConnection(seconds: Double = 20) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        while ContinuousClock.now < deadline {
+            if Task.isCancelled { return false }
+            if app.server.local, let workspace, isReady(workspace) { return true }
+            if app.server.error != nil { return false }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return false
+    }
+    #endif
 
     private func pause(label: String? = nil) {
         if workspace != nil { app.server.setupChecklist.finish(for: app.server.selectedKey) }
@@ -485,8 +519,8 @@ struct OCLearnFlow: View {
         guard let workspace, isReady(workspace) else { return }
         let result = OCLearnFlowDecision.connectionReady(
             currentStep: step.rawValue, handled: handledScope == workspace.api.scopeID,
-            hasChats: app.hasExistingChats, replaying: visit.progress.replaying,
-            isLocal: app.server.local, untouched: visit.isUntouchedSetup)
+            hasChats: workspace.hasChats, replaying: visit.progress.replaying,
+            isLocal: app.server.local, resumedFromProvider: resumeFromProviderOnConnect)
         switch result {
         case .ignore:
             return
@@ -497,6 +531,7 @@ struct OCLearnFlow: View {
             app.server.setupChecklist.finish(for: app.server.selectedKey)
         case .goToProvider:
             handledScope = workspace.api.scopeID
+            resumeFromProviderOnConnect = false
             issue = nil
             step = .provider
         }
@@ -562,7 +597,7 @@ struct OCLearnFlow: View {
     private func useLocalModel() {
         guard let selection = pickedLocalModel else { return }
         pickedLocalModel = nil
-        guard let workspace, workspace.api.scopeID == selection.scope else {
+        guard hasConnection, let workspace, workspace.api.scopeID == selection.scope else {
             issue = String(localized: "The connection changed. Check for local models again. Your draft is still here.")
             return
         }

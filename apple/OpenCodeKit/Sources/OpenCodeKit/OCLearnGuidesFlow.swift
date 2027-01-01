@@ -115,7 +115,7 @@ struct OCLearnGuidesFlow: View {
     @State private var sockets = OCLearnRealState()
     @State private var pageSupport: PageSupport?
     @State private var liveVoiceSeen = false
-    @State private var heardAssistantReply = false
+    @State private var heardSpokenReply = false
 
     private enum PendingHelp: Equatable {
         case ask, resume, replay, destination(OCLearnHelpDestination)
@@ -180,12 +180,10 @@ struct OCLearnGuidesFlow: View {
             app.learnSheetOpen = false
         }
         .onChange(of: workspace.voice?.phase) { _, phase in voiceChanged(phase) }
-        .onChange(of: workspace.voice?.transcript.lines.count) { _, _ in
+        .onChange(of: workspace.voice?.transcript.revision) { _, _ in
             guard let call = workspace.voice else { return }
             if call.phase == .live { liveVoiceSeen = true }
-            if call.transcript.lines.contains(where: { $0.speaker == .assistant && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
-                heardAssistantReply = true
-            }
+            if call.transcript.hasSpokenReply { heardSpokenReply = true }
         }
         .onChange(of: workspace.thread?.dictation.arrivals) { _, arrivals in
             guard yieldingForChat, currentID == "mic", progress.phase == .guide, !isDone else { return }
@@ -644,9 +642,13 @@ struct OCLearnGuidesFlow: View {
             return
         }
         liveVoiceSeen = false
-        heardAssistantReply = false
+        heardSpokenReply = false
         startGuideAction { ticket in
-            guard let target = await OCLearnChat.general(in: workspace) else { return }
+            guard let target = await OCLearnChat.general(in: workspace) else {
+                guard !Task.isCancelled, action.isCurrent(ticket) else { return }
+                fail(String(localized: "Couldn’t open the chat for a spoken call. Check that your computer is connected, then try again."))
+                return
+            }
             guard !Task.isCancelled, action.isCurrent(ticket) else { return }
             let started = workspace.startVoice(in: target, makePeer: makePeer)
             guard action.isCurrent(ticket) else { return }
@@ -660,22 +662,20 @@ struct OCLearnGuidesFlow: View {
         guard currentID == "voice", progress.phase == .guide, !isDone else { return }
         if let call = workspace.voice {
             if call.phase == .live || phase == .live { liveVoiceSeen = true }
-            if call.transcript.lines.contains(where: { $0.speaker == .assistant && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
-                heardAssistantReply = true
-            }
+            if call.transcript.hasSpokenReply { heardSpokenReply = true }
             // A call that stops with an error stays in the workspace until it is
             // put away. Step the guide back in with the reason instead of hiding it forever.
             if call.phase == .unavailable || (call.phase == .ended && call.issue != nil) {
                 liveVoiceSeen = false
-                heardAssistantReply = false
+                heardSpokenReply = false
                 workspace.dismissVoice()
                 fail(String(localized: "Live voice stopped before it could answer. Check your OpenAI connection and microphone, then try again."))
                 return
             }
             if call.phase == .ended {
-                let replied = liveVoiceSeen && heardAssistantReply
+                let replied = liveVoiceSeen && (heardSpokenReply || call.transcript.hasSpokenReply)
                 liveVoiceSeen = false
-                heardAssistantReply = false
+                heardSpokenReply = false
                 workspace.dismissVoice()
                 if replied {
                     markDone("voice")
@@ -686,9 +686,9 @@ struct OCLearnGuidesFlow: View {
                 return
             }
         } else if phase == nil, liveVoiceSeen {
-            let replied = heardAssistantReply
+            let replied = heardSpokenReply
             liveVoiceSeen = false
-            heardAssistantReply = false
+            heardSpokenReply = false
             if replied {
                 markDone("voice")
                 setStep(1, for: "voice")
@@ -887,7 +887,7 @@ struct OCLearnGuidesFlow: View {
             cancelGuideAction()
             yieldingForChat = false
             liveVoiceSeen = false
-            heardAssistantReply = false
+            heardSpokenReply = false
             fail(nil)
             OCLearnHelpRouter.launchGuide(guide, visit: visit)
         default:

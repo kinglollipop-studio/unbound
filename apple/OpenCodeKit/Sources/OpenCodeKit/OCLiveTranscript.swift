@@ -24,7 +24,7 @@ struct OCLiveTranscript: Identifiable, Sendable {
     let started: Date
     var id: String { path }
     private(set) var lines: [Line] = []
-    fileprivate private(set) var revision = 0
+    private(set) var revision = 0
 
     init(sessionID: String, title: String, started: Date = .now) {
         self.sessionID = sessionID
@@ -121,6 +121,21 @@ struct OCLiveTranscript: Identifiable, Sendable {
 
     var hasCaptions: Bool {
         lines.contains { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    /// The person spoke and a non-empty assistant reply came afterwards. A
+    /// greeting before the person speaks doesn't count as an answer.
+    var hasSpokenReply: Bool {
+        var spoke = false
+        for line in lines {
+            let text = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            switch line.speaker {
+            case .user: spoke = true
+            case .assistant: if spoke { return true }
+            }
+        }
+        return false
     }
 
     private static func literal(_ text: String) -> String {

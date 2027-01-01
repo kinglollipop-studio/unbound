@@ -636,18 +636,6 @@ struct OCLearnTests {
             replaying: false, isLocal: false) == .ignore)
         #expect(OCLearnFlowDecision.connectionReady(
             currentStep: "start", handled: false, hasChats: true,
-            replaying: false, isLocal: false) == .finishTutorial)
-        #expect(OCLearnFlowDecision.connectionReady(
-            currentStep: "start", handled: false, hasChats: true,
-            replaying: false, isLocal: true) == .finishTutorial)
-        #expect(OCLearnFlowDecision.connectionReady(
-            currentStep: "start", handled: false, hasChats: true,
-            replaying: true, isLocal: false) == .ignore)
-        #expect(OCLearnFlowDecision.connectionReady(
-            currentStep: "start", handled: false, hasChats: true,
-            replaying: false, isLocal: false, untouched: false) == .ignore)
-        #expect(OCLearnFlowDecision.connectionReady(
-            currentStep: "start", handled: true, hasChats: true,
             replaying: false, isLocal: false) == .ignore)
         #expect(OCLearnFlowDecision.connectionReady(
             currentStep: "newServer", handled: false, hasChats: false,
@@ -666,6 +654,40 @@ struct OCLearnTests {
             replaying: false, isLocal: false) == .goToProvider)
     }
 
+    @Test func firstRunSetupShowsTheNormalAppUntilTheDirectoryReadDecides() {
+        // A truly new person with no server, link or workspace gets the tutorial.
+        #expect(OCLearnFlowDecision.setupScreen(
+            showsSetup: true, untouched: true, linkActive: false, serverActive: false,
+            directoryReadFinished: false, hasChats: false) == .tutorial)
+        // A pairing link, saved server, Mac engine start or connect still
+        // resolving its first directory read never brings up the tutorial.
+        #expect(OCLearnFlowDecision.setupScreen(
+            showsSetup: true, untouched: true, linkActive: true, serverActive: false,
+            directoryReadFinished: false, hasChats: false) == .app)
+        #expect(OCLearnFlowDecision.setupScreen(
+            showsSetup: true, untouched: true, linkActive: false, serverActive: true,
+            directoryReadFinished: false, hasChats: false) == .app)
+        #expect(OCLearnFlowDecision.setupScreen(
+            showsSetup: true, untouched: true, linkActive: false, serverActive: true,
+            directoryReadFinished: false, hasChats: true) == .app)
+        // The first finished read decides: chats finish setup outside the
+        // tutorial; an empty server shows the tutorial.
+        #expect(OCLearnFlowDecision.setupScreen(
+            showsSetup: true, untouched: true, linkActive: false, serverActive: true,
+            directoryReadFinished: true, hasChats: true) == .finishOutsideTutorial)
+        #expect(OCLearnFlowDecision.setupScreen(
+            showsSetup: true, untouched: true, linkActive: false, serverActive: true,
+            directoryReadFinished: true, hasChats: false) == .tutorial)
+        // A tutorial already moved through, paused/resumed or replayed stays.
+        #expect(OCLearnFlowDecision.setupScreen(
+            showsSetup: true, untouched: false, linkActive: false, serverActive: true,
+            directoryReadFinished: true, hasChats: true) == .tutorial)
+        // A finished or paused tutorial never replaces the app.
+        #expect(OCLearnFlowDecision.setupScreen(
+            showsSetup: false, untouched: false, linkActive: false, serverActive: false,
+            directoryReadFinished: false, hasChats: false) == .app)
+    }
+
     @Test func anExistingChatIsNotCoveredByAnUntouchedFirstRunTutorial() throws {
         let store = defaults()
         let server = OCServerSelection(loadToken: { _ in nil }, transport: nil, defaults: store)
@@ -673,6 +695,7 @@ struct OCLearnTests {
         #expect(app.server.learn.showsSetup)
         #expect(app.server.learn.isUntouchedSetup)
         // Without a workspace, the genuine first-run setup still covers the app.
+        #expect(app.learnSetupScreen == .tutorial)
         #expect(app.coversChat)
         let api = try OCAPI(baseURL: #require(URL(string: "https://fixture.invalid")),
                             token: "fixture-only", transport: URLSession(configuration: .ephemeral))
@@ -683,22 +706,104 @@ struct OCLearnTests {
         app.workspace = workspace
         defer { workspace.deactivate() }
         #expect(app.hasExistingChats)
+        #expect(app.learnSetupScreen == .app)
         #expect(!app.coversChat)
-        // Finishing persists, so later launches never show setup over existing work.
-        app.finishUntouchedSetupIfChatsExist()
-        #expect(app.server.learn.progress.finished)
-        #expect(!app.server.learn.showsSetup)
+        // The decision waits for the first directory read, so nothing is
+        // finished or covered while that read is still pending.
+        app.settleLearnSetup()
+        #expect(!app.server.learn.progress.finished)
+        #expect(app.server.learn.showsSetup)
+        #expect(app.learnSetupScreen == .app)
+    }
+
+    @Test func pairingByLinkShowsTheNormalAppUntilTheFirstReadDecides() throws {
+        let store = defaults()
+        let server = OCServerSelection(loadToken: { _ in nil }, transport: nil, defaults: store)
+        let app = OpenCodeApplication(server: server)
+        #expect(app.server.learn.showsSetup && app.server.learn.isUntouchedSetup)
+        #expect(app.learnSetupScreen == .tutorial)
+        app.reviewPairing(try OCPairingReview("https://fixture.invalid/#pair=fixture"))
+        #expect(app.incomingLink != nil)
+        #expect(app.learnSetupScreen == .app)
         #expect(!app.coversChat)
+        // The pairing link never finishes setup by itself; only the read does.
+        app.settleLearnSetup()
+        #expect(!app.server.learn.progress.finished)
+        #expect(app.server.learn.showsSetup)
     }
 
     @Test func aPairedServerWithoutStoredTutorialStateIsNotCovered() {
         let store = defaults()
         store.set(["https://fixture.invalid"], forKey: "unbound.openCode.origins")
+        store.set("https://fixture.invalid", forKey: "unbound.openCode.selected")
         let server = OCServerSelection(loadToken: { _ in nil }, transport: nil, defaults: store)
         #expect(server.learn.progress.finished)
         #expect(!server.learn.showsSetup)
         let app = OpenCodeApplication(server: server)
+        #expect(app.learnSetupScreen == .app)
         #expect(!app.coversChat)
+    }
+
+    @Test func savedServerWithUntouchedProgressShowsTheNormalOpeningScreen() async {
+        let store = defaults()
+        let url = "https://fixture.invalid"
+        store.set([url], forKey: "unbound.openCode.origins")
+        store.set(url, forKey: "unbound.openCode.selected")
+        // Progress left untouched by an earlier launch stays unfinished.
+        let saved = OCLearnVisit(defaults: store, alreadyPaired: false)
+        #expect(saved.showsSetup && saved.isUntouchedSetup)
+        let server = OCServerSelection(loadToken: { _ in throw OCKeychain.Locked() }, transport: nil,
+                                       defaults: store)
+        let app = OpenCodeApplication(server: server)
+        #expect(server.opening)
+        #expect(server.hasKnownOrConnectingServer)
+        #expect(app.learnSetupScreen == .app)
+        #expect(!app.coversChat)
+        // A locked device keeps the normal opening screen and never shows the
+        // tutorial over it; the untouched progress is kept for when it unlocks.
+        await server.restore()
+        #expect(server.opening)
+        #expect(app.learnSetupScreen == .app)
+        #expect(!app.coversChat)
+        #expect(!server.learn.progress.finished)
+    }
+
+    @Test func offlineSavedServerShowsTheNormalAppWithItsConnectionMessage() async {
+        let store = defaults()
+        let url = "https://fixture.invalid"
+        store.set([url], forKey: "unbound.openCode.origins")
+        store.set(url, forKey: "unbound.openCode.selected")
+        _ = OCLearnVisit(defaults: store, alreadyPaired: false)
+        let server = OCServerSelection(loadToken: { _ in throw URLError(.notConnectedToInternet) },
+                                       transport: nil, defaults: store)
+        let app = OpenCodeApplication(server: server)
+        #expect(app.learnSetupScreen == .app)
+        await server.restore()
+        #expect(server.error != nil)
+        #expect(!server.opening)
+        #expect(app.learnSetupScreen == .app)
+        #expect(!app.coversChat)
+        #expect(!server.learn.progress.finished)
+    }
+
+    @Test func activeTutorialConnectingFromInsideStaysWhenServerIsEmpty() async throws {
+        let store = defaults()
+        let server = OCServerSelection(loadToken: { _ in nil }, transport: nil, defaults: store)
+        let app = OpenCodeApplication(server: server)
+        server.learn.update { $0.setupPage = "pair" }
+        #expect(server.learn.showsSetup && !server.learn.isUntouchedSetup)
+        let api = try OCAPI(baseURL: #require(URL(string: "https://fixture.invalid")),
+                            token: "fixture-only", transport: URLSession(configuration: .ephemeral))
+        let workspace = OCWorkspace(api: api, profile: "learn-fixture-" + UUID().uuidString)
+        app.workspace = workspace
+        defer { workspace.deactivate() }
+        // The active tutorial stays in it even while the connection is being
+        // resolved and once the server turns out to have no chats.
+        #expect(app.learnSetupScreen == .tutorial)
+        #expect(app.coversChat)
+        #expect(OCLearnFlowDecision.connectionReady(
+            currentStep: "pair", handled: false, hasChats: false,
+            replaying: false, isLocal: false) == .goToProvider)
     }
 
     @Test func untouchedSetupExcludesMovedPausedAndReplayedTutorials() {
@@ -730,11 +835,13 @@ struct OCLearnTests {
         app.server.learn.pause(label: "Your first message")
         app.server.learn.resume()
         #expect(app.server.learn.showsSetup && !app.server.learn.isUntouchedSetup)
+        #expect(app.learnSetupScreen == .tutorial)
         #expect(app.coversChat)
         app.server.learn.replay()
         #expect(app.server.learn.showsSetup && !app.server.learn.isUntouchedSetup)
+        #expect(app.learnSetupScreen == .tutorial)
         #expect(app.coversChat)
-        app.finishUntouchedSetupIfChatsExist()
+        app.settleLearnSetup()
         #expect(!app.server.learn.progress.finished)
     }
 
@@ -883,6 +990,82 @@ struct OCLearnTests {
         #expect(OCLearnFlowDecision.resumedSetupPage(
             isMac: false, local: false, serversEmpty: true, showsWelcome: true,
             isSettingUp: true) == "pair")
+    }
+
+    @Test func useThisMacRestartsAnOfflineLocalEngineOnRetry() {
+        #expect(OCLearnFlowDecision.localChoice(alreadyConnected: false, localRunning: false) == .startMac)
+        #expect(OCLearnFlowDecision.localChoice(alreadyConnected: false, localRunning: true) == .restartMac)
+        #expect(OCLearnFlowDecision.localChoice(alreadyConnected: true, localRunning: true) == .goToProvider)
+    }
+
+    @Test func connectedBannerOnlyShowsWhileTheWorkspaceIsConnected() {
+        #expect(OCLearnFlowDecision.connectedNote(connected: false, isLocal: false) == nil)
+        #expect(OCLearnFlowDecision.connectedNote(connected: false, isLocal: true) == nil)
+        #expect(OCLearnFlowDecision.connectedNote(connected: true, isLocal: false)?.isEmpty == false)
+        #expect(OCLearnFlowDecision.connectedNote(connected: true, isLocal: true)?.isEmpty == false)
+    }
+
+    @Test func offlineSampleBackOnLocalMacAndReconnectDoNotStrandSetup() {
+        // A disconnected local Mac goes back to Where should I work?, not to an
+        // empty offline Choose your AI screen.
+        #expect(OCLearnFlowDecision.sampleConnectPage(
+            remembered: "provider", hasConnection: false, fallback: "provider") == "whereToWork")
+        #expect(OCLearnFlowDecision.sampleConnectPage(
+            remembered: nil, hasConnection: false, fallback: "provider") == "whereToWork")
+        // On a paired device, a fallback from Choose your AI returns there when
+        // the connection comes back, even though that scope was handled before.
+        #expect(OCLearnFlowDecision.connectionReady(
+            currentStep: "pair", handled: true, hasChats: true,
+            replaying: false, isLocal: false, resumedFromProvider: true) == .goToProvider)
+        #expect(OCLearnFlowDecision.connectionReady(
+            currentStep: "whereToWork", handled: true, hasChats: false,
+            replaying: false, isLocal: true, resumedFromProvider: true) == .goToProvider)
+        // Without that sample return, a handled connection still ignores the
+        // connecting screen.
+        #expect(OCLearnFlowDecision.connectionReady(
+            currentStep: "pair", handled: true, hasChats: false,
+            replaying: false, isLocal: false) == .ignore)
+        #expect(OCLearnFlowDecision.connectionReady(
+            currentStep: "start", handled: true, hasChats: false,
+            replaying: false, isLocal: false, resumedFromProvider: true) == .ignore)
+    }
+
+    @Test func askInChatWaitsWhileMacSignInSetupIsStillRunning() {
+        let paused = OCLearnVisit(defaults: defaults(), alreadyPaired: false)
+        paused.pause(label: "Your first message")
+        #expect(OCLearnChat.canAsk(hasWorkspace: true, visit: paused))
+        #expect(!OCLearnChat.canAsk(hasWorkspace: true, visit: paused, setupRunning: true))
+        let paired = OCLearnVisit(defaults: defaults(), alreadyPaired: true)
+        #expect(OCLearnChat.canAsk(hasWorkspace: true, visit: paired))
+        #expect(!OCLearnChat.canAsk(hasWorkspace: true, visit: paired, setupRunning: true))
+    }
+
+    @Test func talkLiveNeedsThePersonToSpeakAndThenARealReply() {
+        var greetingOnly = OCLiveTranscript(sessionID: "ses_live_fixture", title: "General")
+        greetingOnly.append("Hi! How can I help?", speaker: .assistant)
+        #expect(!greetingOnly.hasSpokenReply)
+        greetingOnly.append("What should I pack?", speaker: .user)
+        #expect(!greetingOnly.hasSpokenReply)
+        // A whitespace-only first assistant delta doesn't hide the later answer.
+        greetingOnly.append("   ", speaker: .assistant)
+        #expect(!greetingOnly.hasSpokenReply)
+        greetingOnly.append("A map and water.", speaker: .assistant)
+        #expect(greetingOnly.hasSpokenReply)
+
+        var userOnly = OCLiveTranscript(sessionID: "ses_live_fixture", title: "General")
+        userOnly.append("What should I pack?", speaker: .user)
+        #expect(!userOnly.hasSpokenReply)
+    }
+
+    @Test func savedLocalLaunchShowsOpeningUntilRestoreResolves() {
+        #if os(macOS)
+        let suite = "org.unbound.learn-tests." + UUID().uuidString
+        let store = UserDefaults(suiteName: suite)!
+        defer { store.removePersistentDomain(forName: suite) }
+        store.set(OCServerSelection.localID, forKey: "unbound.openCode.selected")
+        let selection = OCServerSelection(defaults: store)
+        #expect(selection.opening)
+        #endif
     }
 }
 

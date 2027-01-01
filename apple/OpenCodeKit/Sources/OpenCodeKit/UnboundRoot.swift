@@ -156,18 +156,29 @@ public final class OpenCodeApplication {
             hasVoice: voice != nil, waitingForUser: waiting, pendingDecision: pendingDecision)
     }
 
-    /// A workspace that already has a conversation open or saved, so untouched
-    /// first-run setup must not be treated as covering it.
-    var hasExistingChats: Bool {
-        guard let workspace else { return false }
-        if workspace.thread != nil { return true }
-        return workspace.sessions.contains { $0.parentID == nil && $0.archivedAt == nil }
+    /// A workspace that already has a conversation open or saved.
+    var hasExistingChats: Bool { workspace?.hasChats ?? false }
+
+    /// One rule for the first-run setup screens at the app root. A pairing
+    /// link, saved or connecting server, or workspace still resolving its
+    /// first directory read shows the normal app; only a finished read with no
+    /// chats shows the tutorial.
+    var learnSetupScreen: OCLearnSetupScreen {
+        let learn = server.learn
+        return OCLearnFlowDecision.setupScreen(
+            showsSetup: learn.showsSetup,
+            untouched: learn.isUntouchedSetup,
+            linkActive: incomingLink != nil || link != nil,
+            serverActive: server.hasKnownOrConnectingServer || workspace != nil,
+            directoryReadFinished: workspace?.hasDirectorySnapshot == true,
+            hasChats: hasExistingChats)
     }
 
-    /// Existing chats mean an untouched first-run setup is already behind the
-    /// person; finish it so it never replaces the workbench or returns later.
-    func finishUntouchedSetupIfChatsExist() {
-        guard hasExistingChats, server.learn.isUntouchedSetup else { return }
+    /// The first directory read found chats, so an untouched first-run setup
+    /// belongs behind the person. Finish it outside the tutorial so Help stays
+    /// usable and it never returns.
+    func settleLearnSetup() {
+        guard learnSetupScreen == .finishOutsideTutorial else { return }
         server.learn.finish()
         server.setupChecklist.finish(for: server.selectedKey)
     }
@@ -175,7 +186,7 @@ public final class OpenCodeApplication {
     /// Something on top hides the conversation, so a reply that arrives there wasn't seen.
     var coversChat: Bool {
         let learn = server.learn
-        let setupCovers = learn.showsSetup && !(hasExistingChats && learn.isUntouchedSetup)
+        let setupCovers = learnSetupScreen == .tutorial
         return OCLearnGuideSurface.coversChat(
             learnActive: (setupCovers || learn.active) && [.setup, .goals, .guide, .done].contains(learn.progress.phase),
             phase: learn.progress.phase,
@@ -1054,11 +1065,10 @@ public struct UnboundRoot: View {
             .id(app.linkRevision)
     }
 
-    /// A fresh install that has not finished, skipped or paused the tutorial.
+    /// The first-run tutorial replaces the normal app only when the single
+    /// setup rule says so.
     private var learnActive: Bool {
-        let learn = app.server.learn
-        let setupCovers = learn.showsSetup && !(app.hasExistingChats && learn.isUntouchedSetup)
-        return setupCovers && app.incomingLink == nil && app.link == nil
+        app.learnSetupScreen == .tutorial
     }
 
     @ViewBuilder private func learnCoach(_ workspace: OCWorkspace) -> some View {
@@ -1140,6 +1150,11 @@ public struct UnboundRoot: View {
                 #if DEBUG
                 OCLearnPreviewHost()
                 #endif
+            } else if app.server.opening && app.incomingLink == nil {
+                UnboundEmblemMedallion(size:70)
+                    .frame(maxWidth:.infinity, maxHeight:.infinity)
+                    .background(palette.background.ignoresSafeArea())
+                    .accessibilityElement(children:.ignore).accessibilityLabel("Opening Unbound")
             } else if learnActive {
                 OCLearnFlow(app: app, visit: app.server.learn)
                     .id(app.server.learn.replayID)
@@ -1289,11 +1304,6 @@ public struct UnboundRoot: View {
                     .environment(workspace)
                     .modifier(OCNoticesCoveredWindow())
                     .id(workspace.api.scopeID)
-            } else if app.server.opening && app.incomingLink == nil {
-                UnboundEmblemMedallion(size:70)
-                    .frame(maxWidth:.infinity, maxHeight:.infinity)
-                    .background(palette.background.ignoresSafeArea())
-                    .accessibilityElement(children:.ignore).accessibilityLabel("Opening Unbound")
             } else {
                 Group {
                     #if os(macOS)
@@ -1362,8 +1372,8 @@ public struct UnboundRoot: View {
             if offer && !learnActive && app.server.learn.progress.finished { app.present(.setupChecklist) }
         }
         .task { await app.restoreServer() }
-        .task(id: app.hasExistingChats) {
-            if !previewRequested { app.finishUntouchedSetupIfChatsExist() }
+        .task(id: app.learnSetupScreen) {
+            if !previewRequested { app.settleLearnSetup() }
         }
         // Started while the device was locked, the app opens its server once it can.
         .onChange(of: phase) { _, phase in
