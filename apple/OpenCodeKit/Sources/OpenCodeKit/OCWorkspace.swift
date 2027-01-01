@@ -644,6 +644,8 @@ final class OCWorkspace {
     @ObservationIgnored private var missed: Set<RefreshKind> = []
     /// When each failed read may be tried again, and how long it waits after that.
     @ObservationIgnored private var retries: [RefreshKind: (at: ContinuousClock.Instant, wait: Duration)] = [:]
+    /// The first wait after a failed read, before each following wait doubles.
+    @ObservationIgnored var retryPause: Duration = .seconds(1)
     @ObservationIgnored private var needsActivity = false
     @ObservationIgnored private var activityRead: Task<Set<String>, Error>?
     @ObservationIgnored private var retainedThreads: [String: OCThread] = [:]
@@ -2252,7 +2254,7 @@ final class OCWorkspace {
         return failed.filter { kind in
             let last = retries[kind]
             if let last, now < last.at { return false }
-            let wait = min(last.map { $0.wait * 2 } ?? .seconds(1), .seconds(30))
+            let wait = min(last.map { $0.wait * 2 } ?? retryPause, .seconds(30))
             retries[kind] = (now + wait, wait)
             return true
         }
