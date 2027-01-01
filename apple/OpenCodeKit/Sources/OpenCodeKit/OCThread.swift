@@ -525,6 +525,7 @@ final class OCThread: Identifiable {
     /// Texts that are complete while their reply goes on. History only marks the reply as a whole.
     private var finishedTexts: [OCWrittenText: String] = [:]
     @ObservationIgnored private var syncTask: Task<Void, Never>?
+    @ObservationIgnored private var replyPromptTask: Task<Void, Never>?
     @ObservationIgnored private var decisionReads: [OCPushRequest.Kind: (id: UUID, task: Task<Void, Never>)] = [:]
     @ObservationIgnored private var missedDecisionLists = Set<OCPushRequest.Kind>()
     var hasMissedDecisionLists: Bool { !missedDecisionLists.isEmpty }
@@ -1118,7 +1119,6 @@ final class OCThread: Identifiable {
 
     func cancelSnapshot() {
         connectionEpoch &+= 1
-        clearDecisionLists()
         needsWholePage = true
         needsChildrenSnapshot = true
         childRead?.cancel()
@@ -1500,8 +1500,10 @@ final class OCThread: Identifiable {
     }
 
     private func refreshReplyTaskPrompts() {
+        guard replyPromptTask == nil else { return }
         let epoch = connectionEpoch
-        Task { [weak self] in
+        replyPromptTask = Task { [weak self] in
+            defer { self?.replyPromptTask = nil }
             guard let self, epoch == connectionEpoch, !Task.isCancelled else { return }
             await readReplyTaskPrompts(in: self.rows, epoch: epoch)
         }
@@ -1528,6 +1530,7 @@ final class OCThread: Identifiable {
         }
         if waitForDecisions {
             for task in decisions { await task.value }
+            await replyPromptTask?.value
         }
     }
 
