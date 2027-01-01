@@ -304,11 +304,21 @@ fetch("data.json").then((r) => r.json()).then((d) => { data.textContent = String
       await page.setViewportSize({ width: 320, height: 680 })
       const reflowedFrame = await iframe.boundingBox()
       assert.notEqual(reflowedFrame.width, initialFrame.width, "the composing iframe still reflows")
-      const [reflowedTarget, pinTip] = await Promise.all([lowerTarget.boundingBox(), marker.evaluate(button => {
-        const stem = button.querySelector("span"), style = getComputedStyle(stem)
-        return button.getBoundingClientRect().left + parseFloat(style.left) + parseFloat(style.width) * new DOMMatrix(style.transform).a
-      })])
-      assert.ok(Math.abs(reflowedFrame.x + pinTip - (reflowedTarget.x + reflowedTarget.width / 2)) < 3)
+      const pinPosition = async () => {
+        const [reflowedTarget, pinTip] = await Promise.all([lowerTarget.boundingBox(), marker.evaluate(button => {
+          const stem = button.querySelector("span"), style = getComputedStyle(stem)
+          return button.getBoundingClientRect().left + parseFloat(style.left) + parseFloat(style.width) * new DOMMatrix(style.transform).a
+        })])
+        return { reflowedTarget, pinTip }
+      }
+      // The placement observer repaints on the animation frame after a resize.
+      let { reflowedTarget, pinTip } = await pinPosition()
+      for (let attempt = 0; attempt < 250 && Math.abs(reflowedFrame.x + pinTip - (reflowedTarget.x + reflowedTarget.width / 2)) >= 3; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        ;({ reflowedTarget, pinTip } = await pinPosition())
+      }
+      assert.ok(Math.abs(reflowedFrame.x + pinTip - (reflowedTarget.x + reflowedTarget.width / 2)) < 3,
+        "the pin tip follows the target after the iframe reflows")
       await draft.fill("An explicit lower pin")
       await postComment.click()
       await page.getByText("Sent to the sharer", { exact: true }).waitFor()
