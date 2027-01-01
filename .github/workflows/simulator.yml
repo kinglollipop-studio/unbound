@@ -28,15 +28,36 @@ env:
   XCODEGEN_SHA256: ff0f326038509375ba0406181d6c3c395250c0a451e0a4cf4e7f918a6ee27529
 
 jobs:
+  select-revision:
+    name: Select one revision for all simulators
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-simulators'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      commit: ${{ steps.revision.outputs.commit }}
+    steps:
+      - id: revision
+        env:
+          PR: ${{ inputs.pr }}
+        run: |
+          set -euo pipefail
+          commit=$GITHUB_SHA
+          if [[ -n "$PR" ]]; then
+            [[ "$PR" =~ ^[1-9][0-9]*$ ]]
+            commit=$(git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" "refs/pull/$PR/merge" | cut -f1)
+          fi
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+          printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
+
   unfold-duo:
     name: Prove iPhone Duo unfolds
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-simulators'
+    needs: select-revision
     runs-on: xcode-27
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.pr != '' && format('refs/pull/{0}/merge', inputs.pr) || github.ref }}
+          ref: ${{ needs.select-revision.outputs.commit }}
           persist-credentials: false
       - name: Boot the iPhone Duo and verify the unfolded inner display
         run: |
@@ -61,8 +82,7 @@ jobs:
 
   simulator-smoke:
     name: Simulator smoke (${{ matrix.kind }})
-    needs: unfold-duo
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'run-simulators'
+    needs: select-revision
     runs-on: xcode-27
     timeout-minutes: 75
     strategy:
@@ -78,7 +98,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.pr != '' && format('refs/pull/{0}/merge', inputs.pr) || github.ref }}
+          ref: ${{ needs.select-revision.outputs.commit }}
           persist-credentials: false
       - name: Install pinned XcodeGen
         env:

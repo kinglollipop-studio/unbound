@@ -23,11 +23,17 @@ import sys
 
 data = json.load(open(sys.argv[1]))
 displays = [d for d in data.get("result", {}).get("displays", []) if d.get("name", "").startswith("LCD")]
-active = [d for d in displays if d.get("active")]
 for d in displays:
     print(f"display {d.get('name')} active={d.get('active')} primary={d.get('primary')} "
-          f"bounds={d.get('bounds')} scale={d.get('pointScale')} orientation={d.get('currentOrientation')}")
-if not active or active[0].get("name") != "LCD-1" or active[0].get("primary"):
+          f"backlight={d.get('backlightState')} bounds={d.get('bounds')} "
+          f"scale={d.get('pointScale')} orientation={d.get('currentOrientation')}")
+panels = {d["name"]: d for d in displays}
+cover, inner = panels.get("LCD", {}), panels.get("LCD-1", {})
+# CoreDevice does not always include `active`; the explicit backlight state
+# still identifies which display is in use. Reject contradictory flags.
+if not (cover.get("primary") is True and cover.get("backlightState") == "off"
+        and cover.get("active") is not True and inner.get("primary") is False
+        and inner.get("backlightState") == "activeOn" and inner.get("active") is not False):
     raise SystemExit(1)
 PY
 
@@ -65,10 +71,22 @@ points = sorted((round(width / 3), round(height / 3)))
 print(f"inner screenshot pixels={width}x{height} points={points[0]}x{points[1]}")
 if points != [669, 951]:
     raise SystemExit(f"Expected the 951x669 point inner panel, got {points}.")
-sample = data[offset::31]
-non_zero = sum(1 for value in sample if value) / max(1, len(sample))
-print(f"non-zero pixel sample={non_zero:.3f}")
-if non_zero < 0.02:
-    raise SystemExit("The inner display screenshot is blank.")
+bits = struct.unpack_from("<H", data, 28)[0]
+if bits not in (24, 32):
+    raise SystemExit(f"Unexpected screenshot format: {bits} bits per pixel.")
+pixel_bytes = bits // 8
+stride = (width * pixel_bytes + 3) & ~3
+if len(data) < offset + stride * height:
+    raise SystemExit("The screenshot pixel data is incomplete.")
+# Sample only colours, not alpha or line padding, so an opaque black panel
+# cannot pass as a rendered screenshot.
+colours = set()
+for row in range(0, height, 19):
+    for column in range(0, width, 23):
+        start = offset + row * stride + column * pixel_bytes
+        colours.add(data[start:start + 3])
+print(f"distinct sampled colours={len(colours)}")
+if len(colours) < 16:
+    raise SystemExit("The inner display screenshot has no visible content.")
 PY
 echo "The iPhone Duo unfolded to its 951x669 point inner display."
