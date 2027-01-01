@@ -2039,6 +2039,54 @@ final class DirectOpenCodeTests: XCTestCase {
         capture("plans-and-limits-claude-accounts")
     }
 
+    func testFlatPlansShowCountedUsageInLightAndDark() throws {
+        let key = "OC_TEST_CLAUDE_PLANS_PAIR"
+        try XCTSkipUnless(ProcessInfo.processInfo.environment[key] != nil, "Use the isolated Plans and limits fixture.")
+        let reading = try XCTUnwrap(ProcessInfo.processInfo.environment["OC_TEST_CLAUDE_PLANS_READING"])
+        try XCTSkipUnless(reading == "flat", "Only for the flat plans fixture.")
+        continueAfterFailure = false
+        try launchAndPair(key, arguments: ["-unbound.appearance", "1"], verifyDisplayedAddress: true)
+
+        func check(_ appearance: String) throws {
+            try tapVisibleButton("conversation.settings", timeout: 18)
+            let row = try revealSettingsButton("settings.usage")
+            let summary = row.value as? String ?? ""
+            XCTAssertTrue(summary.contains("OpenScale Unlimited") && summary.contains("OpenScale 2"),
+                          "The settings row must name the flat plans, not say there are no subscriptions: \(summary)")
+            row.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+
+            let busy = app.descendants(matching: .any)["usage.plan.openscale-plan"].firstMatch
+            try waitForVisibleFrame(busy, named: "OpenScale Unlimited", timeout: 12)
+            let unused = app.descendants(matching: .any)["usage.plan.openscale-plan-2"].firstMatch
+            try waitForVisibleFrame(unused, named: "OpenScale 2", timeout: 12)
+            let credits = app.descendants(matching: .any)["usage.balances"].firstMatch
+            XCTAssertTrue(credits.waitForExistence(timeout: 8), "API credits group is missing.")
+            XCTAssertLessThan(busy.frame.maxY, unused.frame.minY, "Flat plans keep their server order.")
+            XCTAssertLessThan(unused.frame.maxY, credits.frame.minY, "Flat plans must sit above API credits.")
+            XCTAssertFalse(app.descendants(matching: .any)["usage.balance.openscale-plan"].firstMatch.exists)
+
+            func text(_ element: XCUIElement, _ needle: String) -> Bool {
+                element.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", needle)).firstMatch.exists
+            }
+            for needle in ["OpenScale Unlimited", "No usage limit", "Today", "Last 7 days", "42", "231M",
+                           "$12.10", "1,204", "9.2B", "$176.30", "2.1 s",
+                           "Average over the last 15 minutes.", "Counted on this server"] {
+                XCTAssertTrue(text(busy, needle), "Busy flat plan is missing \(needle).")
+            }
+            for needle in ["OpenScale 2", "No usage limit", "Tokens", "0", "$0.00", "Counted on this server"] {
+                XCTAssertTrue(text(unused, needle), "Unused flat plan is missing \(needle).")
+            }
+            XCTAssertFalse(text(unused, "Wait before an answer starts"), "A plan without recent answers has no wait to show.")
+            capture("plans-and-limits-flat-plans-\(appearance)")
+        }
+
+        try check("light")
+        app.terminate()
+        app.launchArguments = ["-unbound.appearance", "2"]
+        app.launch()
+        try check("dark")
+    }
+
     private func openClaudeAgentForFixture(_ pairKey: String) throws {
         try openConnectionsForClaudeFixture(pairKey)
         try openClaudeProvider()

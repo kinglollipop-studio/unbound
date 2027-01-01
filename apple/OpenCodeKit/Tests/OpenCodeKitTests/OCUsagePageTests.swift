@@ -255,4 +255,120 @@ private final class BalanceRefreshWire: URLProtocol {
         }
     }
 }
+
+@Test @MainActor func openingPlansShowsNewFlatPlansAndCountedUsageAboveCredits() async throws {
+    let host = "flat-\(UUID().uuidString.lowercased()).invalid"
+    let url = try #require(URL(string: "https://\(host)"))
+    let hostname = try #require(url.host)
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [FlatPlanRefreshWire.self]
+    configuration.timeoutIntervalForRequest = 10
+    let session = URLSession(configuration: configuration)
+    let api = try OCAPI(baseURL: url, token: "fixture-only", transport: session)
+    FlatPlanRefreshWire.requests.withLock { $0[hostname] = [] }
+    defer { FlatPlanRefreshWire.requests.withLock { _ = $0.removeValue(forKey: hostname) } }
+
+    _ = NSApplication.shared
+    let view = NSHostingView(rootView: OCUsagePage(api: api, directory: "/fixture"))
+    let window = NSWindow(contentRect: CGRect(x: -6_000, y: 0, width: 417, height: 1_200),
+                          styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.alphaValue = 0
+    window.ignoresMouseEvents = true
+    window.contentView = view
+    window.orderBack(nil)
+    let assistive = NSSelectorFromString("accessibilitySetValue:forAttribute:")
+    _ = NSApplication.shared.perform(assistive, with: true as NSNumber, with: "AXEnhancedUserInterface")
+    defer {
+        window.orderOut(nil)
+        window.contentView = nil
+        window.close()
+        _ = NSApplication.shared.perform(assistive, with: false as NSNumber, with: "AXEnhancedUserInterface")
+    }
+
+    let deadline = ContinuousClock.now + .seconds(5)
+    var sawFlatPlans = false
+    repeat {
+        window.contentView?.layoutSubtreeIfNeeded()
+        if BalanceRefreshWire.containsText(window, "9.2B"), BalanceRefreshWire.containsText(window, "OpenScale 2") {
+            sawFlatPlans = true
+            break
+        }
+        try await Task.sleep(for: .milliseconds(20))
+    } while ContinuousClock.now < deadline
+
+    #expect(sawFlatPlans, "Opening Plans and limits did not show the newly added flat plans.")
+    #expect(BalanceRefreshWire.containsText(window, "OpenScale Unlimited"))
+    #expect(BalanceRefreshWire.containsText(window, "No usage limit"))
+    #expect(BalanceRefreshWire.containsText(window, "$8.42 left"))
+    #expect(!BalanceRefreshWire.containsText(window, "No subscriptions"))
+    #expect(BalanceRefreshWire.containsText(window, "Counted on this server"))
+    let seen = FlatPlanRefreshWire.requests.withLock { $0[hostname] ?? [] }
+    #expect(seen.contains(.cached) && seen.contains(.fresh))
+}
+
+private final class FlatPlanRefreshWire: URLProtocol {
+    enum Read: Equatable, Sendable { case cached, fresh, fallback }
+    static let requests = Mutex<[String: [Read]]>([:])
+
+    override static func canInit(with request: URLRequest) -> Bool { true }
+    override static func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url, let host = url.host else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        let status: Int
+        let reply: String
+        switch url.path {
+        case "/api/rpc/unbound.limits/listLimits":
+            guard let body = requestBody(),
+                  let json = try? JSONDecoder().decode(OCValue.self, from: body),
+                  let fresh = json["input"]["fresh"].bool,
+                  let timeZone = json["input"]["timeZone"].string, !timeZone.isEmpty else {
+                client?.urlProtocol(self, didFailWithError: URLError(.cannotParseResponse))
+                return
+            }
+            Self.requests.withLock { _ = $0[host]?.append(fresh ? .fresh : .cached) }
+            status = 200
+            let credit = #"{"provider":"openscale","name":"OpenScale","kind":"credit","state":"ok","balance":{"left":8.42,"currency":"USD"},"plan":null,"note":null,"billingUrl":"https://app.openscale.so/credits","checkedAt":1798054190000}"#
+            let busy = #"{"provider":"openscale-plan","name":"OpenScale Unlimited","kind":"plan","state":"ok","balance":null,"plan":{"name":"Plan"},"note":null,"usage":{"counted":"server","timeZone":"America/New_York","today":{"answers":42,"tokens":231000000,"costUsd":12.1},"last7Days":{"answers":1204,"tokens":9200000000,"costUsd":176.3},"wait":{"averageMs":2100,"samples":38,"minutes":15}},"billingUrl":"https://app.openscale.so/credits","checkedAt":1798054190000}"#
+            let unused = #"{"provider":"openscale-plan-2","name":"OpenScale 2","kind":"plan","state":"ok","balance":null,"plan":{"name":"Plan"},"note":null,"usage":{"counted":"server","timeZone":"America/New_York","today":{"answers":0,"tokens":0,"costUsd":0},"last7Days":{"answers":0,"tokens":0,"costUsd":0}},"billingUrl":"https://app.openscale.so/credits","checkedAt":1798054190000}"#
+            reply = fresh
+                ? #"{"output":{"alerts":true,"providers":[],"balances":["# + credit + "," + busy + "," + unused + "]}}"
+                : #"{"output":{"alerts":true,"providers":[],"balances":["# + credit + "]}}"
+        case "/api/rpc/unbound.fallback/getFallbacks":
+            Self.requests.withLock { _ = $0[host]?.append(.fallback) }
+            status = 404
+            reply = "{}"
+        default:
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        guard let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(reply.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    private func requestBody() -> Data? {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return nil }
+        stream.open()
+        defer { stream.close() }
+        var body = Data()
+        var buffer = [UInt8](repeating: 0, count: 512)
+        while true {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count < 0 { return nil }
+            if count == 0 { return body }
+            body.append(contentsOf: buffer.prefix(count))
+        }
+    }
+}
 #endif

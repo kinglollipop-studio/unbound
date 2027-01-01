@@ -253,7 +253,15 @@ final class OCSettingsFacts {
             guard online else { return String(localized: "Offline") }
             guard let usage else { return String(localized: "Checking…") }
             if usage.failed { return String(localized: "Unavailable") }
-            return usage.limits == nil ? String(localized: "Not set up") : String(localized: "No subscriptions")
+            return label(usage.limits)
+        }
+
+        static func label(_ limits: OCUsageLimits?) -> String {
+            guard let limits else { return String(localized: "Not set up") }
+            if limits.plans.isEmpty, !limits.flatPlans.isEmpty {
+                return limits.flatPlans.map(\.name).formatted(.list(type: .and))
+            }
+            return String(localized: "No subscriptions")
         }
     }
 

@@ -740,3 +740,111 @@ private final class UsageLimitsWire: URLProtocol {
     #expect(row.showsBillingLink)
     #expect(row.balanceText(locale: Locale(identifier: "en_US")) == nil)
 }
+
+@Test func flatPlansSitApartFromPayAsYouGoCredits() throws {
+    let limits = try #require(OCUsageLimits(["providers": [], "balances": [
+        ["provider": "openscale", "name": "OpenScale", "kind": "credit", "state": "ok",
+         "balance": ["left": .number(8.42), "currency": "USD"]],
+        ["provider": "openscale-plan", "name": "OpenScale Unlimited", "kind": "plan", "state": "ok",
+         "balance": .null, "plan": ["name": "Plan"]],
+        ["provider": "openscale-plan-2", "name": "OpenScale 2", "kind": "plan", "state": "ok",
+         "balance": .null, "plan": ["name": "Plan"]],
+    ]]))
+    #expect(limits.flatPlans.map(\.id) == ["openscale-plan", "openscale-plan-2"])
+    #expect(limits.credits.map(\.id) == ["openscale"])
+}
+
+@Test func flatPlanUsageShowsCountedAnswersTokensCostAndWait() throws {
+    let enUS = Locale(identifier: "en_US")
+    let plan = try #require(OCProviderBalance([
+        "provider": "openscale-plan", "name": "OpenScale Unlimited", "kind": "plan", "state": "ok",
+        "plan": ["name": "Plan"], "note": .null,
+        "usage": ["counted": "server", "timeZone": "America/New_York",
+                  "today": ["answers": 42, "tokens": 231_000_000, "costUsd": .number(Decimal(12.10))],
+                  "last7Days": ["answers": 1_204, "tokens": 9_200_000_000, "costUsd": .number(Decimal(176.30))],
+                  "wait": ["averageMs": 2_100, "samples": 38, "minutes": 15]],
+    ]))
+    let usage = try #require(plan.usage)
+    #expect(usage.counted == "server" && usage.timeZone == "America/New_York")
+    #expect(usage.today.answers == 42 && usage.today.tokens == 231_000_000)
+    #expect(usage.today.answersText(locale: enUS) == "42")
+    #expect(usage.today.tokensText(locale: enUS) == "231M")
+    #expect(usage.today.costText(locale: enUS) == "$12.10")
+    #expect(usage.last7Days.answersText(locale: enUS) == "1,204")
+    #expect(usage.last7Days.tokensText(locale: enUS) == "9.2B")
+    #expect(usage.last7Days.costText(locale: enUS) == "$176.30")
+    #expect(usage.wait?.waitText(locale: enUS) == "2.1 s")
+}
+
+@Test func flatPlanUsageLeavesOutUnknownValuesAndKeepsZeros() throws {
+    let enUS = Locale(identifier: "en_US")
+    let plan = try #require(OCProviderBalance([
+        "provider": "openscale-plan-2", "name": "OpenScale 2", "kind": "plan", "state": "ok",
+        "plan": ["name": "Plan"], "note": .null,
+        "usage": ["counted": "server",
+                  "today": ["answers": 0, "tokens": 0, "costUsd": 0],
+                  "last7Days": ["answers": 0, "tokens": 0]],
+    ]))
+    let usage = try #require(plan.usage)
+    #expect(usage.today.answersText(locale: enUS) == "0")
+    #expect(usage.today.tokensText(locale: enUS) == "0")
+    #expect(usage.today.costText(locale: enUS) == "$0.00")
+    #expect(usage.last7Days.costText(locale: enUS) == nil)
+    #expect(usage.wait == nil)
+}
+
+@Test func flatPlanUsageIsIgnoredWhenIncompleteOrNotServerCounted() throws {
+    let base: [String: OCValue] = ["provider": "openscale-plan", "name": "OpenScale Unlimited", "kind": "plan", "state": "ok"]
+    let otherCounter = try #require(OCProviderBalance(.object(base.merging([
+        "usage": ["counted": "client", "today": ["answers": 1, "tokens": 10],
+                  "last7Days": ["answers": 1, "tokens": 10]],
+    ]) { $1 })))
+    #expect(otherCounter.usage == nil)
+    let missingTokens = try #require(OCProviderBalance(.object(base.merging([
+        "usage": ["counted": "server", "today": ["answers": 1],
+                  "last7Days": ["answers": 1, "tokens": 10]],
+    ]) { $1 })))
+    #expect(missingTokens.usage == nil)
+    let credit = try #require(OCProviderBalance(["provider": "openscale", "name": "OpenScale", "kind": "credit",
+        "state": "ok", "balance": ["left": .number(8), "currency": "USD"],
+        "usage": ["counted": "server", "today": ["answers": 1, "tokens": 10],
+                  "last7Days": ["answers": 1, "tokens": 10]]]))
+    #expect(credit.usage == nil)
+}
+
+@Test func savedFlatPlanUsageSurvivesTheDisplayCopy() throws {
+    let usage: OCValue = ["counted": "server", "timeZone": "America/New_York",
+        "today": ["answers": 42, "tokens": 231_000_000, "costUsd": .number(Decimal(12.10))],
+        "last7Days": ["answers": 1_204, "tokens": 9_200_000_000, "costUsd": .number(Decimal(176.30))],
+        "wait": ["averageMs": 2_100, "samples": 38, "minutes": 15]]
+    let limits = try #require(OCUsageLimits(["providers": [], "balances": [
+        ["provider": "openscale-plan", "name": "OpenScale Unlimited", "kind": "plan", "state": "ok",
+         "balance": .null, "plan": ["name": "Plan"], "note": .null, "usage": usage,
+         "billingUrl": "https://app.openscale.so/credits", "checkedAt": 1_798_054_190_000],
+        ["provider": "openscale-plan-2", "name": "OpenScale 2", "kind": "plan", "state": "ok",
+         "balance": .null, "plan": ["name": "Plan"], "note": .null,
+         "usage": ["counted": "server", "today": ["answers": 0, "tokens": 0, "costUsd": 0],
+                   "last7Days": ["answers": 0, "tokens": 0, "costUsd": 0]],
+         "billingUrl": "https://app.openscale.so/credits", "checkedAt": 1_798_054_190_000],
+    ]]))
+    let data = try JSONEncoder().encode(OCUsageDisplayCopy(limits))
+    let restored = try #require(try JSONDecoder().decode(OCUsageDisplayCopy.self, from: data).limits)
+    #expect(restored.flatPlans.map(\.id) == ["openscale-plan", "openscale-plan-2"])
+    #expect(restored.flatPlans.first?.usage == limits.flatPlans.first?.usage)
+    #expect(restored.flatPlans.last?.usage == limits.flatPlans.last?.usage)
+    #expect(restored.flatPlans.first?.usage?.today.costText(locale: Locale(identifier: "en_US")) == "$12.10")
+}
+
+@MainActor @Test func settingsRowNamesFlatPlansInsteadOfSayingNoSubscriptions() throws {
+    let server = UUID()
+    let limits = try #require(OCUsageLimits(["providers": [], "balances": [
+        ["provider": "openscale-plan", "name": "OpenScale Unlimited", "kind": "plan", "state": "ok"],
+        ["provider": "openscale-plan-2", "name": "OpenScale 2", "kind": "plan", "state": "ok"],
+    ]]))
+    let snapshot = OCSettingsFacts.Usage(server: server, directory: "/orchard", limits: limits)
+    #expect(OCSettingsFacts.Usage.rings(snapshot, online: true, expected: .waiting(4)) == nil)
+    #expect(OCSettingsFacts.Usage.label(snapshot, online: true) == "OpenScale Unlimited and OpenScale 2")
+    #expect(OCSettingsFacts.Usage.label(limits) == "OpenScale Unlimited and OpenScale 2")
+    let none = try #require(OCUsageLimits(["providers": [], "balances": []]))
+    #expect(OCSettingsFacts.Usage.label(none) == "No subscriptions")
+}

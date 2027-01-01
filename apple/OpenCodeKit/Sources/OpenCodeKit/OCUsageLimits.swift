@@ -265,6 +265,102 @@ struct OCProviderBalance: Sendable, Equatable, Identifiable {
         let currency: String
     }
 
+    /// Usage counted on this server from OpenCode's own step records. Optional:
+    /// Limits before 0.2.4, and a count still being prepared, send none.
+    struct Usage: Sendable, Equatable {
+        struct Totals: Sendable, Equatable {
+            let answers: Int
+            let tokens: Int
+            let costUsd: Double?
+
+            init?(_ native: OCValue) {
+                guard case .object = native, let answers = native["answers"].int, answers >= 0,
+                      let tokens = native["tokens"].int, tokens >= 0 else { return nil }
+                self.answers = answers
+                self.tokens = tokens
+                if let cost = native["costUsd"].decimal {
+                    let value = Double(truncating: cost as NSDecimalNumber)
+                    costUsd = value.isFinite && value >= 0 ? value : nil
+                } else {
+                    costUsd = nil
+                }
+            }
+
+            func answersText(locale: Locale = .current) -> String {
+                answers.formatted(.number.locale(locale))
+            }
+
+            func tokensText(locale: Locale = .current) -> String {
+                OCUsageFormat.tokens(tokens, locale: locale)
+            }
+
+            func costText(locale: Locale = .current) -> String? {
+                costUsd.map { $0.formatted(.currency(code: "USD").precision(.fractionLength(2)).locale(locale)) }
+            }
+
+            fileprivate var native: OCValue {
+                var values: OCValue = ["answers": .number(Decimal(answers)), "tokens": .number(Decimal(tokens))]
+                if let costUsd { values["costUsd"] = .number(Decimal(costUsd)) }
+                return values
+            }
+        }
+
+        struct Wait: Sendable, Equatable {
+            let averageMs: Double
+            let samples: Int
+            let minutes: Int
+
+            init?(_ native: OCValue) {
+                guard case .object = native, let average = native["averageMs"].decimal,
+                      let samples = native["samples"].int, samples > 0,
+                      let minutes = native["minutes"].int, minutes > 0 else { return nil }
+                let value = Double(truncating: average as NSDecimalNumber)
+                guard value.isFinite, value >= 0 else { return nil }
+                averageMs = value
+                self.samples = samples
+                self.minutes = minutes
+            }
+
+            func waitText(locale: Locale = .current) -> String {
+                if averageMs < 1_000 {
+                    return String(localized: "\(Int(averageMs.rounded())) ms")
+                }
+                let seconds = averageMs / 1_000
+                let number = seconds.formatted(.number.precision(.fractionLength(0...1)).locale(locale))
+                return String(localized: "\(number) s")
+            }
+
+            fileprivate var native: OCValue {
+                ["averageMs": .number(Decimal(averageMs)), "samples": .number(Decimal(samples)),
+                 "minutes": .number(Decimal(minutes))]
+            }
+        }
+
+        let counted: String
+        let timeZone: String?
+        let today: Totals
+        let last7Days: Totals
+        let wait: Wait?
+
+        init?(_ native: OCValue) {
+            guard case .object = native, let counted = native["counted"].string, counted == "server",
+                  let today = Totals(native["today"]),
+                  let week = Totals(native["last7Days"]) else { return nil }
+            self.counted = counted
+            timeZone = native["timeZone"].string
+            self.today = today
+            last7Days = week
+            wait = Wait(native["wait"])
+        }
+
+        fileprivate var native: OCValue {
+            var values: OCValue = ["counted": .string(counted), "today": today.native, "last7Days": last7Days.native]
+            if let timeZone { values["timeZone"] = .string(timeZone) }
+            if let wait { values["wait"] = wait.native }
+            return values
+        }
+    }
+
     let id: String
     let name: String
     let kind: Kind
@@ -272,6 +368,7 @@ struct OCProviderBalance: Sendable, Equatable, Identifiable {
     let balance: Money?
     let planName: String?
     let note: String?
+    let usage: Usage?
     let billingURL: URL?
     let checkedAt: Date?
 
@@ -293,8 +390,10 @@ struct OCProviderBalance: Sendable, Equatable, Identifiable {
         if kind == .plan {
             let plan = native["plan"]["name"].string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             planName = plan.isEmpty ? nil : plan
+            usage = Usage(native["usage"])
         } else {
             planName = nil
+            usage = nil
         }
         let note = native["note"].string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.note = note.isEmpty ? nil : note
@@ -367,6 +466,10 @@ struct OCUsageLimits: Sendable, Equatable {
         plans.first { $0.id == "claude-agent" }?.accounts ?? []
     }
 
+    /// Flat plans (kind "plan") belong with the subscriptions, not with pay-as-you-go credits.
+    var flatPlans: [OCProviderBalance] { balances.filter { $0.kind == .plan } }
+    var credits: [OCProviderBalance] { balances.filter { $0.kind != .plan } }
+
     /// The closest known window for each independent allowance. Equal readings keep the first in detail order.
     func summary(accountNames: OCClaudeAccountNames? = nil, now: Date = .now, remaining: Bool = false) -> String? {
         let closest = plans.flatMap { plan -> [(name: String, window: OCPlanUsage.Window)] in
@@ -429,6 +532,7 @@ struct OCUsageDisplayCopy: OCSettingsDisplaySnapshot {
                 } ?? .null,
                 "plan": balance.planName.map { name -> OCValue in ["name": .string(name)] } ?? .null,
                 "note": balance.note.map(OCValue.string) ?? .null,
+                "usage": balance.usage?.native ?? .null,
                 "billingUrl": balance.billingURL.map { .string($0.absoluteString) } ?? .null,
                 "checkedAt": Self.timestamp(balance.checkedAt),
             ]
@@ -515,7 +619,8 @@ struct OCUsageLimitsClient: Sendable {
     }
 
     private func read(_ directory: String, _ fresh: Bool) async throws -> OCUsageLimits {
-        guard let limits = OCUsageLimits(try await call("listLimits", ["fresh": .bool(fresh)], directory)) else {
+        let input: OCValue = ["fresh": .bool(fresh), "timeZone": .string(TimeZone.current.identifier)]
+        guard let limits = OCUsageLimits(try await call("listLimits", input, directory)) else {
             throw OCError("Your usage couldn’t be read.")
         }
         return limits
