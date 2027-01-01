@@ -5,7 +5,13 @@ import XCTest
 final class DirectOpenCodeTests: XCTestCase {
     let app = XCUIApplication()
     private var duoEvidenceCount = 0
-    private var capturesDuoFailure = false
+    private var duoCaptureURL: URL?
+
+    private var layoutWindow: XCUIElement {
+        // On the unfolded Duo, the app root can still report portrait while the
+        // live window and its controls already use landscape coordinates.
+        ProcessInfo.processInfo.environment["OC_TEST_DUO_UNFOLDED"] == "1" ? app.windows.firstMatch : app
+    }
 
     private func capture(_ name: String) {
         let item = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
@@ -19,7 +25,7 @@ final class DirectOpenCodeTests: XCTestCase {
 
     private func captureDuoFailure(_ stage: String) {
         // Only an isolated, post-pairing fixture may produce exportable evidence.
-        guard capturesDuoFailure, app.state == .runningForeground,
+        guard let duoCaptureURL, app.state == .runningForeground,
               !app.secureTextFields["server.link"].firstMatch.exists,
               !app.staticTexts["server.review-address"].firstMatch.exists,
               let root = try? app.snapshot() else { return }
@@ -32,14 +38,17 @@ final class DirectOpenCodeTests: XCTestCase {
         }
         visit(root, depth: 0)
         duoEvidenceCount += 1
-        let prefix = "duo-evidence-\(duoEvidenceCount)"
-        let screen = XCTAttachment(screenshot: app.screenshot())
         let tree = XCTAttachment(string: lines.joined(separator: "\n"))
-        for (kind, item) in [("screen", screen), ("tree", tree)] {
-            item.name = "\(prefix)-\(kind)"
-            item.lifetime = .keepAlways
-            add(item)
-        }
+        tree.name = "duo-evidence-\(duoEvidenceCount)-tree"
+        tree.lifetime = .keepAlways
+        add(tree)
+        // XCTest screenshots can show the inactive cover. Ask the loopback
+        // fixture to photograph the inner panel while this state is still up.
+        let captured = XCTestExpectation(description: "Capture the inner Duo display")
+        let request = URLRequest(url: duoCaptureURL.appendingPathComponent(String(duoEvidenceCount)), timeoutInterval: 15)
+        let task = URLSession.shared.dataTask(with: request) { _, _, _ in captured.fulfill() }
+        task.resume()
+        if XCTWaiter.wait(for: [captured], timeout: 16) != .completed { task.cancel() }
     }
 
     private var reviewingSettingsOnPad: Bool {
@@ -76,7 +85,7 @@ final class DirectOpenCodeTests: XCTestCase {
             XCTFail("Missing visible control \(name)")
             throw Failure.missing
         }
-        let window = requireVisibleFrame ? app.frame : nil
+        let window = requireVisibleFrame ? layoutWindow.frame : nil
         let ready = NSPredicate { _, _ in
             guard target.isHittable else { return false }
             guard let window else { return true }
@@ -129,11 +138,10 @@ final class DirectOpenCodeTests: XCTestCase {
     }
 
     private func waitForVisibleFrame(_ target: XCUIElement, named name: String, timeout: TimeInterval = 10) throws {
-        let window = app.frame
         let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             guard target.exists else { return false }
             let frame = target.frame
-            return !frame.isEmpty && window.contains(CGPoint(x: frame.midX, y: frame.midY))
+            return !frame.isEmpty && self.layoutWindow.frame.contains(CGPoint(x: frame.midX, y: frame.midY))
         }, object: target)
         guard XCTWaiter.wait(for: [visible], timeout: timeout) == .completed else {
             capture("offscreen-" + name)
@@ -145,7 +153,7 @@ final class DirectOpenCodeTests: XCTestCase {
     private func tapVisibleButton(_ id: String, timeout: TimeInterval = 10) throws {
         let button = app.buttons[id].firstMatch
         try waitForVisibleFrame(button, named: id, timeout: timeout)
-        guard button.isEnabled, app.frame.contains(button.frame) else {
+        guard button.isEnabled, layoutWindow.frame.contains(button.frame) else {
             capture("offscreen-" + id)
             XCTFail("Couldn’t tap the visible \(id) button.")
             throw Failure.missing
@@ -264,8 +272,9 @@ final class DirectOpenCodeTests: XCTestCase {
             print("Verified complete secure pairing input and exact displayed loopback endpoint.")
         }
         try tap("server.confirm")
-        if ProcessInfo.processInfo.environment["OC_TEST_DUO_EVIDENCE"] == "1" {
-            capturesDuoFailure = true
+        if let capture = ProcessInfo.processInfo.environment["OC_TEST_DUO_CAPTURE_URL"],
+           let url = URL(string: capture), url.scheme == "http", url.host == "127.0.0.1" {
+            duoCaptureURL = url
             addTeardownBlock { @MainActor in
                 if self.duoEvidenceCount == 0, (self.testRun?.totalFailureCount ?? 0) > 0 {
                     self.captureDuoFailure("end-of-test")
@@ -286,15 +295,15 @@ final class DirectOpenCodeTests: XCTestCase {
 
     private func requireUnfoldedDuo() throws {
         let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            let frame = self.app.frame
+            let frame = self.app.windows.firstMatch.frame
             return abs(min(frame.width, frame.height) - 669) <= 3 && abs(max(frame.width, frame.height) - 951) <= 3
         }, object: app)
         guard XCTWaiter.wait(for: [settled], timeout: 8) == .completed else {
             capture("duo-window-not-unfolded")
-            XCTFail("The unfolded Duo window should be the 951x669 point inner display, got \(app.frame).")
+            XCTFail("The unfolded Duo window should be the 951x669 point inner display, got \(app.windows.firstMatch.frame).")
             throw Failure.missing
         }
-        print("Unfolded Duo window: \(app.frame)")
+        print("Unfolded Duo window: \(app.windows.firstMatch.frame)")
     }
 
     private func simulatorTrial(unfolded: Bool) throws {
@@ -306,6 +315,7 @@ final class DirectOpenCodeTests: XCTestCase {
         XCTAssertTrue(link.waitForExistence(timeout: 20))
         XCTAssertTrue(link.isHittable)
         link.tap()
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 3) { link.tap() }
         let synthetic = "https://fixture.invalid/auth/connect/pairing_trial"
         link.typeText(synthetic)
         XCTAssertEqual((link.value as? String)?.count, synthetic.count)
@@ -524,7 +534,8 @@ final class DirectOpenCodeTests: XCTestCase {
                 for child in element.children { look(child) }
             }
             look(root)
-            return Page(lines: lines.sorted { $0.y < $1.y }, away: away, size: root.frame.size)
+            let window = unfolded ? root.children.first(where: { $0.elementType == .window }) : nil
+            return Page(lines: lines.sorted { $0.y < $1.y }, away: away, size: window?.frame.size ?? root.frame.size)
         }
         func settled(_ name: String) async throws -> Page {
             var before = try page()
@@ -555,8 +566,8 @@ final class DirectOpenCodeTests: XCTestCase {
             unfolded && composer.exists && !composer.frame.isEmpty ? composer.frame.midX : window.midX
         }
         func chatMiddle() -> XCUICoordinate {
-            let window = app.frame
-            return app.coordinate(withNormalizedOffset: .zero)
+            let window = layoutWindow.frame
+            return layoutWindow.coordinate(withNormalizedOffset: .zero)
                 .withOffset(CGVector(dx: chatX(in: window) - window.minX, dy: window.height / 2))
         }
         func readableBottom(in window: CGRect) -> CGFloat {
@@ -666,7 +677,7 @@ final class DirectOpenCodeTests: XCTestCase {
         let picture = app.buttons.matching(NSPredicate(format: "label == 'Picture 2 of 2'")).firstMatch
         let map = app.links["Harbor map"].firstMatch, close = app.buttons["artifacts.detail.close"].firstMatch
         func readable(_ element: XCUIElement) -> Bool {
-            element.exists && element.frame.minY > header.frame.maxY + 8 && element.frame.maxY < readableBottom(in: app.frame)
+            element.exists && element.frame.minY > header.frame.maxY + 8 && element.frame.maxY < readableBottom(in: layoutWindow.frame)
         }
         if latest.exists { latest.tap() }
         for _ in 0..<12 where !(readable(picture) && readable(map)) { drag(260) }
@@ -696,8 +707,8 @@ final class DirectOpenCodeTests: XCTestCase {
         XCTAssertTrue(long.waitForExistence(timeout: 25))
         let reply = try await settled("the long reply"), start = try top(reply)
         XCTAssertTrue(start.marker.hasPrefix("Marker 90-"), "The new reply must show from its first line, not \(start.marker).")
-        let window = app.frame
-        app.coordinate(withNormalizedOffset: .zero)
+        let window = layoutWindow.frame
+        layoutWindow.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: chatX(in: window) - window.minX,
                                  dy: max(start.y, header.frame.maxY + 8) + 40 - window.minY)).tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 6))
@@ -711,7 +722,7 @@ final class DirectOpenCodeTests: XCTestCase {
         try waitForVisibleFrame(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Marker 78-'")).firstMatch,
                                 named: "the end of the winter log", timeout: 25)
         func shown(_ page: Page) -> [Line] {
-            let bottom = readableBottom(in: app.frame)
+            let bottom = readableBottom(in: layoutWindow.frame)
             return page.lines.filter { $0.y + $0.height > header.frame.maxY + 8 && $0.y < bottom }
         }
         func number(_ line: Line) -> Int { Int(line.marker.dropFirst(7).prefix(2)) ?? 0 }
@@ -955,7 +966,7 @@ final class DirectOpenCodeTests: XCTestCase {
         let keyboard = app.keyboards.firstMatch
 
         func readingRoom() -> CGRect {
-            let window = app.frame
+            let window = layoutWindow.frame
             let top = header.exists ? header.frame.maxY : window.minY + 54
             let bottom = min(composer.exists ? composer.frame.minY : window.maxY - 24,
                              keyboard.exists ? keyboard.frame.minY : window.maxY)
@@ -975,7 +986,8 @@ final class DirectOpenCodeTests: XCTestCase {
                 let room = readingRoom()
                 guard room.height > 90, !withKeyboard || keyboard.exists else { break }
                 let toLater = !control.exists || control.frame.minY >= room.minY
-                let origin = app.coordinate(withNormalizedOffset: .zero)
+                let window = layoutWindow.frame
+                let origin = layoutWindow.coordinate(withNormalizedOffset: .zero)
                 // On a split window its midpoint can land in the sidebar or
                 // along the chat's edge. Drag in the column that owns the row.
                 let pointX: CGFloat
@@ -986,8 +998,8 @@ final class DirectOpenCodeTests: XCTestCase {
                 } else {
                     pointX = room.midX
                 }
-                let x = min(room.maxX - 20, max(room.minX + 20, pointX)) - app.frame.minX
-                let top = room.minY + 26 - app.frame.minY, bottom = room.maxY - 26 - app.frame.minY
+                let x = min(room.maxX - 20, max(room.minX + 20, pointX)) - window.minX
+                let top = room.minY + 26 - window.minY, bottom = room.maxY - 26 - window.minY
                 let overflow = toLater ? control.frame.maxY - room.maxY : room.minY - control.frame.minY
                 let distance = control.exists ? min(bottom - top, max(80, overflow + 32)) : (bottom - top) * 0.7
                 let start = origin.withOffset(CGVector(dx: x, dy: toLater ? bottom : top))

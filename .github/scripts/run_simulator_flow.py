@@ -2,12 +2,14 @@
 """Run one unfolded Duo flow against an isolated stock OpenCode server."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 from pathlib import Path
 import plistlib
 import re
+import secrets
 import runpy
 import struct
 import subprocess
@@ -169,36 +171,71 @@ def test_manifest(source, flow, environment):
     return target
 
 
+@contextmanager
+def duo_screen_capture(workspace, device):
+    screens = workspace / "inner-screens"
+    screens.mkdir()
+    token = secrets.token_urlsafe(24)
+
+    class Capture(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_GET(self):
+            match = re.fullmatch(rf"/{token}/([1-9][0-9]?)", self.path)
+            if not match:
+                self.send_error(404)
+                return
+            image = screens / f"{match[1]}.png"
+            try:
+                subprocess.run(["xcrun", "simctl", "io", device, "screenshot",
+                                "--display=primary-1", str(image)], check=True, capture_output=True, timeout=12)
+            except (OSError, subprocess.SubprocessError):
+                self.send_error(500)
+                return
+            self.send_response(204)
+            self.end_headers()
+
+    with HTTPServer(("127.0.0.1", 0), Capture) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}/{token}"
+        finally:
+            server.shutdown()
+            thread.join()
+
+
 def export_failure_evidence(result, workspace, destination, flow, invite):
     # Keep the original result and all unselected attachments on the runner.
     raw = workspace / "attachments"
     subprocess.run(["xcrun", "xcresulttool", "export", "attachments", "--path", str(result),
                     "--output-path", str(raw)], check=True, capture_output=True)
-    pairs = {}
+    trees = {}
     for test in json.loads((raw / "manifest.json").read_text()):
         for attachment in test["attachments"]:
-            match = re.match(r"duo-evidence-(\d+)-(screen|tree)(?:[_. -]|$)",
+            match = re.match(r"duo-evidence-(\d+)-tree(?:[_. -]|$)",
                              attachment["suggestedHumanReadableName"])
             if match:
                 filename = Path(attachment["exportedFileName"]).name
-                pairs.setdefault(match[1], {})[match[2]] = raw / filename
+                trees[match[1]] = raw / filename
     count = 0
-    for number, pair in pairs.items():
-        if pair.keys() != {"screen", "tree"}:
-            continue
-        screen = pair["screen"].read_bytes()
-        if not screen.startswith(b"\x89PNG\r\n\x1a\n"):
-            continue
-        tree = pair["tree"].read_text().replace(invite, "[invitation]")
+    for number, source in trees.items():
+        tree = source.read_text().replace(invite, "[invitation]")
         tree = re.sub(r'(?i)(?:https?|file)://[^\s"\\]+|/auth/connect/[^\s"\\]+',
                       "[fixture address]", tree)
         tree = re.sub(r'/(?:Users|Volumes|private|tmp|var)/[^\s"\\]+', "[local path]", tree)
+        tree = re.sub(r'(?i)\b[\w.-]+\.local\b', "[simulator host]", tree)
         folder = destination / f"{flow}-{number}"
         folder.mkdir(parents=True, exist_ok=False)
-        (folder / "screen.png").write_bytes(screen)
         (folder / "accessibility.txt").write_text(tree)
-        count += 1
-    print(f"Exported {count} paired screenshot(s) and accessibility tree(s) for {flow}.")
+        image = workspace / "inner-screens" / f"{number}.png"
+        if image.is_file() and (screen := image.read_bytes()).startswith(b"\x89PNG\r\n\x1a\n"):
+            (folder / "screen.png").write_bytes(screen)
+            count += 1
+        else:
+            print(f"::warning::Missing inner display screenshot for {flow} failure {number}.")
+    print(f"Exported {len(trees)} accessibility tree(s) and {count} inner display screenshot(s) for {flow}.")
 
 
 def run_test(manifest, device, workspace, flow, environment, invite, evidence):
@@ -258,9 +295,11 @@ def main():
         invite = fixture.request("POST", "/api/pair")["code"]
         environment[pair_key] = f"http://127.0.0.1:{fixture.port}/auth/connect/{invite}"
         environment["OC_TEST_DUO_UNFOLDED"] = "1"
-        if args.evidence:
-            environment["OC_TEST_DUO_EVIDENCE"] = "1"
-        run_test(args.manifest, args.device, args.workspace, args.flow, environment, invite, args.evidence)
+        capture = duo_screen_capture(args.workspace, args.device) if args.evidence else nullcontext()
+        with capture as capture_url:
+            if capture_url:
+                environment["OC_TEST_DUO_CAPTURE_URL"] = capture_url
+            run_test(args.manifest, args.device, args.workspace, args.flow, environment, invite, args.evidence)
         if receipt:
             state = fixture.request("GET", receipt)["data"]["state"]
             if state.get("status") != "answered" or state.get("answer") != {
