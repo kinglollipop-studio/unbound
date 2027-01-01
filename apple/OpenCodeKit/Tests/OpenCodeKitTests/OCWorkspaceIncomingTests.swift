@@ -357,6 +357,8 @@ struct OCWorkspaceIncomingTests {
     @Test func aReadThatKeepsFailingIsNotRepeatedForEveryEvent() async throws {
         let (workspace, _, profile) = try await readyWorkspace()
         defer { workspace.deactivate(); cleanUp(profile) }
+        // Keep the retry window well beyond this test's short real-time loop on a loaded runner.
+        workspace.retryPause = .seconds(30)
         FixtureProtocol.state.withLock { $0.failActivity = true }
         await workspace.refresh()
         #expect(!workspace.isOnline)
