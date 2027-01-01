@@ -106,7 +106,7 @@ def main():
     workspace = args.workspace.resolve()
     workspace.mkdir(parents=True, exist_ok=True)
     binary = FLOW["STOCK"]["checked_binary"](args.binary)
-    reply = " ".join(f"Part {part} of the desert notes is finished." for part in range(1, 41))
+    reply = " ".join(f"Part {part} of the desert notes is finished." for part in range(1, 181))
     with FLOW["stock_fixture"](binary, workspace) as fixture:
         project = fixture.session("Field notes", primary=True, order=0)
         fixture.model.answer = lambda body: reply

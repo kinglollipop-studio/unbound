@@ -1690,6 +1690,17 @@ final class DirectOpenCodeTests: XCTestCase {
         func check(_ appearance: String) throws {
             let held = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", String(words.prefix(60)))).firstMatch
             XCTAssertTrue(held.waitForExistence(timeout: 20), "\(appearance): the long message shows.")
+            let sidebar = app.buttons["sidebar.everything"].firstMatch
+            if sidebar.exists {
+                // The wide phone gives the chat every column, as the owner reads it.
+                let menu = app.buttons["sidebar.menu"].firstMatch
+                if menu.exists {
+                    menu.tap()
+                    let hide = app.descendants(matching: .any)["sidebar.close"].firstMatch
+                    if hide.waitForExistence(timeout: 4) { hide.tap() }
+                }
+                XCTAssertTrue(sidebar.waitForNonExistence(timeout: 6), "\(appearance): the sidebar hides.")
+            }
             try openMenu(of: held, named: "long \(appearance)")
             app.buttons["More emoji"].firstMatch.tap()
             XCTAssertTrue(app.buttons["message.react.👍"].firstMatch.waitForExistence(timeout: 5), "\(appearance): the grid opens.")
