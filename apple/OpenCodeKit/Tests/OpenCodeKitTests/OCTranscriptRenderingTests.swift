@@ -194,17 +194,17 @@ struct OCTranscriptRenderingTests {
         let text = "[General](unbound://settings/general) [Unknown](unbound://settings/no-such-page) [Pair](unbound://pair) [Web](https://example.invalid)"
         let document = OCTranscriptBlock.styled(text)
         #expect(String(document.characters) == "General Unknown Pair Web")
-        #expect(document.runs.compactMap(\\.link?.absoluteString) == ["https://example.invalid"])
+        #expect(document.runs.compactMap(\.link?.absoluteString) == ["https://example.invalid"])
         let chat = OCReplyLayout.of(text, taskLinks: [], settingsLinks: true)
         let words = try #require(chat.pieces.first?.words)
-        #expect(words.runs.compactMap(\\.link?.absoluteString) == [
+        #expect(words.runs.compactMap(\.link?.absoluteString) == [
             "unbound://settings/general", "unbound://settings/no-such-page", "https://example.invalid",
         ])
         let preview = OCReplyLayout.of(text, taskLinks: [])
-        #expect(preview.pieces.first?.words?.runs.compactMap(\\.link?.absoluteString) == ["https://example.invalid"])
+        #expect(preview.pieces.first?.words?.runs.compactMap(\.link?.absoluteString) == ["https://example.invalid"])
         let table = OCTranscriptTable(header: ["Setting"], sides: [.leading], rows: [[text]])
-        #expect(table.styled().rows[0][0].words.runs.compactMap(\\.link?.absoluteString) == ["https://example.invalid"])
-        #expect(table.styled(settingsLinks: true).rows[0][0].words.runs.compactMap(\\.link?.absoluteString).count == 3)
+        #expect(table.styled().rows[0][0].words.runs.compactMap(\.link?.absoluteString) == ["https://example.invalid"])
+        #expect(table.styled(settingsLinks: true).rows[0][0].words.runs.compactMap(\.link?.absoluteString).count == 3)
     }
 
     @Test func plainWebAddressesLinkWithoutChangingCodesOrMarkdownLabels() {
