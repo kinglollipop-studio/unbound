@@ -47,6 +47,7 @@ class OwnerPackageTest(unittest.TestCase):
                 self.assertEqual(tar.extractfile(f"package/{Path(original).name}").read(), expected)
             self.assertIn("package/named/owner-plugin.mjs", names)
             self.assertIn("package/named/comment-wire.mjs", names)
+            self.assertIn("package/named/runtime-dom.mjs", names)
             self.assertIn("package/named/seat-admin.mjs", names)
             self.assertNotIn("package/named/authority-worker.mjs", names)
             self.assertFalse(any(n.endswith((".test.mjs", ".py", ".jsonc")) for n in names))

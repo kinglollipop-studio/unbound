@@ -5,6 +5,7 @@ import { parse as parseCSS, walk as walkCSS } from "css-tree"
 import { build } from "esbuild"
 import { Parser as HTMLParser } from "parse5"
 import { injectWorkspace, namedDocumentLimit, packedHead, workspaceSlot } from "./workspace.mjs"
+import { runtimeDOMScript } from "./runtime-dom.mjs"
 
 export const MAX_DOCUMENT_BYTES = namedDocumentLimit
 const MAX_INPUT_BYTES = 100 * 1024 * 1024
@@ -95,7 +96,7 @@ function visit(node, callback, parent) {
 /**
  * The producer verifies the review digest and passes exactly that snapshot.
  * This function never opens source paths or contacts an external service.
- * Only referenced bytes can be included; reviewed runtime markup is opt-in.
+ * Only referenced bytes can be included. Ordinary generated markup is limited to inert, offline DOM.
  */
 export async function packNamed(entry, files, options) {
   try {
@@ -225,6 +226,7 @@ async function pack(entry, input, { allowReviewedRuntimeMarkup = false } = {}) {
     }
     return result
   }
+  let needsRuntimeDOM = false
   function rewriteJS(source, from, module) {
     let ast
     try { ast = parseJS(source, {sourceType: module ? 'module' : 'script', ecmaVersion:'latest'}) }
@@ -238,7 +240,22 @@ async function pack(entry, input, { allowReviewedRuntimeMarkup = false } = {}) {
       if (!/\.m?js$/i.test(name)) fail('unsupported module file type')
       return name
     }
-    visit(ast, (node, parent) => {
+    // Inline classic scripts can be embedded directly and modules load from blobs.
+    // Keep the original receiver and value evaluation (including nested assignments) in both.
+    function replaceDOMAssignment(node, method) {
+      const receiver = node.left.object, value = node.right
+      if (receiver.type === "Super") fail("unsupported runtime-generated markup receiver")
+      needsRuntimeDOM = true
+      changes.push(
+        [node.start, receiver.start, `__unboundNamedDOM.${method}((`],
+        [receiver.end, value.start, "), ("],
+        [value.end, node.end, "))"],
+      )
+      visit(receiver, inspect, node.left)
+      visit(value, inspect, node)
+      return false
+    }
+    function inspect(node, parent) {
       if (node.type === 'ImportExpression') {
         const name = dep(node.source)
         if (node.options) fail('unsupported dynamic import options')
@@ -272,6 +289,13 @@ async function pack(entry, input, { allowReviewedRuntimeMarkup = false } = {}) {
         fail('unsupported script navigation')
       if (node.type === 'AssignmentExpression' && node.left.type === 'MemberExpression') {
         const prop = memberName(node.left)
+        if (prop === "innerHTML" && !allowReviewedRuntimeMarkup && node.operator === "=")
+          return replaceDOMAssignment(node, "markup")
+        if (prop === "cssText" && memberName(node.left.object) === "style" && node.operator === "=") {
+          const fixed = literal(node.right)
+          if (fixed !== null) checkCSS(fixed, "declarationList")
+          return replaceDOMAssignment(node, "style")
+        }
         if (JS_URL_ATTR.has(prop) || prop === 'srcSet' ||
             prop === 'image' || prop === 'backgroundImage' ||
             (memberName(node.left.object) === 'style' &&
@@ -305,10 +329,11 @@ async function pack(entry, input, { allowReviewedRuntimeMarkup = false } = {}) {
       if (capability && reservedText.test(capability)) fail('source uses a reserved name or tag')
       if (MARKUP_PROP.has(capability) &&
           !(allowReviewedRuntimeMarkup && capability === 'innerHTML'))
-        fail('unsupported runtime-generated markup; only separately reviewed innerHTML is supported')
+        fail('unsupported runtime-generated markup assignment')
       if (PROHIBITED.has(capability) || capability === 'fetch' || isWebRTCName(capability))
         fail('unsupported script capability')
-    })
+    }
+    visit(ast, inspect)
     return splice(source,changes)
   }
   function checkCSS(source, context = 'stylesheet') {
@@ -450,7 +475,7 @@ async function pack(entry, input, { allowReviewedRuntimeMarkup = false } = {}) {
   // Iterating a Map also visits dependencies discovered during iteration;
   // this keeps independent module ASTs off the same call stack.
   for (const item of modules.values()) item.code = rewriteJS(item.source ?? string(item.name),item.name,true)
-  let startup = packedHead + workspaceSlot
+  let startup = packedHead + workspaceSlot + '<script>delete globalThis.RTCPeerConnection;delete globalThis.webkitRTCPeerConnection</script>' + (needsRuntimeDOM ? runtimeDOMScript : '')
   if (modules.size) {
     // No source strings in a script raw-text context. Inline import maps map only generated IDs to generated blobs.
     const rows = [...modules.values()].map(({id,code}) => [id,Buffer.from(code).toString('base64')])

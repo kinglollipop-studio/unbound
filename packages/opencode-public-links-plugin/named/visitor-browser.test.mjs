@@ -18,7 +18,8 @@ const entry = "index.html"
 
 async function fixture() {
   const packed = injectWorkspace(await packNamed(entry, Object.fromEntries(Object.entries({
-    [entry]: `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="page.css"></head>
+    [entry]: `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="page.css">
+<script>dispatchEvent(new Event("artifact-fixture-start"))</script></head>
 <body><h1>Field notes</h1><p id="status">Loading</p><p id="module"></p><p id="fields"></p>
 <label>Workspace note <input id="note" disabled></label><button id="save">Save</button><button id="load">Read saved</button>
 <script type="module" src="page.mjs"></script><script src="workspace.js"></script></body></html>`,
@@ -103,6 +104,12 @@ for (const engine of ["chromium", "webkit"]) {
       const context = await browser.newContext(engine === "webkit"
         ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }
         : { viewport: { width: 1440, height: 900 } })
+      await context.addInitScript(() => {
+        addEventListener("artifact-fixture-start", () => {
+          document.documentElement.dataset.peerConstructors =
+            [typeof globalThis.RTCPeerConnection, typeof globalThis.webkitRTCPeerConnection].join(",")
+        }, { once: true })
+      })
       const open = async (page, tail = "") => {
         await page.goto(url + tail)
         const frame = page.frameLocator("#artifact")
@@ -112,6 +119,8 @@ for (const engine of ["chromium", "webkit"]) {
       }
       const page = await context.newPage()
       const frame = await open(page)
+      assert.equal(await frame.locator("html").getAttribute("data-peer-constructors"), "undefined,undefined",
+        "neither peer constructor is available when the first authored script runs")
       assert.equal(await frame.getByRole("heading").evaluate(el => getComputedStyle(el).color), "rgb(10, 120, 90)")
       assert.equal(await frame.getByRole("heading").evaluate(() => self.origin), "null")
       await page.getByText("Saved in this browser only. Your browser may delete saved work.").waitFor()

@@ -15,7 +15,8 @@ import tarfile
 PLUGIN = "packages/opencode-public-links-plugin/"
 OWNER_MODULES = (
     "comment-wire.mjs", "http-boundary.mjs", "named-feedback.mjs", "owner-connection.mjs",
-    "owner-plugin.mjs", "pack.mjs", "producer.mjs", "seat-admin.mjs", "seat-ledger.mjs", "workspace.mjs",
+    "owner-plugin.mjs", "pack.mjs", "producer.mjs", "runtime-dom.mjs", "seat-admin.mjs",
+    "seat-ledger.mjs", "workspace.mjs",
 )
 
 
@@ -50,9 +51,11 @@ def package_files(root, revision):
     manifest = json.loads(files.pop("named/package.json"))
     lock = files.pop("named/package-lock.json")
     root_lock = json.loads(lock)["packages"][""]
-    require(set(manifest) == {"name", "version", "private", "type", "exports", "dependencies"}
+    require(set(manifest) <= {"name", "version", "private", "type", "exports", "dependencies", "description", "license"}
+            and {"name", "version", "private", "type", "exports", "dependencies"} <= set(manifest)
             and manifest["name"] == "@unbound/opencode-named-links"
             and manifest["private"] is True and manifest["type"] == "module"
+            and manifest.get("license", "AGPL-3.0-only") == "AGPL-3.0-only"
             and manifest["exports"] == {".": "./owner-plugin.mjs", "./server": "./owner-plugin.mjs"}
             and all(root_lock.get(k) == manifest[k] for k in ("name", "version", "dependencies")),
             "unexpected named manifest, exports, or lock root")
