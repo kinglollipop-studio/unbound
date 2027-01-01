@@ -448,9 +448,9 @@ private struct VisitorCoverReader: View {
     let host = try MacMockupHost(dark: false, output: output, size: NSSize(width: 390, height: 600))
     defer { host.close() }
     try host.showCoverProbe(workspace: workspace, item: item, session: session)
-    try await host.marker("Owner editor covered")
+    try await host.until("the open visitor panel covers the owner editor") { host.has("Owner editor covered") }
     session.showing = false
-    try await host.marker("Owner editor clear")
+    try await host.until("the owner editor returns when the visitor panel closes") { host.has("Owner editor clear") }
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["OC_DIRECT_VISITOR_TABLET_HOST"] == "1"))
@@ -1244,6 +1244,7 @@ private struct VisitorFixture: Decodable {
     func has(_ name: String) -> Bool { elements.contains { $0.matches(name) } }
 
     func until(_ name: String, seconds: Int = 18, _ ready: () async throws -> Bool) async throws {
+        try await prime()
         let deadline = ContinuousClock.now + .seconds(seconds)
         repeat {
             try isolated()
@@ -1255,12 +1256,16 @@ private struct VisitorFixture: Decodable {
         throw OCError("The isolated Mac mockup window never showed \(name).")
     }
 
-    private func resolve(_ name: String, actionable: Bool = false,
-                         matching extra: (MacMockupElement) -> Bool = { _ in true }) async throws -> MacMockupElement {
+    private func prime() async throws {
         if !primed {
             try await primeAccessibility()
             primed = true
         }
+    }
+
+    private func resolve(_ name: String, actionable: Bool = false,
+                         matching extra: (MacMockupElement) -> Bool = { _ in true }) async throws -> MacMockupElement {
+        try await prime()
         var found: MacMockupElement?
         try await until(name) {
             found = self.elements.first { $0.matches(name, actionable: actionable) && extra($0) }
