@@ -13,7 +13,7 @@ struct OCPluginBundle: Sendable {
         var id: String { "unbound." + rawValue }
         var version: String {
             switch self {
-            case .artifacts: "0.3.10"
+            case .artifacts: "0.3.11"
             case .limits: "0.2.4"
             case .onscreen: "0.2.29"
             case .proactive: "0.7.10"
@@ -36,7 +36,7 @@ struct OCPluginBundle: Sendable {
     let package: Package
     let digest: String
 
-    static let artifacts = Self(.artifacts, digest: "32abcdf105cb1906a3b4ecca0373b326e2d7b79635aaa574fa4a3b61bb7f09ed")
+    static let artifacts = Self(.artifacts, digest: "f5b88b0f07b4f17f82c651a35c51185934ccf45aaf9960541c31097d670f97ce")
 
     private init(_ package: Package, digest: String) {
         self.package = package

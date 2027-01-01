@@ -32,7 +32,7 @@ Run on an Apple silicon Mac with Python 3.11 or newer, the signed stock OpenCode
 python3 -IB packages/opencode-artifacts-plugin/test_stock_opencode_2_6_7.py \
   --opencode /path/to/stock-opencode \
   --scratch-dir /path/to/private-scratch \
-  --tarball-out /path/to/private-scratch/unbound-opencode-artifacts-0.3.10.tgz
+  --tarball-out /path/to/private-scratch/unbound-opencode-artifacts-0.3.11.tgz
 ```
 
 The optional output path must be new. The runner writes the tested archive there after all checks pass and prints its SHA-512 integrity and size. The test covers package install, reload, skill discovery, tool receipts, binary and large-file readback, cross-location isolation, tamper refusal, and byte preservation across uninstall and reinstall. It also checks that an existing revision directory is preserved and that a native artifact still succeeds if archive capture is refused.
@@ -66,7 +66,7 @@ The stock plugin declaration accepts `file:/absolute/server/path/package.tgz`. U
 ```json
 {
   "plugins": [
-    "file:/path/to/private-packages/0.3.10-<digest>/unbound-opencode-artifacts-0.3.10.tgz"
+    "file:/path/to/private-packages/0.3.11-<digest>/unbound-opencode-artifacts-0.3.11.tgz"
   ]
 }
 ```
@@ -79,7 +79,7 @@ Run the separate cold-cache install proof using the tarball and integrity from t
 python3 -IB packages/opencode-artifacts-plugin/test_stock_file_install.py \
   --opencode /path/to/stock-opencode \
   --scratch-dir /path/to/private-scratch \
-  --tarball /path/to/private-scratch/unbound-opencode-artifacts-0.3.10.tgz \
+  --tarball /path/to/private-scratch/unbound-opencode-artifacts-0.3.11.tgz \
   --integrity 'sha512-<base64 from the lifecycle proof>'
 ```
 
@@ -113,7 +113,7 @@ Test with a disposable stock OpenCode 2.6.7 executable and a private scratch dir
 PYTHONDONTWRITEBYTECODE=1 python3 -B packages/opencode-artifacts-plugin/test_stock_review_2_6_7.py \
   --opencode /path/to/stock-opencode-2.6.7 \
   --scratch-dir /path/to/private-scratch \
-  --tarball-out /path/to/private-scratch/unbound-opencode-artifacts-0.3.10.tgz
+  --tarball-out /path/to/private-scratch/unbound-opencode-artifacts-0.3.11.tgz
 ```
 
 To roll back, restore the previous package pin or private file declaration and reload OpenCode. Keep the archive and plugin storage; no file migration or cleanup is needed.

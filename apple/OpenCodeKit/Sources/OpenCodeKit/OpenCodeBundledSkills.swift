@@ -22,7 +22,7 @@ struct OpenCodeBundledSkill: Identifiable {
         let figma = "https://github.com/anomalyco/opencode/tree/bd15a6c20e7fc1af357e209f5627f184e644c40c/packages/plugins/figma"
 
         switch (item.id, item.version, item.source) {
-        case ("unbound.artifacts", "0.3.10", "Bundled with Unbound"):
+        case ("unbound.artifacts", "0.3.11", "Bundled with Unbound"):
             return [
                 .init("Make Artifacts", "Create a self-contained project deliverable with linked assets and an accessible layout."),
                 .init("Draw in Replies", "Show a chart, drawing, picture or small interactive piece inside a reply."),

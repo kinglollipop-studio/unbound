@@ -4,7 +4,7 @@ This inventory covers the exact packages and source in this export and the ready
 
 ## Versioned notice check
 
-<!-- notice: artifacts | 0.3.10 | resolved -->
+<!-- notice: artifacts | 0.3.11 | resolved -->
 [AGPL-3.0-only notice](packages/opencode-artifacts-plugin/LICENSE) and matching [manifest](packages/opencode-artifacts-plugin/package.json) are in the pinned archive.
 
 <!-- notice: chrome | 0.1.0 | resolved -->
@@ -53,7 +53,7 @@ The prebuilt LiveKitWebRTC xcframework is pinned by `apple/UnboundApp/Package.re
 
 | Component | Exact version | Declared license or source term | Notice status | Source |
 | --- | --- | --- | --- | --- |
-| `artifacts` | `0.3.10` | AGPL-3.0-only | **resolved** | `packages/opencode-artifacts-plugin/LICENSE` |
+| `artifacts` | `0.3.11` | AGPL-3.0-only | **resolved** | `packages/opencode-artifacts-plugin/LICENSE` |
 | `chrome` | `0.1.0` | AGPL-3.0-only | **resolved** | `packages/opencode-chrome-plugin/LICENSE` |
 | `coordinator` | `0.1.3` | AGPL-3.0-only | **resolved** | `packages/opencode-coordinator-plugin/LICENSE` |
 | `fallback` | `0.2.16` | MIT | **resolved** | `packages/opencode-fallback-plugin/LICENSE` |

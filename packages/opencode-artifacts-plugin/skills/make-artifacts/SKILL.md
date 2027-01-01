@@ -15,6 +15,8 @@ Publish with `opencode_artifact_create` or `opencode_artifact_update`, or `tools
 
 Read the artifact before updating it; keep its design unless the job changed. A `files` update keeps omitted assets but removes previously shown UTF-8 files left out; a `directory` update supplies the whole bundle from a project path. Report a saved revision only with `snapshotSaved: true`.
 
+Artifacts can play sound, including recordings, generated tones and sound effects. Give people a visible Play/Pause control and start sound only after they tap Play; on iPhone and iPad, set `navigator.audioSession.type = 'playback'` (when `navigator.audioSession` exists) in that tap handler so it plays with the silent switch on. Put audio files in the `directory` bundle, use quoted relative paths and `preload="none"` so clips load on demand, keep clips short and compressed, and use sound only the owner has permission to use.
+
 ## Design for the job
 
 Choose the simplest shape that does the whole job. A small decision can be one beautiful page; a workflow can need connected views, real controls and shared state. Show the thing itself when it helps. Give the work character through type, spacing, hierarchy and a visual detail of the subject. For example, show a paint choice in swatches, not paragraphs about color. Write a clear answer where there is one; distinguish sourced facts, illustrative examples and unknowns. Use honest chart scales: bars and filled areas start at zero.
