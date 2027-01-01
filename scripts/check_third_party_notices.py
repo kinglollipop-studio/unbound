@@ -12,6 +12,7 @@ KIT = Path("apple/OpenCodeKit/Sources/OpenCodeKit")
 CATALOG = KIT / "Resources/stock-plugins.json"
 SWIFT_LOCK = Path("apple/UnboundApp/Package.resolved")
 TERMINAL = KIT / "Terminal/SOURCES.txt"
+SECRET_LOCK = Path("packages/opencode-secret-plugin/package-lock.json")
 TAG = re.compile(r"(?m)^<!-- notice: ([\w.@/-]+) \| ([\w.+-]+) \| (resolved|unresolved) -->\s*$")
 
 
@@ -30,6 +31,11 @@ def expected_versions(root):
         name = pin["identity"]
         add("livekit-webrtc" if name == "webrtc-xcframework" else name,
             pin["state"].get("version") or pin["state"]["revision"])
+    secret_packages = json.loads((root / SECRET_LOCK).read_text())["packages"]
+    tldts_version = secret_packages["node_modules/tldts"]["version"]
+    if secret_packages["node_modules/tldts-core"]["version"] != tldts_version:
+        raise ValueError("ambiguous dependency version for tldts")
+    add("tldts", tldts_version)
     terminal = (root / TERMINAL).read_text()
     for upstream, key in (("@xterm/xterm", "xterm"), ("@xterm/addon-fit", "xterm-addon-fit")):
         matches = re.findall(rf"(?m)^{re.escape(upstream)} (\S+) supplies ", terminal)

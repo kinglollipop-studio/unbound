@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CHECK_PROMPT } from "../opencode-proactive-plugin/background.mjs";
+import { idleTaskTree } from "./quiet-view.mjs";
 import { settlementReason, scheduledQuiet, setupTaskSettlement } from "./task-settlement.mjs";
 
 const idle = (created, outcome = "succeeded") => ({ type: "idle", outcome, time: { created } });
@@ -174,4 +175,241 @@ test("a takeover during inventory queues a new snapshot instead of sharing stale
   await Promise.all([first, second, third]);
   assert.equal(inventoryReads, 2);
   assert.deepEqual(viewed, ["child"]);
+});
+
+test("a refused ending waits without polling, then clears on wake when its work ends", async (t) => {
+  t.mock.method(console, "info", () => {});
+  const root = { id: "root", outcome: "succeeded", time: { idle: 75 } };
+  const task = { ...worker, time: { idle: 40, busy: 31, viewed: 0 } };
+  const below = { id: "below", parentID: "child", outcome: "interrupted", time: { idle: 35 } };
+  const rows = [root, task, below], reports = [notice(45, "The labels match."), idle(75)];
+  let calls = 0, allow = false;
+  const engine = setupTaskSettlement({ session: { get: async ({ sessionID }) => rows.find(({ id }) => id === sessionID) } }, {
+    page: async (path) => ({ data: path === "/api/session" ? rows : [...reports].reverse() }),
+    acknowledgeTask: async (task) => {
+      calls++;
+      if (!allow) return false;
+      task.time.viewed = task.time.idle;
+      return true;
+    },
+  });
+  t.after(() => engine.stop());
+  await engine.catchUp();
+  assert.equal(calls, 1);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(calls, 1, "a refusal because something below is running schedules no timer");
+  allow = true;
+  await engine.wake("below");
+  assert.equal(task.time.viewed, task.time.idle, "the ending clears when the work below ends, without the parent running again");
+  const settled = calls;
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(calls, settled, "a settled ending leaves no retry timer behind");
+});
+
+test("a refused ending also clears on the slow shared pass after an ending with no session event", async (t) => {
+  t.mock.method(console, "info", () => {});
+  const root = { id: "root", outcome: "succeeded", time: { idle: 75 } };
+  const task = { ...worker, time: { idle: 40, busy: 31, viewed: 0 } };
+  const rows = [root, task], reports = [notice(45, "The labels match."), idle(75)];
+  let calls = 0, allow = false;
+  const engine = setupTaskSettlement({ session: { get: async ({ sessionID }) => rows.find(({ id }) => id === sessionID) } }, {
+    sweepMs: 40,
+    page: async (path) => ({ data: path === "/api/session" ? rows : [...reports].reverse() }),
+    acknowledgeTask: async (task) => {
+      calls++;
+      if (!allow) return false;
+      task.time.viewed = task.time.idle;
+      return true;
+    },
+  });
+  t.after(() => engine.stop());
+  await engine.catchUp();
+  assert.equal(calls, 1);
+  allow = true;
+  const deadline = Date.now() + 1000;
+  while (task.time.viewed !== task.time.idle && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(task.time.viewed, task.time.idle, "the slow shared pass clears a task whose background command ended without an event");
+  const settled = calls;
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.equal(calls, settled, "no sweep or error timer remains once the ending is settled");
+});
+
+test("real errors retry a few times and then stop", async (t) => {
+  t.mock.method(console, "info", () => {});
+  t.mock.method(console, "error", () => {});
+  const root = { id: "root", outcome: "succeeded", time: { idle: 75 } };
+  const task = { ...worker, time: { idle: 40, busy: 31, viewed: 0 } };
+  const rows = [root, task], reports = [notice(45, "The labels match."), idle(75)];
+  let calls = 0;
+  const engine = setupTaskSettlement({ session: { get: async ({ sessionID }) => rows.find(({ id }) => id === sessionID) } }, {
+    retryDelays: [10, 20],
+    page: async (path) => ({ data: path === "/api/session" ? rows : [...reports].reverse() }),
+    acknowledgeTask: async () => { calls++; throw new Error("native service read failed"); },
+  });
+  t.after(() => engine.stop());
+  await engine.catchUp();
+  assert.equal(calls, 1);
+  const deadline = Date.now() + 1000;
+  while (calls < 3 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(calls, 3, "the initial attempt plus two short error retries");
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.equal(calls, 3, "error retries stop after the allotted attempts");
+});
+
+test("a helper is settled under an interrupted worker while a direct task stays for the owner", async (t) => {
+  t.mock.method(console, "info", () => {});
+  const root = { id: "root", outcome: "interrupted", time: { idle: 100 } };
+  const worker = { id: "worker", parentID: "root", title: "Try open source film tools", outcome: "interrupted", time: { idle: 90 } };
+  const helper = { id: "helper", parentID: "worker", outcome: "succeeded", time: { idle: 40, busy: 31, viewed: 0 } };
+  const direct = { id: "direct", parentID: "root", outcome: "succeeded", time: { idle: 40, busy: 31, viewed: 0 } };
+  const rows = [root, worker, helper, direct], viewed = [];
+  const engine = setupTaskSettlement({ session: { get: async ({ sessionID }) => rows.find(({ id }) => id === sessionID) } }, {
+    page: async (path) => ({ data: path === "/api/session" ? rows : [] }),
+    acknowledgeTask: async (task) => { viewed.push(task.id); task.time.viewed = task.time.idle; return true; },
+  });
+  t.after(() => engine.stop());
+  await engine.catchUp();
+  assert.deepEqual(viewed, ["helper"]);
+});
+
+test("helpers with a failed end, an owner mark, or an owner start are not hidden", async (t) => {
+  t.mock.method(console, "info", () => {});
+  const root = { id: "root", outcome: "succeeded", time: { idle: 100 } };
+  const worker = { id: "worker", parentID: "root", outcome: "succeeded", time: { idle: 90 } };
+  const make = (id, extra = {}) => ({ id, parentID: "worker", outcome: "succeeded", time: { idle: 40, busy: 31, viewed: 0 }, ...extra });
+  const helpers = [
+    make("failed", { outcome: "failed" }),
+    make("kept", { metadata: { "unbound.keepOpen": 40 } }),
+    make("unread", { metadata: { "unbound.unread": 40 } }),
+    make("done", { metadata: { "unbound.done": 40 } }),
+    make("resolved", { metadata: { "unbound.resolved": 40 } }),
+    make("ownerStart", { metadata: { "unbound.ownerStart": "ownerStart" } }),
+    make("ok"),
+  ];
+  const rows = [root, worker, ...helpers], viewed = [];
+  const engine = setupTaskSettlement({ session: { get: async ({ sessionID }) => rows.find(({ id }) => id === sessionID) } }, {
+    page: async (path) => ({ data: path === "/api/session" ? rows : [] }),
+    acknowledgeTask: async (task) => { viewed.push(task.id); task.time.viewed = task.time.idle; return true; },
+  });
+  t.after(() => engine.stop());
+  await engine.catchUp();
+  assert.deepEqual(viewed, ["ok"]);
+});
+
+test("one shared pass reads the active inventory and parent chains once for all waiting tasks", async (t) => {
+  t.mock.method(console, "info", () => {});
+  const root = { id: "root", parentID: null, outcome: "succeeded", time: { idle: 100 } };
+  const rows = [root];
+  const active = {};
+  for (let n = 0; n < 70; n++) {
+    rows.push({ id: "worker" + n, parentID: "root", outcome: "interrupted", time: { idle: 50 } });
+    rows.push({ id: "helper" + n, parentID: "worker" + n, outcome: "succeeded", time: { idle: 40, busy: 31, viewed: 0 } });
+  }
+  for (let n = 0; n < 100; n++) {
+    rows.push({ id: "active" + n, parentID: "root", outcome: "interrupted", time: { idle: 20 } });
+    active["active" + n] = { type: "running" };
+  }
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const activeIds = new Set(["root", ...Object.keys(active)]);
+  let activeReads = 0, jobReads = 0, listReads = 0, acknowledgeCalls = 0, getCalls = 0;
+  const got = new Set();
+  const ctx = { session: {
+    get: async ({ sessionID }) => {
+      getCalls++;
+      if (activeIds.has(sessionID)) got.add(sessionID);
+      return byId.get(sessionID);
+    },
+    list: async () => { listReads++; return { data: [] }; },
+  } };
+  const read = async (path) => {
+    if (path === "/api/session/active") { activeReads++; return active; }
+    if (path.startsWith("/api/experimental/job?")) { jobReads++; return []; }
+    throw new Error("unexpected read " + path);
+  };
+  const engine = setupTaskSettlement(ctx, {
+    page: async (path) => ({ data: path === "/api/session" ? rows : [] }),
+    acknowledgeTask: async (task, options) => {
+      acknowledgeCalls++;
+      await idleTaskTree(ctx, read, task.id, options);
+      return false;
+    },
+  });
+  t.after(() => engine.stop());
+  await engine.catchUp();
+  assert.equal(acknowledgeCalls, 70);
+  assert.equal(activeReads, 1, "one active inventory read shared by all 70 tasks");
+  assert.equal(got.size, 101);
+  assert.equal(getCalls, 171, "each of 100 active sessions, their shared root and 70 worker parents is read once, not 70 times");
+  assert.equal(jobReads, 70);
+  assert.equal(listReads, 70);
+  assert.equal(activeReads + getCalls + jobReads + listReads, 312, "one whole pass reads 312 times instead of 7,280");
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.equal(acknowledgeCalls, 70, "refusals schedule no per-task retry timers");
+});
+
+test("a real read error while clearing a helper is retried and then clears", async (t) => {
+  t.mock.method(console, "info", () => {});
+  t.mock.method(console, "error", () => {});
+  const root = { id: "root", parentID: null, outcome: "succeeded", time: { idle: 120 } };
+  const worker = { id: "worker", parentID: "root", outcome: "interrupted", time: { idle: 100 } };
+  const helper = { id: "helper", parentID: "worker", outcome: "succeeded", time: { idle: 40, busy: 31, viewed: 0 } };
+  const rows = [root, worker, helper];
+  let fail = true, marks = 0;
+  const ctx = { session: { get: async ({ sessionID }) => {
+    if (fail && sessionID === "worker") { fail = false; throw new Error("native read failed"); }
+    return rows.find((row) => row.id === sessionID);
+  } } };
+  const engine = setupTaskSettlement(ctx, {
+    retryDelays: [10, 20],
+    page: async (path) => ({ data: path === "/api/session" ? rows : [] }),
+    acknowledgeTask: async (task) => { marks++; task.time.viewed = task.time.idle; return true; },
+  });
+  t.after(() => engine.stop());
+  await engine.catchUp();
+  assert.equal(marks, 0);
+  const deadline = Date.now() + 1000;
+  while (marks === 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(marks, 1, "the helper clears on the bounded error retry");
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(marks, 1, "no retry remains once the helper is settled");
+});
+
+test("real scheduled reports stay for the owner while a quiet check-in is settled", async (t) => {
+  t.mock.method(console, "info", () => {});
+  const root = { id: "root", outcome: "succeeded", time: { idle: 100 } };
+  const context = { now: "Today", timeZone: "UTC", lastRunAt: "2026-12-27T00:00:00.000Z", conversations: [], alreadyRaised: [], suggestions: { open: [], started: [], dismissed: [] } };
+  const launch = (name, run, text) => ({ type: "synthetic", time: { created: 10 }, text,
+    metadata: { source: "automation", automation: { id: "aut_id", name, run, trigger: "schedule" } } });
+  const checkText = `${CHECK_PROMPT}\n\nRun type: check\n<context>\n${JSON.stringify(context, null, 1)}\n</context>`;
+  const check = (run, words, tools = false) => ({
+    id: `ses_aut_id_${run}`, parentID: "root", agent: "proactive", outcome: "succeeded",
+    time: { idle: 40, busy: 31, viewed: 0 },
+    messages: [
+      launch("Check-in", run, checkText),
+      ...(tools ? [{ type: "assistant", finish: "stop", time: { completed: 20 }, content: [{ type: "tool", name: "execute", state: { status: "completed" } }] }] : []),
+      { type: "assistant", finish: "stop", time: { completed: 30 }, content: [{ type: "text", text: words }] },
+      idle(40),
+    ],
+  });
+  const quiet = check(1, "Nothing to report."), tools = check(2, "Nothing to report.", true), report = check(3, "Reported.");
+  const brief = {
+    id: "ses_aut_brief_1", parentID: "root", agent: "proactive", outcome: "succeeded", time: { idle: 40, busy: 31, viewed: 0 },
+    messages: [launch("Morning brief", 1, "Prepare the morning brief."), final("Reported."), idle(40)],
+  };
+  const rows = [root, quiet, tools, report, brief], viewed = [];
+  const engine = setupTaskSettlement({ session: { get: async ({ sessionID }) => rows.find(({ id }) => id === sessionID) } }, {
+    page: async (path, query) => {
+      if (path === "/api/session") return { data: rows };
+      if (path.startsWith("/api/experimental/automation/")) return { data: {
+        id: "aut_id", sessionID: "root", name: "Check-in",
+        action: { type: "code", code: 'return await tools.unbound_proactive_due({ kind: "check" })' },
+      } };
+      const row = rows.find(({ id }) => id === path.split("/")[3]);
+      return { data: [...row.messages].reverse() };
+    },
+    acknowledgeTask: async (task) => { viewed.push(task.id); task.time.viewed = task.time.idle; return true; },
+  });
+  t.after(() => engine.stop());
+  await engine.catchUp();
+  assert.deepEqual(viewed, ["ses_aut_id_1"]);
 });

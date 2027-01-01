@@ -4,6 +4,7 @@ import assert from "node:assert/strict"
 import { execFileSync, spawn } from "node:child_process"
 import { accessSync, constants, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
+import { createServer as createSecureServer } from "node:https"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
@@ -34,12 +35,17 @@ execFileSync("sh", ["-c", "echo x > a && git init -q . && git add . && git -c us
 // The model does one scripted call per message: the JSON after "CALL".
 const requests = []
 const received = []
+const receivedHTTP = []
 let typedCode
-const fixture = createServer(async (request, response) => {
+const browserOrigin = "https://site.fixture.test"
+const frameOrigin = "https://signin.embedded.test"
+const smsOrigin = "https://sms.fixture.test"
+const handle = async (request, response) => {
   let body = ""
   for await (const part of request) body += part
   if (request.url === "/got") {
-    received.push(JSON.parse(body))
+    const values = request.socket.encrypted ? received : receivedHTTP
+    values.push(JSON.parse(body))
     return response.end()
   }
   if (request.url.startsWith("/composio") || request.url.includes("well-known") || request.url === "/token") return composio(request, response, body)
@@ -47,7 +53,8 @@ const fixture = createServer(async (request, response) => {
     typedCode = body
     return response.end()
   }
-  if (request.url === "/verify") return response.setHeader("content-type", "text/html").end(`<iframe src="http://localhost:${fixture.address().port}/form"></iframe>`)
+  if (request.url === "/verify") return response.setHeader("content-type", "text/html").end(`<iframe src="${frameOrigin}/form"></iframe>`)
+  if (request.url === "/verify-same") return response.setHeader("content-type", "text/html").end(`<iframe src="/form"></iframe>`)
   if (request.url === "/form") return response.setHeader("content-type", "text/html").end(`<input id=sms inputmode=numeric><script>
     sms.oninput = () => fetch("/typed", { method: "POST", body: sms.value })</script>`)
   if (request.method === "GET") {
@@ -71,7 +78,7 @@ const fixture = createServer(async (request, response) => {
     response.write(`data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", model: "m", choices: [{ index: 0, ...choice }] })}\n\n`)
   }
   response.end("data: [DONE]\n\n")
-})
+}
 // Stands in for Composio: a sign-in that OpenCode does and keeps, and Gmail's list. Without `verbose` it shows only the start of a mail.
 const mails = []
 const composioCalls = []
@@ -103,13 +110,21 @@ const composio = (request, response, body) => {
   if (method !== "tools/call" || !(events = !events)) return reply(200, { jsonrpc: "2.0", id, result }, { "mcp-session-id": "one" })
   response.writeHead(200, { "content-type": "text/event-stream" }).end(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id, result })}\n\n`)
 }
+const fixture = createServer(handle)
 await new Promise((resolve) => fixture.listen(0, "127.0.0.1", resolve))
 const origin = `http://127.0.0.1:${fixture.address().port}`
-const page = `${origin}/signup`
+const privateOrigin = `http://private.fixture.test:${fixture.address().port}`
+const keyPath = join(root, "fixture.key")
+const certPath = join(root, "fixture.pem")
+execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+  "-subj", "/CN=fixture.test", "-keyout", keyPath, "-out", certPath], { stdio: "ignore" })
+const web = createSecureServer({ key: readFileSync(keyPath), cert: readFileSync(certPath) }, handle)
+await new Promise((resolve) => web.listen(0, "127.0.0.1", resolve))
+const page = `${browserOrigin}/signup`
 
 // Stands in for 1Password: one vault with one login.
 const items = [{
-  id: "1", category: "Login", title: "Saved", websites: [{ url: origin, autofillBehavior: "ExactDomain" }],
+  id: "1", category: "Login", title: "Saved", websites: [{ url: browserOrigin, autofillBehavior: "ExactDomain" }],
   fields: [
     { id: "username", fieldType: "Text", value: "sam@example.invalid" },
     { id: "password", fieldType: "Concealed", value: saved },
@@ -147,11 +162,14 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   console.log(JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(result) }] } }))
 })`)
 const text = (text, minutes = 0) => writeFileSync(inbox, JSON.stringify([
-  { created_at: new Date(Date.now() - minutes * 60_000).toISOString(), is_from_me: false, text }, ...JSON.parse(readFileSync(inbox, "utf8"))]))
+  { created_at: new Date(Date.now() - minutes * 60_000).toISOString(), is_from_me: false, sender: "74454", text }, ...JSON.parse(readFileSync(inbox, "utf8"))]))
 
 const chromeState = join(root, "server-chrome")
 mkdirSync(chromeState)
-const chrome = spawn(chromium, ["--headless", "--no-sandbox", `--remote-debugging-port=${debugging}`, `--user-data-dir=${root}/chrome`, page], { stdio: "ignore" })
+const chrome = spawn(chromium, ["--headless", "--no-sandbox", "--ignore-certificate-errors", "--no-proxy-server",
+  `--host-resolver-rules=${[browserOrigin, frameOrigin, smsOrigin].map((url) =>
+    `MAP ${new URL(url).host} 127.0.0.1:${web.address().port}`).join(", ")}, MAP private.fixture.test 127.0.0.1, MAP * ~NOTFOUND`,
+  `--remote-debugging-port=${debugging}`, `--user-data-dir=${root}/chrome`, page], { stdio: "ignore" })
 // Tools that fail with whatever is in a file, each in its own way. One can only be called from a script.
 const failing = join(root, "failing")
 mkdirSync(failing)
@@ -238,6 +256,8 @@ try {
     [site("example.com", "Never"), "https://example.com", false],
     [site("http://10.0.0.5:3100"), "http://10.0.0.5:3000", false],
     [site("http://10.0.0.5:3100"), "http://10.0.0.5:3100", true],
+    [site("https://example.com"), "https://example.com:8443", true],
+    [site("https://example.com:443"), "https://example.com:8443", false],
     [site("https://com"), "https://example.com", false],
   ]) assert.equal(belongs(website, at), expected, `${website.url} at ${at}`)
   passed("saved logins only match their own site")
@@ -250,13 +270,35 @@ try {
   // Before 1Password is connected, everything goes to the card.
   await say("fill_password", fill({ kind: "password", account: "sam@example.invalid" }))
   let request = await card()
-  assert.equal(request.site, origin)
+  assert.equal(request.site, browserOrigin)
   assert.equal(request.rootID, session)
   assert.deepEqual(await rpc("answer", { id: request.id, value: typed }), { status: "filled" })
   await done()
   await boxes(([p]) => p === typed, "the typed password in the page")
   assert.deepEqual(await rpc("answer", { id: request.id, value: typed }), { status: "gone" })
   passed("card: typed password reaches the page once")
+
+  await say("fill_password", fill({ kind: "password", ask_owner: true }))
+  request = await card()
+  const targets = await (await fetch(`http://127.0.0.1:${debugging}/json`)).json()
+  const debuggerSocket = new WebSocket(targets.find(({ url }) => url === page).webSocketDebuggerUrl)
+  try {
+    await new Promise((resolve, reject) => { debuggerSocket.onopen = resolve; debuggerSocket.onerror = reject })
+    const reply = new Promise((resolve) => { debuggerSocket.onmessage = ({ data }) => resolve(JSON.parse(data)) })
+    debuggerSocket.send(JSON.stringify({ id: 1, method: "Page.reload" }))
+    assert.equal((await reply).error, undefined)
+    await boxes(([p]) => p === "", "the replacement page at the same address")
+  } finally {
+    debuggerSocket.close()
+  }
+  assert.deepEqual(await rpc("answer", { id: request.id, value: typed }), {
+    status: "failed", message: "The page changed. Inspect it and call again.",
+  })
+  await done()
+  assert.deepEqual((await rpc("pending")).items, [])
+  assert.match(await history(), /The page changed\. Inspect it and call again\./)
+  assert.equal(received.at(-1)[0], "")
+  passed("a reload closes the old card without filling the replacement")
 
   // OpenCode loads the plugin once for each project's folder.
   await until("the plugin in the other project", () => rpc("pending", {}, other))
@@ -337,26 +379,27 @@ try {
   passed("a saved password isn't typed while the owner has taken over Chrome")
 
   // A texted code goes into a form from another site, embedded in the page.
-  const verify = `${origin}/verify`
+  const verify = `${browserOrigin}/verify`
   await fetch(`http://127.0.0.1:${debugging}/json/new?${verify}`, { method: "PUT" })
   const askCode = () => say("fill_password", fill({ kind: "code", tab: verify, selectors: ["#sms"] }))
-  text("Localhost: 111222 is your verification code.", 30)
-  text("Your Elsewhere verification code is 333444.")
+  text("signin.embedded.test: 111222 is your verification code.", 30)
+  text("Your verification code is 333444.")
+  text("Your code is 555666.\n\n@site.fixture.test #555666")
   await askCode()
   await sleep(2000)
   assert.equal(typedCode, undefined)
-  text(`Localhost: ${texts[0]} is your verification code.`)
+  text(`Your code is ${texts[0]}.\n\n@fixture.test #${texts[0]} @embedded.test`)
   await done()
   await quiet()
   await until("the texted code in the embedded form", () => typedCode === texts[0])
-  assert.match(await history(), /The code sent to the owner is filled in at localhost/)
+  assert.match(await history(), /The code sent to the owner is filled in at signin\.embedded\.test/)
   passed("a texted code goes into an embedded form, without asking")
 
   await askCode()
   request = await card()
-  assert.equal(request.site, verify.replace("127.0.0.1", "localhost").replace("/verify", ""))
+  assert.equal(request.site, frameOrigin)
   assert.equal(typedCode, texts[0])
-  text(`Localhost: ${texts[1]} is your verification code.`)
+  text(`signin.embedded.test: ${texts[1]} is your verification code.`)
   await done()
   await quiet()
   await until("the second code", () => typedCode === texts[1])
@@ -365,6 +408,36 @@ try {
   await done()
   await until("the owner's code", () => typedCode === texts[2])
   passed("a used code isn't tried again; the card waits beside the search and either can answer")
+
+  // The same unnamed text works in the tab's top document, but two fresh candidates leave it to the owner.
+  const smsTab = `${smsOrigin}/form`
+  await fetch(`http://127.0.0.1:${debugging}/json/new?${smsTab}`, { method: "PUT" })
+  const askSms = () => say("fill_password", fill({ kind: "code", tab: smsTab, selectors: ["#sms"] }))
+  writeFileSync(inbox, "[]")
+  text("Your code is 827461. If you didn't request this, ignore this message.")
+  await askSms()
+  await until("the generic text in the top-level form", () => typedCode === "827461")
+  await done()
+  await quiet()
+  text("Your code is 679018.")
+  text("Your code is 243157.")
+  await askSms()
+  request = await card()
+  assert.equal(request.site, smsOrigin)
+  assert.equal(typedCode, "827461")
+  await rpc("decline", { id: request.id })
+  await done()
+  passed("one fresh unnamed text fills the top-level form; different fresh codes leave the card")
+
+  const sameOriginTab = `${smsOrigin}/verify-same`
+  await fetch(`http://127.0.0.1:${debugging}/json/new?${sameOriginTab}`, { method: "PUT" })
+  writeFileSync(inbox, "[]")
+  text("Your code is 381704.")
+  await say("fill_password", fill({ kind: "code", tab: sameOriginTab, selectors: ["#sms"] }))
+  await until("the generic text in the same-origin frame", () => typedCode === "381704")
+  await done()
+  await quiet()
+  passed("one fresh unnamed text fills a frame with the top page's exact origin")
 
   // Mail isn't signed in up to here, and texts worked all the same.
   assert.deepEqual(composioCalls, [])
@@ -378,7 +451,7 @@ try {
   const mail = (sender, messageText) => mails.unshift({ messageId: crypto.randomUUID(), sender, subject: "Your sign-in", messageTimestamp: new Date().toISOString().replace(/\.\d+/, ""), messageText })
   await sleep(1100)
   mail("Elsewhere <no-reply@elsewhere.invalid>", "Your verification code is 222333")
-  mail("Localhost <no-reply@localhost.invalid>", `<style>p { color: #334455 }</style><p>Hello, and thank you for being with us today.</p><p>Your verification code is</p><h1>${mailed[0]}</h1><p>Example, PO Box 94103</p>`)
+  mail("Embedded <no-reply@mailer.invalid>", `<style>p { color: #334455 }</style><p>Hello, and thank you for being with us today.</p><p>Your verification code is</p><h1>${mailed[0]}</h1><p>Example, PO Box 94103</p>`)
   await askCode()
   await done()
   await quiet()
@@ -388,7 +461,7 @@ try {
   grants.push("ended")
   await askCode()
   await sleep(1500)
-  mail("Localhost <no-reply@localhost.invalid>", `Your code: ${mailed[1]}`)
+  mail("Fixture <no-reply@signin.embedded.test>", `Your code: ${mailed[1]}`)
   await done()
   await quiet()
   await until("the code with letters", () => typedCode === mailed[1])
@@ -428,8 +501,25 @@ try {
   await done()
   passed("asks which account, and can still ask the owner")
 
+  const httpTab = `${privateOrigin}/signup`
+  await fetch(`http://127.0.0.1:${debugging}/json/new?${httpTab}`, { method: "PUT" })
+  await until("the private HTTP fixture", () => receivedHTTP.length)
+  const httpAccount = "http@example.invalid"
+  await say("fill_password", fill({ kind: "new_password", tab: httpTab, account: httpAccount }))
+  await done()
+  await quiet()
+  const httpLogin = items.find(({ websites }) => websites.some(({ url }) => url === privateOrigin))
+  const madeHTTP = httpLogin?.fields.find(({ id }) => id === "password")?.value
+  assert.ok(madeHTTP)
+  await until("a newly saved HTTP password", () => receivedHTTP.at(-1)?.[0] === madeHTTP)
+  await say("fill_password", fill({ kind: "password", tab: httpTab, selectors: ["#p2"], account: httpAccount }))
+  await done()
+  await quiet()
+  await until("the saved password reused on the exact HTTP origin", () => receivedHTTP.at(-1)?.[1] === madeHTTP)
+  passed("creates and reuses a saved login on its exact private HTTP origin")
+
   // Read every value back through a tool, as a careless model could.
-  const values = [typed, saved, made, key]
+  const values = [typed, saved, made, madeHTTP, key]
   const file = join(root, "leak.txt")
   writeFileSync(file, values.flatMap((value) => [value, encodeURIComponent(value), JSON.stringify(value), Buffer.from(value).toString("base64")]).join("\n"))
   await say("read", { path: file })

@@ -5,12 +5,13 @@ import { alertText, isRoutine } from "./news.mjs";
 
 const time = (message) => message?.time?.created;
 const scheduled = (task) => task.id.startsWith("ses_aut_");
+const ownerStarted = (task) => task?.metadata?.["unbound.ownerStart"] === task?.id;
 const notSet = (task, idle) => !["unbound.keepOpen", "unbound.unread", "unbound.done", "unbound.resolved"]
   .some((key) => task.metadata?.[key] >= idle);
 
 export function reviewable(task) {
   const idle = task?.time?.idle;
-  return Boolean(task?.parentID && task.outcome === "succeeded" && idle > 0 && !task.time.archived && !task.revert
+  return Boolean(task?.parentID && !ownerStarted(task) && task.outcome === "succeeded" && idle > 0 && !task.time.archived && !task.revert
     && !task.time.suspended && !task.time.compacting && (task.time.busy ?? 0) <= idle && (task.time.viewed ?? 0) < idle && notSet(task, idle));
 }
 
@@ -193,34 +194,220 @@ async function history(page, id, since, priorEnds = 1) {
   return { messages: messages.reverse(), complete: false };
 }
 
-export function setupTaskSettlement(ctx, { page, acknowledgeTask, state = {}, onSettled = async () => {}, quietLines = false }) {
+export function setupTaskSettlement(ctx, {
+  page, acknowledgeTask, state = {}, onSettled = async () => {}, quietLines = false,
+  retryDelays = [1_000, 5_000, 30_000], sweepMs = 10 * 60_000,
+}) {
   const parents = state.parents ??= new Map();
-  function note(task) {
-    if (!task?.parentID) return;
-    const group = parents.get(task.parentID) ?? new Map();
-    if (reviewable(task)) { group.set(task.id, task.time.idle); parents.set(task.parentID, group); }
-    else { group.delete(task.id); if (!group.size) parents.delete(task.parentID); }
-  }
+  const waiting = new Map();
   const get = (id) => ctx.session.get({ sessionID: id });
-  async function mark(task, reason) {
-    if (!await acknowledgeTask(task, { allowRecordedWork: reason !== "scheduled" })) return false;
+  let chain = Promise.resolve();
+  let stopped = false;
+  let errorTimer = null, sweepTimer = null;
+
+  const enqueue = (work) => {
+    const next = chain.then(() => stopped ? undefined : work());
+    chain = next.then(() => {}, () => {});
+    return next;
+  };
+
+  const clearSweepTimer = () => {
+    if (sweepTimer) clearTimeout(sweepTimer);
+    sweepTimer = null;
+  };
+  const ensureSweepTimer = () => {
+    if (stopped || sweepTimer || !waiting.size || !(sweepMs > 0)) return;
+    sweepTimer = setTimeout(() => {
+      sweepTimer = null;
+      if (stopped || !waiting.size) return;
+      const keys = [...waiting.keys()];
+      void enqueue(() => runBatch(keys)).finally(() => {
+        if (!stopped && waiting.size) ensureSweepTimer();
+      });
+    }, sweepMs);
+    sweepTimer.unref?.();
+  };
+  const scheduleErrorTimer = () => {
+    if (errorTimer) { clearTimeout(errorTimer); errorTimer = null; }
+    if (stopped) return;
+    let earliest = Infinity;
+    for (const entry of waiting.values()) if (entry.retryAt > 0 && entry.retryAt < earliest) earliest = entry.retryAt;
+    if (!Number.isFinite(earliest)) return;
+    errorTimer = setTimeout(() => {
+      errorTimer = null;
+      if (stopped) return;
+      const now = Date.now(), keys = [];
+      for (const [key, entry] of waiting) {
+        if (entry.retryAt > 0 && entry.retryAt <= now) { entry.retryAt = 0; keys.push(key); }
+      }
+      if (!keys.length) { scheduleErrorTimer(); return; }
+      void enqueue(() => runBatch(keys)).finally(() => scheduleErrorTimer());
+    }, Math.max(0, earliest - Date.now()));
+    errorTimer.unref?.();
+  };
+  const wait = (key, run) => {
+    let entry = waiting.get(key);
+    if (!entry) {
+      entry = { run, attempts: 0, retryAt: 0 };
+      waiting.set(key, entry);
+    } else if (run) entry.run = run;
+    ensureSweepTimer();
+    return entry;
+  };
+  const unwait = (key) => {
+    waiting.delete(key);
+    if (!waiting.size) clearSweepTimer();
+    scheduleErrorTimer();
+  };
+  const recordError = (key) => {
+    const entry = waiting.get(key);
+    if (!entry) return;
+    if (entry.attempts < retryDelays.length) {
+      const delay = retryDelays[entry.attempts];
+      entry.attempts++;
+      entry.retryAt = Date.now() + delay;
+    } else {
+      entry.attempts++;
+      entry.retryAt = 0;
+    }
+    scheduleErrorTimer();
+  };
+  const resetErrors = (key) => {
+    const entry = waiting.get(key);
+    if (!entry) return;
+    entry.attempts = 0;
+    entry.retryAt = 0;
+  };
+  const immediate = async (key, work) => {
+    try {
+      const result = await work();
+      resetErrors(key);
+      return result;
+    } catch (error) {
+      recordError(key);
+      throw error;
+    }
+  };
+  const runBatch = async (keys, pass = {}) => {
+    for (const key of keys) {
+      if (stopped) return;
+      const entry = waiting.get(key);
+      if (!entry) continue;
+      try {
+        await entry.run(pass);
+        resetErrors(key);
+      } catch (error) {
+        console.error("unbound updates:", error?.message ?? error);
+        recordError(key);
+      }
+    }
+    scheduleErrorTimer();
+  };
+  // Parent chains are read once per shared pass, matching idleTaskTree's cache.
+  const loadParent = (id, pass) => {
+    const cache = pass ? (pass.parents ??= new Map()) : new Map();
+    if (!cache.has(id)) cache.set(id, (async () => {
+      const row = await get(id);
+      return row?.id === id ? (row.parentID ?? null) : false;
+    })());
+    return cache.get(id);
+  };
+  const isHelper = async (task, pass) => {
+    if (!task?.parentID) return false;
+    const parentID = await loadParent(task.parentID, pass);
+    return typeof parentID === "string" && parentID.length > 0;
+  };
+  const mark = async (task, reason, pass) => {
+    if (!await acknowledgeTask(task, { allowRecordedWork: reason !== "scheduled", pass })) return false;
     await onSettled(task, reason);
     return true;
-  }
-  async function checkScheduled(task) {
-    if (!reviewable(task)) return false;
+  };
+
+  const checkScheduledCore = async (task, pass) => {
+    const key = "task:" + task.id;
+    if (!reviewable(task)) { unwait(key); return false; }
     const { messages } = await history(page, task.id, task.time.idle);
-    if (scheduledQuiet(task, messages, undefined, quietLines)) return mark(task, "scheduled");
-    const native = messages.find(({ type, metadata }) => type === "synthetic" && metadata?.source === "automation")?.metadata.automation;
-    if (task.agent !== "proactive" || native?.name !== "Check-in" || !native.id) return false;
-    const directory = task.location?.directory;
-    const automation = (await page(`/api/experimental/automation/${encodeURIComponent(native.id)}`,
-      directory ? { "location[directory]": directory } : undefined))?.data;
-    return scheduledQuiet(task, messages, automation, quietLines) && await mark(task, "scheduled");
-  }
-  async function succeeded(parent, counts) {
+    let quiet = scheduledQuiet(task, messages, undefined, quietLines);
+    if (!quiet) {
+      const native = messages.find(({ type, metadata }) => type === "synthetic" && metadata?.source === "automation")?.metadata.automation;
+      if (task.agent !== "proactive" || native?.name !== "Check-in" || !native.id) { unwait(key); return false; }
+      const directory = task.location?.directory;
+      const automation = (await page(`/api/experimental/automation/${encodeURIComponent(native.id)}`,
+        directory ? { "location[directory]": directory } : undefined))?.data;
+      quiet = scheduledQuiet(task, messages, automation, quietLines);
+    }
+    if (!quiet) { unwait(key); return false; }
+    if (await mark(task, "scheduled", pass)) { unwait(key); return true; }
+    return false;
+  };
+  const retryTask = async (taskID, pass) => {
+    const key = "task:" + taskID;
+    const task = await get(taskID);
+    if (!task || !task.parentID || !reviewable(task)) { unwait(key); return; }
+    if (scheduled(task)) { await checkScheduledCore(task, pass); return; }
+    if (await isHelper(task, pass)) {
+      if (await mark(task, "helper", pass)) unwait(key);
+      return;
+    }
+    // A real read error can happen before a direct child is grouped under its parent.
+    unwait(key);
+    const target = parents.get(task.parentID) ?? new Map();
+    target.set(task.id, task.time.idle);
+    parents.set(task.parentID, target);
+    const pkey = "parent:" + task.parentID;
+    wait(pkey, (p) => retryParent(task.parentID, p));
+    return immediate(pkey, async () => {
+      const parent = await get(task.parentID);
+      if (!parent) { unwait(pkey); return; }
+      await succeededLocked(parent, undefined, pass);
+    });
+  };
+  const checkScheduled = (task, { pass } = {}) => enqueue(() => {
+    const key = "task:" + task.id;
+    wait(key, (p) => retryTask(task.id, p));
+    return immediate(key, () => checkScheduledCore(task, pass ?? {}));
+  });
+
+  const noteLocked = async (task, pass) => {
+    if (!task?.parentID) return false;
+    const key = "task:" + task.id;
+    const group = parents.get(task.parentID);
+    if (group) {
+      group.delete(task.id);
+      if (!group.size) { parents.delete(task.parentID); unwait("parent:" + task.parentID); }
+    }
+    if (!reviewable(task)) { unwait(key); return false; }
+    if (scheduled(task)) return false;
+    let helper;
+    try { helper = await isHelper(task, pass); }
+    catch (error) {
+      wait(key, (p) => retryTask(task.id, p));
+      recordError(key);
+      throw error;
+    }
+    if (helper) {
+      wait(key, (p) => retryTask(task.id, p));
+      return immediate(key, async () => {
+        const ok = await mark(task, "helper", pass);
+        if (ok) unwait(key);
+        return ok;
+      });
+    }
+    const target = parents.get(task.parentID) ?? new Map();
+    target.set(task.id, task.time.idle);
+    parents.set(task.parentID, target);
+    wait("parent:" + task.parentID, (p) => retryParent(task.parentID, p));
+    return false;
+  };
+  const note = (task, { pass } = {}) => enqueue(() => noteLocked(task, pass ?? {}));
+
+  async function succeededLocked(parent, counts, pass) {
+    const key = "parent:" + parent.id;
     const group = parents.get(parent.id);
-    if (!group?.size || parent.time?.archived || parent.revert) return;
+    if (!group?.size || parent.time?.archived || parent.revert) {
+      if (!group?.size) { parents.delete(parent.id); unwait(key); }
+      return;
+    }
     const ending = parent.time?.idle;
     if (![...group.values()].some((idle) => idle <= ending)) return;
     const oldest = Math.min(...group.values());
@@ -233,12 +420,13 @@ export function setupTaskSettlement(ctx, { page, acknowledgeTask, state = {}, on
       if (!reported.has(id)) reported.set(id, []);
       reported.get(id).push(row);
     }
-    for (const [id, expected] of group) {
+    let failed;
+    for (const [id, expected] of [...group]) {
       if (expected > ending) continue;
       try {
         const task = await get(id);
-        if (!reviewable(task) || task.parentID !== parent.id) { group.delete(id); continue; }
-        if (task.time.idle !== expected) { note(task); continue; }
+        if (!reviewable(task) || task.parentID !== parent.id) { group.delete(id); unwait("task:" + id); continue; }
+        if (task.time.idle !== expected) { await noteLocked(task, pass); continue; }
         const reports = (reported.get(id) ?? []).filter((row) => time(row) >= expected);
         if (!reports.length) {
           if (covered && group.get(id) === expected) group.delete(id);
@@ -253,18 +441,34 @@ export function setupTaskSettlement(ctx, { page, acknowledgeTask, state = {}, on
             reason = settlementReason(task, messages, child.messages, child);
           }
         }
-        if (reason && await mark(task, reason)) {
+        if (reason && await mark(task, reason, pass)) {
           if (counts) counts.viewed++;
           if (group.get(id) === expected) group.delete(id);
         }
-      } catch {
-        if (counts) counts.errors++;
+      } catch (error) {
+        failed ??= error;
         console.error("unbound updates: could not check task ending", id);
       }
     }
-    if (!group.size) parents.delete(parent.id);
+    if (!group.size) { parents.delete(parent.id); unwait(key); }
+    else wait(key, (p) => retryParent(parent.id, p));
+    if (failed) throw failed;
   }
-  async function catchUp({ afterTakeover = false } = {}) {
+  const retryParent = async (parentID, pass) => {
+    const key = "parent:" + parentID;
+    const group = parents.get(parentID);
+    if (!group?.size) { parents.delete(parentID); unwait(key); return; }
+    const parent = await get(parentID);
+    if (!parent) { unwait(key); return; }
+    await succeededLocked(parent, undefined, pass);
+  };
+  const succeeded = (parent, counts, { pass } = {}) => enqueue(() => {
+    const key = "parent:" + parent.id;
+    wait(key, (p) => retryParent(parent.id, p));
+    return immediate(key, () => succeededLocked(parent, counts, pass ?? {}));
+  });
+
+  const catchUp = ({ afterTakeover = false } = {}) => {
     if (state.scanning) {
       // A result may have arrived after the old snapshot passed its page, while
       // no new listener was watching. Coalesce handoffs into one follow-up.
@@ -287,20 +491,29 @@ export function setupTaskSettlement(ctx, { page, acknowledgeTask, state = {}, on
         if (cursor && used.has(cursor)) throw new Error("repeated native session cursor");
         if (cursor) used.add(cursor);
       } while (cursor);
+      // One shared pass reads the active inventory and parent chains once for all
+      // waiting tasks in this scan.
+      const pass = {};
       for (const row of rows.values()) if (reviewable(row)) {
         counts.candidates++;
         if (scheduled(row)) {
-          try { if (await checkScheduled(row)) counts.viewed++; }
+          try { if (await checkScheduled(row, { pass })) counts.viewed++; }
           catch {
             counts.errors++;
             console.error("unbound updates: could not check scheduled task", row.id);
           }
-        } else note(row);
+        } else {
+          try { if (await note(row, { pass })) counts.viewed++; }
+          catch {
+            counts.errors++;
+            console.error("unbound updates: could not check task ending", row.id);
+          }
+        }
       }
-      for (const id of parents.keys()) {
+      for (const id of [...parents.keys()]) {
         const row = rows.get(id);
         if (!row) continue;
-        try { await succeeded(row, counts); }
+        try { await succeeded(row, counts, { pass }); }
         catch {
           counts.errors++;
           console.error("unbound updates: could not reconcile completed tasks", id);
@@ -322,22 +535,76 @@ export function setupTaskSettlement(ctx, { page, acknowledgeTask, state = {}, on
         }
       });
     return state.inventory;
-  }
+  };
+
   return {
     note, succeeded, checkScheduled, catchUp,
     async cardAnswered(id) {
       if (!id) return;
-      const task = await get(id);
-      if (!reviewable(task)) return;
-      if (scheduled(task)) return checkScheduled(task);
-      if (parents.get(task.parentID)?.has(id)) await succeeded(await get(task.parentID));
+      return enqueue(async () => {
+        const task = await get(id);
+        const key = "task:" + id;
+        if (!reviewable(task)) { unwait(key); return; }
+        if (scheduled(task)) {
+          wait(key, (p) => retryTask(id, p));
+          return immediate(key, () => checkScheduledCore(task, {}));
+        }
+        if (await isHelper(task, {})) {
+          wait(key, (p) => retryTask(id, p));
+          return immediate(key, async () => {
+            const ok = await mark(task, "helper", {});
+            if (ok) unwait(key);
+            return ok;
+          });
+        }
+        if (parents.get(task.parentID)?.has(id)) {
+          const parent = await get(task.parentID);
+          if (!parent) return;
+          const pkey = "parent:" + parent.id;
+          wait(pkey, (p) => retryParent(parent.id, p));
+          return immediate(pkey, () => succeededLocked(parent, undefined, {}));
+        }
+      });
+    },
+    async wake(sessionID) {
+      if (!sessionID) return;
+      const ancestors = new Set();
+      let current = sessionID;
+      for (let depth = 0; current && depth < 64 && !ancestors.has(current); depth++) {
+        ancestors.add(current);
+        const row = await get(current).catch(() => undefined);
+        current = row?.id === current ? row.parentID : undefined;
+      }
+      const keys = [];
+      for (const key of waiting.keys()) {
+        if (key.startsWith("task:")) {
+          if (ancestors.has(key.slice(5))) keys.push(key);
+        } else if (key.startsWith("parent:")) {
+          const group = parents.get(key.slice(7));
+          if (group && [...group.keys()].some((id) => ancestors.has(id))) keys.push(key);
+        }
+      }
+      if (!keys.length) return;
+      await enqueue(() => runBatch(keys, {}));
     },
     forget(id) {
+      const taskKey = "task:" + id, parentKey = "parent:" + id;
+      waiting.delete(taskKey);
+      waiting.delete(parentKey);
       parents.delete(id);
       for (const [parent, group] of parents) {
         group.delete(id);
-        if (!group.size) parents.delete(parent);
+        if (!group.size) { parents.delete(parent); waiting.delete("parent:" + parent); }
       }
+      if (!waiting.size) clearSweepTimer();
+      scheduleErrorTimer();
+    },
+    stop() {
+      stopped = true;
+      clearSweepTimer();
+      if (errorTimer) clearTimeout(errorTimer);
+      errorTimer = null;
+      waiting.clear();
     },
   };
 }

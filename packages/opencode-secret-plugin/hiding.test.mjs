@@ -9,7 +9,7 @@ import { hide } from "./hide.mjs"
 import { shared } from "./shared.mjs"
 
 const value = "Made-Up-Pw-7731!"
-const page = "http://127.0.0.1:1/x"
+const page = "https://site.invalid/x"
 
 /** A fresh copy of the plugin, as after OpenCode starts. `actions` answer for the service; without them it isn't running. */
 let copies = 0
@@ -85,7 +85,7 @@ test("results are checked while a saved password is being typed", async (t) => {
   const { after, tools } = await load(t, {
     hiding: () => ({ hiding: false }),
     redact,
-    fill: async () => (typing.resolve(), await finished.promise, { status: "choose", accounts: ["sam"] }),
+    fillBound: async () => (typing.resolve(), await finished.promise, { status: "choose", accounts: ["sam"] }),
   })
   // The page itself isn't needed: only the call to the service matters.
   const real = globalThis.fetch
@@ -95,7 +95,7 @@ test("results are checked while a saved password is being typed", async (t) => {
     static OPEN = 1
     readyState = 1
     constructor() { queueMicrotask(() => this.onopen()) }
-    send(text) { queueMicrotask(() => this.onmessage({ data: JSON.stringify({ id: JSON.parse(text).id, result: { frameTree: { frame: { id: "main" } }, result: { value: { origin: "http://127.0.0.1:1" } } } }) })) }
+    send(text) { queueMicrotask(() => this.onmessage({ data: JSON.stringify({ id: JSON.parse(text).id, result: { frameTree: { frame: { id: "main", loaderId: "one", url: page, securityOrigin: new URL(page).origin } }, result: { objectId: "fake", value: {} } } }) })) }
     close() {}
   }
   t.after(() => ((globalThis.fetch = real), (globalThis.WebSocket = WebSocketBefore)))
@@ -226,7 +226,7 @@ test("long conversations are sent in parts", async (t) => {
 
 test("a page error from the passwords service is reported instead of asking the owner again", async (t) => {
   const { tools, calls } = await load(t, {
-    fill: async () => ({ status: "page_error", message: "The page changed to another site." }),
+    fillBound: async () => ({ status: "page_error", message: "The page changed to another site." }),
   })
   const real = globalThis.fetch
   globalThis.fetch = async () => ({ json: async () => [{ type: "page", url: page, webSocketDebuggerUrl: "ws://made-up" }] })
@@ -235,7 +235,7 @@ test("a page error from the passwords service is reported instead of asking the 
     static OPEN = 1
     readyState = 1
     constructor() { queueMicrotask(() => this.onopen()) }
-    send(text) { queueMicrotask(() => this.onmessage({ data: JSON.stringify({ id: JSON.parse(text).id, result: { frameTree: { frame: { id: "main" } }, result: { value: { origin: "http://127.0.0.1:1" } } } }) })) }
+    send(text) { queueMicrotask(() => this.onmessage({ data: JSON.stringify({ id: JSON.parse(text).id, result: { frameTree: { frame: { id: "main", loaderId: "one", url: page, securityOrigin: new URL(page).origin } }, result: { objectId: "fake", value: {} } } }) })) }
     close() {}
   }
   t.after(() => ((globalThis.fetch = real), (globalThis.WebSocket = WebSocketBefore)))
@@ -252,5 +252,5 @@ test("a page error from the passwords service is reported instead of asking the 
   ])
   assert.match(outcome.error?.message ?? "", /The page changed to another site\./)
   assert.equal(shared.pending.size, 0)
-  assert.deepEqual(calls.map(([name]) => name), ["fill"])
+  assert.deepEqual(calls.map(([name]) => name), ["fillBound"])
 })

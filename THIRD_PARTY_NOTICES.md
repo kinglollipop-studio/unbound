@@ -40,6 +40,9 @@ This inventory covers the exact packages and source in this export and the ready
 <!-- notice: livekit-webrtc | 150.7871.10 | resolved -->
 The prebuilt LiveKitWebRTC xcframework is pinned by `apple/UnboundApp/Package.resolved` to `150.7871.10` (revision `0aeab84526aa1ab982ecf67378a3b4ef967b8fbe`). Its complete notice set is shipped with the app and this source at [`apple/UnboundApp/Resources/LiveKitWebRTC-THIRD_PARTY_NOTICES.txt`](apple/UnboundApp/Resources/LiveKitWebRTC-THIRD_PARTY_NOTICES.txt) (also copied into the app bundle as a resource). It reproduces the package MIT license, WebRTC LICENSE, PATENTS, AUTHORS and NOTICE, and the licenses of the linked third-party libraries; the legacy `LiveKitWebRTC-LICENSE.txt` resource remains alongside it.
 
+<!-- notice: tldts | 7.6.10 | resolved -->
+[MIT notice](packages/opencode-secret-plugin/package-lock.json) for the `tldts` and `tldts-core` packages bundled by the optional Secret plugin installer. The license text is reproduced below.
+
 <!-- notice: xterm | 6.0.0 | resolved -->
 [Pinned source](https://github.com/xtermjs/xterm.js/blob/f447274f430fd22513f6adbf9862d19524471c04/LICENSE). Original notices below; see the component inventory.
 
@@ -62,6 +65,7 @@ The prebuilt LiveKitWebRTC xcframework is pinned by `apple/UnboundApp/Package.re
 | `openfilm` | `0.1.0` | AGPL-3.0-only | **resolved** | `packages/opencode-openfilm-plugin/LICENSE` |
 | `help` | `0.1.15` | AGPL-3.0-only | **resolved** | `packages/opencode-help-plugin/LICENSE` |
 | `livekit-webrtc` | `150.7871.10` | MIT (package) plus WebRTC BSD-3-Clause and linked third-party notices | **resolved** | `apple/UnboundApp/Resources/LiveKitWebRTC-THIRD_PARTY_NOTICES.txt` |
+| `tldts` | `7.6.10` | MIT | **resolved** | [npm package](https://www.npmjs.com/package/tldts/v/7.6.10) |
 | `xterm` | `6.0.0` | MIT | **resolved** | [Pinned upstream](https://github.com/xtermjs/xterm.js/blob/f447274f430fd22513f6adbf9862d19524471c04/LICENSE) |
 | `xterm-addon-fit` | `0.11.0` | MIT | **resolved** | [Pinned upstream](https://github.com/xtermjs/xterm.js/blob/f447274f430fd22513f6adbf9862d19524471c04/addons/addon-fit/LICENSE) |
 | `opencode` (ready-made Mac app helper) | `2.7.0` | MIT | **resolved** | [OpenCode v2.7.0 LICENSE](https://github.com/anomalyco/opencode/blob/v2.7.0/LICENSE), bundled as `Contents/Resources/OpenCode-LICENSE.txt` |
@@ -80,6 +84,27 @@ The prebuilt LiveKitWebRTC framework is fetched as a pinned Swift package depend
 ## Original texts
 
 Each block preserves the official file text. The SHA-256 records the original bytes, before Markdown framing.
+
+### tldts 7.6.10 — LICENSE
+<a id="notice-tldts"></a>
+
+[MIT](https://www.npmjs.com/package/tldts/v/7.6.10) · `c64182d48160db948b6aa97a984f1a32974ce4d2053900361264cd33853796cb`
+
+```text
+Copyright (c) 2017 Thomas Parisot, 2018 Rémi Berson
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+associated documentation files (the "Software"), to deal in the Software without restriction,
+including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+ WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
 
 ### xterm.js 6.0.0 — LICENSE
 <a id="notice-xterm"></a>
