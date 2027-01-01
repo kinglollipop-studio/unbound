@@ -196,6 +196,8 @@ final class OCServerSelection {
     @ObservationIgnored private var redeeming = false
     private(set) var servers: [URL]
     let setupChecklist: OCSetupChecklistVisit
+    /// The first-open tutorial's own progress on this device.
+    let learn: OCLearnVisit
     /// What each saved server called itself, and when this device last used it.
     private(set) var known: [String: Known]
     var error: String?
@@ -251,9 +253,10 @@ final class OCServerSelection {
         settingUp = savedSettingUp
         servers = savedServers
         known = savedKnown
-        setupChecklist = OCSetupChecklistVisit(defaults: defaults,
-                                               alreadyPaired: !savedServers.isEmpty || !savedKnown.isEmpty
-                                                   || (last == Self.localID && !savedSettingUp))
+        let alreadyPaired = !savedServers.isEmpty || !savedKnown.isEmpty
+            || (last == Self.localID && !savedSettingUp)
+        setupChecklist = OCSetupChecklistVisit(defaults: defaults, alreadyPaired: alreadyPaired)
+        learn = OCLearnVisit(defaults: defaults, alreadyPaired: alreadyPaired)
         opening = savedServer != nil
     }
     var selectedKey: String? {

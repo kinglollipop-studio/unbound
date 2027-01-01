@@ -59,6 +59,11 @@ public final class OCNotificationDelegate: NSObject, UIApplicationDelegate, UNUs
     static var hasPendingNavigation: Bool { OCNotificationState.shared.tap != nil }
     public override init() { super.init() }
 
+    /// Turns alerts on for a workspace through the app's own enrollment path.
+    static func enableAlerts(api: OCAPI) async {
+        await OCNotificationState.shared.perform(.enable, api: api)
+    }
+
     public func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
@@ -98,7 +103,9 @@ public final class OCNotificationDelegate: NSObject, UIApplicationDelegate, UNUs
             ? OCPushEnvelope(userInfo: request.content.userInfo) : nil
         Task { @MainActor in
             guard let envelope else { return completionHandler([]) }
-            completionHandler(await OCNotificationState.shared.present(envelope))
+            let options = await OCNotificationState.shared.present(envelope)
+            if !options.isEmpty { OCLearnAlertEvidence.record(tap: false) }
+            completionHandler(options)
         }
     }
 
@@ -112,7 +119,10 @@ public final class OCNotificationDelegate: NSObject, UIApplicationDelegate, UNUs
             && request.trigger is UNPushNotificationTrigger
             ? OCPushEnvelope(userInfo: request.content.userInfo) : nil
         Task { @MainActor in
-            if let envelope { OCNotificationState.shared.receiveTap(envelope, requestID: requestID) }
+            if let envelope {
+                OCLearnAlertEvidence.record(tap: true)
+                OCNotificationState.shared.receiveTap(envelope, requestID: requestID)
+            }
             completionHandler()
         }
     }

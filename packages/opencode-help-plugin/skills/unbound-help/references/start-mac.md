@@ -11,8 +11,8 @@ You need: Apple silicon Mac (documented release route), macOS 27 or later, intac
 ## Steps
 - Download the official Mac build (extract the ZIP) when its public download link is available, move **Unbound** to **Applications**, and open it.
 - On **Welcome to Unbound**, click **Get started** (the big button; **Run on this Mac** is the button in the server chooser, not this screen).
-- Unbound starts its bundled server and shows **Sign in to your AI**.
-- Choose **ChatGPT** → **Sign in**, **Claude** → **Sign in** (or **Install and sign in** / **Update and sign in** if Claude Code needs it), or **Use a different provider** and finish that provider's method.
+- Unbound starts its bundled server and shows **Choose your AI**.
+- Choose **ChatGPT** → **Sign in**, **Claude** → **Sign in** (or **Install and sign in** / **Update and sign in** if Claude Code needs it), or **Use a different provider** and finish that provider's method. Or connect a local runtime such as Ollama, LM Studio or oMLX under **Model providers** if you already run one on the computer.
 - Return and click **Continue**; if there is no chat yet, Unbound creates **General**.
 - Type a short prompt (for example, “Reply with: first-day check complete.”) and wait for a reply.
 

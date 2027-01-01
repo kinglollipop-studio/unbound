@@ -1,9 +1,9 @@
 {
   "skill": "unbound-help",
   "package": "@unbound/opencode-help",
-  "packageVersion": "0.1.15",
+  "packageVersion": "0.1.16",
   "openCodeVersion": "2.7.0",
   "factsUpdated": "2026-12-31",
   "features": 48,
-  "contentSha256": "10e1b6df3bc3b03bf703fea1ad5d8ed02b44faacd0efe232644f1b2c2fc76a3f"
+  "contentSha256": "d03006c165f583ce927e04445dd6c8ebcf272490d85e1c198c416a69980e20c6"
 }

@@ -129,10 +129,109 @@ public final class OpenCodeApplication {
         #endif
     }
 
+    /// Set while a guide has stepped aside for the real chat (for example the
+    /// microphone step), so coversChat stays truthful during that time.
+    var learnGuideYieldingForChat = false
+
+    /// True while the tutorial's own sheets (Help, Ask, sample, scanner,
+    /// sign-in, provider list) are presented. They are local SwiftUI state,
+    /// so the root notification host and coversChat need this published flag.
+    var learnSheetOpen = false
+
+    /// True while the tutorial guide must step aside for a real app surface,
+    /// so the feature it opened is visible and usable.
+    var learnGuideYields: Bool {
+        let voice = workspace?.voice
+        let waiting = workspace?.thread?.waitingForUser == true
+        var pendingDecision = false
+        if learnGuideYieldingForChat { return true }
+        #if os(iOS)
+        if let workspace, let activeID = workspace.activeID {
+            pendingDecision = OCNotificationDelegate.decisionHint(api: workspace.api,
+                                                                 conversationID: activeID) != nil
+        }
+        #endif
+        return OCLearnGuideSurface.yields(
+            sheet: sheet != nil, pane: pane != nil, artifact: artifact != nil,
+            hasVoice: voice != nil, waitingForUser: waiting, pendingDecision: pendingDecision)
+    }
+
     /// Something on top hides the conversation, so a reply that arrives there wasn't seen.
     var coversChat: Bool {
-        sheet != nil || paneExpanded || (artifact != nil && (artifactExpanded || !hasSideRoom))
+        let learn = server.learn
+        return OCLearnGuideSurface.coversChat(
+            learnActive: (learn.showsSetup || learn.active) && [.setup, .goals, .guide, .done].contains(learn.progress.phase),
+            phase: learn.progress.phase,
+            yielding: learnGuideYields,
+            sheet: sheet != nil,
+            paneExpanded: paneExpanded,
+            artifact: artifact != nil,
+            artifactExpanded: artifactExpanded,
+            hasSideRoom: hasSideRoom,
+            learnSheet: learnSheetOpen)
     }
+
+    /// Pauses a tutorial guide or setup flow before a chat opens from outside it.
+    func pauseLearnForChat() {
+        let learn = server.learn
+        let phase = learn.progress.phase
+        if learn.showsSetup || (learn.active && [.goals, .guide, .done].contains(phase)) {
+            learn.pause(label: String(localized: "Your chat"))
+        }
+    }
+
+    #if os(iOS)
+    /// Opens the server that sent a notification tap. Shared by every view
+    /// that mounts the notification lifecycle.
+    @discardableResult
+    func openNotificationServer(_ origin: String, from workspace: OCWorkspace) -> Bool {
+        guard let candidate = server.servers.first(where: {
+            (try? OCPushClient.origin(of: $0)) == origin
+        }) else { return false }
+        cancelArtifactReturn()
+        let current = workspace
+        // Connecting replaces this workspace, so it must outlive this view's task.
+        Task {
+            let connected = await server.connect(candidate)
+            if !connected {
+                let message = server.loading
+                    ? String(localized: "Another server is still opening. Try again in a moment.")
+                    : (server.error ?? String(localized: "Couldn’t reach that server to open this notification."))
+                if self.workspace === current { current.error = message }
+                OCNotificationDelegate.resetOtherOrigin()
+            }
+        }
+        return true
+    }
+
+    /// Opens the chat a notification tap names, pausing the tutorial first so
+    /// its overlay can't hide the conversation or consume the decision hint.
+    func openNotificationSession(_ sessionID: String, alert: OCVisitorAlert?,
+                                 in workspace: OCWorkspace) async -> OCNotificationOpenResult {
+        guard self.workspace === workspace, sheet == nil, !learnSheetOpen,
+              server.api?.scopeID == workspace.api.scopeID,
+              // A listed conversation opens before the connection is ready.
+              workspace.isOnline || workspace.sessions.contains(where: { $0.id == sessionID })
+        else { return .notReady }
+        pauseLearnForChat()
+        if let alert {
+            // Like a widget's chat request, this keeps a split visit from bouncing to Tasks.
+            widgetChatRequest = .init(focus: nil)
+            return await openVisitorAlert(alert, in: workspace) ? .opened : .notReady
+        }
+        cancelArtifactReturn()
+        await workspace.open(sessionID)
+        guard !Task.isCancelled, self.workspace === workspace,
+              server.api?.scopeID == workspace.api.scopeID else { return .notReady }
+        guard workspace.activeID == sessionID else { return .failed }
+        // The chat may have been open already, behind a pane.
+        widgetChatRequest = .init(focus: nil)
+        closeArtifact()
+        uncoverChat()
+        tab = .chat
+        return .opened
+    }
+    #endif
     var panelThread: OCThread? { sheetThread ?? workspace?.thread }
 
     func dismissPanel() {
@@ -609,6 +708,7 @@ public final class OpenCodeApplication {
     // A full-screen cover must finish closing before a sheet can be presented.
     func present(_ destination: OCPanel, in thread: OCThread? = nil,
                  settingsPage: OCSettingsPage? = nil, settingsLink: OCSettingsLink? = nil) {
+        queuedHelpOpen = nil
         guard canPresentPanel else { return }
         // The rest works in a conversation, and there is none before the setup is finished.
         guard !server.isSettingUp || [.settings, .server].contains(destination) else { return }
@@ -648,6 +748,7 @@ public final class OpenCodeApplication {
 
     // Present the native pairing preview once the previous modal is gone.
     func reviewPairing(_ address: OCPairingReview) {
+        queuedHelpOpen = nil
         guard server.currentReview(address) != nil else { return }
         if incomingLink !== address { incomingLink?.discard() }
         if queuedPanel != nil || (sheet != nil && sheet != .server) {
@@ -667,6 +768,7 @@ public final class OpenCodeApplication {
     func panelClosed(in scope: UUID? = nil) {
         if let scope, scope != workspace?.api.scopeID { return }
         if sheet == nil { sheetThread = nil }
+        let preempted = queuedLink != nil || queuedPanel != nil
         if let address = queuedLink {
             queuedLink = nil
             reviewPairing(address)
@@ -680,6 +782,12 @@ public final class OpenCodeApplication {
         } else if sheet == nil {
             incomingLink = nil
         }
+        if let destination = queuedHelpOpen {
+            queuedHelpOpen = nil
+            if !preempted, sheet == nil, queuedLink == nil, queuedPanel == nil {
+                OCLearnHelpRouter.open(destination, app: self, workspace: workspace, visit: server.learn)
+            }
+        }
     }
 
     // A window can close and reopen while the same OpenCode session is still running.
@@ -692,6 +800,7 @@ public final class OpenCodeApplication {
         let wasReading = artifact != nil || pendingArtifact != nil || artifactToRestore != nil
         queuedLink = nil
         queuedPanel = nil
+        queuedHelpOpen = nil
         if workspace != nil { closeArtifact() }
         workspace?.deactivate()
         // The workspace could save again between disconnecting and closing.
@@ -735,6 +844,9 @@ public final class OpenCodeApplication {
     public var canOpenSettings: Bool { canPresentPanel && sheet == nil }
     private(set) var initialSettingsPage: OCSettingsPage?
     private(set) var initialSettingsLink: OCSettingsLink?
+
+    /// A Help row waiting for the Settings sheet to finish closing before it opens.
+    var queuedHelpOpen: OCLearnHelpDestination?
     public func settings() { if canOpenSettings { present(.settings) } }
     func openDictationSettings() { present(.settings, settingsPage: .dictation) }
 
@@ -874,6 +986,10 @@ public struct UnboundRoot: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.scenePhase) private var phase
     @State private var sceneID = UUID()
+    @State private var learnHelpOpen = false
+    @State private var pendingLearnHelp: OCLearnHelpDestination?
+    @State private var learnHelpSample = false
+    @State private var sampleConnectPending = false
     #if os(macOS)
     @State private var choosesComputer = false
     #else
@@ -921,15 +1037,109 @@ public struct UnboundRoot: View {
             .id(app.linkRevision)
     }
 
+    /// A fresh install that has not finished, skipped or paused the tutorial.
+    private var learnActive: Bool {
+        let learn = app.server.learn
+        return learn.showsSetup && app.incomingLink == nil && app.link == nil
+    }
+
+    @ViewBuilder private func learnCoach(_ workspace: OCWorkspace) -> some View {
+        let learn = app.server.learn
+        if learn.active, learn.progress.phase == .firstReply,
+           let messageID = learn.progress.firstMessageID, let thread = workspace.thread,
+           OCLearnCatalog.hasReply(in: thread.rows, after: messageID) {
+            OCLearnCoachBanner(
+                onGoals: { learn.update { $0.phase = .goals } },
+                onPause: { learn.pause(label: String(localized: "Your first reply")) },
+                onHelp: { learnHelpOpen = true })
+        }
+    }
+
+    @ViewBuilder private func learnOverlay(_ workspace: OCWorkspace) -> some View {
+        let learn = app.server.learn
+        if learn.active,
+           learn.progress.phase == .goals || learn.progress.phase == .guide || learn.progress.phase == .done {
+            OCLearnGuidesFlow(app: app, visit: learn, workspace: workspace)
+        }
+    }
+
+    private func runPendingLearnHelp() {
+        guard let destination = pendingLearnHelp else { return }
+        pendingLearnHelp = nil
+        let learn = app.server.learn
+        switch destination {
+        case .sample:
+            learnHelpSample = true
+        default:
+            OCLearnHelpRouter.open(destination, app: app, workspace: app.workspace, visit: learn)
+        }
+    }
+
+    private func sampleConnectFromHelp() {
+        let learn = app.server.learn
+        if OCLearnHelpRouter.sampleConnectResumesSetup(learn) {
+            #if os(macOS)
+            let fallback = OCLearnFlowDecision.resumedSetupPage(
+                isMac: true, local: app.server.local, serversEmpty: app.server.servers.isEmpty,
+                showsWelcome: app.server.showsWelcome, isSettingUp: app.server.isSettingUp)
+            #else
+            let fallback = "pair"
+            #endif
+            let connected = app.workspace.map {
+                $0.isOnline && $0.hasDirectorySnapshot && (app.server.local || !($0.home ?? "").isEmpty)
+            } ?? false
+            let page = OCLearnFlowDecision.sampleConnectPage(
+                remembered: learn.progress.setupPage, hasConnection: connected, fallback: fallback)
+            learn.update {
+                $0.paused = false
+                $0.pausedPage = nil
+                $0.pausedLabel = nil
+                $0.setupPage = page
+            }
+        } else {
+            sampleConnectPending = true
+        }
+        learnHelpSample = false
+    }
+
+    private func runPendingSampleConnect() {
+        guard sampleConnectPending else { return }
+        sampleConnectPending = false
+        OCLearnHelpRouter.open(.settings(.server), app: app, workspace: app.workspace, visit: app.server.learn)
+    }
+
+    private var previewRequested: Bool {
+        #if DEBUG
+        OCLearnPreviewHost.isRequested
+        #else
+        false
+        #endif
+    }
+
     public var body: some View {
         Group {
-            if let workspace = app.workspace, workspace.api.scopeID == app.server.api?.scopeID,
+            if previewRequested {
+                #if DEBUG
+                OCLearnPreviewHost()
+                #endif
+            } else if learnActive {
+                OCLearnFlow(app: app, visit: app.server.learn)
+                    .id(app.server.learn.replayID)
+            } else if let workspace = app.workspace, workspace.api.scopeID == app.server.api?.scopeID,
                app.server.isSettingUp {
                 #if os(macOS)
                 OCWelcomeSignIn(selection: app.server, workspace: workspace) {
                     choosesComputer = true
                     app.server.disconnect()
                 }
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        if app.server.learn.canResume {
+                            OCLearnLinkButton(String(localized: "Help"), identifier: "learn.pausedHelp") {
+                                learnHelpOpen = true
+                            }
+                            .background(palette.background)
+                        }
+                    }
                     .sheet(item: displayedSheet, onDismiss: { app.panelClosed(in: workspace.api.scopeID) }) { panel in
                         OCPanelView(app: app, workspace: workspace, panel: panel)
                             .preferredColorScheme(forcedScheme)
@@ -942,6 +1152,8 @@ public struct UnboundRoot: View {
                 let snooze = phase == .active && workspace.isOnline ? workspace.suggestions.nextSnooze : nil
                 OCWorkbench(app: app, workspace: workspace)
                     .environment(\.ocDecisionApp, app)
+                    .safeAreaInset(edge: .top, spacing: 0) { learnCoach(workspace) }
+                    .overlay { learnOverlay(workspace) }
                     .modifier(OCWorkspaceTaskReader(workspace: workspace))
                     .task(id: snooze) {
                         guard let snooze else { return }
@@ -1001,7 +1213,7 @@ public struct UnboundRoot: View {
                     .ocNotificationLifecycle(api: workspace.api, isOnline: workspace.isOnline,
                                              conversationID: workspace.thread != nil && (app.tab == .chat || app.tab == .tasks)
                                                 ? workspace.activeID : nil,
-                                             canOpen: app.sheet == nil,
+                                             canOpen: app.sheet == nil && !app.learnSheetOpen,
                                              makeRoom: { if app.sheet?.yieldsToNotification == true { app.dismissPanel() } },
                                              openServer: { origin in
                         guard let server = app.server.servers.first(where: {
@@ -1022,7 +1234,7 @@ public struct UnboundRoot: View {
                         }
                         return true
                     }) { sessionID, alert, decision in
-                        guard app.workspace === workspace, app.sheet == nil,
+                        guard app.workspace === workspace, app.sheet == nil, !app.learnSheetOpen,
                               app.server.api?.scopeID == workspace.api.scopeID,
                               // A decision alert needs only its native chat, not the general connection checks.
                               decision != nil || workspace.isOnline || workspace.sessions.contains(where: { $0.id == sessionID })
@@ -1065,21 +1277,49 @@ public struct UnboundRoot: View {
                     .background(palette.background.ignoresSafeArea())
                     .accessibilityElement(children:.ignore).accessibilityLabel("Opening Unbound")
             } else {
-                #if os(macOS)
-                if app.showsMacWelcome(choosesComputer: choosesComputer) {
-                    OCWelcome(selection: app.server) { choosesComputer = true }
-                } else {
+                Group {
+                    #if os(macOS)
+                    if app.showsMacWelcome(choosesComputer: choosesComputer) {
+                        OCWelcome(selection: app.server) { choosesComputer = true }
+                    } else {
+                        serverChoice
+                    }
+                    #else
                     serverChoice
+                    #endif
                 }
-                #else
-                serverChoice
-                #endif
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if app.server.learn.canResume, app.incomingLink == nil, app.link == nil {
+                        OCLearnLinkButton(String(localized: "Help"), identifier: "learn.offlineHelp") {
+                            learnHelpOpen = true
+                        }
+                        .background(palette.background)
+                    }
+                }
             }
         }
         .tint(palette.accentInk)
         .environment(\.duetPalette, palette)
         .environment(\.colorScheme, forcedScheme ?? scheme)
         .preferredColorScheme(forcedScheme)
+        .sheet(isPresented: $learnHelpOpen, onDismiss: { runPendingLearnHelp() }) {
+            OCLearnHelpSheet(app: app, workspace: app.workspace, visit: app.server.learn, onOpen: { destination in
+                pendingLearnHelp = destination
+                learnHelpOpen = false
+            }, onClose: {
+                learnHelpOpen = false
+            })
+            .environment(\.duetPalette, palette)
+        }
+        .sheet(isPresented: $learnHelpSample, onDismiss: { runPendingSampleConnect() }) {
+            OCLearnHelpSamplePage(visit: app.server.learn, onConnect: sampleConnectFromHelp, onClose: {
+                learnHelpSample = false
+            })
+            .environment(\.duetPalette, palette)
+        }
+        .onChange(of: learnHelpOpen || learnHelpSample, initial: true) { _, open in
+            app.learnSheetOpen = open
+        }
         .onChange(of: phase) { _, phase in
             if phase != .active { app.checkpointDraftsForInactivity() }
         }
@@ -1101,7 +1341,7 @@ public struct UnboundRoot: View {
                                      snapshot: app.server.takeLaunchSnapshot())
         }
         .onChange(of: phase == .active && app.canOfferSetupChecklist, initial: true) { _, offer in
-            if offer { app.present(.setupChecklist) }
+            if offer && !learnActive && app.server.learn.progress.finished { app.present(.setupChecklist) }
         }
         .task { await app.restoreServer() }
         // Started while the device was locked, the app opens its server once it can.

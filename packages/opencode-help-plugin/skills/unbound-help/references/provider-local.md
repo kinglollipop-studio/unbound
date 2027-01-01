@@ -9,11 +9,9 @@ Devices: Mac, iPhone, iPad can all use the same server model catalog; the runtim
 You need: Installed runtime, downloaded/loaded chat model, enough RAM/storage, working API endpoint, and network access from the OpenCode host. No per-token subscription for inference on your hardware; you pay hardware/electricity/hosting. About 5–20+ minutes plus model download.
 
 ## Steps
-- Outside Unbound, install/start the runtime and load a chat-capable model.
-- OpenCode V2 can probe default localhost endpoints for Ollama, LM Studio, and vLLM; a custom remote endpoint is configured in OpenCode on the server.
-- In the app, open **Settings** → **Server** → **Advanced** → **Models & agents** → **Model providers** for the native config surface.
-- Then pick the model under **Settings** → **Models & agents** → **Default coordinator** → **Model** or the chat's **Choose a model**; discovery may label it **Runs on your own computer** or **Available on this server**.
-- Send a short prompt.
+- Install and start Ollama, LM Studio or oMLX, and load a chat-capable model on or for the **OpenCode host**.
+- In Unbound open **Settings** → **Connections** → **Models**, find the runtime (for example **Ollama**, **LM Studio** or **oMLX**) under **Model providers**, and connect it; the runtime address is set in OpenCode’s configuration on the host. Then pick one of its models in **Choose a model**.
+- Send a short prompt and confirm the reply comes from that model.
 
 ## Check that it worked
 The model appears in the app's list and a short prompt returns a response with that model selected.

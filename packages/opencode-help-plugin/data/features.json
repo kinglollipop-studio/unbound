@@ -257,8 +257,8 @@
           "items": [
             "Download the official Mac build (extract the ZIP) when its public download link is available, move **Unbound** to **Applications**, and open it.",
             "On **Welcome to Unbound**, click **Get started** (the big button; **Run on this Mac** is the button in the server chooser, not this screen).",
-            "Unbound starts its bundled server and shows **Sign in to your AI**.",
-            "Choose **ChatGPT** → **Sign in**, **Claude** → **Sign in** (or **Install and sign in** / **Update and sign in** if Claude Code needs it), or **Use a different provider** and finish that provider's method.",
+            "Unbound starts its bundled server and shows **Choose your AI**.",
+            "Choose **ChatGPT** → **Sign in**, **Claude** → **Sign in** (or **Install and sign in** / **Update and sign in** if Claude Code needs it), or **Use a different provider** and finish that provider's method. Or connect a local runtime such as Ollama, LM Studio or oMLX under **Model providers** if you already run one on the computer.",
             "Return and click **Continue**; if there is no chat yet, Unbound creates **General**.",
             "Type a short prompt (for example, “Reply with: first-day check complete.”) and wait for a reply."
           ]
@@ -391,7 +391,7 @@
           "items": [
             "New iPhone or iPad: Unbound opens with **Pair with a server**; tap **Scan pairing code** and point it at the terminal QR code (use the scanner inside Unbound, not the Camera app; grant camera permission if prompted). Or transfer the link securely to your own phone, paste it into **Pairing link**, and tap **Continue** (appears after you paste). Don't open the link in a browser.",
             "iPhone already set up: **Settings** → **Server** → server row → **Pair with a server** → **Scan pairing code**.",
-            "New Mac: choose **Connect to another computer** from **Welcome to Unbound** (or from **Sign in to your AI**; it is the smaller link below **Get started** if a local server is available and the main button if not). Paste the complete link into **Pairing link**, click **Continue** (appears after you paste).",
+            "New Mac: choose **Connect to another computer** from **Welcome to Unbound** (or from **Choose your AI**; it is the smaller link below **Get started** if a local server is available and the main button if not). Paste the complete link into **Pairing link**, click **Continue** (appears after you paste).",
             "Existing Mac: **Settings** → **Server** → server row → **Pair with a server**, paste the link, click **Continue**.",
             "On **Pair with OpenCode**, compare the address with the server's `https://…ts.net` address, then tap **Pair with OpenCode**. If it doesn't match, choose **Use another link**.",
             "After pairing, **Setup checklist** opens on iPhone and in a new macOS account.",
@@ -498,7 +498,7 @@
         {
           "heading": "",
           "items": [
-            "Fresh Mac: **Sign in to your AI** → **ChatGPT** → **Sign in**; finish in the browser; return to **Signed in** / **Ready to use** → **Continue**.",
+            "Fresh Mac: **Choose your AI** → **ChatGPT** → **Sign in**; finish in the browser; return to **Signed in** / **Ready to use** → **Continue**.",
             "Later or from a paired server: **Settings** → **Connections** → **Models** (or **Settings** → **Setup checklist** → **AI provider** → **Connect an AI provider**), find **OpenAI** under **Model providers**, and follow the browser or device-code prompt.",
             "If offered for a headless server, choose **Sign in with a device code** → **Copy** → **Open sign-in**, finish in the browser, then return to the app; some flows use **Finish sign-in**. Return to **Setup checklist** and check the **AI provider** row."
           ]
@@ -550,7 +550,7 @@
         {
           "heading": "",
           "items": [
-            "Fresh Mac: **Sign in to your AI** → **Claude** → **Sign in**.",
+            "Fresh Mac: **Choose your AI** → **Claude** → **Sign in**.",
             "If missing, choose **Install and sign in**; if old, **Update and sign in**.",
             "Follow the browser, wait for **Signed in** / **Ready to use** → **Continue**.",
             "Later, from **Settings** → **Connections** → **Models** → **Claude Agent** (also reachable from **Setup checklist** → **Connect an AI provider**), choose **Use Claude Code sign-in** (or **Replace Claude Code sign-in** when offered; this replaces the host login, not just this device's choice).",
@@ -656,11 +656,9 @@
         {
           "heading": "",
           "items": [
-            "Outside Unbound, install/start the runtime and load a chat-capable model.",
-            "OpenCode V2 can probe default localhost endpoints for Ollama, LM Studio, and vLLM; a custom remote endpoint is configured in OpenCode on the server.",
-            "In the app, open **Settings** → **Server** → **Advanced** → **Models & agents** → **Model providers** for the native config surface.",
-            "Then pick the model under **Settings** → **Models & agents** → **Default coordinator** → **Model** or the chat's **Choose a model**; discovery may label it **Runs on your own computer** or **Available on this server**.",
-            "Send a short prompt."
+            "Install and start Ollama, LM Studio or oMLX, and load a chat-capable model on or for the **OpenCode host**.",
+            "In Unbound open **Settings** → **Connections** → **Models**, find the runtime (for example **Ollama**, **LM Studio** or **oMLX**) under **Model providers**, and connect it; the runtime address is set in OpenCode’s configuration on the host. Then pick one of its models in **Choose a model**.",
+            "Send a short prompt and confirm the reply comes from that model."
           ]
         }
       ],

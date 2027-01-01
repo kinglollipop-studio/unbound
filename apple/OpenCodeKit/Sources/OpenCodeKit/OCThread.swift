@@ -2102,8 +2102,20 @@ final class OCThread: Identifiable {
         return result
     }
 
+    /// Admit the tutorial's first message through the real outgoing queue
+    /// without replacing a draft that the owner already had in this chat.
+    func submitTutorialMessage(_ text: String) -> String? {
+        guard !hasPendingDelivery else { return nil }
+        var message = OCDraftFile()
+        message.text = text
+        let id = OCSessionClient.newMessageID()
+        guard submit(message, keeping: composer, messageID: id).saved,
+              composer.pending?.id == id else { return nil }
+        return id
+    }
+
     private func submit(_ message: OCDraftFile, keeping remainder: OCDraftFile,
-                        delivery: OCDelivery = .steer) -> (saved: Bool, delivery: Task<Void, Never>?) {
+                        delivery: OCDelivery = .steer, messageID: String? = nil) -> (saved: Bool, delivery: Task<Void, Never>?) {
         guard delivery == .queue ? canHold : canSend(message) else { return (false, nil) }
         if let correction = message.editing?.correction, messageDeletions.removedIDs.contains(correction.messageID) {
             // Another device can delete the source while this edit is open.
@@ -2136,7 +2148,7 @@ final class OCThread: Identifiable {
             : nil
         let questions = visitorFeedback != nil || delivery == .queue || (command && OCOutgoing.standaloneCommand(in: draft.text) != nil)
             ? [] : OCSessionClient.agentQuestions(in: forms)
-        let item = OCOutgoing(id: OCSessionClient.newMessageID(), text: visitorFeedback?.note ?? draft.text, files: draft.files,
+        let item = OCOutgoing(id: messageID ?? OCSessionClient.newMessageID(), text: visitorFeedback?.note ?? draft.text, files: draft.files,
                               mentionedAgents: visitorFeedback == nil ? draft.mentionsInText : nil,
                               selectedSkillHasDraft: draft.selectedSkillHasDraft,
                               selectedCommand: draft.selectedCommand, offers: visitorFeedback == nil ? outgoingStyle : OCOfferStyle.off,

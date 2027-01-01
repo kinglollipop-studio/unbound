@@ -22,6 +22,7 @@ import Foundation
 ///   unbound://settings/lost-device         Lost device
 ///   unbound://settings/server              Server
 ///   unbound://settings/setup-checklist     Setup checklist
+///   unbound://settings/help                Help
 ///   unbound://settings/advanced            Advanced
 ///
 /// Project pages (`OCProjectRoute`):
@@ -133,6 +134,7 @@ enum OCSettingsLink: Hashable, Sendable {
         case "lost-device", "lostdevice", "lost_device": .lostDevice
         case "server": .server
         case "setup-checklist", "setupchecklist", "setup_checklist": .setupChecklist
+        case "help": .help
         case "advanced": .advanced
         default: nil
         }
@@ -154,6 +156,7 @@ enum OCSettingsLink: Hashable, Sendable {
         case .lostDevice: "lost-device"
         case .server: "server"
         case .setupChecklist: "setup-checklist"
+        case .help: "help"
         case .advanced: "advanced"
         case .project(let route): "project/" + route.rawValue
         }

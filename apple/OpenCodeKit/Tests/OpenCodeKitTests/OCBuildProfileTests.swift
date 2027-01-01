@@ -14,6 +14,7 @@ struct OCBuildProfileTests {
         #expect(profile.macToolsStoragePath == nil)
         #expect(profile.publicRepoURL == nil)
         #expect(profile.publicRepoFileURL("docs/recap.md") == nil)
+        #expect(profile.publicRepoFileURL("docs/first-server-setup.md") == nil)
         #expect(profile.issuesURL == nil)
         #expect(profile.updateFeedURL == nil)
         #expect(profile.recap == nil)
@@ -105,6 +106,16 @@ struct OCBuildProfileTests {
         #expect(recap.editableAddress && !recap.requiresAddress)
         #expect(profile.updateFeedURL?.absoluteString
             == "https://github.com/example/unbound/releases/latest/download/appcast.xml")
+    }
+
+    @Test func theSetupGuideUsesTheConfiguredPublicRepository() {
+        let good = OCBuildProfile(info: ["UnboundPublicRepoURL": "https://github.com/example/unbound/"],
+                                  bundleIdentifier: nil)
+        #expect(good.publicRepoFileURL("docs/first-server-setup.md")?.absoluteString
+                == "https://github.com/example/unbound/blob/main/docs/first-server-setup.md")
+        let bad = OCBuildProfile(info: ["UnboundPublicRepoURL": "https://user:password@example.net/unbound"],
+                                 bundleIdentifier: nil)
+        #expect(bad.publicRepoFileURL("docs/first-server-setup.md") == nil)
     }
 
     @Test func configuredAppAndExtensionsUseTheExactSamePersistedNamespace() throws {
