@@ -789,9 +789,44 @@ struct OCLiveCallTests {
 
         fixture.peer.onEvent?(.disconnected)
         try await eventually { fixture.call.phase == .ended }
-        #expect(fixture.call.issue?.contains("Couldn’t reconnect") == true)
+        let issue = try #require(fixture.call.issue)
+        #expect(issue.contains("Couldn’t reconnect") == true)
+        switch status {
+        case 401: #expect(issue.contains("Pair with OpenCode again."))
+        case 403: #expect(issue.contains("OpenCode denied this request."))
+        default: #expect(issue.contains("OpenCode reported a rate limit."))
+        }
         #expect(fixture.wire.state.withLock { $0.requests.filter { $0.path == "/api/experimental/voice/session" }.count } == 2)
         #expect(!replacement.didEnterConnect)
+    }
+
+    @Test func connectingStopsOnAServerErrorWithoutUsingTheReconnectWindow() async throws {
+        let fixture = try LiveCallFixture()
+        defer { fixture.finish() }
+        fixture.call.reconnectBudget = .seconds(4)
+        fixture.wire.state.withLock { $0.voiceStatus = 503 }
+
+        await fixture.call.load()
+        try await eventually { fixture.call.phase == .ended }
+        #expect(fixture.call.issue == "OpenCode returned HTTP 503.")
+        #expect(fixture.wire.state.withLock { $0.requests.filter { $0.path == "/api/experimental/voice/session" }.count } == 1)
+    }
+
+    @Test(arguments: [408, 500, 502, 503, 504])
+    func reconnectRetriesABriefServerErrorWithinTheSameWindow(status: Int) async throws {
+        let replacement = LiveCallPeer()
+        replacement.earlyStart = true
+        replacement.keepRouteOnReset = true
+        let fixture = try LiveCallFixture(replacement: replacement)
+        defer { fixture.finish() }
+        try await makeLive(fixture)
+        fixture.call.reconnectBudget = .seconds(4)
+        fixture.wire.state.withLock { $0.voiceStatuses = [status] }
+
+        fixture.peer.onEvent?(.disconnected)
+        try await eventually { replacement.didFinishConnect && fixture.call.phase == .live }
+        #expect(fixture.call.issue == nil && replacement.resets == 1)
+        #expect(fixture.wire.state.withLock { $0.requests.filter { $0.path == "/api/experimental/voice/session" }.count } == 3)
     }
 
     @Test func reconnectRetriesANetworkFailureWithinTheSameWindow() async throws {
@@ -2539,6 +2574,7 @@ private final class LiveCallWire: Sendable {
         var losePromptReceipt = false
         var refusePrompt = false
         var voiceStatus: Int?
+        var voiceStatuses: [Int] = []
         var voiceLosses = 0
         var holdForms = false
         var visitorComments: [OCValue] = []
@@ -2595,6 +2631,9 @@ private final class LiveCallWire: Sendable {
                 if state.voiceLosses > 0 {
                     state.voiceLosses -= 1
                     return ["fixtureNetworkLoss": true]
+                }
+                if !state.voiceStatuses.isEmpty {
+                    return ["fixtureHTTPStatus": .number(Decimal(state.voiceStatuses.removeFirst()))]
                 }
                 if let status = state.voiceStatus { return ["fixtureHTTPStatus": .number(Decimal(status))] }
                 guard body?["model"] == "fixture/voice", body?["transport"]["sdp"].string == LiveCallFixture.offer else { return nil }

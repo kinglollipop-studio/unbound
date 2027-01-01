@@ -491,7 +491,7 @@ final class OCLiveCall {
                 if !replacement { greet(using: audio) }
             } catch {
                 guard generation == connection, phase == .connecting || phase == .reconnecting else { return }
-                if phase == .reconnecting, OCLiveAPI.isConnectionLoss(error) {
+                if phase == .reconnecting, OCLiveAPI.isRetryableDuringReconnect(error) {
                     return replaceTransport()
                 }
                 let reason = Self.connectionProblem(error)

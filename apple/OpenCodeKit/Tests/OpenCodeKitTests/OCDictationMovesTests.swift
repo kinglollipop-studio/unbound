@@ -493,6 +493,75 @@ struct OCDictationMovesTests {
         #expect(workspace.canListen)
     }
 
+    /// Stops a short take in the open chat, while its quiet words are still pending.
+    private func startQuietTake() async throws -> (OCThread, UUID) {
+        let thread = try #require(workspace.thread)
+        thread.dictation = OCDictation(control: OCDictationControl(recorder: recorder, liveInterval: .seconds(60)))
+        let box = UUID()
+        thread.dictation.shows(true, in: box)
+        let destination = workspace.dictationDestination(in: thread)
+        thread.dictation.start(scope: .init(server: UUID(), directory: "/fixture", context: thread.id), to: destination,
+                               resolve: { OCModelReference(providerID: "studio-dictation", modelID: "cohere") },
+                               transcribe: { _, _ in "yes" })
+        workspace.dictate(into: destination, in: thread)
+        await thread.dictation.control.operation?.value
+        try #require(thread.dictation.control.phase == .recording)
+        thread.dictation.control.stop(quietIfShort: true)
+        try #require(thread.dictation.control.isQuietTake)
+        return (thread, box)
+    }
+
+    @Test func aTaskOpenedBesideAChatKeepsItsQuietDictation() async throws {
+        defer { cleanUp() }
+        let (thread, _) = try await startQuietTake()
+        defer { thread.composer.text = "" }
+
+        workspace.openTask(task, fromBoard: true)
+        #expect(thread.dictation.control.isQuietTake)
+        workspace.showsOrigin = true
+        recorder.completion?(.success(.init(pcm: OCDictationTestAudio.speech(seconds: 0.25))))
+        await thread.dictation.settled()
+        #expect(thread.composer.text == "yes")
+    }
+
+    @Test func aTaskOpenedWithoutItsChatDropsTheQuietDictation() async throws {
+        defer { cleanUp() }
+        let (thread, box) = try await startQuietTake()
+        defer { thread.composer.text = "" }
+
+        workspace.openTask(task, fromBoard: true)
+        thread.dictation.shows(false, in: box)
+        #expect(!thread.dictation.control.isQuietTake)
+        recorder.completion?(.success(.init(pcm: OCDictationTestAudio.speech(seconds: 0.25))))
+        await thread.dictation.settled()
+        #expect(thread.composer.text.isEmpty)
+    }
+
+    @Test func switchingToAnotherChatStillDropsTheQuietDictation() async throws {
+        defer { cleanUp() }
+        let (thread, _) = try await startQuietTake()
+        defer { thread.composer.text = "" }
+
+        workspace.select(other)
+        #expect(!thread.dictation.control.isQuietTake)
+        recorder.completion?(.success(.init(pcm: OCDictationTestAudio.speech(seconds: 0.25))))
+        await thread.dictation.settled()
+        #expect(thread.composer.text.isEmpty)
+    }
+
+    @Test func anAccidentalTapBesideATaskStillEndsAtOnce() async throws {
+        defer { cleanUp() }
+        let (thread, _) = try await startQuietTake()
+        defer { thread.composer.text = "" }
+
+        workspace.openTask(task, fromBoard: true)
+        workspace.showsOrigin = true
+        recorder.completion?(.success(.init(pcm: OCDictationTestAudio.silence(seconds: 0.2))))
+        #expect(!thread.dictation.control.isQuietTake)
+        await thread.dictation.settled()
+        #expect(thread.composer.text.isEmpty)
+    }
+
     @Test func spokenWordsDoNotMoveIntoAChatWithVisitorFeedback() async throws {
         defer { cleanUp() }
         let source = try await speak()

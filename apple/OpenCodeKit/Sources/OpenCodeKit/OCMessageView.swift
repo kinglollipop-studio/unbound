@@ -152,6 +152,14 @@ struct OCMessageView: View {
         text.contains { !$0.isWhitespace }
     }
 
+    /// The plain text a long-press preview shows for this bubble.
+    nonisolated static func menuPreviewText(_ text: String, updated: OCUpdatedText?) -> String {
+        guard let updated else { return text }
+        if updated.folds { return updated.now?.now ?? text }
+        if let now = updated.now { return now.now + "\n\n" + updated.text }
+        return updated.text
+    }
+
     var body: some View {
         // Only the currently writable row observes its words. The equality
         // check and historical rows still use the structural message.
@@ -468,6 +476,7 @@ struct OCMessageView: View {
         let choosing = selecting == key
         let canReact = !mine && !choosing && finished && isVisible && !archived
         let canReply = allowsReply && isVisible && !choosing && !archived && Self.hasActionText(text)
+        let updated = mine || updates.isEmpty || writing ? nil : updatedText(text, key: key)
         let agent = mine ? reactions.agent : nil, owner = reactions.owner[key]
         return VStack(alignment: mine ? .trailing : .leading, spacing: -9) {
             words(text, key: key, mine: mine, quote: quote, comments: comments, writing: writing,
@@ -479,7 +488,8 @@ struct OCMessageView: View {
                 .background(alignment: .topLeading) {
                     if choosing, finding == key { finder(text, key: key, mine: mine, quote: quote) }
                 }
-                .ocMessageMenu(text: text, press: press, key: key, ink: mine ? palette.userBubbleInk : palette.ink,
+                .ocMessageMenu(text: Self.menuPreviewText(text, updated: updated), press: press, key: key,
+                               ink: mine ? palette.userBubbleInk : palette.ink,
                                fill: mine ? palette.userBubble : palette.assistantBubble, active: !choosing) {
                     // While words are being selected, a long press belongs to the text.
                     menu(text, key: key, mine: mine, canReact: canReact)

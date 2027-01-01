@@ -57,6 +57,23 @@ struct OCMessageUpdateTests {
         #expect(result.text == "The cover is blue.")
     }
 
+    @Test func aMenuPreviewShowsTheWordingOnScreenNow() {
+        let sentence = "I need your yes to send the guide. All 21 pages are checked."
+        let changed = OCUpdatedText(sentence, updates: [.init(words: "need your yes", now: "Sent to the printer.")], last: true)
+        #expect(OCMessageView.menuPreviewText(sentence, updated: changed).contains("Sent to the printer."))
+
+        let original = "It arrives on Friday."
+        let small = OCUpdatedText(original, updates: [.init(words: "Friday", now: "Monday")], last: true)
+        #expect(OCMessageView.menuPreviewText(original, updated: small).contains("Monday"))
+
+        let plan = "First the ten clubs nearby.\n\nThen the next thirty.\n\nShall I start?"
+        let folded = OCUpdatedText(plan, updates: [.init(words: "", now: "All clubs get it on Monday.", all: true)], last: true)
+        #expect(folded.folds)
+        #expect(OCMessageView.menuPreviewText(plan, updated: folded) == "All clubs get it on Monday.")
+
+        #expect(OCMessageView.menuPreviewText(sentence, updated: nil) == sentence)
+    }
+
     @Test func onlyWhatAnUpdateChangedMoves() throws {
         let text = "It arrives on **Friday**, and Lena checks it. I need your yes. **The rest** is done."
         let first = OCMessageUpdate(words: "Friday", now: "Monday")
