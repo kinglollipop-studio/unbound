@@ -189,8 +189,8 @@ final class DirectOpenCodeTests: XCTestCase {
 
     private func launchAndPair(_ key: String, screenshot: String? = nil, arguments: [String] = [],
                                verifyDisplayedAddress: Bool = false, pasteLink: Bool = false,
-                               showsFirstDay: Bool = false, pauseTutorial: Bool = false) throws {
-        let link = try XCTUnwrap(ProcessInfo.processInfo.environment[key],
+                               showsFirstDay: Bool = false, pauseTutorial: Bool = false, justIssuedLink: String? = nil) throws {
+        let link = try XCTUnwrap(justIssuedLink ?? ProcessInfo.processInfo.environment[key],
                                  "Run apple/Tests/StockOpenCode/run-ui.py with the required stock fixture.")
         let address = try XCTUnwrap(URLComponents(string: link), "Invalid isolated fixture link.")
         guard address.scheme == "http", address.host == "127.0.0.1", address.port != nil,
@@ -253,7 +253,11 @@ final class DirectOpenCodeTests: XCTestCase {
             }
             print("Verified complete secure pairing input and exact displayed loopback endpoint.")
         }
-        try tap("server.confirm")
+        if justIssuedLink != nil {
+            try tapVisibleButton("server.confirm")
+        } else {
+            try tap("server.confirm")
+        }
     }
 
     enum Failure: Error { case missing }
@@ -268,15 +272,30 @@ final class DirectOpenCodeTests: XCTestCase {
 
     func testOpenArtifactKeepsItsDraftAndPageThroughBothHingeMoves() async throws {
         let environment = ProcessInfo.processInfo.environment
-        try XCTSkipUnless(environment["OC_TEST_FOLD_PAIR"] != nil, "Use the isolated Duo hinge fixture.")
+        try XCTSkipUnless(environment["OC_TEST_ARTIFACT_HINGE"] != nil, "Use the isolated Duo hinge fixture.")
         let control = try XCTUnwrap(environment["OC_TEST_ARTIFACT_HINGE"].flatMap(URL.init(string:)))
+        guard control.scheme == "http", control.host == "127.0.0.1", control.port != nil else { throw Failure.missing }
         let artifact = try XCTUnwrap(environment["OC_TEST_FOLD_ARTIFACT"])
         let project = try XCTUnwrap(environment["OC_TEST_FOLD_PROJECT"])
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .landscapeRight
         defer { XCUIDevice.shared.orientation = .portrait }
-        try launchAndPair("OC_TEST_FOLD_PAIR", pauseTutorial: true)
+        var pairingRequest = URLRequest(url: control.appending(path: "pair"))
+        pairingRequest.httpMethod = "POST"
+        let (invitation, response) = try await URLSession.shared.data(for: pairingRequest)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "The stock fixture must issue a fresh invite.")
+        let link = try XCTUnwrap(String(data: invitation, encoding: .utf8))
+        try launchAndPair("Duo fixture", pauseTutorial: true, justIssuedLink: link)
         try requireUnfoldedDuo()
+        let settings = app.buttons["conversation.settings"].firstMatch
+        guard settings.waitForExistence(timeout: 18) else {
+            let stillReviewing = app.staticTexts["server.review-address"].firstMatch.exists
+            let expired = app.staticTexts.containing(NSPredicate(format: "label CONTAINS[cd] %@", "expired")).firstMatch.exists
+            print("Duo pairing: still reviewing = \(stillReviewing), expired message = \(expired).")
+            XCTFail("The Duo did not finish pairing with the isolated server.")
+            throw Failure.missing
+        }
+        print("Duo pairing: entered the connected workbench.")
         try openPairedProject(project, title: "Artifact fold fixture")
         let dock = app.buttons["dock.make"].firstMatch
         let sidebar = app.buttons["sidebar.make"].firstMatch

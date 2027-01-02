@@ -128,10 +128,27 @@ def seed_fold(fixture):
 
 
 @contextmanager
-def hinge_control(helper, device):
+def hinge_control(helper, device, fixture, issued):
     class HingeHandler(BaseHTTPRequestHandler):
         def log_message(self, _format, *_args):
             pass
+
+        def do_POST(self):
+            if self.path != "/pair":
+                self.send_error(404)
+                return
+            try:
+                invite = fixture.request("POST", "/api/pair")["code"]
+                issued.append(invite)
+                url = f"http://127.0.0.1:{fixture.port}/auth/connect/{invite}".encode()
+            except Exception:
+                self.send_error(500)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(url)))
+            self.end_headers()
+            self.wfile.write(url)
 
         def do_GET(self):
             angles = {"/fold": ("0", "180"), "/unfold": ("180", "0")}.get(self.path)
@@ -174,7 +191,7 @@ def test_manifest(source, environment, test):
     return target
 
 
-def run_test(manifest, device, workspace, environment, invite, test):
+def run_test(manifest, device, workspace, environment, invite, test, *, issued=()):
     manifest = test_manifest(manifest, environment, test)
     result = workspace / "ui.xcresult"
     command = ["xcrun", "xcodebuild", "test-without-building", "-xctestrun", str(manifest),
@@ -193,9 +210,12 @@ def run_test(manifest, device, workspace, environment, invite, test):
             OFFLINE["stop_child"](child)
     # Only diagnostics useful for these tests, never the raw XCTest log or fixture outputs.
     for line in log.read_text(errors="replace").splitlines():
-        if any(marker in line for marker in ("Folded Duo window:", "Unfolded Duo window:", "Duo fixture opened", "XCTAssert", "error:", "Test Case ",
+        if any(marker in line for marker in ("Folded Duo window:", "Unfolded Duo window:", "Duo fixture opened", "Duo pairing:", "XCTAssert", "error:", "Test Case ",
                                              "** TEST ", "Could not scroll", "Couldn’t tap")):
-            print(line.replace(invite, "[fixture invitation]"))
+            for secret in (invite, *issued):
+                if secret:
+                    line = line.replace(secret, "[fixture invitation]")
+            print(line)
     if status:
         raise RuntimeError(f"{test} timed out." if timed_out else f"{test} exited {status}.")
     summary = json.loads(subprocess.check_output(
@@ -220,11 +240,11 @@ def main():
         if args.hinge:
             environment = seed_fold(fixture)
             environment["OC_TEST_DUO_UNFOLDED"] = "1"
-            invite = fixture.request("POST", "/api/pair")["code"]
-            environment["OC_TEST_FOLD_PAIR"] = f"http://127.0.0.1:{fixture.port}/auth/connect/{invite}"
-            with hinge_control(args.hinge.resolve(strict=True), args.device) as control:
+            issued = []
+            # Preparing an XCTest runner can take longer than a pairing code lasts.
+            with hinge_control(args.hinge.resolve(strict=True), args.device, fixture, issued) as control:
                 environment["OC_TEST_ARTIFACT_HINGE"] = control
-                run_test(args.manifest, args.device, args.workspace, environment, invite, FOLD_TEST)
+                run_test(args.manifest, args.device, args.workspace, environment, None, FOLD_TEST, issued=issued)
             return
         environment, receipt = seed_question(fixture)
         print("Seeded stock OpenCode for question choice.", flush=True)
