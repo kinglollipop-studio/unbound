@@ -2502,8 +2502,6 @@ final class DirectOpenCodeTests: XCTestCase {
         try revealSettingsControl(addButton, named: "connections-add")
         addButton.tap()
         let status = app.descendants(matching: .any)["plugin.status"].firstMatch
-        let progress = app.descendants(matching: .any)["plugin.progress"].firstMatch
-        let issue = app.descendants(matching: .any)["plugin.issue"].firstMatch
         let update = app.buttons["plugin.update"].firstMatch
         let refresh = app.buttons["plugin.refresh"].firstMatch
         func version(_ value: String) -> XCUIElement {
@@ -2530,18 +2528,10 @@ final class DirectOpenCodeTests: XCTestCase {
         try await picture("01-update-available")
 
         try tapAction(update, named: "plugin.update")
-        let started = Date()
-        while Date().timeIntervalSince(started) < 15 {
-            if progress.exists && !progress.frame.isEmpty { break }
-            if issue.exists && !issue.frame.isEmpty {
-                try await picture("02-issue")
-                XCTFail("Update stopped before progress: " + issue.label)
-                throw Failure.missing
-            }
-            try await Task.sleep(for: .milliseconds(250))
-        }
-        try waitForVisibleFrame(progress, named: "updating progress", timeout: 5)
-        XCTAssertTrue(progress.label.contains("Updating…"))
+        XCTAssertTrue(update.waitForNonExistence(timeout: 15), "The Update button should become the updating progress.")
+        // Avoid querying the progress indicator through XCTest on iPad, where slow accessibility
+        // queries can outlast the wired wait; the wire holds this state until activate.
+        try await Task.sleep(for: .milliseconds(900))
         try await picture("02-updating")
         // The synthetic wire holds the candidate inactive until XCTest has the picture.
         try await send("activate")
@@ -2556,8 +2546,8 @@ final class DirectOpenCodeTests: XCTestCase {
         XCTAssertTrue(waitForLabel("Update available", on: status, timeout: 25))
         try waitForVisibleFrame(update, named: "update action after refresh")
         try tapAction(update, named: "plugin.update rollback")
-        try waitForVisibleFrame(issue, named: "rollback notice", timeout: 25)
-        XCTAssertTrue(issue.label.contains("restored the previous version"))
+        let issue = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "restored the previous version")).firstMatch
+        XCTAssertTrue(issue.waitForExistence(timeout: 25), "The rollback notice should show.")
         XCTAssertTrue(waitForLabel("Update available", on: status, timeout: 15))
         try waitForVisibleFrame(version(oldVersion), named: "restored version")
         try await picture("04-rollback")

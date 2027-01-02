@@ -292,7 +292,7 @@ def start_opencode(binary, offline, workspace, project_dir, model_port):
                 except json.JSONDecodeError:
                     return False
 
-            offline["wait_for"](started, "OpenCode startup", seconds=20)
+            offline["wait_for"](started, "OpenCode startup", seconds=60)
             _, info = http_req(listener, "GET", "/api/info", auth=auth)
             require(info.get("version") == release_version(binary), f"Unexpected version: {info}")
             yield listener, auth

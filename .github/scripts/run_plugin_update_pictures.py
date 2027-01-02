@@ -102,7 +102,7 @@ class WireHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             self.route()
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ValueError):
             pass  # Leaving a screen cancels its in-progress reads.
 
     do_POST = do_GET
