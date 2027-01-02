@@ -268,11 +268,13 @@ def main():
         check(finished(), "The fixture did not finish saving the Drive files.")
         invite = request("POST", "/api/pair", {})["code"]
         link = f"http://127.0.0.1:{port}/auth/connect/{invite}"
+        secondInvite = request("POST", "/api/pair", {})["code"]
+        secondLink = f"http://127.0.0.1:{port}/auth/connect/{secondInvite}"
         extra = ""
         if options.only_video:
             video = next((item for item in json.loads((drive / "index.json").read_text()) if item["title"] == "Clip.mp4"), {})
             extra = "OC_TEST_DRIVE_SESSION=" + session + "\nOC_TEST_DRIVE_VIDEO_ID=" + video.get("id", "") + "\n"
-        Path(options.env).write_text("OC_TEST_DRIVE_PAIR=" + link + "\nOC_TEST_DRIVE_CAPTURE=http://127.0.0.1:" + str(control.server_port) + "/capture\n" + extra)
+        Path(options.env).write_text("OC_TEST_DRIVE_PAIR=" + link + "\nOC_TEST_DRIVE_PAIR_2=" + secondLink + "\nOC_TEST_DRIVE_CAPTURE=http://127.0.0.1:" + str(control.server_port) + "/capture\n" + extra)
         while True: time.sleep(1)
     finally:
         control.shutdown()

@@ -5684,6 +5684,30 @@ final class DirectOpenCodeTests: XCTestCase {
             XCTAssertTrue(done.waitForNonExistence(timeout: 8))
         }
         func shoot(_ appearance: String) async throws {
+            let suffix = ProcessInfo.processInfo.environment["OC_TEST_SHOT_SUFFIX"] ?? ""
+            XCUIDevice.shared.orientation = .portrait
+            func fullScreen(_ name: String, sideways: Bool = false) async throws {
+                let enter = app.buttons.matching(NSPredicate(format: "label == %@ OR identifier == %@",
+                    "Full Screen", "files.preview.fullscreen")).firstMatch
+                try waitForControl(enter, named: "full screen button", timeout: 10)
+                enter.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                let exit = app.buttons.matching(NSPredicate(format: "label == %@ OR identifier == %@",
+                    "Exit Full Screen", "files.preview.fullscreen")).firstMatch
+                XCTAssertTrue(exit.waitForExistence(timeout: 10), "Full screen did not open.")
+                try await Task.sleep(for: .seconds(1))
+                try await saveDriveSnapshot("\(name)-fullscreen-\(appearance)\(suffix)")
+                if sideways {
+                    XCUIDevice.shared.orientation = .landscapeLeft
+                    try await Task.sleep(for: .seconds(1))
+                    XCTAssertTrue(exit.exists, "Full screen closed when turned sideways.")
+                    try await saveDriveSnapshot("\(name)-fullscreen-sideways-\(appearance)\(suffix)")
+                    XCUIDevice.shared.orientation = .portrait
+                    try await Task.sleep(for: .seconds(1))
+                    XCTAssertTrue(exit.exists, "Full screen closed when turned back.")
+                }
+                exit.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                XCTAssertTrue(exit.waitForNonExistence(timeout: 8), "Full screen did not close.")
+            }
             let settings = app.buttons["conversation.settings"].firstMatch
             guard settings.waitForExistence(timeout: 25) else {
                 capture("drive-missing-\(appearance)")
@@ -5703,6 +5727,7 @@ final class DirectOpenCodeTests: XCTestCase {
             try await saveDriveSnapshot("drive-picture-\(appearance)")
             XCTAssertTrue(app.buttons["files.preview.open-drive"].firstMatch.exists
                           || app.buttons["Open in Drive"].firstMatch.exists, "Open in Drive is missing.")
+            try await fullScreen("drive-picture", sideways: true)
             try finishPreview()
 
             let video = reveal("Clip.mp4")
@@ -5713,6 +5738,7 @@ final class DirectOpenCodeTests: XCTestCase {
             try await Task.sleep(for: .seconds(2))
             XCTAssertFalse(app.staticTexts["Couldn’t play this video"].firstMatch.exists, "The video did not play.")
             try await saveDriveSnapshot("drive-video-\(appearance)")
+            try await fullScreen("drive-video", sideways: true)
             try finishPreview()
 
             let document = reveal("Plan notes")
@@ -5723,6 +5749,7 @@ final class DirectOpenCodeTests: XCTestCase {
             try await saveDriveSnapshot("drive-document-open-\(appearance)")
             try await Task.sleep(for: .seconds(2))
             try await saveDriveSnapshot("drive-document-\(appearance)")
+            try await fullScreen("drive-document")
             try finishPreview()
         }
         try launchAndPair("OC_TEST_DRIVE_PAIR", arguments: ["-unbound.appearance", "<integer>1</integer>"])
