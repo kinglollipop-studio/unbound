@@ -45,12 +45,24 @@ const balanceLeft = (reading) => {
   const left = reading?.credits?.left ?? reading?.balance
   return typeof left === "number" && Number.isFinite(left) && left > 0
 }
+const hasBalance = (reading) => {
+  const left = reading?.credits?.left ?? reading?.balance
+  return typeof left === "number" && Number.isFinite(left)
+}
+
+/** The one rule for whether a reading proves a hold is over: a positive credit balance or a
+ * newer working subscription reading. An empty wallet or no proof never ends a hold. */
+export function recovered(reading, refused, now = Date.now()) {
+  if (!reading || reading.reached !== false) return false
+  if (hasBalance(reading)) {
+    return balanceLeft(reading) && (reading.checkedAt ?? 0) > (refused?.at ?? 0)
+  }
+  return (reading.checkedAt ?? 0) > (refused?.holdUntil ?? refused?.at ?? 0)
+}
 
 /** A provider's own refusal counts until a newer reading says otherwise. A readable credit balance above zero also ends it. */
 export function combine(reading, refused, now = Date.now()) {
-  const newer = reading?.reached === false && (
-    (reading.checkedAt ?? 0) > (refused?.holdUntil ?? refused?.at ?? 0) ||
-    (balanceLeft(reading) && (reading.checkedAt ?? 0) > (refused?.at ?? 0)))
+  const newer = recovered(reading, refused, now)
   if (!refused || refused.until <= now || newer) return reading ?? {}
   // It refused, so credits didn't help either.
   return { ...reading, reached: true, hasCredits: false, refused: true, meterHasCredits: reading?.hasCredits,
@@ -66,12 +78,14 @@ export function isCreditRefusal(limit, now = Date.now()) {
   if (limit?.credit === true) return true
   if (limit?.resetAt != null && limit.resetAt > 0) return false
   if ((limit?.refused ? limit.meterHasCredits : limit?.hasCredits) === true) return false
-  return limit?.checkedAt == null
+  return limit?.checkedAt == null || (limit?.resetAt == null && typeof limit?.credits?.left === "number")
 }
 
 // A refusal can block a retry, but a no-credit meter never blocks a new request.
 const noCredits = (limit) => (limit.refused ? limit.meterHasCredits : limit.hasCredits) === false
-export const blocksRequest = (limit) => limit?.reached === true && !noCredits(limit)
+// A credit wallet is only shown; until the provider itself refuses, it never blocks a request.
+const balanceOnly = (limit) => typeof limit?.credits?.left === "number" && limit?.refused !== true
+export const blocksRequest = (limit) => limit?.reached === true && !noCredits(limit) && !balanceOnly(limit)
 
 export function question({ limit, provider, target, timeZone, providerName }) {
   const credit = limit.refused === true && limit.credit === true
@@ -166,13 +180,24 @@ export async function setupPause(ctx, { readSettings, usableFallback, agentOf, m
   const modeOf = (settings, session) => keepsGoing(exempt, session) ? "continue" : settings.planLimit
   let changed = async () => {}
 
+  /** True only while this provider has a refusal, probe or stored credit wait that a balance could clear. */
+  const hasHold = (providerID) => {
+    if (!providerID) return false
+    const matches = (source) => source === providerID || source.startsWith(`${providerID}/`)
+    return [...live.refused.keys()].some(matches) || [...live.probes.keys()].some(matches) ||
+      [...live.creditWaits.values()].some(matches)
+  }
+
   /** `reached` is true, false or unknown. Unknown never pauses anything. */
   async function limitOf(ref, force = false) {
+    // A request without a hold never touches balances. With one, Limits returns only that
+    // provider's known balance and refreshes it in the background, so this never waits for it.
+    const balances = hasHold(ref.providerID)
     const read = (fresh) => {
       let timer
       return Promise.race([
-        limits.getLimits({ provider: ref.providerID, model: ref.id, ...(fresh ? { fresh } : {}),
-          ...(force && fresh ? { force: true } : {}) }).catch(() => null),
+        limits.getLimits({ provider: ref.providerID, model: ref.id, ...(balances ? { balance: true } : {}),
+          ...(fresh ? { fresh } : {}), ...(force && fresh ? { force: true } : {}) }).catch(() => null),
         new Promise((resolve) => { timer = setTimeout(resolve, READING_TIMEOUT, null) }),
       ]).finally(() => clearTimeout(timer))
     }
@@ -559,7 +584,8 @@ export async function setupPause(ctx, { readSettings, usableFallback, agentOf, m
 
   /** Runs first in the retry hook. Returns true when it handled the failure. */
   async function onRetry(event) {
-    if (event.attempt <= 1) retried.delete(event.sessionID)
+    // Stock OpenCode's first failure in a chain is attempt 2.
+    if (event.attempt <= 2) retried.delete(event.sessionID)
     const target = switching.get(event.sessionID)
     if (target) {
       switching.delete(event.sessionID)
@@ -617,6 +643,7 @@ export async function setupPause(ctx, { readSettings, usableFallback, agentOf, m
 
   /** A new message in a waiting conversation means the owner is back, so it asks again. */
   async function onPrompt(event, session) {
+    retried.delete(session.id)
     if (event.metadata?.["unbound.from"]) return
     live.prompted.set(session.id, Date.now())
     if (live.prompted.size > 500) live.prompted.delete(live.prompted.keys().next().value)
@@ -664,6 +691,7 @@ export async function setupPause(ctx, { readSettings, usableFallback, agentOf, m
         const model = entry?.model
         const sessionID = data.sessionID ?? entry?.sessionID
         if (model && type === "session.step.ended") {
+          retried.delete(sessionID)
           if (model.providerID === CLAUDE) {
             const key = nameOf(model)
             live.accepted.set(key, Date.now())
@@ -849,7 +877,7 @@ export async function setupPause(ctx, { readSettings, usableFallback, agentOf, m
       if (value.answer === "credits" && Array.isArray(value.limits)) {
         const active = []
         for (const entry of approvalsOf(value).values()) {
-          if ((await readingFor(provider, entry.model, source, false)).reached !== false) active.push(entry)
+          if (!recovered(await readingFor(provider, entry.model, source, false))) active.push(entry)
         }
         if (!active.length) {
           if ((await ctx.storage.get(key))?.at === value.at) await ctx.storage.remove(key)
@@ -863,7 +891,7 @@ export async function setupPause(ctx, { readSettings, usableFallback, agentOf, m
         }
         continue
       }
-      if (value.until <= Date.now() || (await readingFor(provider, value.model, source, false)).reached === false) {
+      if (value.until <= Date.now() || recovered(await readingFor(provider, value.model, source, false))) {
         if ((await ctx.storage.get(key))?.at === value.at) await ctx.storage.remove(key)
       }
     }
@@ -884,9 +912,10 @@ export async function setupPause(ctx, { readSettings, usableFallback, agentOf, m
       if (value.state === "asking") {
         if (live.asks.has(`${root}:${source}`)) continue
       } else {
-        const reached = live.accepted.get(`${value.provider}/${value.model}`) > (value.since ?? 0) ? false
-          : (await readingFor(value.provider, value.model, source, value.provider === CLAUDE)).reached
-        if (value.alone || choice?.answer === "wait" ? reached !== false : !choice && reached === true) continue
+        const worked = live.accepted.get(`${value.provider}/${value.model}`) > (value.since ?? 0)
+        const reading = await readingFor(value.provider, value.model, source, value.provider === CLAUDE)
+        const over = worked || recovered(reading)
+        if (value.alone || choice?.answer === "wait" ? !over : !choice && reading?.reached === true) continue
       }
       const latest = await ctx.storage.get(key)
       if (latest?.state !== value.state || latest?.since !== value.since || (latest.source ?? latest.provider) !== source) continue

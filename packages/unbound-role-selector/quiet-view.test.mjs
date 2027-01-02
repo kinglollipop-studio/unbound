@@ -41,9 +41,9 @@ async function fixture(t) {
   const previous = process.env.XDG_CONFIG_HOME;
   process.env.XDG_CONFIG_HOME = home;
   const streams = new Set(), stops = [], hooks = new Map(), store = new Map();
-  const views = [], errors = [];
+  const views = [], errors = [], calls = { form: 0, permission: 0 };
   const state = {
-    now: Date.now(), pages: 0, delay: 0, missing: false, readError: false, viewStatus: 0,
+    now: Date.now(), pages: 0, delay: 0, missing: false, readError: false, viewStatus: 0, permissionReads: 0,
     location: { directory: "/fixture", workspaceID: "original" },
   };
   const session = { id: "root", time: { created: state.now - 20_000, idle: 0, viewed: 0 }, location: state.location };
@@ -69,6 +69,13 @@ async function fixture(t) {
       if (state.viewStatus) return new Response(null, { status: state.viewStatus });
       session.time.viewed = Math.max(session.time.viewed, idle);
       return new Response(null, { status: 204 });
+    }
+    if (url.pathname === "/api/debug/location") return Response.json(state.locations ?? [state.location]);
+    if (url.pathname === "/api/session/active") return Response.json({ data: {} });
+    if (url.pathname === "/api/experimental/job") return Response.json({ data: [] });
+    if (url.pathname === "/api/session/root/permission") {
+      state.permissionReads++;
+      return Response.json({ data: state.permissions ?? [] });
     }
     assert.equal(url.pathname, "/api/session/root/message");
     assert.equal(url.searchParams.get("limit"), "100");
@@ -97,14 +104,15 @@ async function fixture(t) {
       location, storage,
       session: {
         get: async () => structuredClone(session),
+        list: async () => ({ data: [] }),
         context: async () => structuredClone(history.slice(-6)),
-        form: { list: async () => state.forms ?? [] },
+        form: { list: async () => { calls.form++; return state.forms ?? [] } },
         hook: async (name, run) => {
           assert.equal(name, "experimental.idle");
           hooks.set(label, run);
         },
       },
-      permission: { list: async () => state.permissions ?? [] },
+      permission: { list: async () => { calls.permission++; return state.permissions ?? [] } },
       rpc: { register: async (_, methods) => (state.methods = methods, {}) },
       event: {
         async *subscribe({ signal, types }) {
@@ -145,7 +153,7 @@ async function fixture(t) {
   async function offer(...labels) {
     for (const label of labels) await hooks.get(label)({ sessionID: session.id });
   }
-  return { state, session, views, errors, active, emit, turn, offer, load, resetHistory: () => { history = []; } };
+  return { state, session, views, errors, calls, active, emit, turn, offer, load, resetHistory: () => { history = []; } };
 }
 
 test("the same read-only badge query covers earlier visible replies, exact quiet, requests and stale boundaries", async (t) => {
@@ -371,4 +379,18 @@ test("a quiet receipt is rolled back when the root listener abandons its view", 
   await w.emit(next);
   assert.equal(w.errors.length, 1);
   assert.equal(await quietReceipt(ctx, "root", next.created), undefined, "a refused view leaves no receipt");
+});
+
+for (const loaded of [false, true]) test(`acknowledging a task in a ${loaded ? "loaded" : "sleeping"} folder reads its own permission route only`, async (t) => {
+  const w = await fixture(t);
+  w.session.parentID = "parent";
+  w.session.outcome = "succeeded";
+  const end = w.turn("<quiet>No update.</quiet>").created;
+  w.state.locations = loaded ? [w.state.location] : [];
+  await w.load("only", (context) => setupQuietView(context, { reviewedTaskReady: async () => true }));
+  assert.deepEqual(await w.state.methods.acknowledgeReviewedTask({ id: "root", parentID: "parent", idle: end }), { acknowledged: true });
+  assert.equal(w.state.permissionReads, 1, "the session's own permission route was checked");
+  assert.equal(w.calls.permission, 0, "the plugin's own folder permissions were never queried");
+  assert.equal(w.calls.form, loaded ? 1 : 0, "forms are only read when the task's folder is loaded");
+  assert.deepEqual(w.views, [end]);
 });

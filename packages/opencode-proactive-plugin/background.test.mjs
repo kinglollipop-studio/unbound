@@ -8,10 +8,12 @@ const STORE = "unbound.proactive.background"
 const HOME_KEY = `${STORE}:home`
 const keyFor = (dir) => `${STORE}:${createHash("sha256").update(dir).digest("hex").slice(0, 16)}`
 
-function makeWorld(sessions, { permissions = new Map(), contexts = new Map() } = {}) {
+function makeWorld(sessions, { permissions = new Map(), contexts = new Map(), getLimits } = {}) {
   const storage = new Map()
   const automations = []
   const locks = []
+  const subscriptions = []
+  const sessionHooks = new Map()
   const chains = new Map()
   let nextAuto = 1
 
@@ -44,7 +46,7 @@ function makeWorld(sessions, { permissions = new Map(), contexts = new Map() } =
         get: async ({ sessionID }) => sessions.find((session) => session.id === sessionID),
         context: async ({ sessionID }) => contexts.get(sessionID) ?? [],
         form: { list: async () => [] },
-        hook: async () => {},
+        hook: async (name, run) => { if (!sessionHooks.has(name)) sessionHooks.set(name, []); sessionHooks.get(name).push(run) },
         synthetic: async () => {},
       },
       provider: { get: async () => null },
@@ -58,7 +60,9 @@ function makeWorld(sessions, { permissions = new Map(), contexts = new Map() } =
       rpc: () => ({
         getFallbacks: async () => { throw new Error("missing") },
         getOpenUpdates: async () => { throw new Error("missing") },
+        ...(getLimits ? { getLimits } : {}),
       }),
+      event: { async *subscribe({ signal } = {}) { subscriptions.push(signal) } },
       experimental: {
         push: { hook: async () => {}, send: async () => {} },
         automation: {
@@ -86,7 +90,7 @@ function makeWorld(sessions, { permissions = new Map(), contexts = new Map() } =
     return { ...api, tools, permissionHooks }
   }
 
-  return { storage, automations, locks, open }
+  return { storage, automations, locks, subscriptions, sessionHooks, open }
 }
 
 const primary = (id, directory, extra = {}) => ({
@@ -296,4 +300,26 @@ test("a long reply keeps its result and its question", () => {
   const kept = bothEnds(`Two problems must be fixed.${"x".repeat(2000)}Shall I start?`)
   assert.ok(kept.startsWith("Two problems must be fixed.") && kept.endsWith("Shall I start?") && kept.length < 650)
   assert.equal(bothEnds("Done."), "Done.")
+})
+
+test("stopping a folder copy ends its event subscription", async () => {
+  const world = makeWorld([primary("home", "/work/main")])
+  const main = await world.open("/work/main")
+  assert.equal(world.subscriptions.length, 1)
+  assert.equal(world.subscriptions[0]?.aborted, false)
+  main.stop()
+  assert.equal(world.subscriptions[0]?.aborted, true)
+})
+
+test("a background model request keeps the model variant", async () => {
+  const asked = []
+  const world = makeWorld([primary("home", "/work/main")], { getLimits: async (input) => { asked.push(input); return { state: "reached" } } })
+  const main = await world.open("/work/main")
+  try {
+    const hook = world.sessionHooks.get("model.request")[0]
+    await assert.rejects(() => hook({ agent: AGENT, sessionID: "home", model: { providerID: "claude-agent", id: "sonnet", variant: "account2" } }), /Background run stopped: plan_limit/)
+    assert.deepEqual(asked, [{ provider: "claude-agent", model: "sonnet", variant: "account2" }])
+  } finally {
+    main.stop()
+  }
 })

@@ -11,11 +11,20 @@ const FAILED_MS = 30 * MINUTE // then a model that kept failing gets another cha
 // Plans reached with a key or with a sign-in outside OpenCode. Any other key is billed for each use.
 const PLANS = new Set(["claude-agent", "opencode-go", "kimi-code-plan-global", "kimi-code-plan-cn"])
 
+function split(model) {
+  const [providerID, ...rest] = String(model).split("/")
+  const [id, variant] = rest.join("/").split("#")
+  return { providerID, id, ...(variant ? { variant } : {}) }
+}
+
+export const modelName = (model) => model?.providerID && model.id
+  ? `${model.providerID}/${model.id}${model.variant && model.variant !== "default" ? `#${model.variant}` : ""}` : ""
+
 /** Returns why this model could cost money now, or null when an included plan or the owner's own computer covers it. */
 export async function planBlock(ctx, model, request = fetch) {
-  const [provider, id = ""] = String(model).split("/")
+  const { providerID: provider, id, variant } = split(model)
   if (!provider || !id) return "model_unknown"
-  if (provider !== "openai") return otherBlock(ctx, provider, id.split("#")[0])
+  if (provider !== "openai") return otherBlock(ctx, provider, id, variant)
   try {
     const connection = await ctx.integration.connection.active(provider)
     const credential = connection && await ctx.integration.connection.resolve(connection)
@@ -30,7 +39,7 @@ export async function planBlock(ctx, model, request = fetch) {
     const usage = await response.json()
     // A model can also have a limit of its own, named after it. A longer name is another model's: codex-spark isn't codex.
     // Any other doubt holds the run back.
-    const name = id.split("#")[0].toLowerCase()
+    const name = id.toLowerCase()
     const family = name.split("-").at(-1)
     const own = (usage.additional_rate_limits ?? []).filter((item) => {
       const limit = String(item?.limit_name ?? "").toLowerCase()
@@ -47,7 +56,7 @@ export async function planBlock(ctx, model, request = fetch) {
 }
 
 /** Every provider but OpenAI: only a plan or the owner's own computer is free. What can't be told apart counts as paid. */
-async function otherBlock(ctx, provider, model) {
+async function otherBlock(ctx, provider, model, variant) {
   try {
     const result = await ctx.provider.get({ providerID: provider })
     const found = result?.data ?? result
@@ -58,7 +67,7 @@ async function otherBlock(ctx, provider, model) {
   }
   // Some plans go on with paid extra usage once they are used up.
   const objects = { input: { type: "object" }, output: { type: "object" } }
-  const limit = await Promise.resolve().then(() => ctx.rpc({ id: "unbound.limits", methods: { getLimits: objects }, events: {} }).getLimits({ provider, model })).catch(() => null)
+  const limit = await Promise.resolve().then(() => ctx.rpc({ id: "unbound.limits", methods: { getLimits: objects }, events: {} }).getLimits({ provider, model, ...(variant ? { variant } : {}) })).catch(() => null)
   return limit?.state === "reached" ? "plan_limit" : null
 }
 
@@ -94,14 +103,6 @@ export async function isLoaded({ baseURL = "", apiKey } = {}, id, request = fetc
   }
 }
 
-function split(model) {
-  const [providerID, ...rest] = String(model).split("/")
-  const [id, variant] = rest.join("/").split("#")
-  return { providerID, id, ...(variant ? { variant } : {}) }
-}
-
-const nameOf = (model) => model?.providerID && model.id ? `${model.providerID}/${model.id}` : ""
-
 export function startModels(ctx) {
   // Checked at most once a minute per model, because every model call asks.
   const checks = new Map()
@@ -116,12 +117,12 @@ export function startModels(ctx) {
   /** The model a conversation runs on, or "". Without one of its own it follows its agent, then the server's default. */
   async function modelOf(session) {
     try {
-      if (session?.model) return nameOf(session.model)
+      if (session?.model) return modelName(session.model)
       const agents = await ctx.agent.list()
       const agent = (agents?.data ?? agents).find((item) => session?.agent ? item.id === session.agent : !item.hidden && item.mode !== "subagent")
-      if (agent?.model) return nameOf(agent.model)
+      if (agent?.model) return modelName(agent.model)
       const standard = await ctx.model.default()
-      return nameOf(standard?.data ?? standard)
+      return modelName(standard?.data ?? standard)
     } catch {
       return ""
     }
