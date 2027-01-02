@@ -392,14 +392,14 @@
   },
   {
     "id": "opencode-magic-context",
-    "pin": "0.49.154",
+    "pin": "0.49.187",
     "title": "Magic Context",
     "summary": "Manage long conversations and reduce repeated context.",
     "notice": "Requires a historian model. Stores context on the host and can make extra model requests. Turns itself off when Dynamic Context Pruning is configured.",
     "logo": null,
-    "target": "@cortexkit/opencode-magic-context@0.49.154",
-    "source": "https://www.npmjs.com/package/@cortexkit/opencode-magic-context/v/0.49.154",
-    "version": "0.49.154",
+    "target": "@cortexkit/opencode-magic-context@0.49.187",
+    "source": "https://www.npmjs.com/package/@cortexkit/opencode-magic-context/v/0.49.187",
+    "version": "0.49.187",
     "publisher": "Community"
   },
   {
