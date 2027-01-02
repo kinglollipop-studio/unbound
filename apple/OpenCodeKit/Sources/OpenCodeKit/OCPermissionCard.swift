@@ -127,7 +127,7 @@ private struct OCPermissionRequestView: View {
     }
 
     var body: some View {
-        if !slot.answered, !workspace.isSettled(target.sessionID, target.requestID) {
+        if !slot.answered {
             VStack(alignment: .leading, spacing: 12) {
                 if row == nil || asking != nil || action.sourceName != nil || requestMessage != nil || metadataDescription != nil { header }
                 if !target.isValid {
@@ -414,7 +414,7 @@ private struct OCPermissionRequestView: View {
 
     private func submit(_ decision: Decision) {
         guard !submission.isBusy, !selection.isActive, target.isValid, decision == .reject || pending != .partial,
-              !workspace.isSettled(target.sessionID, target.requestID) else { return }
+              !slot.answered else { return }
         isNoteFocused = false
         // OpenCode only passes a note on with a denial.
         let message = decision == .reject && !trimmedNote.isEmpty ? trimmedNote : nil
@@ -428,7 +428,6 @@ private struct OCPermissionRequestView: View {
             slot.missed = try await !workspace.answer(answer, task: task)
         } onSuccess: {
             OCUnsent.keep(nil as String?, for: target)
-            slot.answered = true
             OCTap.light()
             said(slot.missed ? String(localized: "Already answered or cancelled") : decision.answered)
             onComplete()
@@ -520,12 +519,16 @@ struct OCDecisionTarget: Hashable {
     }
 }
 
-/// One permission request's answer state, shared by every card showing that request
+/// One permission request's state, shared by every card, list, alert and check of that request
 /// and kept by the workspace while the card is off screen.
 @MainActor @Observable
 final class OCPermissionSlot {
+    /// Busy while an answer from this device is on its way, from a card or from the alert.
     let submission = OCDecisionSubmission<OCPermissionDecision>()
+    /// It was answered anywhere, or cancelled. Nothing brings it back.
     var answered = false
+    /// The owner has read how it ended.
+    @ObservationIgnored var isTold = false
     /// The request was settled before this device's answer arrived.
     var missed = false
 }

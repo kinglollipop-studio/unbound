@@ -365,8 +365,8 @@ private final class OCNotificationState {
     private var switchedOrigin: String?
     private let approvals = OCApprovalQueue()
     @ObservationIgnored private var unfinishedApprovals = 0
-    /// Requests that are being answered from their alert, so they aren't asked again in the app meanwhile.
-    @ObservationIgnored private var answering: [String: Int] = [:]
+    /// Answers on their way from an alert. The cards of their requests follow them.
+    private(set) var alertAnswers: [OCAlertAnswer] = []
     @ObservationIgnored private var approvalWindow: ApprovalWindow?
     /// The last alert answer, until something else is tapped. Only that one may change what is on screen.
     @ObservationIgnored private var newestApproval: UUID?
@@ -572,14 +572,13 @@ private final class OCNotificationState {
         let tapped = ContinuousClock.now
         let delay = OCApprovalNotifications.longestAnswer(queued: unfinishedApprovals > 0)
         unfinishedApprovals += 1
-        answering[target.requestID, default: 0] += 1
         let reminding = Task { await OCApprovalNotifications.postUnconfirmed(id, after: delay) }
         let answer = approvals.answer(target, action) {
             try OCApprovalConnection.saved(for: envelope).map { OCApprovalResponder(client: OCSessionClient(api: $0)) }
         } finish: { [weak self] outcome in
             if !outcome.stillOpen { self?.remove([requestID]) }
             self?.unfinishedApprovals -= 1
-            if let count = self?.answering[target.requestID] { self?.answering[target.requestID] = count > 1 ? count - 1 : nil }
+            self?.alertAnswers.removeAll { $0.id == id }
             await reminding.value
             switch OCApprovalNotifications.ending(outcome, afterNotice: ContinuousClock.now - tapped >= .seconds(delay)) {
             case .show: await OCApprovalNotifications.postOutcome(outcome, id: id)
@@ -587,6 +586,7 @@ private final class OCNotificationState {
             case .keepNotice: break
             }
         }
+        alertAnswers.append(OCAlertAnswer(id: id, target: target, action: action, outcome: answer))
         Task {
             let outcome = await answer.value
             time.end()
@@ -668,16 +668,15 @@ private final class OCNotificationState {
     func approvals(api: OCAPI) async -> [OCPendingApproval] {
         await delivered(api: api).compactMap { alert in
             // The server has listed everything older by the time anyone looks for it.
-            guard alert.receivedAt.timeIntervalSinceNow > -86_400, !wasCleared(alert.message, deviceID: alert.deviceID),
-                  let approval = OCPendingApproval(alert.message), answering[approval.request.requestID] == nil else { return nil }
-            return approval
+            guard alert.receivedAt.timeIntervalSinceNow > -86_400, !wasCleared(alert.message, deviceID: alert.deviceID) else { return nil }
+            return OCPendingApproval(alert.message)
         }
     }
 
     /// iOS takes a tapped alert out of Notification Center by itself.
     func tappedApproval(api: OCAPI) -> OCPendingApproval? {
         guard let tap, tap.isCurrent, let message = tap.envelope.open(api: api) else { return nil }
-        return OCPendingApproval(message, tapped: true)
+        return OCPendingApproval(message, tapped: true, cleared: wasCleared(message, deviceID: tap.envelope.deviceID))
     }
 
     func forgetApproval(_ requestID: String, api: OCAPI) async {
@@ -893,6 +892,7 @@ private struct OCNotificationLifecycle: ViewModifier {
     let canOpen: Bool
     let makeRoom: @MainActor () -> Void
     let showApprovals: @MainActor ([OCPendingApproval]) -> Void
+    let followAnswer: @MainActor (OCAlertAnswer) -> Void
     let openServer: @MainActor (String) -> Bool
     let openSession: @MainActor (String, OCVisitorAlert?, OCPushRequest?) async -> OCNotificationOpenResult
     @Environment(\.scenePhase) private var phase
@@ -926,6 +926,9 @@ private struct OCNotificationLifecycle: ViewModifier {
             .onDisappear {
                 state.detach(api, window: window)
                 state.detachApprovals(window: window)
+            }
+            .onChange(of: [api.scopeID] + state.alertAnswers.map(\.id), initial: true) { _, _ in
+                state.alertAnswers.forEach(followAnswer)
             }
             .onChange(of: isOnline) { _, online in
                 if online, phase == .active { Task { await state.renew(api, reason: .reconnect) } }
@@ -967,11 +970,12 @@ extension View {
     func ocNotificationLifecycle(
         api: OCAPI, isOnline: Bool, conversationID: String?, canOpen: Bool, makeRoom: @escaping @MainActor () -> Void,
         showApprovals: @escaping @MainActor ([OCPendingApproval]) -> Void,
+        followAnswer: @escaping @MainActor (OCAlertAnswer) -> Void,
         openServer: @escaping @MainActor (String) -> Bool,
         openSession: @escaping @MainActor (String, OCVisitorAlert?, OCPushRequest?) async -> OCNotificationOpenResult
     ) -> some View {
         modifier(OCNotificationLifecycle(api: api, isOnline: isOnline, conversationID: conversationID,
-                                         canOpen: canOpen, makeRoom: makeRoom, showApprovals: showApprovals,
+                                         canOpen: canOpen, makeRoom: makeRoom, showApprovals: showApprovals, followAnswer: followAnswer,
                                          openServer: openServer, openSession: openSession))
     }
 

@@ -100,6 +100,14 @@ enum OCApprovalAction: String, CaseIterable, Sendable {
         guard let action = Self(rawValue: notificationActionIdentifier) else { return nil }
         self = action
     }
+
+    var decision: OCPermissionDecision {
+        switch self {
+        case .allowOnce: .once
+        case .alwaysAllow: .always
+        case .decline: .reject
+        }
+    }
 }
 
 /// What happened when an alert action answered its request.
@@ -151,10 +159,14 @@ enum OCApprovalOutcome: Equatable, Sendable {
     }
 
     /// The request may still wait for an answer, so its alert stays.
-    var stillOpen: Bool {
+    var stillOpen: Bool { notSent != nil }
+
+    /// Why the answer didn't arrive.
+    var notSent: String? {
         switch self {
-        case .notHere, .failed: true
-        case .allowedOnce, .alwaysAllowed, .alwaysAllowedNotSaved, .declined, .alreadyAnswered: false
+        case .notHere: Self.otherServer
+        case .failed(let reason): reason
+        case .allowedOnce, .alwaysAllowed, .alwaysAllowedNotSaved, .declined, .alreadyAnswered: nil
         }
     }
 

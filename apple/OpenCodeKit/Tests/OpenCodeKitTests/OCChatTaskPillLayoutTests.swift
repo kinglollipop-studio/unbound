@@ -243,6 +243,56 @@ struct OCChatTaskPillLayoutTests {
         controls(in: window).first { $0.id == "chat.pin" }?.node
     }
 
+    /// An alert's approval is here before the server is.
+    @Test func whatNeedsYouShowsWhileOffline() async throws {
+        _ = NSApplication.shared
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [HeldChatRequests.self]
+        let api = try OCAPI(baseURL: #require(URL(string: "https://fixture.invalid")), token: "fixture-only",
+                            transport: URLSession(configuration: config))
+        let workspace = OCWorkspace(api: api, profile: "offline-needs-" + UUID().uuidString)
+        let main = try OCSession(raw: ["id": "ses_main", "title": "Everything", "location": ["directory": "/fixture"],
+                                       "metadata": ["unbound.sidebar": ["primary": true]]])
+        let thread = OCThread(client: workspace.client, session: main, profile: workspace.profile)
+        workspace.sessions = [main]
+        workspace.thread = thread
+        let request = OCPushRequest(conversationID: main.id, sessionID: main.id, requestID: "per_ask", kind: .permission)
+        let approval = OCPendingApproval(request: request, raw: [
+            "id": "per_ask", "sessionID": "ses_main", "action": "shell", "resources": ["npm test"], "save": ["npm test *"]
+        ])
+        workspace.pendingApprovals[approval.id] = approval
+        let app = OpenCodeApplication()
+        app.workspace = workspace
+        #expect(!workspace.isOnline)
+        let host = NSHostingView(rootView: VStack {
+            OCTaskPill(app: app, thread: thread, step: nil, wide: false)
+            OCChatTasks(app: app, thread: thread, wide: false, needsYou: true, open: { _ in }, openChat: { _ in })
+        }.environment(\.accessibilityEnabled, true))
+        let window = NSWindow(contentRect: CGRect(x: -6_000, y: 0, width: 500, height: 800),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer {
+            window.contentView = nil
+            window.close()
+            thread.deactivate()
+            workspace.deactivate()
+        }
+        var pill: String?, list = false
+        let deadline = ContinuousClock.now + .seconds(3)
+        repeat {
+            host.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            let found = elements(in: window)
+            pill = found.first { $0.accessibilityIdentifier?() == "chat.pin" }?.accessibilityLabel?()
+            list = found.contains { $0.accessibilityIdentifier?() == "needs.list" }
+            try await Task.sleep(for: .milliseconds(20))
+        } while (pill == nil || !list) && ContinuousClock.now < deadline
+        #expect(pill?.contains("1 needs you") == true)
+        #expect(list)
+    }
+
     private func elements(in window: NSWindow) -> [AnyObject] {
         // SwiftUI accessibility elements expose selectors without adopting NSAccessibilityProtocol.
         var nodes: [Any] = [window]

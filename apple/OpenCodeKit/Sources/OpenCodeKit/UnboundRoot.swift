@@ -978,6 +978,7 @@ private struct OCNotificationHost: ViewModifier {
                         canOpen: app.sheet == nil && !app.learnSheetOpen,
                         makeRoom: { if app.sheet?.yieldsToNotification == true { app.dismissPanel() } },
                         showApprovals: { workspace.show($0) },
+                        followAnswer: { workspace.follow($0) },
                         openServer: { origin in
                             guard let server = app.server.servers.first(where: {
                                 (try? OCPushClient.origin(of: $0)) == origin

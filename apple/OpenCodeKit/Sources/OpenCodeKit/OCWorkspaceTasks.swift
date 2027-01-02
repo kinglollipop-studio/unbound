@@ -315,7 +315,6 @@ extension OCWorkspace {
     private func readVisibleWorkerDecisions(in folder: String, thread: OCThread, round: UInt64,
                                             stillOpening: @escaping @MainActor () -> Bool) async {
         let revision = decisionEventRevision
-        let shownBefore = earlyTaskDecisions
         let locationRevision = taskLocationRevision
         let api = api
         let endpoints: [(OCPushRequest.Kind, String)] = [(.permission, "/api/permission/request"), (.form, "/api/form")]
@@ -339,8 +338,9 @@ extension OCWorkspace {
                 guard counts(kind) else { continue }
                 visibleDecisionFolders[kind.rawValue + folder] = round
                 let listed = Set(rows.compactMap { $0["id"].string })
-                for (id, waiting) in shownBefore where earlyTaskDecisions[id] == waiting
-                    && waiting.task.session.directory == folder && !decisionEvent(for: waiting.task.id, since: revision)
+                // Also what an older pass found only after this one had asked.
+                for (id, waiting) in earlyTaskDecisions
+                    where waiting.task.session.directory == folder && !decisionEvent(for: waiting.task.id, since: revision)
                     && waiting.decisions.allSatisfy({ $0.kind.rawValue == kind.rawValue && !listed.contains($0.requestID) }) {
                     earlyTaskDecisions[id] = nil
                 }

@@ -422,4 +422,170 @@ struct OCPendingApprovalTests {
             Issue.record("Always allow can't be undone")
         }
     }
+
+    // MARK: One state for a request, whoever changes it
+
+    /// The alert's button sends the answer. Meanwhile the card can't send a second one.
+    @Test func aCardFollowsTheAnswerFromItsAlert() async throws {
+        let server = try await SlowServer { _, _ in .init(body: ["data": [Self.ask]]) }
+        let (workspace, transport) = try open(server)
+        defer { close(workspace, transport) }
+        workspace.show([try #require(OCPendingApproval(shellAlert()))])
+        let target = OCApprovalTarget(conversationID: "ses_channel", sessionID: "ses_helper", requestID: "per_ask",
+                                      kind: .permission, directory: nil, origin: nil)
+        func send(_ outcome: OCApprovalOutcome) -> OCAlertAnswer {
+            OCAlertAnswer(id: UUID(), target: target, action: .allowOnce, outcome: Task {
+                try? await Task.sleep(for: .milliseconds(300))
+                return outcome
+            })
+        }
+        let slot = workspace.permissionSlot(sessionID: "ses_helper", requestID: "per_ask")
+        workspace.follow(send(.failed("The server didn’t answer.")))
+        #expect(slot.submission.action == .once)
+        let second = slot.submission.start(.always, operation: {}, onSuccess: {})
+        #expect(second == nil)
+        #expect(try await wait(.seconds(3)) { !slot.submission.isBusy } != nil)
+        #expect(slot.submission.error == "The server didn’t answer.")
+        #expect(workspace.pendingApprovals(in: "ses_channel").count == 1)
+
+        workspace.follow(send(.allowedOnce))
+        #expect(slot.submission.isBusy)
+        #expect(try await wait(.seconds(3)) { workspace.pendingApprovals.isEmpty } != nil)
+        #expect(slot.answered && workspace.permissionReceipts.isEmpty)
+    }
+
+    /// It can be tapped just as the server withdraws it. Only the server's own list can still allow it.
+    @Test func anAlertThatWasWithdrawnCannotBeAllowedAtOnce() throws {
+        #expect(OCPendingApproval(shellAlert(), tapped: true, cleared: true)?.state == .partial)
+    }
+
+    /// A route whose first answer to one path differs from the later ones.
+    private final class Turns: Sendable {
+        private let seen = Mutex<[String: Int]>([:])
+        func next(_ key: String) -> Int { seen.withLock { $0[key, default: 0] += 1; return $0[key, default: 0] } }
+        func count(_ key: String) -> Int { seen.withLock { $0[key, default: 0] } }
+    }
+
+    @Test(arguments: [true, false])
+    func aListFromBeforeAChangeDoesNotConfirm(connects: Bool) async throws {
+        let turns = Turns()
+        let server = try await SlowServer { request, _ in
+            guard request == "GET /api/session/ses_helper/permission" else { return .init(body: ["data": []]) }
+            return turns.next(request) == 1 ? .init(body: ["data": [Self.ask]], delay: 0.6) : .init(body: ["data": []], delay: 2)
+        }
+        let (workspace, transport) = try open(server)
+        defer { close(workspace, transport) }
+        workspace.show([try #require(OCPendingApproval(shellAlert { $0["truncated"] = true }))])
+        try await Task.sleep(for: .milliseconds(200))
+        // A reply that names nothing can be about this request. A new connection says nothing about it.
+        workspace.acceptEvent(connects ? ["type": "server.connected"] : ["type": "permission.replied", "data": [:]])
+        try await Task.sleep(for: .seconds(1))
+        #expect(workspace.pendingApprovals(in: "ses_channel").map(\.state) == [connects ? .readable : .partial])
+        #expect(try await wait(.seconds(5)) { workspace.pendingApprovals(in: "ses_channel").isEmpty } != nil)
+    }
+
+    /// The read from before went to a connection that stopped working.
+    @Test func comingBackChecksAgainWithoutWaitingForAnOlderCheck() async throws {
+        let turns = Turns()
+        let server = try await SlowServer { request, _ in
+            guard request == "GET /api/session/ses_helper/permission" else { return .init(body: ["data": []]) }
+            return .init(body: ["data": [Self.ask]], delay: turns.next(request) == 1 ? 20 : 0.1)
+        }
+        let (workspace, transport) = try open(server)
+        defer { close(workspace, transport) }
+        workspace.show([try #require(OCPendingApproval(shellAlert { $0["truncated"] = true }))])
+        try await Task.sleep(for: .milliseconds(200))
+        workspace.enterBackground(requiresVoiceStopControl: false)
+        workspace.enterForeground()
+        #expect(try await wait(.seconds(3)) { workspace.pendingApprovals(in: "ses_channel").first?.state == .confirmed } != nil)
+    }
+
+    @Test(arguments: ["session.archived", "session.deleted"], ["ses_helper", "ses_channel"])
+    func anArchivedOrDeletedConversationTakesItsApprovalsAlong(event: String, id: String) async throws {
+        let server = try await SlowServer { _, _ in .init(body: ["data": [Self.ask]], delay: 0.1) }
+        let (workspace, transport) = try open(server)
+        defer { close(workspace, transport) }
+        workspace.show([try #require(OCPendingApproval(shellAlert()))])
+        workspace.acceptEvent(["type": "server.connected"])
+        #expect(try await wait(.seconds(3)) { workspace.pendingApprovals(in: "ses_channel").first?.state == .confirmed } != nil)
+        workspace.acceptEvent(["type": .string(event), "data": ["sessionID": .string(id)]])
+        #expect(workspace.pendingApprovals.isEmpty)
+    }
+
+    @Test func anAlertOfAnArchivedTaskShowsNoCard() async throws {
+        let server = try await SlowServer { _, _ in .init(body: ["data": [Self.ask]]) }
+        let (workspace, transport) = try open(server)
+        defer { close(workspace, transport) }
+        var helper = try session("ses_helper", parent: "ses_channel").raw
+        helper["time"]["archived"] = 2
+        workspace.sessions = [try session("ses_channel"), try OCSession(raw: helper)]
+        workspace.show([try #require(OCPendingApproval(shellAlert()))])
+        #expect(workspace.pendingApprovals.isEmpty)
+    }
+
+    @Test(arguments: [
+        ["type": "session.moved", "data": ["sessionID": "ses_helper"]],
+        ["type": "location.shutdown", "location": ["directory": "/worktree"], "data": [:]]
+    ] as [OCValue])
+    func aMovedTaskOrClosedFolderIsCheckedAgain(event: OCValue) async throws {
+        let turns = Turns()
+        let server = try await SlowServer { request, _ in
+            guard request == "GET /api/session/ses_helper/permission" else { return .init(body: ["data": []]) }
+            return turns.next(request) == 1 ? .init(body: ["data": [Self.ask]]) : .init(body: ["data": []], delay: 0.5)
+        }
+        let (workspace, transport) = try open(server)
+        defer { close(workspace, transport) }
+        workspace.show([try #require(OCPendingApproval(shellAlert()))])
+        #expect(try await wait(.seconds(3)) { workspace.pendingApprovals(in: "ses_channel").first?.state == .confirmed } != nil)
+        workspace.acceptEvent(event)
+        #expect(workspace.pendingApprovals(in: "ses_channel").map(\.state) == [.readable])
+        #expect(try await wait(.seconds(3)) { workspace.pendingApprovals.isEmpty } != nil)
+    }
+
+    /// Another device settled it while this one was connecting, so no event tells.
+    @Test func theListAfterConnectingTakesBackWhatTheOneBeforeShowed() async throws {
+        let turns = Turns()
+        let server = try await SlowServer { request, folder in
+            switch request {
+            case "GET /api/debug/location": return .init(body: [["directory": "/channel"], ["directory": "/worktree"]])
+            case "GET /api/permission/request":
+                let first = folder == "/worktree" && turns.next(request) == 1
+                return .init(body: ["location": ["directory": .string(folder ?? "")], "data": first ? [Self.ask] : []],
+                             delay: folder == "/worktree" ? (first ? 1 : 2) : 0)
+            case "GET /api/form": return .init(body: ["location": ["directory": .string(folder ?? "")], "data": []])
+            default: return .init(body: ["data": []])
+            }
+        }
+        let (workspace, transport) = try open(server)
+        defer { close(workspace, transport) }
+        workspace.cancelVisibleDecisionScan()
+        let channel = try session("ses_channel"), helper = try session("ses_helper", parent: "ses_channel", folder: "/worktree")
+        workspace.thread?.childSessions = [helper]
+        workspace.taskDirectory = .init(sessions: [channel, helper], active: [])
+        workspace.refreshVisibleWorkerDecisions()
+        #expect(try await wait(.seconds(3)) { turns.count("GET /api/permission/request") == 1 } != nil)
+        workspace.acceptEvent(["type": "server.connected"])
+        #expect(try await wait(.seconds(3)) { !workspace.answerableTaskDecisions(under: channel).isEmpty } != nil)
+        #expect(try await wait(.seconds(4)) { workspace.answerableTaskDecisions(under: channel).isEmpty } != nil)
+    }
+
+    /// The task's own page was open. Its alert leads to the channel it works for.
+    @Test func anApprovalShowsInItsTaskAndInTheChatItsAlertOpens() async throws {
+        let server = try await SlowServer { _, _ in .init(body: ["data": []], delay: 30) }
+        let (workspace, transport) = try open(server)
+        defer { close(workspace, transport) }
+        let channel = try session("ses_channel"), helper = try session("ses_helper", parent: "ses_channel", folder: "/worktree")
+        workspace.sessions = [channel, helper]
+        workspace.select(helper)
+        workspace.thread?.permissions = [Self.ask]
+        workspace.enterBackground(requiresVoiceStopControl: false)
+        workspace.enterForeground()
+        #expect(workspace.pendingApprovals(in: "ses_helper").count == 1)
+        #expect(workspace.pendingApprovals(in: "ses_channel").count == 1)
+        workspace.show([try #require(OCPendingApproval(shellAlert(), tapped: true))])
+        #expect(workspace.pendingApprovals(in: "ses_helper").count == 1)
+        #expect(workspace.pendingApprovals(in: "ses_channel").count == 1)
+        workspace.acceptEvent(["type": "permission.replied", "data": ["sessionID": "ses_helper", "requestID": "per_ask"]])
+        #expect(workspace.permissionReceipts.map(\.place) == ["ses_channel"])
+    }
 }

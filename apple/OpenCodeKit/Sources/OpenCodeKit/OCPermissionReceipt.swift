@@ -136,12 +136,12 @@ extension OCWorkspace {
         }
         do {
             let arrived = try await reply.value
-            toldApprovals.insert(OCPendingApproval.id(answer.sessionID, answer.requestID))
+            permissionSlot(sessionID: answer.sessionID, requestID: answer.requestID).isTold = true
             settleApproval(answer.sessionID, requestID: answer.requestID)
             if !arrived { addSettledReceipt(subject: answer.subject, place: answer.place, after: answer.after) }
             return arrived
         } catch {
-            if settledApprovals.contains(OCPendingApproval.id(answer.sessionID, answer.requestID)) {
+            if isSettled(answer.sessionID, answer.requestID) {
                 // Its card is gone, so the error has no other place.
                 permissionNotice = String(localized: "“\(answer.subject)” was answered, but it’s unclear if your answer counted. ")
                     + OCServerSelection.explain(error)

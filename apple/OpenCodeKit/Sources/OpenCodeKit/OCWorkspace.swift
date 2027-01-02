@@ -417,12 +417,7 @@ final class OCWorkspace {
     @ObservationIgnored var visibleDecisionFolders: [String: UInt64] = [:]
     /// Approvals this device knows of before the server has listed them.
     var pendingApprovals: [String: OCPendingApproval] = [:]
-    /// Every card of a request follows this, on any page.
-    var settledApprovals = Set<String>()
-    /// Requests whose end the owner has read about.
-    @ObservationIgnored var toldApprovals = Set<String>()
     @ObservationIgnored var approvalChecks: [String: Int] = [:]
-    @ObservationIgnored var approvalCheckRound: UInt64 = 0
     /// What still runs on the server, by the chat it belongs to.
     var taskJobs: [String: [OCTaskJob]] = [:]
     var cutOffTasks: Set<String> = []
@@ -461,10 +456,6 @@ final class OCWorkspace {
         let slot = OCPermissionSlot()
         permissionSlots[key] = slot
         return slot
-    }
-    func hasAnswered(_ sessionID: String, requestID: String) -> Bool { permissionSlots[sessionID + "/" + requestID]?.answered == true }
-    func isAnswering(_ sessionID: String, requestID: String) -> Bool {
-        permissionSlots[sessionID + "/" + requestID]?.submission.isBusy == true
     }
     /// Answers from this device, until OpenCode shows them in the same chat.
     var sentDecisions: [OCPlacedDecisions] = []
@@ -2044,7 +2035,7 @@ final class OCWorkspace {
                 shownOrigin?.refreshDecisionLists()
                 refreshVisibleWorkerDecisions()
             }
-            checkPendingApprovals()
+            checkPendingApprovals(again: true)
         }
         returnToAppDictations()
         for chat in retainedThreads.values where chat.draftReadFailed { chat.retryOpeningDraft() }
@@ -2495,12 +2486,14 @@ final class OCWorkspace {
             if let id = data["sessionID"].string {
                 openThread(id)?.clearDecisionLists()
                 forgetEarlyTaskDecisions { $0.task.id == id }
+                checkPendingApprovals(again: true)
                 endVoice(in: id, "Live voice ended because its conversation was moved.")
             }
         case "session.archived", "session.deleted":
             if let id = data["sessionID"].string {
                 openThread(id)?.clearDecisionLists()
                 forgetEarlyTaskDecisions { $0.task.id == id || $0.parents.contains(id) }
+                forgetApprovals(of: id)
                 if kind == "session.deleted" {
                     retire(id)
                     break

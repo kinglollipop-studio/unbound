@@ -13,7 +13,7 @@ struct OCPendingApproval: Equatable, Sendable {
         case confirmed
     }
 
-    let request: OCPushRequest
+    var request: OCPushRequest
     /// What asks, when that isn't the conversation itself.
     var task: String?
     var raw: OCValue
@@ -35,7 +35,8 @@ struct OCPendingApproval: Equatable, Sendable {
         self.state = state
     }
 
-    init?(_ message: OCPushMessage, tapped: Bool = false) {
+    /// `cleared`: the server has withdrawn the alert, so only its own list can still allow this.
+    init?(_ message: OCPushMessage, tapped: Bool = false, cleared: Bool = false) {
         guard let request = message.requestTarget, request.kind == .permission,
               let action = message.data["action"].string, !action.isEmpty else { return nil }
         var raw: [String: OCValue] = ["id": .string(request.requestID), "sessionID": .string(request.sessionID)]
@@ -45,7 +46,7 @@ struct OCPendingApproval: Equatable, Sendable {
         func words(_ key: String) -> [String] { message.data[key].array.compactMap(\.string).filter { !$0.isEmpty } }
         // The server says how many there are when it left some out.
         let listed = message.data["resources"].array.count
-        let whole = message.data["truncated"].bool != true && Self.plainActions.contains(action)
+        let whole = !cleared && message.data["truncated"].bool != true && Self.plainActions.contains(action)
             && !words("resources").isEmpty && words("resources").count == listed
             && (message.data["resourceCount"].int ?? listed) == listed
             && !words("save").isEmpty && words("save").count == message.data["save"].array.count
@@ -54,6 +55,15 @@ struct OCPendingApproval: Equatable, Sendable {
     }
 }
 
+/// An answer given with an alert's own button, which goes out without any card.
+struct OCAlertAnswer: Identifiable, Sendable {
+    let id: UUID
+    let target: OCApprovalTarget
+    let action: OCApprovalAction
+    let outcome: Task<OCApprovalOutcome, Never>
+}
+
+/// Every card, list, alert and server check goes by the request's own slot: it waits, is being answered, or is over.
 extension OCWorkspace {
     /// Alerts can show a request before any read finishes, also when the owner opened the app without tapping one.
     func show(_ approvals: [OCPendingApproval]) {
@@ -63,8 +73,10 @@ extension OCWorkspace {
             if isSettled(approval.request.sessionID, approval.request.requestID) {
                 if approval.tapped { close(approval) }
             } else if pendingApprovals[approval.id] != nil {
+                // The alert knows which chat this belongs to.
+                pendingApprovals[approval.id]?.request = approval.request
                 if approval.tapped { pendingApprovals[approval.id]?.tapped = true }
-            } else {
+            } else if knownRow(approval.request.sessionID)?.archivedAt == nil {
                 pendingApprovals[approval.id] = approval
                 added = true
             }
@@ -72,16 +84,22 @@ extension OCWorkspace {
         if added { checkPendingApprovals() }
     }
 
-    /// Those of one conversation that no list from the server shows yet, the oldest first.
+    /// Those of one conversation or task that no list from the server shows yet, the oldest first.
     func pendingApprovals(in conversation: String, except listed: Set<OCPushRequest.Anchor> = []) -> [OCPendingApproval] {
         pendingApprovals.values.filter { approval in
-            approval.request.conversationID == conversation && !listed.contains(approval.request.anchor)
+            belongs(approval, to: conversation) && !listed.contains(approval.request.anchor)
         }.sorted { $0.request.requestID < $1.request.requestID }
     }
 
-    func askerTitle(_ approval: OCPendingApproval) -> String? {
+    /// To its channel, the task that asks, or the task that started that one.
+    private func belongs(_ approval: OCPendingApproval, to conversation: String) -> Bool {
+        let request = approval.request
+        return [request.conversationID, request.sessionID, knownRow(request.sessionID)?.parentID].contains(conversation)
+    }
+
+    func askerTitle(_ approval: OCPendingApproval, in conversation: String) -> String? {
         let owner = approval.request.sessionID
-        guard owner != approval.request.conversationID else { return nil }
+        guard owner != conversation else { return nil }
         return approval.task ?? knownRow(owner)?.sidebarTitle ?? String(localized: "a task")
     }
 
@@ -97,12 +115,14 @@ extension OCWorkspace {
     /// What was open when the connection went away stays on screen, until the server says that it is settled.
     func keepApprovals() {
         for chat in [thread, shownOrigin].compactMap({ $0 }) where chat.session.archivedAt == nil {
+            // A task's own page can be open. Its requests still belong to the channel.
+            let channel = taskDirectory?.channel(for: chat.id)?.id ?? chat.session.parentID ?? chat.id
             for row in chat.permissions {
                 guard let request = row["id"].string, row["sessionID"].string == chat.id else { continue }
-                keep(.init(conversationID: chat.id, sessionID: chat.id, requestID: request, kind: .permission), task: nil, raw: row)
+                keep(.init(conversationID: channel, sessionID: chat.id, requestID: request, kind: .permission), task: nil, raw: row)
             }
             for (task, ask) in answerableTaskDecisions(under: chat.session) where ask.kind == .permission {
-                keep(.init(conversationID: chat.id, sessionID: ask.sessionID, requestID: ask.requestID, kind: .permission),
+                keep(.init(conversationID: channel, sessionID: ask.sessionID, requestID: ask.requestID, kind: .permission),
                      task: task.title, raw: ask.raw)
             }
         }
@@ -111,65 +131,92 @@ extension OCWorkspace {
 
     private func keep(_ request: OCPushRequest, task: String?, raw: OCValue) {
         guard !isSettled(request.sessionID, request.requestID) else { return }
-        var approval = OCPendingApproval(request: request, task: task, raw: raw)
-        approval.tapped = pendingApprovals[approval.id]?.tapped == true
-        pendingApprovals[approval.id] = approval
+        let new = OCPendingApproval(request: request, task: task, raw: raw)
+        var approval = pendingApprovals[new.id] ?? new
+        approval.raw = raw
+        approval.state = .readable
+        pendingApprovals[new.id] = approval
     }
 
     func isSettled(_ session: String, _ request: String) -> Bool {
-        settledApprovals.contains(OCPendingApproval.id(session, request)) || hasAnswered(session, requestID: request)
+        permissionSlot(sessionID: session, requestID: request).answered
     }
 
-    /// Asks the server whether they still wait. A new connection asks again without waiting for an older read,
-    /// because that one can hang on a connection that no longer works.
+    /// The card of a request follows an answer from its alert like one of its own: it waits, closes, or says what went wrong.
+    func follow(_ answer: OCAlertAnswer) {
+        let request = answer.target
+        guard !deactivated, request.kind == .permission else { return }
+        permissionSlot(sessionID: request.sessionID, requestID: request.requestID).submission.start(answer.action.decision) { [self] in
+            let outcome = await answer.outcome.value
+            if let reason = outcome.notSent {
+                checkPendingApprovals(again: true)
+                throw OCError(reason)
+            }
+            // The alert's own result already said what came of it.
+            permissionSlot(sessionID: request.sessionID, requestID: request.requestID).isTold = true
+            settleApproval(request.sessionID, requestID: request.requestID)
+        } onSuccess: {}
+    }
+
+    /// Asks the server whether they still wait. After a change, what it said before no longer counts, and a new check
+    /// starts beside one that is under way, because that one can hang on a connection that no longer works.
     func checkPendingApprovals(again: Bool = false) {
         guard !deactivated, !sceneInBackground else { return }
-        if again { approvalCheckRound &+= 1 }
-        for (id, approval) in pendingApprovals where again || approvalChecks[id, default: 0] == 0 {
+        for (id, approval) in pendingApprovals where again || (approval.state != .confirmed && approvalChecks[id, default: 0] == 0) {
+            if approval.state == .confirmed { pendingApprovals[id]?.state = .readable }
             approvalChecks[id, default: 0] += 1
-            check(approval.request, id: id, round: approvalCheckRound)
+            check(approval.request, id: id)
         }
     }
 
-    private func check(_ request: OCPushRequest, id: String, round: UInt64) {
+    private func check(_ request: OCPushRequest, id: String) {
         Task(priority: .userInitiated) { [weak self] in
             var limit = self?.reconnectTimeout ?? 10
+            var failures = 0
             defer { self?.approvalChecks[id, default: 1] -= 1 }
-            for attempt in 0..<3 {
-                guard let self, pendingApprovals[id] != nil, !deactivated, !sceneInBackground,
-                      attempt == 0 || round == approvalCheckRound else { return }
+            while failures < 3 {
+                guard let self, let state = pendingApprovals[id]?.state, state != .confirmed,
+                      !deactivated, !sceneInBackground else { return }
                 let client = client
+                let epoch = taskConnectionEpoch, revision = decisionEventRevision
                 do {
                     let rows = try await OCAPI.$readTimeout.withValue(limit) { try await client.permissions(request.sessionID) }
-                    return accept(rows, for: id)
+                    // Something happened to this conversation's requests meanwhile, so the list can be from before it.
+                    if decisionEvent(for: request.sessionID, since: revision) { continue }
+                    accept(rows, for: id, isCurrent: epoch == taskConnectionEpoch && !decisionChanged(for: request.sessionID, since: revision))
+                    continue
                 } catch let error as OCError where error.missingSessionID == request.sessionID {
-                    return accept([], for: id)
+                    return accept([], for: id, isCurrent: true)
                 } catch {}
                 // The first read can go to a connection that stopped working, so it gives up soon. A slow server gets longer.
+                failures += 1
                 limit = min(limit * 3, 90)
                 try? await Task.sleep(for: .seconds(1))
             }
         }
     }
 
-    private func accept(_ rows: [OCValue], for id: String) {
-        guard var approval = pendingApprovals[id], !deactivated else { return }
+    /// A list from before this connection still says what is asked, but not that it still waits.
+    private func accept(_ rows: [OCValue], for id: String, isCurrent: Bool) {
+        // A newer list can arrive first.
+        guard var approval = pendingApprovals[id], approval.state != .confirmed, !deactivated else { return }
         guard let row = rows.first(where: {
             $0["sessionID"].string == approval.request.sessionID && $0["id"].string == approval.request.requestID
         }) else {
             return close(approval)
         }
         approval.raw = row
-        approval.state = .confirmed
-        if pendingApprovals[id] != approval { pendingApprovals[id] = approval }
+        approval.state = isCurrent ? .confirmed : .readable
+        pendingApprovals[id] = approval
     }
 
     /// Somebody else settled it. Who tapped its alert reads that, instead of finding nothing.
     private func close(_ approval: OCPendingApproval) {
         let request = approval.request
+        let slot = permissionSlot(sessionID: request.sessionID, requestID: request.requestID)
         // An answer that is still on its way says for itself what came of it.
-        if approval.tapped, !isAnswering(request.sessionID, requestID: request.requestID),
-           !hasAnswered(request.sessionID, requestID: request.requestID), toldApprovals.insert(approval.id).inserted {
+        if approval.tapped, !slot.submission.isBusy, !slot.isTold {
+            slot.isTold = true
             addSettledReceipt(subject: OCPermissionCard.subject(of: approval.raw), place: request.conversationID,
                               after: openThread(request.conversationID)?.timelineRows.last?.id)
         }
@@ -178,9 +225,8 @@ extension OCWorkspace {
 
     /// The request is over. Its alert, or a read from before, must not bring it back.
     func settleApproval(_ session: String, requestID: String) {
-        let id = OCPendingApproval.id(session, requestID)
-        settledApprovals.insert(id)
-        pendingApprovals[id] = nil
+        permissionSlot(sessionID: session, requestID: requestID).answered = true
+        pendingApprovals[OCPendingApproval.id(session, requestID)] = nil
         forgetEarlyTaskDecisions { waiting in
             waiting.task.id == session && waiting.decisions.contains { $0.requestID == requestID && $0.kind == .permission }
         }
@@ -191,15 +237,17 @@ extension OCWorkspace {
 
     /// An event can leave out the conversation, or even the request.
     func settleApprovals(request: String?, owner: String?) {
-        for approval in pendingApprovals.values where owner == nil || owner == approval.request.sessionID {
-            if request == approval.request.requestID {
-                close(approval)
-            } else if request == nil {
-                checkPendingApprovals(again: true)
-                return
-            }
+        guard let request else { return checkPendingApprovals(again: true) }
+        if let held = pendingApprovals.values.first(where: { $0.request.requestID == request }) {
+            close(held)
+        } else if let owner {
+            permissionSlot(sessionID: owner, requestID: request).answered = true
         }
-        if let request, let owner { settledApprovals.insert(OCPendingApproval.id(owner, request)) }
+    }
+
+    /// An archived or deleted conversation asks for nothing, and neither do its tasks.
+    func forgetApprovals(of conversation: String) {
+        for (id, approval) in pendingApprovals where belongs(approval, to: conversation) { pendingApprovals[id] = nil }
     }
 
     func addSettledReceipt(subject: String, place: String, after: String?) {

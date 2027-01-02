@@ -113,7 +113,7 @@ struct OCTaskPill: View {
                     } else if ownStep != nil {
                         OCTaskRing(status: .working, size: 18)
                     }
-                    if !isOnline {
+                    if !isOnline, needs.isEmpty {
                         Text("Offline").foregroundStyle(palette.muted)
                     } else if !needs.isEmpty {
                         Text(verbatim: OCNeed.count(needs.count)).fontWeight(.semibold).lineLimit(titleLines)

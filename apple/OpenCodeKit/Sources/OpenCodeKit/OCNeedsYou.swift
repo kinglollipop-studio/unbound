@@ -58,7 +58,7 @@ struct OCNeed: Identifiable, Equatable, Sendable {
             guard let decision = OCTaskDecision(sessionID: approval.request.sessionID, kind: .permission, raw: approval.raw),
                   !answerable.contains(decision.id),
                   let channel = workspace.knownRow(approval.request.conversationID), channel.archivedAt == nil else { return nil }
-            return OCNeed(decision: decision, channel: channel, task: workspace.askerTitle(approval), folder: channel.directory,
+            return OCNeed(decision: decision, channel: channel, task: workspace.askerTitle(approval, in: channel.id), folder: channel.directory,
                           since: asked(decision.requestID), pending: approval.state)
         }
         guard !known.isEmpty else { return listed }

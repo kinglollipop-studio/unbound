@@ -694,7 +694,7 @@ struct OCChat: View {
         guard !workspace.pendingApprovals.isEmpty, thread.session.archivedAt == nil else { return result }
         result += workspace.pendingApprovals(in: thread.id, except: Set(result.map(\.anchor))).map { approval in
             OCDecision(id: approval.request.requestID, row: approval.raw, permission: true, sessionID: approval.request.sessionID,
-                       task: workspace.askerTitle(approval), pending: approval.state)
+                       task: workspace.askerTitle(approval, in: thread.id), pending: approval.state)
         }
         return result
     }
