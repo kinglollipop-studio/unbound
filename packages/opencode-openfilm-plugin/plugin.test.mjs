@@ -123,6 +123,9 @@ test("repairs execute bits on cached browser binaries before reporting ready", a
     await mkdir(path.dirname(headless), { recursive: true });
     await mkdir(path.dirname(ffmpeg), { recursive: true });
     await mkdir(path.join(runtime, "node_modules", "openfilm", "bin"), { recursive: true });
+    const fallback = path.join(runtime, "node_modules", "playwright-core", "cli.js");
+    await mkdir(path.dirname(fallback), { recursive: true });
+    await writeFile(fallback, "/* fixture: original browser installer */\n");
     await writeFile(path.join(runtime, ".ready"), "openfilm 1.0.0\n");
     await writeFile(path.join(runtime, "node_modules", "openfilm", "bin", "openfilm.mjs"), "");
     await writeFile(headless, "#!/bin/sh\n");
@@ -134,6 +137,11 @@ test("repairs execute bits on cached browser binaries before reporting ready", a
     assert.equal((await stat(headless)).mode & 0o777, 0o600, "does not repair an unverified binary");
 
     await writeFile(path.join(runtime, ".ready"), installHooks.browserCacheMarker(fixtureArchives));
+    assert.equal(await installHooks.ready(runtime, fixtureArchives), false, "an enabled fallback downloader is not ready");
+    await installHooks.disablePlaywrightInstaller(runtime);
+    const blocked = spawnSync(process.execPath, [fallback, "install", "chromium-headless-shell"], { encoding: "utf8" });
+    assert.equal(blocked.status, 1, "the stock fallback entrypoint cannot install");
+    assert.match(blocked.stderr, /verified browser downloads/);
     assert.equal(await installHooks.ready(runtime, fixtureArchives), true);
     assert.equal((await stat(headless)).mode & 0o777, 0o700);
     assert.equal((await stat(ffmpeg)).mode & 0o777, 0o700);

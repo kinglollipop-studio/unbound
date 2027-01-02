@@ -192,7 +192,7 @@ async function acquireLock(lock, waitMs = LOCK_WAIT_MS) {
 
 export const __test = {
   acquireLock, releaseLock, lockIsStale, ready, repairExecutables, placeRuntime,
-  browserArchives, browserCacheMarker, stageBrowserArchives,
+  browserArchives, browserCacheMarker, stageBrowserArchives, disablePlaywrightInstaller,
 };
 
 async function releaseLock(lock, token) {
@@ -290,11 +290,24 @@ async function repairExecutables(files) {
   return repaired;
 }
 
+const BLOCKED_BROWSER_INSTALL = "console.error('OpenFilm only uses the verified browser downloads. Run the Unbound film command again to repair them.'); process.exitCode = 1;\\n";
+const playwrightCLI = (dir) => path.join(dir, "node_modules", "playwright-core", "cli.js");
+
+// OpenFilm retries a missing executable by launching Playwright's CLI
+// installer. Keep that fallback off: only this plugin can stage the browser.
+async function disablePlaywrightInstaller(dir) {
+  const entry = playwrightCLI(dir);
+  if (!(await fs.lstat(entry)).isFile()) throw new Error("OpenFilm’s pinned Playwright install is incomplete.");
+  await fs.writeFile(entry, BLOCKED_BROWSER_INSTALL);
+}
+
 async function ready(dir, archives = browserArchives()) {
   const executables = archives.map(({ directory, executable }) => path.join(dir, "browsers", directory, ...executable));
   try {
     // Old .ready files predate archive verification; a repair must not make those binaries runnable.
     if (await fs.readFile(path.join(dir, ".ready"), "utf8") !== browserCacheMarker(archives) ||
+        !(await fs.lstat(playwrightCLI(dir))).isFile() ||
+        await fs.readFile(playwrightCLI(dir), "utf8") !== BLOCKED_BROWSER_INSTALL ||
         !existsSync(path.join(dir, "node_modules", "openfilm", "bin", "openfilm.mjs"))) return false;
     for (const executable of executables) {
       if (!(await fs.lstat(executable)).isFile()) return false;
@@ -397,6 +410,7 @@ async function installInto(tmp, archives) {
     if (unpack.code !== 0) throw new Error("Could not unpack OpenFilm's verified browser download: " + unpack.stderr.trim().slice(0, 1000));
   };
   await stageBrowserArchives(tmp, archives, extractZip);
+  await disablePlaywrightInstaller(tmp);
   for (const name of ["home", "npm-cache", "npmrc"]) {
     await fs.rm(path.join(tmp, name), { recursive: true, force: true });
   }
