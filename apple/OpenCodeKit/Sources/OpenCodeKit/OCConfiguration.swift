@@ -99,7 +99,7 @@ extension OCGlobalConfig {
         let skills = document.value["skills"].array
         let remaining = skills.filter { entry in
             guard let raw = entry.string, let url = URL(string: raw) else { return true }
-            return preset.skillConnection(in: url, profile: profile) == nil
+            return !preset.ownsSkillSource(url, profile: profile)
         }
         guard remaining.count != skills.count else { return false }
         let updated = try document.editing(["skills"], value: remaining.isEmpty ? nil : OCValue.array(remaining))

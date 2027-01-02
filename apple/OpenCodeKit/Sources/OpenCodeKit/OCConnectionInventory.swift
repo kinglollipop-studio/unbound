@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 struct OCMCPServer: Equatable, Identifiable, Sendable {
     enum State: String, Sendable {
@@ -217,23 +218,34 @@ struct OCMCPRemote: Equatable, Sendable {
     static func allowsPlainHTTP(_ host: String?) -> Bool {
         guard let raw = host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]")),
               !raw.isEmpty else { return false }
+        let parts = raw.split(separator: ".", omittingEmptySubsequences: false)
+        let ordinaryIPv4 = parts.count == 4 && parts.allSatisfy { part in
+            !part.isEmpty && part.count <= 3 && (part.count == 1 || !part.hasPrefix("0"))
+                && part.unicodeScalars.allSatisfy { $0.value >= 48 && $0.value <= 57 }
+        }
+        if ordinaryIPv4, let address = IPv4Address(raw) {
+            let octets = [UInt8](address.rawValue)
+            guard octets.count == 4 else { return false }
+            let a = octets[0], b = octets[1]
+            return a == 127 || a == 10 || (a == 192 && b == 168) || (a == 172 && (16...31).contains(b))
+                || (a == 169 && b == 254) || (a == 100 && (64...127).contains(b))
+        }
+        if let address = IPv6Address(raw) {
+            let bytes = [UInt8](address.rawValue)
+            guard bytes.count == 16 else { return false }
+            if address.rawValue == IPv6Address.loopback.rawValue { return true }
+            if bytes[0] == 0xfe, (bytes[1] & 0xc0) == 0x80 { return true }
+            return (bytes[0] & 0xfe) == 0xfc
+        }
+        if raw.contains(":") { return false }
         if raw == "localhost" || raw.hasSuffix(".localhost") || raw.hasSuffix(".local") || raw.hasSuffix(".lan")
             || raw.hasSuffix(".home.arpa") || raw.hasSuffix(".ts.net") || raw.hasSuffix(".tailscale.net") {
             return true
         }
-        if raw.contains(":") {
-            return raw == "::1" || raw.hasPrefix("fe80:") || raw.hasPrefix("fc") || raw.hasPrefix("fd")
-        }
-        let octets = raw.split(separator: ".", omittingEmptySubsequences: false)
-        if octets.count == 1 {
-            return octets[0].allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
-        }
-        guard octets.count == 4 else { return false }
-        let values = octets.compactMap { Int($0) }
-        guard values.count == 4, values.allSatisfy({ (0...255).contains($0) }) else { return false }
-        let a = values[0], b = values[1]
-        return a == 127 || a == 10 || (a == 192 && b == 168) || (a == 172 && (16...31).contains(b))
-            || (a == 169 && b == 254) || (a == 100 && (64...127).contains(b))
+        guard !raw.contains(".") else { return false }
+        let numeric = raw.unicodeScalars.allSatisfy { $0.value >= 48 && $0.value <= 57 }
+            || (raw.hasPrefix("0x") && raw.count > 2 && raw.dropFirst(2).allSatisfy(\.isHexDigit))
+        return !numeric && raw.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
     }
 
     static func usesExampleAddress(_ address: String, preset: OpenCodeMCPPreset?) -> Bool {

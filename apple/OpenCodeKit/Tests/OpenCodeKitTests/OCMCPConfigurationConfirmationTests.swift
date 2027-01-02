@@ -107,7 +107,7 @@ struct OCMCPConfigurationConfirmationTests {
         let fixture = ConfigurationWire.self
         try fixture.state.withLock { $0 = try .init() }
         let config = OCGlobalConfig(api: try makeAPI())
-        let skill = URL(string: "https://raw.githubusercontent.com/example/unbound/abcdef0123456789/docs/graphban-skill/?unbound=graphban-graphban")!
+        let skill = URL(string: "https://raw.githubusercontent.com/example/unbound/abcdef0123456789/docs/graphban-skill/?unbound=graphban")!
         let first = try await config.addServer(name: "one", url: fixture.endpoint,
                                                skillSource: skill, directory: fixture.project)
         #expect(first)

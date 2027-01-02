@@ -58,24 +58,23 @@ package struct OpenCodeMCPPreset: Identifiable, Hashable, Sendable {
         all.filter { matches(query, preset: $0) }
     }
 
-    /// The marked skill source this connection adds. The query marks it as ours and keeps the folder path working.
-    func skillSource(connection name: String, profile: OCBuildProfile) -> URL? {
+    /// The marked skill source this preset adds. One marker serves every connection of the preset.
+    func skillSource(profile: OCBuildProfile) -> URL? {
         guard let skillPath, let skillRevision,
               let base = profile.publicRepoRawURL(skillPath, revision: skillRevision),
               var parts = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
         parts.path += "/"
-        parts.queryItems = [URLQueryItem(name: "unbound", value: "\(id)-\(name)")]
+        parts.queryItems = [URLQueryItem(name: "unbound", value: id)]
         return parts.url
     }
 
-    /// The connection name in one of our marked skill sources for this preset, including older pins.
-    func skillConnection(in source: URL, profile: OCBuildProfile) -> String? {
+    /// True for a marked source of this preset at any commit pin; hand-added links and other presets stay unmarked.
+    func ownsSkillSource(_ source: URL, profile: OCBuildProfile) -> Bool {
         guard let skillPath, profile.ownsPinnedSkillSource(source, path: skillPath),
               let parts = URLComponents(url: source, resolvingAgainstBaseURL: false),
               let items = parts.queryItems, items.count == 1, items[0].name == "unbound",
-              let value = items[0].value, value.hasPrefix("\(id)-") else { return nil }
-        let name = String(value.dropFirst("\(id)-".count))
-        return OCMCPRemote.validName(name) ? name : nil
+              items[0].value == id else { return false }
+        return true
     }
 
     /// A familiar name is not evidence that an endpoint belongs to a service.
