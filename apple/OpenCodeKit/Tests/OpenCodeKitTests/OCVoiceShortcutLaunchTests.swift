@@ -90,4 +90,50 @@ struct OCVoiceShortcutLaunchTests {
         await retry.value
         #expect(launch.start(in: folder) { _ in .finished } == nil)
     }
+    @Test func aNewNavigationDisarmsThisTapButDoesNotDisarmTheNextOne() async throws {
+        let launch = OCVoiceShortcutLaunch()
+        let profile = "https://fixture.invalid"
+        let ready = OCVoiceShortcutLaunch.Connection(scope: UUID(), epoch: 1, online: true, hasDirectory: true, liveCall: false)
+        launch.submit(profile: profile)
+        let previous = try #require(launch.pending)
+        launch.userNavigated()
+        #expect(!launch.isCurrent(previous))
+        #expect(launch.start(in: ready) { _ in .finished } == nil)
+
+        launch.submit(profile: profile)
+        let next = try #require(launch.pending)
+        #expect(launch.isCurrent(next))
+        #expect(!launch.isCurrent(previous))
+        let task = try #require(launch.start(in: ready) { tap in
+            #expect(launch.isCurrent(tap))
+            return .finished
+        })
+        await task.value
+        #expect(launch.pending == nil)
+    }
+
+    @Test func coldLayoutChangesDoNotCountAsNavigationButAReaderOrTaskPageDoes() throws {
+        let launch = OCVoiceShortcutLaunch()
+        let profile = "https://fixture.invalid"
+        let app = OpenCodeApplication(server: OCServerSelection(defaults: nil), voiceShortcutLaunch: launch)
+        let api = try OCAPI(baseURL: #require(URL(string: profile)), token: "fixture-only",
+                            transport: URLSession(configuration: .ephemeral))
+        let workspace = OCWorkspace(api: api, profile: profile)
+        app.workspace = workspace
+        defer { workspace.deactivate(); api.transport.retire() }
+
+        launch.submit(profile: profile)
+        let pending = try #require(launch.pending)
+        app.tab = .tasks // Cold wide iPad layout.
+        app.tab = .chat  // Unfold or resize back to the chat.
+        #expect(launch.isCurrent(pending))
+        app.chooseTaskPage("ses_task")
+        #expect(!launch.isCurrent(pending))
+
+        launch.submit(profile: profile)
+        let next = try #require(launch.pending)
+        let artifact = try #require(OCArtifactItem(link: "Artifacts/Plan.md", directory: "/fixture", title: "Plan"))
+        app.open(.artifact(artifact))
+        #expect(!launch.isCurrent(next))
+    }
 }
