@@ -1097,21 +1097,20 @@ private struct OCNotificationHost: ViewModifier {
                         api: workspace.api, isOnline: workspace.isOnline,
                         conversationID: workspace.thread != nil && (app.tab == .chat || app.tab == .tasks)
                             ? workspace.activeID : nil,
-                        canOpen: app.canOpenExternalDestination,
+                        canOpen: app.canOpenExternalDestination, connecting: app.server.loading,
                         makeRoom: { if app.sheet?.yieldsToNotification == true { app.dismissPanel() } },
                         openServer: { origin, tap in
                             guard let server = app.server.servers.first(where: {
                                 (try? OCPushClient.origin(of: $0)) == origin
                             }) else { return false }
-                            app.cancelArtifactReturn()
                             let current = workspace
                             // Connecting replaces this workspace, so it must outlive this view's task.
                             Task {
+                                guard !app.server.loading, OCNotificationDelegate.isCurrentTap(tap) else { return }
+                                app.cancelArtifactReturn()
                                 guard await !app.server.connect(server),
                                       OCNotificationDelegate.failedServerSwitch(for: tap) else { return }
-                                let message = app.server.loading
-                                    ? String(localized: "Another server is still opening. Try again in a moment.")
-                                    : (app.server.error ?? String(localized: "Couldn’t reach that server to open this notification."))
+                                let message = app.server.error ?? String(localized: "Couldn’t reach that server to open this notification.")
                                 if app.workspace === current { current.error = message }
                             }
                             return true
