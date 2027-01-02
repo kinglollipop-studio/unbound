@@ -275,6 +275,7 @@ final class DirectOpenCodeTests: XCTestCase {
         try XCTSkipUnless(environment["OC_TEST_ARTIFACT_HINGE"] != nil, "Use the isolated Duo hinge fixture.")
         let control = try XCTUnwrap(environment["OC_TEST_ARTIFACT_HINGE"].flatMap(URL.init(string:)))
         guard control.scheme == "http", control.host == "127.0.0.1", control.port != nil else { throw Failure.missing }
+        let artifact = try XCTUnwrap(environment["OC_TEST_FOLD_ARTIFACT"])
         let project = try XCTUnwrap(environment["OC_TEST_FOLD_PROJECT"])
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .landscapeRight
@@ -296,12 +297,15 @@ final class DirectOpenCodeTests: XCTestCase {
         }
         print("Duo pairing: entered the connected workbench.")
         try openPairedProject(project, title: "Artifact fold fixture")
-        let nativeLink = app.descendants(matching: .any)["Open the fold fixture"].firstMatch
-        func openReader() throws {
-            try waitForVisibleFrame(nativeLink, named: "the artifact link in its conversation", timeout: 24)
-            nativeLink.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        }
-        try openReader()
+        let dock = app.buttons["dock.make"].firstMatch
+        let sidebar = app.buttons["sidebar.make"].firstMatch
+        let make = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            dock.isHittable || sidebar.isHittable
+        }, object: nil)
+        let foundMake = await XCTWaiter.fulfillment(of: [make], timeout: 12)
+        XCTAssertEqual(foundMake, .completed, "Make must be reachable after pairing.")
+        try tap(dock.isHittable ? "dock.make" : "sidebar.make")
+        try tapVisibleButton("artifacts.item." + artifact)
         print("Duo fixture opened its artifact.")
 
         let reader = app.descendants(matching: .any)["artifacts.detail"].firstMatch
@@ -382,7 +386,7 @@ final class DirectOpenCodeTests: XCTestCase {
         // read back by a new page, unlike the ephemeral indicator above.
         try tapVisibleButton("artifacts.detail.close")
         XCTAssertTrue(reader.waitForNonExistence(timeout: 8))
-        try openReader()
+        try tapVisibleButton("artifacts.item." + artifact)
         try waitForVisibleFrame(web.staticTexts["Saved page edit restored"].firstMatch, named: "stored page edit")
         XCTAssertFalse(live.exists, "The close/reopen is a real new page, unlike the folding changes.")
     }

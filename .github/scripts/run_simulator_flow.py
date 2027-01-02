@@ -124,15 +124,7 @@ def seed_fold(fixture):
         };
         </script>
     """)
-    # Enter through the conversation's native artifact link. The hinge test
-    # does not need to wait for Make's separate library read to finish.
-    reader = f"http://127.0.0.1:{fixture.port}{ARTIFACTS}/{artifact}/view/"
-    fixture.model.answer = lambda _: f"[Open the fold fixture]({reader})"
-    fixture.prompt(project, "Show the artifact for the hinge test.")
-    history = STOCK["wait_idle"](fixture.port, fixture.auth, project, OFFLINE, min_messages=2)
-    if reader not in json.dumps(history):
-        raise RuntimeError("Stock OpenCode did not record the fixture artifact link.")
-    return {"OC_TEST_FOLD_PROJECT": project}
+    return {"OC_TEST_FOLD_PROJECT": project, "OC_TEST_FOLD_ARTIFACT": artifact}
 
 
 @contextmanager
