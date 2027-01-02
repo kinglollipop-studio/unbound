@@ -5,9 +5,11 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 
-export const VERSION = "0.1.1";
-export const SOURCE_TAG = "ff7732d4d40683674059ffa9d87e336167136947";
-export const SOURCE_SHA256 = "64c839c50e6a69776ff0be6c71f198df50774db196d03e061fec32e31a7e3088";
+import { downloadEnvironment, filmEnvironment } from "./film-policy.mjs";
+
+export const VERSION = "0.1.2";
+export const SOURCE_ROOT = "bloodshot-" + VERSION;
+export const SOURCE_SHA256 = "3350e29dd86c7c7e4d391fabbb42e72ea6ca8f00aa669e46ac9803235e03cd3a";
 const BLOOD_SHA = "f3fc22cb0beab5bef698feaf274a7d472deb61af";
 const BLOOD_REV = "0.0.23-f3fc22cb0";
 const BLOOD_PKG_URL = "https://github.com/anomalyco/blood/archive/" + BLOOD_SHA + ".tar.gz";
@@ -27,14 +29,14 @@ export function binaryPath() { return path.join(runtimeDir(), "bin", "bloodshot"
 const LINUX_FFMPEG_DIR = "ffmpeg-n8.1.4-54-gc9f829d653-linux64-gpl-shared-8.1";
 
 const SOURCE = {
-  url: "https://github.com/anomalyco/bloodshot/archive/" + SOURCE_TAG + ".tar.gz",
+  url: "https://github.com/anomalyco/bloodshot/releases/download/v" + VERSION + "/bloodshot-source-" + VERSION + ".tar.gz",
   sha256: SOURCE_SHA256,
 };
 
 const LINUX = {
   bloodshot: {
-    url: "https://anoma.ly/release/bloodshot/files/81e318b5fcd81b150e132d4a982801979933cabb27cb2b17d537fe5045decb1f/bloodshot-0.1.1-linux-x64.tar.gz",
-    sha256: "81e318b5fcd81b150e132d4a982801979933cabb27cb2b17d537fe5045decb1f",
+    url: "https://anoma.ly/release/bloodshot/files/37a3842021b63577173ffcdda221608a6ac5f36ffa27f74e648754028fe73e2c/bloodshot-0.1.2-linux-x64.tar.gz",
+    sha256: "37a3842021b63577173ffcdda221608a6ac5f36ffa27f74e648754028fe73e2c",
   },
   ffmpeg: {
     url: "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-12-30-12-43/" + LINUX_FFMPEG_DIR + ".tar.xz",
@@ -64,8 +66,8 @@ const LINUX = {
 
 const MAC = {
   bloodshot: {
-    url: "https://anoma.ly/release/bloodshot/files/e75da3d380bf8b440f13800d7ad7148d3d218822aa512d0309d42650c94c9486/bloodshot-0.1.1-macos-arm64.tar.gz",
-    sha256: "e75da3d380bf8b440f13800d7ad7148d3d218822aa512d0309d42650c94c9486",
+    url: "https://anoma.ly/release/bloodshot/files/9a9b5a9eac22d4604675dcdb46731542e06eed8762abd054b1802463f34bf0cb/bloodshot-0.1.2-macos-arm64.tar.gz",
+    sha256: "9a9b5a9eac22d4604675dcdb46731542e06eed8762abd054b1802463f34bf0cb",
   },
   blood: {
     url: "https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-macos-arm64.tar.gz",
@@ -78,7 +80,7 @@ const LOCK_WAIT_MS = Number(process.env.UNBOUND_FILM_LOCK_WAIT_MS) > 0
   ? Number(process.env.UNBOUND_FILM_LOCK_WAIT_MS)
   : 1800000;
 
-function command(cmd, args, { cwd, env, timeoutMs = 600000 } = {}) {
+function command(cmd, args, { cwd, env = filmEnvironment(), timeoutMs = 600000 } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "", stderr = "";
@@ -126,7 +128,7 @@ async function fetchToFile(url, dest) {
 async function download(url, dest, expected) {
   await fs.rm(dest, { force: true });
   try {
-    const result = await command("curl", ["-fsSL", "--retry", "3", "--connect-timeout", "30", "-o", dest, url], { timeoutMs: 1800000 });
+    const result = await command("curl", ["-q", "-fsSL", "--retry", "3", "--connect-timeout", "30", "-o", dest, url], { env: downloadEnvironment(), timeoutMs: 1800000 });
     if (result.code !== 0) throw Object.assign(new Error("curl exited " + result.code + ": " + result.stderr.trim()), { code: "CURL_FAILED" });
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
@@ -359,7 +361,7 @@ async function installSource(tmp) {
   const sourceArchive = path.join(downloads, "bloodshot-source.tar.gz");
   await download(SOURCE.url, sourceArchive, SOURCE.sha256);
   await runTool("tar", ["-xzf", sourceArchive, "-C", extract], tmp);
-  await fs.rename(path.join(extract, "bloodshot-" + SOURCE_TAG), path.join(tmp, "source"));
+  await fs.rename(path.join(extract, SOURCE_ROOT), path.join(tmp, "source"));
   await fs.rm(sourceArchive, { force: true });
 
   const source = path.join(tmp, "source");
@@ -487,7 +489,7 @@ async function installInto(tmp) {
   }
   await installSource(tmp);
   await repairExecutables(executablePaths(tmp));
-  await fs.writeFile(path.join(tmp, ".ready"), "bloodshot " + VERSION + " + blood 0.0.23 + source " + SOURCE_TAG + "\n");
+  await fs.writeFile(path.join(tmp, ".ready"), "bloodshot " + VERSION + " + blood 0.0.23 + source " + VERSION + "\n");
 }
 
 let installing;
@@ -509,6 +511,7 @@ async function installIfNeeded() {
     await fs.rm(tmp, { recursive: true, force: true });
     await fs.mkdir(tmp, { recursive: true });
     try {
+      await fs.writeFile(path.join(tmp, ".unbound-film-download"), "bloodshot " + VERSION + "\n", { mode: 0o600, flag: "wx" });
       await installInto(tmp);
     } catch (error) {
       await fs.rm(tmp, { recursive: true, force: true });
@@ -529,7 +532,7 @@ export async function environment(dir) {
   }
   await fs.chmod(path.join(state, "xdg-runtime"), 0o700).catch(() => {});
   const env = {
-    ...process.env,
+    ...filmEnvironment(),
     HOME: path.join(state, "home"),
     XDG_CACHE_HOME: path.join(state, "cache"),
     XDG_RUNTIME_DIR: path.join(state, "xdg-runtime"),
@@ -549,8 +552,8 @@ export async function environment(dir) {
       path.join(dir, "debs", "usr", "lib", "x86_64-linux-gnu"),
       path.join(dir, "mesa", "usr", "lib", "x86_64-linux-gnu"),
     ];
-    env.LD_LIBRARY_PATH = [...libs, env.LD_LIBRARY_PATH].filter(Boolean).join(":");
-    env.LIBRARY_PATH = [path.join(wgpu, "lib"), path.join(ffmpeg, "lib"), path.join(sysroot, "usr", "lib", "x86_64-linux-gnu"), env.LIBRARY_PATH].filter(Boolean).join(":");
+    env.LD_LIBRARY_PATH = libs.join(":");
+    env.LIBRARY_PATH = [path.join(wgpu, "lib"), path.join(ffmpeg, "lib"), path.join(sysroot, "usr", "lib", "x86_64-linux-gnu")].join(":");
     env.PATH = [
       path.join(source, "unbound-bin"),
       path.join(sysroot, "usr", "lib", "llvm-19", "bin"),
