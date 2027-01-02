@@ -2473,7 +2473,33 @@ final class DirectOpenCodeTests: XCTestCase {
         let control = try XCTUnwrap(environment[pair].flatMap(URLComponents.init(string:)))
         try launchAndPair(pair, arguments: ["-unbound.appearance", theme], pasteLink: true, pauseTutorial: true)
         try tapVisibleButton("conversation.connections", timeout: 30)
-        try openPluginDetails(id, matching: title)
+        // The fixture has exactly one configured plugin. Use Connected to reach it without
+        // opening the search keyboard, which can overlap the results on iPhone and iPad.
+        try tapVisibleButton("plugins.connected.count")
+        let categories = app.scrollViews["plugins.categories"].firstMatch
+        let search = app.textFields["plugins.search"].firstMatch
+        let directory = app.scrollViews["plugins.directory"].firstMatch
+        let row = app.buttons["plugins.opencode-extension." + id].firstMatch
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
+        try waitForVisibleFrame(search, named: "connection search inset")
+        for _ in 0..<5 {
+            let top = categories.exists ? categories.frame.maxY : directory.frame.minY
+            let bottom = search.frame.minY
+            if row.waitForExistence(timeout: 2), row.isEnabled, !row.frame.isEmpty,
+               row.frame.midY > top + 8, row.frame.midY < bottom - 8 {
+                // SwiftUI can report an invalid activation point for this LazyVGrid button.
+                row.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
+                break
+            }
+            let x = scrollX
+            let view = app.frame
+            func point(_ fraction: CGFloat) -> XCUICoordinate {
+                app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: (top + (bottom - top) * fraction - view.minY) / view.height))
+            }
+            let up = !row.exists || row.frame.isEmpty || row.frame.midY >= bottom - 8
+            point(up ? 0.82 : 0.25).press(forDuration: 0.04, thenDragTo: point(up ? 0.25 : 0.82),
+                                         withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
         try waitForVisibleFrame(app.staticTexts[title].firstMatch, named: "plugin title")
 
         let status = app.descendants(matching: .any)["plugin.status"].firstMatch

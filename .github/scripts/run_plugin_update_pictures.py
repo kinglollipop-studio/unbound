@@ -98,7 +98,13 @@ class WireHandler(BaseHTTPRequestHandler):
         # The app and stock server exchange only short-lived synthetic credentials; never log them.
         pass
 
-    do_GET = do_POST = lambda self: self.route()
+    def do_GET(self):
+        try:
+            self.route()
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # Leaving a screen cancels its in-progress reads.
+
+    do_POST = do_GET
 
     def reply(self, status, payload=b"", content_type="application/octet-stream"):
         self.send_response(status)
