@@ -1638,7 +1638,7 @@ struct OCChat: View {
             enabled: transcriptExposed && phase == .active && selectingText == nil,
             canOpenTasks: app.canReturnToTasks || !app.showsTasks(in: room),
             openTasks: { openTasksBySwipe() },
-            focusReply: { if isVisible && !typesInCard { focused = true } }
+            focusReply: { if canUseComposer && !typesInCard { focused = true } }
         ))
         #else
         return canvas
@@ -1663,9 +1663,13 @@ struct OCChat: View {
                 guard workspace.typing == thread.id, canUseComposer else { return }
                 do { try await Task.sleep(for: .milliseconds(reduceMotion ? 50 : 250)) } catch { return }
                 workspace.typing = nil
-                if thread.session.archivedAt == nil { focused = true }
+                if canUseComposer && thread.session.archivedAt == nil { focused = true }
             }
             .onChange(of:focused) { _, value in
+                if value && !canUseComposer {
+                    focused = false
+                    return
+                }
                 editorFocused = value
                 layout.settle(for: .milliseconds(350))
                 if value { dropPlace() }
@@ -1707,8 +1711,8 @@ struct OCChat: View {
                 OCOwnBody {
                     Color.clear.accessibilityHidden(true)
                         .onChange(of: thread.composer.text) { _, _ in thread.saveDraftSoon() }
-                        .onChange(of: thread.composer.replyTo) { _, reply in if reply != nil, isVisible { focused = true } }
-                        .onChange(of: thread.composer.editing?.correction) { _, message in if message != nil, isVisible { focused = true } }
+                        .onChange(of: thread.composer.replyTo) { _, reply in if reply != nil, canUseComposer { focused = true } }
+                        .onChange(of: thread.composer.editing?.correction) { _, message in if message != nil, canUseComposer { focused = true } }
                 }
             }
             .sheet(item:$messagePanel) { $0.content(api:workspace.api).environment(\.ocDecisionApp, app).preferredColorScheme(forcedScheme) }
@@ -3237,6 +3241,7 @@ struct OCChat: View {
         }),
                   prompt:palette.composerPrompt(prompt), axis:.vertical)
             .focused($focused).lineLimit(1...fittedComposer.lines).textFieldStyle(.plain)
+            .disabled(!canUseComposer)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { layout.setMessage($0, type: fieldType); fitMessage() }
             .onDisappear { layout.clearMessage(type: fieldType); fitMessage() }
             // Before the paste view goes behind the field, which would get the name too.
@@ -3687,6 +3692,7 @@ struct OCChat: View {
 
     private func open(_ paste: OCPastedText) {
         messagePanel = .pasted(.init(text: paste, insert: {
+            guard canUseComposer else { return }
             thread.composer.insertPaste(paste.id)
             thread.flushDraft()
             focused = true

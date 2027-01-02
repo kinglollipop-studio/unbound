@@ -211,9 +211,9 @@ extension OpenCodeApplication {
     /// Opens the comment a tapped alert was about, inside its main chat. False keeps the tap for another try.
     func openVisitorAlert(_ alert: OCVisitorAlert, in workspace: OCWorkspace, sceneID: UUID? = nil,
                           patience: Duration = .seconds(8)) async -> Bool {
-        guard self.workspace === workspace, workspace.isOnline,
-              let presentation = windowPresentation(in: sceneID.flatMap { windowRoom(in: $0) }),
-              sceneID == nil || sceneID.flatMap({ windowRoom(in: $0) }) != nil else { return false }
+        let initialRoom = sceneID.flatMap { windowRoom(in: $0) }
+        guard self.workspace === workspace, workspace.isOnline, sceneID == nil || initialRoom != nil,
+              let presentation = windowPresentation(in: initialRoom) else { return false }
         cancelArtifactReturn()
         let navigation = workspace.navigationGeneration, shown = workspace.activeID
         let found: OCVisitorAlertDestination?
