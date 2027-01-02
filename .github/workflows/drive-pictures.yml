@@ -267,7 +267,7 @@ jobs:
             sleep 1
           done
           test -f "$RUNNER_TEMP/drive-video-env.sh"
-          grep '^OC_TEST_DRIVE_PAIR=' "$RUNNER_TEMP/drive-video-env.sh" >> "$GITHUB_ENV"
+          grep -E '^OC_TEST_DRIVE_(PAIR|SESSION|VIDEO_ID)=' "$RUNNER_TEMP/drive-video-env.sh" >> "$GITHUB_ENV"
       - name: Run the real Mac app video test
         run: |
           set -euo pipefail
@@ -280,6 +280,8 @@ jobs:
                   continue
               target.setdefault("EnvironmentVariables", {}).update({
                   "OC_TEST_DRIVE_PAIR": os.environ["OC_TEST_DRIVE_PAIR"],
+                  "OC_TEST_DRIVE_SESSION": os.environ.get("OC_TEST_DRIVE_SESSION", ""),
+                  "OC_TEST_DRIVE_VIDEO_ID": os.environ.get("OC_TEST_DRIVE_VIDEO_ID", ""),
               })
           open(sys.argv[2], "wb").write(plistlib.dumps(payload))
           PY

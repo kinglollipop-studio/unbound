@@ -30,8 +30,17 @@ final class DriveVideoMacTests: XCTestCase {
             confirm.click()
         }
 
-        let card = app.buttons["Clip.mp4"].firstMatch
-        XCTAssertTrue(card.waitForExistence(timeout: 45), "The Drive video card did not appear.")
+        if let session = ProcessInfo.processInfo.environment["OC_TEST_DRIVE_SESSION"] {
+            let row = app.buttons["session." + session].firstMatch
+            if row.waitForExistence(timeout: 8) { row.click() }
+        }
+        let videoID = ProcessInfo.processInfo.environment["OC_TEST_DRIVE_VIDEO_ID"] ?? "file4"
+        let card = app.descendants(matching: .any)["message.drive." + videoID].firstMatch
+        if !card.waitForExistence(timeout: 30) {
+            print(app.debugDescription)
+            XCTFail("The Drive video card did not appear.")
+            return
+        }
         if !card.isHittable, app.scrollViews.firstMatch.exists {
             app.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -300)
         }
