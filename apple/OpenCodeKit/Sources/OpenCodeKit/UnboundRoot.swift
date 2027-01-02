@@ -975,7 +975,7 @@ private struct OCNotificationHost: ViewModifier {
                             ? workspace.activeID : nil,
                         canOpen: app.sheet == nil && !app.learnSheetOpen,
                         makeRoom: { if app.sheet?.yieldsToNotification == true { app.dismissPanel() } },
-                        openServer: { origin in
+                        openServer: { origin, tap in
                             guard let server = app.server.servers.first(where: {
                                 (try? OCPushClient.origin(of: $0)) == origin
                             }) else { return false }
@@ -983,12 +983,12 @@ private struct OCNotificationHost: ViewModifier {
                             let current = workspace
                             // Connecting replaces this workspace, so it must outlive this view's task.
                             Task {
-                                guard await !app.server.connect(server) else { return }
+                                guard await !app.server.connect(server),
+                                      OCNotificationDelegate.failedServerSwitch(for: tap) else { return }
                                 let message = app.server.loading
                                     ? String(localized: "Another server is still opening. Try again in a moment.")
                                     : (app.server.error ?? String(localized: "Couldn’t reach that server to open this notification."))
                                 if app.workspace === current { current.error = message }
-                                OCNotificationDelegate.resetOtherOrigin(origin)
                             }
                             return true
                         }
