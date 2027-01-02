@@ -38,6 +38,6 @@ ffmpeg -i in.mov -an -vf fps=30 -c:v libx264 -crf 12 out.mp4
 
 ## Rules
 
-- Everything here works without an account. Do not use paid voices, footage, video models or `cloud`/`get` commands unless the person turns them on. OpenFilm 1.0.0 adds Community, private screenings and desktop features; they stay off here.
+- Everything here works without an account. The connection only handles local films and media; it does not download footage or skills, use paid services, or publish films.
 - Never run `open` (it starts Studio and a browser), `update` (the version is pinned to 1.0.0), `mcp`, `get` or `cloud`. The tool keeps the project headless: it gives a new film folder its OpenFilm project id, creates `.openfilm/opened`, and passes `--no-studio` to `film look` and `film render` so Studio does not start. OpenFilm verifies the SHA-256 of the headless browser and its FFmpeg helper before unpacking either.
 - Keep generated files inside the project folder. Do not touch other projects' `.openfilm` folders.

@@ -87,7 +87,8 @@ function parseCommand(args) {
     const [flag, inline] = word.split(/=(.*)/s);
     const name = flag === "--noStudio" ? "no-studio" : flag.slice(2);
     if (!flag.startsWith("--") || !Object.hasOwn(spec, name)) {
-      throw policyError(`Unsupported OpenFilm option for ${key}: ${flag}.`);
+      const supported = Object.keys(spec).map((option) => `--${option}`);
+      throw policyError(`Unsupported OpenFilm option for ${key}: ${flag}. Use: ${supported.join(", ")}.`);
     }
     if (Object.hasOwn(options, name)) throw policyError(`Pass ${flag} only once.`);
 
@@ -394,7 +395,7 @@ export default {
     await ctx.tool.transform((tools) => {
       tools.add({
         name: "openfilm_run",
-        description: "Run the pinned OpenFilm 1.0.0 film tool on this server. It prepares the pinned runtime once, keeps the project headless (no Studio window or service) and isolates caches. Use skills, skill, or actions for guidance; film look or film render for previews; cut add or sound analyze for local media. All paths must stay inside the selected film folder. Studio, publishing, and media downloads are not supported.",
+        description: "Run the pinned OpenFilm 1.0.0 film tool on this server. It prepares the pinned runtime once, keeps the project headless (no Studio window or service) and isolates caches. Use skills, skill, or actions for guidance; film look or film render for previews; cut add or sound analyze for local media. All paths must stay inside the selected film folder. Studio, publishing, and media downloads are not supported. Only run films you made or read first: they run with OpenCode’s rights.",
         options: { codemode: false },
         input: {
           type: "object",

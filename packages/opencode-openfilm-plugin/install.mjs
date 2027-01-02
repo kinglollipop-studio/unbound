@@ -423,6 +423,7 @@ async function installIfNeeded() {
     await fs.rm(tmp, { recursive: true, force: true });
     await fs.mkdir(tmp, { recursive: true });
     try {
+      await fs.writeFile(path.join(tmp, ".unbound-film-download"), "openfilm " + VERSION + "\n", { mode: 0o600, flag: "wx" });
       await installInto(tmp, archives);
     } catch (error) {
       await fs.rm(tmp, { recursive: true, force: true });

@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, writeFile, readFile, utimes, rm, stat, chmod } from "no
 import os from "node:os";
 import path from "node:path";
 import { __test as indexHooks } from "./index.mjs";
-import { __test as installHooks } from "./install.mjs";
+import { __test as installHooks, environment } from "./install.mjs";
 
 async function tempDir() {
   return await mkdtemp(path.join(os.tmpdir(), "openfilm-plugin-test-"));
@@ -308,4 +308,20 @@ test("replacing an unverified browser cache preserves local OpenFilm state", asy
   await installHooks.placeRuntime(stage, runtime, []);
   assert.equal(await readFile(path.join(runtime, "state", "saved.txt"), "utf8"), "local state\n");
   assert.equal(await readFile(path.join(runtime, ".ready"), "utf8"), "replacement fixture\n");
+});
+test("OpenFilm does not pass server or loader environment variables to its renderer", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "openfilm-env-test-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const stripped = ["OPENCODE_PASSWORD", "DEMO_API_KEY", "NODE_OPTIONS", "BASH_ENV", "LD_PRELOAD", "PLAYWRIGHT_DOWNLOAD_HOST"];
+  const previous = stripped.map((name) => process.env[name]);
+  t.after(() => stripped.forEach((name, i) => {
+    if (previous[i] === undefined) delete process.env[name];
+    else process.env[name] = previous[i];
+  }));
+  for (const name of stripped) process.env[name] = "fixture-value";
+  const env = await environment(dir);
+  for (const name of stripped) assert.equal(Object.hasOwn(env, name), false, name);
+  assert.equal(env.HOME, path.join(dir, "state", "home"));
+  assert.equal(env.PLAYWRIGHT_BROWSERS_PATH, path.join(dir, "browsers"));
+  assert.ok(env.PATH);
 });
