@@ -176,12 +176,12 @@
     "id": "nax-spec-kit",
     "title": "Nax Spec Kit",
     "summary": "Draft an implementation specification and audit it against the actual codebase.",
-    "version": "0.4.17",
-    "source": "https://github.com/nathapp-io/nax-spec-kit-skills/tree/a61788fd2c693a15509b8076c298a848033889d3",
-    "notice": "Registers two skills. The nax CLI is optional for drafting and review, and required for nax linting and plan generation.",
-    "pin": "a61788fd2c693a15509b8076c298a848033889d3",
+    "version": "0.5.1",
+    "source": "https://github.com/nathapp-io/nax-spec-kit-skills/tree/e4636770fd3371945b0bb39114f2c3fc4fa3d510",
+    "notice": "Registers three skills, including a local spec-to-prd compiler that needs Node 20 or newer. The nax CLI is optional for drafting and review, and required for nax linting and plan generation.",
+    "pin": "e4636770fd3371945b0bb39114f2c3fc4fa3d510",
     "publisher": "Community",
-    "target": "nax-spec-kit@git+https://github.com/nathapp-io/nax-spec-kit-skills.git#a61788fd2c693a15509b8076c298a848033889d3"
+    "target": "nax-spec-kit@git+https://github.com/nathapp-io/nax-spec-kit-skills.git#e4636770fd3371945b0bb39114f2c3fc4fa3d510"
   },
   {
     "id": "monkey-skills-deconstruct-toolkit",
