@@ -320,14 +320,14 @@
   },
   {
     "id": "opencode.figma",
-    "pin": "bd15a6c20e7fc1af357e209f5627f184e644c40c",
+    "pin": "0bca64a044e2313bc4120aabb9b7eef995dcee1c",
     "title": "Figma for OpenCode",
     "summary": "Connect Figma tools, design files and design-to-code skills.",
     "notice": "Adds the Figma MCP server and 14 skills. Figma sign-in is separate.",
     "logo": "figma",
-    "target": "github:anomalyco/opencode#bd15a6c20e7fc1af357e209f5627f184e644c40c::path:packages/plugins/figma",
-    "source": "https://github.com/anomalyco/opencode/tree/bd15a6c20e7fc1af357e209f5627f184e644c40c/packages/plugins/figma",
-    "version": "2.6.6",
+    "target": "github:anomalyco/opencode#0bca64a044e2313bc4120aabb9b7eef995dcee1c::path:packages/plugins/figma",
+    "source": "https://github.com/anomalyco/opencode/tree/0bca64a044e2313bc4120aabb9b7eef995dcee1c/packages/plugins/figma",
+    "version": "2.7.0",
     "publisher": "OpenCode"
   },
   {
