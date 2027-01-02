@@ -251,6 +251,82 @@ struct OCMacServerTests {
         #expect(plugins[0]["options"]["followModelSettings"].bool == false)
     }
 
+    @Test func updatingPreservesCommentsFormattingAndPluginOptionsByteForByte() throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let host = OCMacServer(root: root, executable: root)
+        let (_, profile) = try makeFirstReleaseProfile(root)
+        let package = Dictionary(uniqueKeysWithValues: Self.firstRelease.map { ($0.id, $0) })
+        let fallbackOld = firstReleaseTarget(package["unbound.fallback"]!, in: profile)
+        let proactiveOld = firstReleaseTarget(package["unbound.proactive"]!, in: profile)
+        let limitsOld = firstReleaseTarget(package["unbound.limits"]!, in: profile)
+        let onscreenOld = firstReleaseTarget(package["unbound.onscreen"]!, in: profile)
+        let artifactsOld = firstReleaseTarget(package["unbound.artifacts"]!, in: profile)
+        let fallbackNew = try #require(OCPlugin.catalog.first { $0.id == "unbound.fallback" }?.declaration(in: profile.path)?.string)
+        let proactiveNew = try #require(OCPlugin.catalog.first { $0.id == "unbound.proactive" }?.declaration(in: profile.path)?.string)
+        let limitsNew = try #require(OCPlugin.catalog.first { $0.id == "unbound.limits" }?.declaration(in: profile.path)?.string)
+        let artifactsNew = try #require(OCPlugin.catalog.first { $0.id == "unbound.artifacts" }?.declaration(in: profile.path)?.string)
+        #expect(artifactsOld == artifactsNew)
+        func text(_ fallback: String, _ proactive: String, _ limits: String) -> String {
+            return """
+            {
+              // header comment stays
+              "plugins": [
+                "\(fallback)", // after fallback
+                // "\(onscreenOld)" commented-out add-on stays
+                {
+                  "package": "\(proactive)", // before options
+                  "options": {
+                    // keep option comment
+                    "planLimit": "continue"
+                  }
+                },
+                /* between entries */ "\(limits)",
+                {
+                  "package": "\(artifactsOld)",
+                  "options": { "keep": true } // unchanged entry
+                }
+              ],
+              "model": "fixture/default" // trailing comment
+            }
+            """
+        }
+        let config = profile.appending(path: "opencode.jsonc")
+        try OCMacServer.writeNewPrivateFile(Data(text(fallbackOld, proactiveOld, limitsOld).utf8), at: config)
+
+        _ = try host.prepareWorkspace()
+
+        let saved = try Data(contentsOf: config)
+        let expected = Data(text(fallbackNew, proactiveNew, limitsNew).utf8)
+        #expect(saved == expected)
+        let value = try OCJSONDocument(saved).value
+        #expect(value["plugins"].array[1]["options"]["planLimit"].string == "continue")
+        #expect(value["plugins"].array.count == 4)
+    }
+
+    @Test func updatingRunsOnEveryConfigurationFileThatExists() throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let host = OCMacServer(root: root, executable: root)
+        let (_, profile) = try makeFirstReleaseProfile(root)
+        let fallback = try #require(Self.firstRelease.first { $0.id == "unbound.fallback" })
+        let old = firstReleaseTarget(fallback, in: profile)
+        let target = try #require(OCPlugin.catalog.first { $0.id == "unbound.fallback" }?.declaration(in: profile.path)?.string)
+        let json = profile.appending(path: "opencode.json")
+        let jsonc = profile.appending(path: "opencode.jsonc")
+        try OCMacServer.writeNewPrivateFile(Data("{ \"plugins\": [\"\(old)\"] }\n".utf8), at: json)
+        try OCMacServer.writeNewPrivateFile(Data("// keep\n{ \"plugins\": [\"\(old)\"] }\n".utf8), at: jsonc)
+
+        _ = try host.prepareWorkspace()
+
+        let jsonValue = try OCJSONDocument(Data(contentsOf: json)).value
+        let jsoncBytes = try Data(contentsOf: jsonc)
+        let jsoncValue = try OCJSONDocument(jsoncBytes).value
+        #expect(jsonValue["plugins"].array == [.string(target)])
+        #expect(jsoncValue["plugins"].array == [.string(target)])
+        #expect(String(decoding: jsoncBytes.prefix(8), as: UTF8.self) == "// keep\n")
+    }
+
     private func scratch() throws -> URL {
         let root = FileManager.default.temporaryDirectory.appending(path: "Mac OpenCode " + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false,

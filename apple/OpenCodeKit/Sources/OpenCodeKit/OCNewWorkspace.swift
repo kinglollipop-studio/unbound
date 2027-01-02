@@ -40,52 +40,52 @@ import Foundation
     }
 
     /// Replaces the app's own older bundled plugin archives with the versions in this app.
-    /// The owner's other settings, plugin options and removed add-ons are left as they are.
+    /// Only each changed package string is spliced, keeping the owner's other settings, comments,
+    /// plugin options and removed add-ons exactly as they were.
     @discardableResult
     static func upgradeBundledPlugins(in profile: URL, for directory: String) throws -> Bool {
-        let json = profile.appending(path: "opencode.json")
-        let jsonc = profile.appending(path: "opencode.jsonc")
-        let config = FileManager.default.fileExists(atPath: json.path) ? json : jsonc
-        guard FileManager.default.fileExists(atPath: config.path) else { return false }
-        let document = try OCJSONDocument(Data(contentsOf: config))
-        let declared = document.value["plugins"].array
-        guard !declared.isEmpty else { return false }
-        let managed = directory + "/private-packages/"
-        var plugins: [OCValue] = []
-        var replaced = Set<String>()
         var changed = false
-        for entry in declared {
+        var failure: Error?
+        for name in ["opencode.json", "opencode.jsonc"] {
+            let config = profile.appending(path: name)
+            guard FileManager.default.fileExists(atPath: config.path) else { continue }
+            do {
+                if try upgradeConfig(at: config, profile: profile, directory: directory) { changed = true }
+            } catch {
+                if failure == nil { failure = error }
+            }
+        }
+        if let failure { throw failure }
+        return changed
+    }
+
+    private static func upgradeConfig(at config: URL, profile: URL, directory: String) throws -> Bool {
+        var document = try OCJSONDocument(Data(contentsOf: config))
+        let count = document.value["plugins"].array.count
+        guard count > 0 else { return false }
+        let managed = directory + "/private-packages/"
+        var changed = false
+        for index in 0..<count {
+            let entry = document.value["plugins"].array[index]
             guard let raw = entry.string ?? entry["package"].string,
                   raw.hasPrefix("file:"),
                   let item = OCPlugin.catalog.first(where: { $0.isBundled && $0.related(.string(raw)) }),
                   let bundle = item.bundle, let target = bundle.target(in: directory),
                   let archive = bundle.archive,
                   (String(raw.dropFirst("file:".count)).removingPercentEncoding ?? "").hasPrefix(managed)
-            else {
-                plugins.append(entry)
-                continue
-            }
+            else { continue }
             try ensureBundledArchive(archive, in: profile, relativePath: bundle.relativePath)
-            if replaced.contains(target) {
+            guard raw != target else { continue }
+            if entry.string != nil {
+                document = try OCJSONDocument(document.replacingString(target, at: index, in: ["plugins"]))
                 changed = true
-                continue
-            }
-            replaced.insert(target)
-            if raw == target {
-                plugins.append(entry)
-            } else if case .object(var object) = entry {
-                object["package"] = .string(target)
-                let replacement = OCValue.object(object)
-                if replacement != entry { changed = true }
-                plugins.append(replacement)
-            } else {
+            } else if entry["package"].string != nil, case .object = entry {
+                document = try OCJSONDocument(document.replacingPackage(target, at: index, in: ["plugins"]))
                 changed = true
-                plugins.append(.string(target))
             }
         }
         guard changed else { return false }
-        let edited = try document.editing(["plugins"], value: .array(plugins))
-        try replacePrivateFile(edited, at: config)
+        try replacePrivateFile(document.bytes, at: config)
         return true
     }
 
