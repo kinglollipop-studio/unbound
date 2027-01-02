@@ -37,6 +37,7 @@ CN = Unbound Duo Chrome Fixture CA
 [v3_ca]
 basicConstraints = critical, CA:TRUE
 keyUsage = critical, keyCertSign, cRLSign
+subjectKeyIdentifier = hash
 """
 
 LEAF_CONFIG = """[req]
@@ -53,6 +54,7 @@ basicConstraints = critical, CA:FALSE
 keyUsage = critical, digitalSignature, keyEncipherment
 extendedKeyUsage = serverAuth
 subjectAltName = IP:127.0.0.1, DNS:localhost
+subjectKeyIdentifier = hash
 """
 
 PAGE = b"""<!doctype html>
