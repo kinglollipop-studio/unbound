@@ -139,11 +139,17 @@ extension View {
 
 private struct OCTrackedSubpage: ViewModifier {
     @Environment(OCPageStack.self) private var stack: OCPageStack?
-    @State private var scope = OCPageStack.Scope()
+    @State private var scope: OCPageStack.Scope?
 
     func body(content: Content) -> some View {
         // A destination can disappear under a deeper push without leaving the stack.
-        content.onAppear { scope.update(in: stack, pushed: true) }
+        // Keep the token only in the mounted destination, not the link's input value.
+        content.onAppear {
+            guard let stack else { return }
+            let current = scope ?? OCPageStack.Scope()
+            scope = current
+            current.update(in: stack, pushed: true)
+        }
     }
 }
 
