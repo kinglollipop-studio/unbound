@@ -28,6 +28,10 @@ struct OCWindowArtifactIsolationTests {
         #expect(second.session.parentID == nil)
         #expect(fixture.workspace.activeID == second.id)
         #expect(fixture.app.windowPresentation(in: roomA)?.readerChat === first)
+        fixture.app.tab = .make
+        #expect(fixture.app.visibleTab(in: roomA) == .chat)
+        #expect(fixture.app.visibleTab(in: roomB) == .make)
+        fixture.app.tab = .chat
 
         fixture.app.open(fixture.item, publication: fixture.publication, room: roomB, from: second)
         let presentationA = try #require(fixture.app.windowPresentation(in: roomA))

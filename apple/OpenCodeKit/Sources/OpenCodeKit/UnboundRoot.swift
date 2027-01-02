@@ -60,13 +60,18 @@ public final class OpenCodeApplication {
     private var queuedLink: OCPairingReview?
     private var queuedPanel: (destination: OCPanel, thread: OCThread?, room: OCWindowRoom?)?
 
+    func visibleTab(in room: OCWindowRoom?) -> DuetTab {
+        workspace?.readerChat(in: room?.sceneID) == nil ? tab : .chat
+    }
+
     func paneThread(in room: OCWindowRoom?) -> OCThread? {
         windowPresentation(in: room)?.paneThread(in: workspace)
     }
 
     /// A task or reader that takes the pane's place doesn't have to close the pane.
     func shownPane(in room: OCWindowRoom?) -> OCPane? {
-        guard let presentation = windowPresentation(in: room), tab == .chat || tab == .tasks,
+        let visible = visibleTab(in: room)
+        guard let presentation = windowPresentation(in: room), visible == .chat || visible == .tasks,
               presentation.artifact == nil,
               workspace?.taskVisit == nil || presentation.paneOrigin != nil else { return nil }
         return presentation.pane
@@ -338,7 +343,7 @@ public final class OpenCodeApplication {
 
     /// A pane, an artifact or an open task beside the chat takes the place of the tasks.
     func showsTasks(in room: OCWindowRoom?) -> Bool {
-        guard tab == .tasks else { return false }
+        guard visibleTab(in: room) == .tasks else { return false }
         guard let room else { return true }
         return !(room.hasPaneRoom && shownPane(in: room) != nil)
             && !(room.hasSideRoom && windowPresentation(in: room)?.artifact != nil)
@@ -346,6 +351,7 @@ public final class OpenCodeApplication {
     }
 
     func openTasks(fromActivityWidget: Bool = false, room: OCWindowRoom? = nil) {
+        keepReaderChat(nil, in: room)
         if let room {
             hidePane(in: room)
             closeArtifact(in: room)
@@ -444,6 +450,8 @@ public final class OpenCodeApplication {
     /// What a button of the dock does. Chat always means the main conversation, also from a task of it.
     func choose(_ next: DuetTab, room: OCWindowRoom? = nil) {
         guard let workspace else { return }
+        let previous = visibleTab(in: room)
+        if next != .chat { keepReaderChat(nil, in: room) }
         cancelArtifactReturn()
         if next == .tasks, returnFromTask(in: room) { return }
         if next == .chat, returnToConversation(in: room) {
@@ -451,7 +459,7 @@ public final class OpenCodeApplication {
             return
         }
         let visiting = next == .chat && workspace.taskVisit != nil
-        if next == tab, !visiting {
+        if next == previous, !visiting {
             // Like any tab that is already open, it goes to the newest message.
             if next == .chat { workspace.clearSelectedUnreadMark(); latestRequests += 1 }
             return
@@ -521,6 +529,7 @@ public final class OpenCodeApplication {
     @discardableResult
     func returnToConversation(in room: OCWindowRoom? = nil) -> Bool {
         guard let workspace else { return false }
+        let visible = visibleTab(in: room)
         var left = false
         if sheet != nil {
             dismissPanel()
@@ -535,7 +544,7 @@ public final class OpenCodeApplication {
             taskPage = nil
             left = true
         }
-        if let room, let presentation = windowPresentation(in: room), tab == .chat || tab == .tasks {
+        if let room, let presentation = windowPresentation(in: room), visible == .chat || visible == .tasks {
             if presentation.artifact != nil {
                 closeArtifact(in: room)
                 left = true
@@ -545,7 +554,7 @@ public final class OpenCodeApplication {
                 left = true
             }
         }
-        if tab != .chat {
+        if visible != .chat {
             workspace.saveDrafts()
             tab = .chat
             left = true
@@ -589,7 +598,7 @@ public final class OpenCodeApplication {
            incoming.delivery == shown.delivery, existing.originID == origin { return }
         cancelArtifactReturn()
         if let room { hidePane(in: room) }
-        if tab == .chat, workspace?.taskVisit == nil {
+        if visibleTab(in: room) == .chat, workspace?.taskVisit == nil {
             keepReaderChat(thread ?? workspace?.readerChat(in: room?.sceneID) ?? workspace?.thread, in: room)
         }
         let expanded: Bool
@@ -1015,8 +1024,12 @@ public final class OpenCodeApplication {
         switch place {
         case .chat: choose(.chat, room: room)
         case .tasks: openTasks(room: room)
-        case .make: tab = .make
-        case .computer: tab = .sessions
+        case .make:
+            keepReaderChat(nil, in: room)
+            tab = .make
+        case .computer:
+            keepReaderChat(nil, in: room)
+            tab = .sessions
         }
     }
 
@@ -1799,6 +1812,7 @@ struct OCWorkbench: View {
     @AppStorage("unbound.tablet.taskPanel") private var showsTasks = true
     @AppStorage("unbound.appearance") private var appearance = 0
     private var forcedScheme: ColorScheme? { appearance == 0 ? nil : appearance == 2 ? .dark : .light }
+    private var visibleTab: DuetTab { app.visibleTab(in: windowRoom) }
     private var readerChat: OCThread? { workspace.readerChat(in: sceneID) }
     private var thread: OCThread? { readerChat ?? workspace.thread }
     private var visit: OCWorkspace.TaskVisit? { readerChat == nil ? workspace.taskVisit : nil }
@@ -1848,11 +1862,11 @@ struct OCWorkbench: View {
             let split = !sideStatus && geo.size.width >= (size.isAccessibilitySize ? 1160 : 870) &&
                 !compactHeight
             let paneRoom = split && geo.size.width >= 900 && thread != nil
-            let inChat = thread != nil && (app.tab == .chat || app.tab == .tasks)
+            let inChat = thread != nil && (visibleTab == .chat || visibleTab == .tasks)
             #if os(iOS)
             let compactChatEditing = OCChatEditingLayout.usesCompactChrome(
                 phone: UIDevice.current.userInterfaceIdiom == .phone, compactHeight: compactHeight,
-                focused: editorFocused && inChat && (app.tab == .chat || visit != nil),
+                focused: editorFocused && inChat && (visibleTab == .chat || visit != nil),
                 room: geo.size.height)
             #else
             let compactChatEditing = false
@@ -1873,15 +1887,15 @@ struct OCWorkbench: View {
                 ? OCSidePane.readerWidth(artifactWidth, in: geo.size.width, sideStatus: sideStatus, tablet: tablet)
                 : OCSidePane.usual(in: geo.size.width)
             // The artifact takes the right half of an open Duo, so the list or the task's chat gets the whole left one.
-            let showProgress = sideStatus && wide && app.tab == .tasks && !artifactBeside
+            let showProgress = sideStatus && wide && visibleTab == .tasks && !artifactBeside
             // The upright dock would be under the artifact. The one below the chat takes over.
             let rail = !split && (sideStatus || !artifactBeside) && (wide || (geo.safeAreaInsets.trailing >= 40 && geo.size.height >= 350))
-            let insideTask = visit != nil && (app.tab == .chat || app.tab == .tasks)
+            let insideTask = visit != nil && (visibleTab == .chat || visibleTab == .tasks)
             // A task that is the conversation itself has nothing to stand beside.
-            let taskBeside = insideTask && sideRoom && visit?.isOwnChat != true && (app.tab == .chat || split)
-            let besideChat = split && app.tab == .tasks && thread != nil && !paneBeside && !taskBeside &&
+            let taskBeside = insideTask && sideRoom && visit?.isOwnChat != true && (visibleTab == .chat || split)
+            let besideChat = split && visibleTab == .tasks && thread != nil && !paneBeside && !taskBeside &&
                 !app.showsTaskListWithoutChat
-            let onTaskPage = app.tab == .tasks && app.taskPage != nil && !showProgress
+            let onTaskPage = visibleTab == .tasks && app.taskPage != nil && !showProgress
             // The keyboard leaves no room beside it, so the dock steps aside while writing on an open Duo.
             let showRail = rail && !artifactFills && (!insideTask || showProgress || taskBeside) && !onTaskPage && cover == nil && thread != nil &&
                 !((editorFocused || typesBeside) && (sideStatus || geo.size.height < 360))
@@ -1921,7 +1935,7 @@ struct OCWorkbench: View {
                             .frame(maxWidth:.infinity,maxHeight:.infinity)
                         // Chats and the task list show it above their message box.
                         // A task's own page and an empty chat have no message box to end live voice or dictation from.
-                        if app.tab == .make || app.tab == .sessions || cover != nil ||
+                        if visibleTab == .make || visibleTab == .sessions || cover != nil ||
                             ((workspace.voice != nil || workspace.spokenDraft != nil) && (thread == nil || (onTaskPage && !insideTask && !split))) {
                             OCMicrophoneBar(workspace: workspace,
                                             openDraft: { app.openSpokenDraft(split: split, room: windowRoom) },
@@ -1989,7 +2003,7 @@ struct OCWorkbench: View {
                             .id(reader.id)
                             .environment(\.ocWindowRoom, room)
                             .environment(\.ocArtifactToolbarInHeader,
-                                          sideStatus && !tablet && !artifactFills && app.tab == .chat && cover == nil)
+                                          sideStatus && !tablet && !artifactFills && visibleTab == .chat && cover == nil)
                             .modifier(OCArtifactPanel(width: paneWidth, window: geo.size.width, fills: artifactFills,
                                                       chosen: $artifactWidth))
                             .accessibilityElement(children: .contain)
@@ -2161,8 +2175,8 @@ struct OCWorkbench: View {
             .onChange(of: tablet && split && geo.size.width >= (size.isAccessibilitySize ? 1290 : 1030) &&
                         boardThread != nil, initial: true) { wasWide, isWide in
                 guard tablet, showsTasks, presentation.pane == nil else { return }
-                if isWide, app.tab == .chat, visit == nil { app.tab = .tasks }
-                if wasWide, !isWide, app.tab == .tasks, thread != nil { app.tab = .chat }
+                if isWide, visibleTab == .chat, visit == nil { app.tab = .tasks }
+                if wasWide, !isWide, visibleTab == .tasks, thread != nil { app.tab = .chat }
             }
             .onChange(of:fitsSidebar) { _,_ in drawer = false }
             .onChange(of: app.sidebarRequests) { _, _ in toggleSidebar(wide: fitsSidebar, tucked: tuckedSidebar) }
@@ -2186,7 +2200,7 @@ struct OCWorkbench: View {
                 #endif
             }
             .onChange(of: showProgress && insideTask || taskBeside) { _, beside in if !beside { typesBeside = false } }
-            .onChange(of:app.tab) { previous, tab in
+            .onChange(of:visibleTab) { previous, tab in
                 let visits: [DuetTab] = [.make, .sessions]
                 if visits.contains(tab) {
                     if !visits.contains(previous) { tasksBehindVisit = split && previous == .tasks }
@@ -2212,7 +2226,7 @@ struct OCWorkbench: View {
                 drawer = false
                 editorFocused = false
                 typesBeside = false
-                if previous != nil && app.tab != .tasks && visit == nil { app.tab = .chat }
+                if previous != nil && visibleTab != .tasks && visit == nil { app.tab = .chat }
                 if thread == nil { collapsed = false }
             }
         }
@@ -2274,7 +2288,7 @@ struct OCWorkbench: View {
     private var opensSidebar: Bool {
         guard let windowRoom else { return false }
         if let reader = presentation.artifact, reader.expanded || !windowRoom.hasSideRoom { return false }
-        return switch app.tab {
+        return switch visibleTab {
         case .chat, .make: true
         case .tasks: windowRoom.hasSideRoom && windowRoom.split && visit?.isOwnChat == false
             || app.taskPage == nil && visit == nil
@@ -2338,7 +2352,7 @@ struct OCWorkbench: View {
                 else { collapsed = true }
             }
         } choose: { session, openingSettings in
-            let keepsTasksOpen = (split || wide) && app.tab == .tasks
+            let keepsTasksOpen = (split || wide) && visibleTab == .tasks
             app.chooseSession(session, in: workspace, openingSettings: openingSettings,
                               keepsTasksOpen: keepsTasksOpen, split: split, room: windowRoom)
             withAnimation(animation) {
@@ -2360,7 +2374,7 @@ struct OCWorkbench: View {
     }
 
     private var dockSelection: Binding<DuetTab> {
-        Binding(get: { app.tab }, set: { app.choose($0, room: windowRoom) })
+        Binding(get: { visibleTab }, set: { app.choose($0, room: windowRoom) })
     }
 
     private func toggleSidebar(wide: Bool, tucked: Bool) {
@@ -2384,10 +2398,10 @@ struct OCWorkbench: View {
                                      taskBeside:Bool,taskWidth:CGFloat?,taskCovered:Bool,cover:OCPane?,hasTasksDock:Bool) -> some View {
         let menu: (() -> Void)? = showMenu ? { toggleSidebar(wide:wide, tucked: tuckedSidebar) } : nil
         if let thread {
-            let visiting = visit != nil && (app.tab == .chat || app.tab == .tasks)
+            let visiting = visit != nil && (visibleTab == .chat || visibleTab == .tasks)
             // With a task or a pane on the right half, the main conversation stays in use on the left.
             let chatVisible = taskBeside || !visiting && cover == nil &&
-                (app.tab == .chat || (split && app.tab == .tasks && !app.showsTaskListWithoutChat))
+                (visibleTab == .chat || (split && visibleTab == .tasks && !app.showsTaskListWithoutChat))
             let original = visit?.origin ?? thread
             // An open iPhone keeps the list of tasks on the left and the task's chat on the right.
             let beside = visiting && progressSplit
@@ -2413,7 +2427,7 @@ struct OCWorkbench: View {
                         .ignoresSafeArea(taskBeside && typesBeside ? .keyboard : [], edges:.bottom)
                     if taskBeside { rightHalf(taskWidth) }
                 }
-                switch app.tab {
+                switch visibleTab {
                 case .chat: EmptyView()
                 case .tasks where split && !app.showsTaskListWithoutChat: EmptyView()
                 case .tasks:
@@ -2433,7 +2447,7 @@ struct OCWorkbench: View {
                     .disabled(behind && !beside)
                     .environment(\.ocOutOfSight, behind && !beside)
                 case .make, .sessions:
-                    place(app.tab, thread: thread, menu: menu)
+                    place(visibleTab, thread: thread, menu: menu)
                 }
                 if visiting {
                     HStack(spacing:1) {
@@ -2469,8 +2483,8 @@ struct OCWorkbench: View {
                     .transition(.opacity)
                 }
             }
-        } else if app.tab.isSidebarPlace {
-            place(app.tab, thread: nil, menu: menu)
+        } else if visibleTab.isSidebarPlace {
+            place(visibleTab, thread: nil, menu: menu)
         } else {
             ScrollView {
                 VStack(spacing:21) {
