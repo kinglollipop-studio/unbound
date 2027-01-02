@@ -937,7 +937,9 @@ final class OCWorkspace {
     }
     #endif
 
-    func noteUserNavigation() { voiceShortcutLaunch?.userNavigated() }
+    func noteUserNavigation() {
+        if !deactivated { voiceShortcutLaunch?.userNavigated() }
+    }
 
     func select(_ row: OCSession, clearingUnread: Bool = true, choosing: Bool = true) {
         if choosing { noteUserNavigation() }
@@ -1789,6 +1791,7 @@ final class OCWorkspace {
         guard !deactivated, !name.isEmpty, isOnline else { throw OCError("Reconnect to OpenCode and enter a project name.") }
         try Task.checkCancellation()
         let attempt = try attempt ?? creationAttempt(folder: folder)
+        noteUserNavigation()
         let generation = UUID()
         openGeneration = generation
         pendingOpen = generation
