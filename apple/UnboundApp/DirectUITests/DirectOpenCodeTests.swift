@@ -2538,6 +2538,102 @@ final class DirectOpenCodeTests: XCTestCase {
         capture("10-connections-reconnected")
     }
 
+    func testPluginUpdatePictures() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        let pair = "OC_TEST_PLUGIN_UPDATE_PAIR"
+        try XCTSkipUnless(environment[pair] != nil, "Use the isolated plugin-update wire fixture.")
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let theme = try XCTUnwrap(environment["OC_TEST_PLUGIN_UPDATE_THEME"])
+        let id = try XCTUnwrap(environment["OC_TEST_PLUGIN_UPDATE_ID"])
+        let oldVersion = try XCTUnwrap(environment["OC_TEST_PLUGIN_UPDATE_OLD"])
+        let newVersion = try XCTUnwrap(environment["OC_TEST_PLUGIN_UPDATE_NEW"])
+        let control = try XCTUnwrap(environment[pair].flatMap(URLComponents.init(string:)))
+        let capture = try XCTUnwrap(environment["OC_TEST_PLUGIN_UPDATE_CAPTURE"])
+
+        func picture(_ name: String) async throws {
+            let image = XCUIScreen.main.screenshot()
+            let attachment = XCTAttachment(screenshot: image)
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            var target = try XCTUnwrap(URL(string: capture))
+            target.appendPathComponent(name)
+            var request = URLRequest(url: target)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 12
+            request.httpBody = image.pngRepresentation
+            let (_, response) = try await URLSession.shared.data(for: request)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204, "Could not save picture " + name)
+        }
+
+        // The disposable app hook opens this fixture's plugin detail as soon as Connections loads,
+        // so the run never depends on the search keyboard or a scrollable grid.
+        app.launchEnvironment["OC_TEST_PLUGIN_UPDATE_ID"] = id
+        try launchAndPair(pair, arguments: ["-unbound.appearance", theme], pasteLink: true, pauseTutorial: true)
+        try tapVisibleButton("conversation.settings", timeout: 30)
+        // Open Connections without waiting for the directory search field, because the fixture hook
+        // can push the plugin detail page as soon as its inventory arrives.
+        let connectionsRow = try revealSettingsButton("settings.connections")
+        connectionsRow.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+        let addButton = app.buttons["connections.add"].firstMatch
+        revealFormRow(addButton)
+        try revealSettingsControl(addButton, named: "connections-add")
+        addButton.tap()
+        let status = app.descendants(matching: .any)["plugin.status"].firstMatch
+        let note = app.descendants(matching: .any)["plugin.whats-new"].firstMatch
+        let update = app.buttons["plugin.update"].firstMatch
+        let refresh = app.buttons["plugin.refresh"].firstMatch
+        func version(_ value: String) -> XCUIElement {
+            app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", " · " + value)).firstMatch
+        }
+        func send(_ action: String) async throws {
+            var target = control
+            target.path = "/fixture/plugin-update/" + action
+            var request = URLRequest(url: try XCTUnwrap(target.url))
+            request.httpMethod = "POST"
+            let (_, result) = try await URLSession.shared.data(for: request)
+            XCTAssertEqual((result as? HTTPURLResponse)?.statusCode, 204)
+        }
+        func tapAction(_ button: XCUIElement, named name: String) throws {
+            try waitForVisibleFrame(button, named: name)
+            XCTAssertTrue(button.isEnabled, "The visible " + name + " button must be enabled.")
+            button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+
+        XCTAssertTrue(waitForLabel("New: alerts stay quiet on your iPad too.", on: note, timeout: 30))
+        try waitForVisibleFrame(version(oldVersion), named: "previous version")
+        try waitForVisibleFrame(update, named: "update action")
+        XCTAssertEqual(update.label, "Update to " + newVersion)
+        try await picture("01-update-available")
+
+        try tapAction(update, named: "plugin.update")
+        XCTAssertTrue(update.waitForNonExistence(timeout: 15), "The Update button should become the updating progress.")
+        // Avoid querying the progress indicator through XCTest on iPad, where slow accessibility
+        // queries can outlast the wired wait; the wire holds this state until activate.
+        try await Task.sleep(for: .milliseconds(900))
+        try await picture("02-updating")
+        // The synthetic wire holds the candidate inactive until XCTest has the picture.
+        try await send("activate")
+        XCTAssertTrue(waitForLabel("Installed", on: status, timeout: 30))
+        XCTAssertFalse(note.exists, "The what-is-new line should disappear after updating.")
+        try waitForVisibleFrame(version(newVersion), named: "installed version")
+        XCTAssertFalse(update.exists)
+        try await picture("03-installed")
+
+        // Use a fresh previous version on the fixture before exercising failure.
+        try await send("reset-for-rollback")
+        try tapAction(refresh, named: "plugin.refresh")
+        XCTAssertTrue(waitForLabel("New: alerts stay quiet on your iPad too.", on: note, timeout: 25))
+        try waitForVisibleFrame(update, named: "update action after refresh")
+        try tapAction(update, named: "plugin.update rollback")
+        let issue = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "restored the previous version")).firstMatch
+        XCTAssertTrue(issue.waitForExistence(timeout: 25), "The rollback notice should show.")
+        XCTAssertTrue(waitForLabel("New: alerts stay quiet on your iPad too.", on: note, timeout: 15))
+        try waitForVisibleFrame(version(oldVersion), named: "restored version")
+        try await picture("04-rollback")
+    }
+
     func testNativePluginInstallAndRemove() async throws {
         continueAfterFailure = false
         let orientation = ProcessInfo.processInfo.environment["OC_TEST_WIDE"]
