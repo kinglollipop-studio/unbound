@@ -775,6 +775,52 @@ struct OCWorkspaceIncomingTests {
     #endif
 
     #if os(macOS)
+    @Test func sharedChatSelectionKeepsThePaneAndFollowsTheNewChat() async throws {
+        let (workspace, original, profile) = try await readyWorkspace(.init())
+        let app = OpenCodeApplication()
+        app.workspace = workspace
+        let wide = UUID(), compact = UUID()
+        app.updateWindowRoom(.init(hasPaneRoom: true), for: compact)
+
+        func mount(_ id: UUID, width: CGFloat) -> NSWindow {
+            let bounds = CGRect(x: -6_000, y: 0, width: width, height: 620)
+            let window = NSWindow(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(rootView: OCWorkbench(app: app, workspace: workspace, sceneID: id)
+                .environment(workspace)
+                .environment(workspace.catalogs)
+                .environment(\.ocDecisionApp, app)
+                .environment(\.scenePhase, .active))
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            window.orderFrontRegardless()
+            return window
+        }
+        let wideWindow = mount(wide, width: 1_160)
+        let compactWindow = mount(compact, width: 700)
+        defer {
+            for window in [wideWindow, compactWindow] {
+                window.contentView = nil
+                window.close()
+            }
+            workspace.deactivate()
+            workspace.api.transport.retire()
+            cleanUp(profile)
+        }
+        try await eventually("both workbenches have reported room") {
+            app.windowRoom(in: wide).hasPaneRoom && !app.windowRoom(in: compact).hasPaneRoom
+        }
+        app.present(.connections, in: original, room: app.windowRoom(in: wide))
+        try #require(app.paneThread === original)
+
+        let next = try OCSession(raw: ["id": "ses_next", "title": "Next", "location": ["directory": "/fixture/next"]])
+        workspace.select(next)
+
+        try await eventually("the open pane follows the new chat without closing") {
+            app.pane == .connections && app.paneThread?.id == next.id
+        }
+    }
+
     @Test func closingTheSecondWindowDoesNotInterruptTheFirstWindowsStream() async throws {
         let (workspace, thread, profile) = try await readyWorkspace(.init(
             active: ["ses_1": ["status": "running"]],

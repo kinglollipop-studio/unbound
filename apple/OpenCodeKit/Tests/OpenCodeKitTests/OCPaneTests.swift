@@ -234,6 +234,27 @@ struct OCPaneTests {
         #expect(app.pane == nil)
     }
 
+    @Test func uncoveringChatWithoutAWindowLeavesTheSharedPaneAlone() {
+        let wide = UUID(), compact = UUID()
+        app.updateWindowRoom(.init(hasSideRoom: true, hasPaneRoom: true, split: true), for: wide)
+        app.updateWindowRoom(.init(), for: compact)
+        app.present(.terminal)
+        app.paneExpanded = true
+
+        app.uncoverChat()
+
+        #expect(app.pane == .terminal && app.paneExpanded)
+    }
+
+    @Test func openingAnArtifactWithoutAWindowDoesNotCloseThePane() {
+        app.setFixtureRoom(side: true, pane: true)
+        app.present(.terminal)
+
+        app.open(note)
+
+        #expect(app.artifact == note && app.pane == .terminal)
+    }
+
     @Test func goingToTheChatNarrowsWhatFillsTheWindow() {
         app.setFixtureRoom(pane: true)
         app.present(.terminal)
@@ -446,6 +467,24 @@ struct OCPaneTests {
         #expect(workspace.activeID == "ses_main" && workspace.taskVisit == nil && app.tab == .chat)
         workspace.deactivate()
         UserDefaults.standard.removeObject(forKey: "unbound.selected." + workspace.profile)
+    }
+
+    @Test(arguments: [true, false]) func goToTasksDoesNotInferRoomFromOtherWindows(_ hasCompactSibling: Bool) throws {
+        let workspace = try #require(app.workspace)
+        defer { cleanUpSelection(in: workspace) }
+        let (main, child) = try taskSessions(in: workspace)
+        workspace.openLinkedTask(child)
+        #expect(workspace.taskVisit != nil)
+
+        app.setFixtureRoom(side: true, pane: true)
+        if hasCompactSibling { app.updateWindowRoom(.init(), for: UUID()) }
+        app.present(.connections, in: workspace.thread)
+
+        app.show(.tasks)
+
+        #expect(app.tab == .tasks && workspace.activeID == child.id)
+        #expect(workspace.taskVisit?.item.channel.id == main.id)
+        #expect(app.pane == .connections)
     }
 
     @Test func aLinkedTaskOpensAsItIsNow() throws {
