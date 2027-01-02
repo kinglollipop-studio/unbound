@@ -5,7 +5,7 @@ import SwiftUI
 @MainActor @Observable
 final class OCWindowPresentation {
     var artifact: OCArtifactWindowPresentation?
-    /// The transcript underneath an opening belongs to this window even if
+    /// The transcript under a reader or docked editor belongs to this window even if
     /// selecting a chat elsewhere changes the workspace's default selection.
     var readerChat: OCThread?
     var visitorNotice: OCVisitorNotice?

@@ -572,17 +572,21 @@ public final class OpenCodeApplication {
 
     private func open(_ next: OCPane, in thread: OCThread?, room: OCWindowRoom?) {
         guard let presentation = windowPresentation(in: room) else { return }
+        let visible = visibleTab(in: room)
         // Beside this chat, a pane takes the place of its tasks.
-        if room?.hasPaneRoom == true, tab == .tasks {
+        if room?.hasPaneRoom == true, visible == .tasks {
             presentation.tasksBehindPane = true
             tab = .chat
-        } else if tab != .tasks {
+        } else if visible != .tasks {
             tab = .chat
         }
         closeArtifact(in: room)
         presentation.paneExpanded = false
         presentation.paneOrigin = thread ?? (workspace?.taskVisit == nil ? nil : workspace?.thread)
         presentation.paneChat = thread ?? workspace?.readerChat(in: room?.sceneID) ?? workspace?.thread
+        if tab == .chat, workspace?.taskVisit == nil {
+            keepReaderChat(presentation.paneChat, in: room)
+        }
         presentation.pane = next
     }
 
