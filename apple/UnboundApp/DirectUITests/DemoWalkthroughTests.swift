@@ -130,10 +130,11 @@ final class DemoWalkthroughTests: XCTestCase {
         tap("opencode.permission.once")
         waitForReport()
         look("15 Tests ran again", 2)
-        // On iPad the page takes the place of the tasks until it closes.
-        if phone { tap("dock.tasks") } else { touch(any("artifacts.detail.close"), "artifacts.detail.close") }
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tasks.row.'")).firstMatch
+        // Beside the chat, the page took the place of the tasks.
+        if phone || !row.exists { touch(any("dock.tasks"), "dock.tasks") }
         look("16 Tasks", 2)
-        touch(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tasks.row.'")).firstMatch, "task row")
+        touch(row, "task row")
         look("17 Task", 2)
         touch(any("tasks.progress.back"), "tasks.progress.back")
         if phone { tap("dock.chat") }
