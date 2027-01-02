@@ -2497,10 +2497,10 @@ final class DirectOpenCodeTests: XCTestCase {
         // can push the plugin detail page as soon as its inventory arrives.
         let connectionsRow = try revealSettingsButton("settings.connections")
         connectionsRow.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
-        let add = app.buttons["connections.add"].firstMatch
-        revealFormRow(add)
-        try revealSettingsControl(add, named: "connections-add")
-        add.tap()
+        let addButton = app.buttons["connections.add"].firstMatch
+        revealFormRow(addButton)
+        try revealSettingsControl(addButton, named: "connections-add")
+        addButton.tap()
         let status = app.descendants(matching: .any)["plugin.status"].firstMatch
         let progress = app.descendants(matching: .any)["plugin.progress"].firstMatch
         let issue = app.descendants(matching: .any)["plugin.issue"].firstMatch
