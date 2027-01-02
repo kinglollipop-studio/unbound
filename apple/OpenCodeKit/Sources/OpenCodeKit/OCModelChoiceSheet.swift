@@ -210,6 +210,7 @@ struct OCModelChoiceSheet: View {
                     onWindowChange?()
                     windowOption = nil
                 }
+                .ocTracksSubpage()
             }
         }
         #if os(iOS)

@@ -131,6 +131,7 @@ struct OCSettingsHelpPage: View {
         .alert(note ?? "", isPresented: Binding(get: { note != nil }, set: { if !$0 { note = nil } })) {
             Button("OK") {}
         }
+        .ocHoldsLayout(while: ask || showsSample)
         .sheet(isPresented: $ask, onDismiss: { runPendingAsk() }) {
             OCLearnAskSheet(question: $question) {
                 let text = question.trimmingCharacters(in: .whitespacesAndNewlines)

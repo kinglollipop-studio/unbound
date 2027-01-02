@@ -118,6 +118,7 @@ private struct OCServerForm: View {
                 .accessibilityIdentifier("settings.config")
             }
         }
+        .ocHoldsLayout(while: pairing)
         .sheet(isPresented: $pairing) { OCPairCode(api: api) }
         .task(id: api.scopeID) {
             let current = try? await api.get("/api/info")["version"].string

@@ -289,7 +289,9 @@ struct OCSessionModelPicker: View {
             if let projectSettings { coordinator(projectSettings) }
             settingsProblem
             OCSettingsGroup {
-                NavigationLink { chatSettings.ocEscapeGoesBack() } label: {
+                OCPageLink {
+                    chatSettings.ocEscapeGoesBack()
+                } label: {
                     OCSettingsLine(title: settingsTitle, note: chatAgentNote, value: value)
                 }
                 .buttonStyle(.plain)
@@ -351,7 +353,7 @@ struct OCSessionModelPicker: View {
     private func coordinatorRow(_ title: String, id: String, section: OCModelSettings.ProjectSection, closed: @escaping () -> Void,
                                 note: String? = nil, value: String, backup: OCModelSettings.ProjectBackup? = nil,
                                 fallback: OCFallbackSettings.ProjectSummary? = nil) -> some View {
-        NavigationLink {
+        OCPageLink {
             OCModelSettings(api: api, directory: thread.directory, forProject: true, projectSection: section,
                             projectTitle: session.sidebarTitle,
                             chatComparison: { preferences in AnyView(chatComparison(preferences)) },
@@ -403,6 +405,7 @@ struct OCSessionModelPicker: View {
             }
         }
         .ocProjectDoneToolbar(disabled: saving || checkingProjectModel)
+        .ocHoldsLayout(while: showing)
         .sheet(isPresented: $showing) { choices }
     }
 

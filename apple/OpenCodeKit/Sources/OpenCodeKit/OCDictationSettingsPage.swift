@@ -144,6 +144,7 @@ struct OCDictationSettingsPage: View {
         .task(id: revision) { await read() }
         .onChange(of: catalogRevision) { _, _ in revision += 1 }
         .onChange(of: workspace.isOnline) { _, _ in revision += 1 }
+        .ocHoldsLayout(while: showOpenAI)
         .sheet(isPresented: $showOpenAI, onDismiss: { revision += 1 }) {
             OCSignIn(api: api, directory: catalog?.directory ?? directory, integrationID: "openai", serviceName: "OpenAI", keyOnly: true)
         }

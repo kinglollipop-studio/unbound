@@ -331,6 +331,7 @@ struct OCChannelSettings: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("channel.settings.files")
             .id("channel.settings.files")
+            .ocHoldsLayout(while: showsFiles)
             .sheet(isPresented: $showsFiles) {
                 OCFiles(api: api, directory: thread.directory, sessionID: thread.id, projectTitle: session.sidebarTitle)
                     #if os(macOS)

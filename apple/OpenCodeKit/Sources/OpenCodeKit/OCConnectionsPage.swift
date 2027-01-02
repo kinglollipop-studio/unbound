@@ -189,6 +189,7 @@ private struct OCConnectionsOverview: View {
         .ocPage($directoryPage) { category in
             OCConnections(api: api, directory: directory, place: place, category: category)
         }
+        .ocHoldsLayout(while: showsLocalModels)
         .sheet(isPresented: $showsLocalModels) {
             OCLocalModelSetup(models: .init(api: api, directory: directory))
                 .environment(\.duetPalette, palette)

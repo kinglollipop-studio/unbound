@@ -640,7 +640,7 @@ struct OCSettingsHome: View {
     }
 
     static func showsIPadSplit(preferred: Bool, current: Bool?, edit: OCOpenEdit, subpage: Bool = false) -> Bool {
-        // Each layout owns a stack, so changing layouts would remove the editor or a pushed subpage.
+        // Each layout owns a stack, so changing layouts would remove the editor, a pushed subpage or an open sheet.
         if let current, edit.changed || edit.saving || subpage { return current }
         return preferred
     }

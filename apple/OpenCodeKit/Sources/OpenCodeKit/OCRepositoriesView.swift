@@ -244,6 +244,7 @@ private struct OCRepositoryList: View {
             copyVisibility.visible = false
             OCProjectRepositories.Revisions.shared.note(server: project.api.scopeID, directory: project.directory)
         }
+        .ocHoldsLayout(while: adding || signingIn)
         .sheet(isPresented: $adding, onDismiss: { pickerDismissed() }) {
             OCRepositoryPicker(github: project.github, chosen: Set(project.rows.map(\.id)),
                                accountChanged: { project.replaceAccount($0) },

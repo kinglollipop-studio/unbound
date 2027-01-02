@@ -49,7 +49,7 @@ final class OCOpenEdit {
     }
 }
 
-/// Pages pushed on top of a Settings page. While one is open, the settings
+/// Pages and sheets on top of a Settings page. While one is open, the settings
 /// layout keeps its current stack instead of rebuilding it on a resize.
 @MainActor @Observable
 final class OCPageStack {
@@ -135,6 +135,21 @@ struct OCPageLink<Destination: View, Label: View>: View {
 
 extension View {
     func ocTracksSubpage() -> some View { modifier(OCTrackedSubpage()) }
+
+    /// Keeps the Settings layout steady while a sheet or cover is presented.
+    func ocHoldsLayout(while presented: Bool) -> some View { modifier(OCLayoutHold(presented: presented)) }
+}
+
+private struct OCLayoutHold: ViewModifier {
+    let presented: Bool
+    @Environment(OCPageStack.self) private var stack: OCPageStack?
+    @State private var scope = OCPageStack.Scope()
+
+    func body(content: Content) -> some View {
+        content.onChange(of: presented, initial: true) { _, holds in
+            scope.update(in: stack, pushed: holds)
+        }
+    }
 }
 
 private struct OCTrackedSubpage: ViewModifier {

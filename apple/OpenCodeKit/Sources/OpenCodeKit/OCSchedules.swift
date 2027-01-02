@@ -393,6 +393,12 @@ struct OCSchedules: View {
         !hasUnsaved && saveProblem == nil
     }
 
+    /// The side-by-side layout waits while a brief or schedule editor is open,
+    /// so resizing doesn't pop a pushed brief or turn an open editor into a sheet.
+    static func wideLayout(fits: Bool, current: Bool, detailOpen: Bool) -> Bool {
+        detailOpen ? current : fits
+    }
+
     private struct Scope: Hashable {
         let server: UUID
         let session: String
@@ -412,6 +418,7 @@ private struct OCScheduleList: View {
     @State private var briefing = false
     @State private var briefPaused: Bool?
     @State private var wide = false
+    @State private var fitsWide = false
     @State private var reading = false
     @State private var writing = false
     @State private var saveProblem: OCScheduleSave.Problem?
@@ -449,6 +456,8 @@ private struct OCScheduleList: View {
     private var canRefreshEditor: Bool {
         OCSchedules.canRefreshEditor(hasUnsaved: hasUnsaved, saveProblem: saveProblem)
     }
+
+    private var detailOpen: Bool { briefing || editing != nil }
 
     private func readTrigger(writing: Bool) -> OCCatalogRead<String>? {
         OCCatalogChanges.scheduleRead(in: session.directory ?? "", catalogs: catalogs,
@@ -488,7 +497,14 @@ private struct OCScheduleList: View {
             #endif
             .disabled(writing)
             .modifier(OCDiscardQuestion(asking: $discarding, discard: discard))
-            .onGeometryChange(for: Bool.self) { $0.size.width >= 820 } action: { wide = $0 }
+            .ocHoldsLayout(while: detailOpen)
+            .onGeometryChange(for: Bool.self) { $0.size.width >= 820 } action: { fits in
+                fitsWide = fits
+                wide = OCSchedules.wideLayout(fits: fits, current: wide, detailOpen: detailOpen)
+            }
+            .onChange(of: detailOpen) { _, open in
+                if !open { wide = OCSchedules.wideLayout(fits: fitsWide, current: wide, detailOpen: false) }
+            }
             .onChange(of: phase) { _, phase in if phase != .active { lastRead = nil } }
             .task(id: read) {
                 if let read, read != lastRead { await reload() }
