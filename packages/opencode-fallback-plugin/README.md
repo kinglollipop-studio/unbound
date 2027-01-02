@@ -1,4 +1,4 @@
-# `@unbound/opencode-fallback` 0.2.16
+# `@unbound/opencode-fallback` 0.2.22
 
 An opt-in plugin for stock OpenCode. When an agent's model fails, the conversation moves to that agent's fallback model and answers the same message. When a plan runs out, the conversation pauses and asks first.
 
@@ -98,3 +98,33 @@ python3 -B test_claude.py --opencode /path/to/opencode-2.6.7 --claude /path/to/c
 ```
 
 The test starts a temporary OpenCode with scripted models. It makes no outside requests.
+
+## Follow model settings in existing work
+
+On stock OpenCode 2.7.0, changing the configured default or an agent’s model
+updates conversations in that configuration scope. Running and queued work is
+checked without scanning finished conversations. An idle conversation is
+checked when it next receives a prompt. A model explicitly supplied in a
+native subagent continuation or separately selected in the conversation after
+the settings change takes precedence, until the next settings change. A
+settings update does not interrupt a running step. Stock scheduled automation
+uses the synthetic inbox rather than prompt admission. The plugin checks that
+inbox event and the step boundary, but a timer fired immediately after a save
+can start its first step on the previous model.
+
+The plugin uses the native configuration, active-session and session-model
+APIs. A managed OpenCode service uses its own private local registration. A
+foreground `serve --port` with `OPENCODE_PASSWORD` also works. The connection
+stays on literal loopback and the plugin never copies the service password to
+its settings or logs. Without a compatible local API, existing fallback
+behavior continues. The first read establishes a baseline rather than changing
+unrelated existing selections. Route changes are taken from native decoded
+settings documents, not inferred from the runtime agent catalog during reload.
+An existing source that temporarily fails to load does not advance the baseline.
+Model choices supplied only by a custom agent file or plugin are not settings
+changes. To turn off only this behavior, set `"followModelSettings": false`
+in this plugin’s options.
+
+`node --test settings-routing.test.mjs` checks scope, precedence and the
+active/queued inventory. The notification and restore control are not part of
+this server version.

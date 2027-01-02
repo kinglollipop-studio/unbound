@@ -44,7 +44,7 @@ def main():
         root = Path(raw).resolve(); project, home, plan, broken = root / "files", root / "home", root / "plan", root / "break"
         for path in (project, home / ".config/opencode", home / ".claude", root / "plugin", root / "probe"): path.mkdir(parents=True)
         # A copy with a short check, whose storage can be made to fail.
-        for file in ("package.json", "index.mjs", "pause.mjs"): (root / "plugin" / file).write_text((HERE / file).read_text())
+        for file in ("package.json", *(name for name in json.loads((HERE / "package.json").read_text())["files"] if name.endswith(".mjs"))): (root / "plugin" / file).write_text((HERE / file).read_text())
         for file, old, new in (("pause.mjs", "const CHECK_EVERY = MINUTE / 2", "const CHECK_EVERY = 1000"), ("index.mjs", "async setup(ctx) {", BREAKABLE % json.dumps(str(broken)))):
             source = (root / "plugin" / file).read_text(); assert source.count(old) == 1; (root / "plugin" / file).write_text(source.replace(old, new))
         (root / "probe/package.json").write_text(json.dumps({"name": "probe", "version": "1.0.0", "type": "module", "exports": {".": "./index.mjs", "./server": "./index.mjs"}}))

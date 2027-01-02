@@ -6,6 +6,8 @@ import { homedir } from "node:os"
 import { isAbsolute, join, resolve } from "node:path"
 import { blocksRequest, isNotOnPlan, isPlanLimit, MODES, NOWHERE, serialize, sessionRoot, setupPause } from "./pause.mjs"
 
+import { setupSettingsRouting } from "./settings-routing.mjs"
+
 const ID = "unbound.fallback"
 const SETTINGS = `${ID}.settings`
 const PROJECT = `${ID}.project:`
@@ -291,6 +293,35 @@ export default {
     const labelOf = async (ref) => rows(await ctx.model.list()).find((model) => same(model, ref))?.name ?? ref.id
     const pause = await setupPause(ctx, { readSettings, usableFallback, agentOf, move, nameOf, labelOf })
 
+    const stopRouting = ctx.options?.followModelSettings !== false && await setupSettingsRouting(ctx, {
+      getSession, rootOf: (session) => sessionRoot(session, getSession, true),
+      isAutomatic: async (session, selection) => {
+        const { changes } = await ctx.storage.get(SESSION + session.id) ?? {}
+        return changes?.some(({ at, from, to }) => Math.abs(at - selection.time.created) <= 250 &&
+          sameSelection(from, selection.previous) && sameSelection(to, selection.model))
+      },
+      switchModel: async (session, desired, { running }) => {
+        let target = desired
+        if (running && session.parentID && ["openscale-plan", "openscale-plan-2"].includes(session.model?.providerID) &&
+          ["openscale-plan", "openscale-plan-2"].includes(desired.providerID)) {
+          target = { ...desired, providerID: session.model.providerID }
+        }
+        if (!sameSelection(session.model, target)) {
+          if (target.providerID !== desired.providerID) {
+            const scope = { directory: session.location.directory,
+              ...(session.location.workspaceID ? { workspace: session.location.workspaceID } : {}) }
+            const available = rows(await ctx.model.list({ location: scope })).find((model) => same(model, target) && model.enabled !== false)
+            if (!available || target.variant && target.variant !== "default" &&
+              !available.variants?.some(({ id }) => id === target.variant)) return false
+          }
+          await ctx.session.switchModel({ sessionID: session.id, model: target })
+        }
+        const key = SESSION + session.id
+        const record = await ctx.storage.get(key)
+        if (record?.active) await ctx.storage.set(key, { ...record, active: null })
+      },
+    }).catch(() => { console.warn("unbound.fallback: model settings hook not available") })
+
     // Before a turn: go back to the chosen model when it had time to recover, or skip one known to fail.
     await ctx.session.hook("prompt", quietly("prompt", async (event) => {
       const { settings } = await readSettings()
@@ -449,6 +480,7 @@ export default {
     })
     pause.onChange((change) => registered.events.emit("pause", change))
     return () => {
+      if (typeof stopRouting === "function") stopRouting()
       stop.abort()
       pause.stop()
     }
