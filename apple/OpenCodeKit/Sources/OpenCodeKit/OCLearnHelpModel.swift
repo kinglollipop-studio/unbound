@@ -374,7 +374,8 @@ enum OCLearnHelpRouter {
 
     @MainActor
     static func open(_ destination: OCLearnHelpDestination, app: OpenCodeApplication,
-                     workspace: OCWorkspace?, visit: OCLearnVisit) {
+                     workspace: OCWorkspace?, visit: OCLearnVisit, choosing: Bool = true) {
+        if choosing { app.voiceShortcutLaunch.userNavigated() }
         switch destination {
         case .guide(let guide):
             launchGuide(guide, visit: visit)
@@ -382,16 +383,16 @@ enum OCLearnHelpRouter {
             break
         case .connections:
             if app.server.isSettingUp || workspace?.thread == nil {
-                app.present(.settings, settingsPage: .connections)
+                app.present(.settings, settingsPage: .connections, choosing: false)
             } else {
-                app.openConnections()
+                if app.pane != .connections { app.present(.connections, choosing: false) }
             }
         case .settings(let page):
-            app.present(.settings, settingsPage: page)
+            app.present(.settings, settingsPage: page, choosing: false)
         case .schedules:
-            app.present(.schedules)
+            app.present(.schedules, choosing: false)
         case .terminal:
-            app.present(.terminal)
+            app.present(.terminal, choosing: false)
         case .chat, .make:
             if visit.active, [.goals, .guide, .done].contains(visit.progress.phase) {
                 visit.pause(label: destination == .chat ? String(localized: "Your chat") : String(localized: "Make"))

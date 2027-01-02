@@ -18,3 +18,13 @@ struct OCPushEnvelope: Sendable {
         return try? OCPushMessage.open(box: box, identity: identity, serverKey: key)
     }
 }
+
+/// Selects a retired registration's alerts without needing their retired key.
+struct OCPushAlertRemoval {
+    let deviceID: String
+    let through: Date
+
+    func includes(_ envelope: OCPushEnvelope, deliveredAt: Date) -> Bool {
+        envelope.deviceID == deviceID && deliveredAt <= through
+    }
+}
