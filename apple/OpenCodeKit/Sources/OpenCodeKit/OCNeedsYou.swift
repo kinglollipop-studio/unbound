@@ -8,6 +8,7 @@ struct OCNeed: Identifiable, Equatable, Sendable {
     let task: String?
     let folder: String?
     let since: Date?
+    var pending: OCPendingApproval.State? = nil
 
     var id: String { decision.id }
 

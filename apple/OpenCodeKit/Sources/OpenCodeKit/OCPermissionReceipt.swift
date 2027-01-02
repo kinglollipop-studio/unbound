@@ -14,6 +14,7 @@ struct OCPermissionReceipt: Equatable, Identifiable {
         case denied(chat: String, text: String, messageID: String)
         /// Denied with a note. OpenCode passed it on and kept working.
         case redirected
+        case settled
         case undone, askedAgain
 
         func message(_ subject: String) -> LocalizedStringResource {
@@ -22,6 +23,7 @@ struct OCPermissionReceipt: Equatable, Identifiable {
             case .saved, .written, .alreadySaved: "Always allowed: \(subject)"
             case .denied: "Not allowed: \(subject)"
             case .redirected: "Not allowed: \(subject). Your note was sent."
+            case .settled: "Already answered or cancelled: \(subject)"
             case .undone: "It will ask next time. This step already had your OK."
             case .askedAgain: "Asked it to try again"
             }
@@ -31,7 +33,7 @@ struct OCPermissionReceipt: Equatable, Identifiable {
             switch self {
             case .saved, .written: "Undo"
             case .denied: "Try again"
-            case .once, .alreadySaved, .redirected, .undone, .askedAgain: nil
+            case .once, .alreadySaved, .redirected, .settled, .undone, .askedAgain: nil
             }
         }
     }
@@ -103,7 +105,8 @@ extension OCWorkspace {
     /// Answer first, because a configuration change can cancel an open request.
     /// The workspace owns every step: the card closes as soon as OpenCode
     /// reports the answer, before the choice is saved.
-    func answer(_ answer: OCPermissionAnswer, task: OCTaskRecord? = nil) async throws {
+    @discardableResult
+    func answer(_ answer: OCPermissionAnswer, task: OCTaskRecord? = nil) async throws -> Bool {
         // The notice can appear after the owner leaves the task or its chat.
         let source = answer.grant.map { grant in
             let origin = task ?? permissionTask(for: grant.sessionID)
@@ -125,6 +128,7 @@ extension OCWorkspace {
             await finish(answer, source: source)
         }
         try await reply.value
+        return true
     }
 
     private func finish(_ answer: OCPermissionAnswer, source: String) async {
@@ -213,7 +217,7 @@ extension OCWorkspace {
             case let .denied(chat, text, messageID):
                 try await client.send(chat, messageID: messageID, text: text, offers: offers(in: chat))
                 outcome = .askedAgain
-            case .once, .alreadySaved, .redirected, .undone, .askedAgain: return
+            case .once, .alreadySaved, .redirected, .settled, .undone, .askedAgain: return
             }
         } catch {
             permissionNotice = OCServerSelection.explain(error)
@@ -237,7 +241,7 @@ struct OCPermissionReceiptRow: View {
         switch receipt.outcome {
         case .once, .saved, .written, .alreadySaved: "checkmark"
         case .denied, .redirected: "xmark"
-        case .undone, .askedAgain: "arrow.uturn.backward"
+        case .settled, .undone, .askedAgain: "arrow.uturn.backward"
         }
     }
 
