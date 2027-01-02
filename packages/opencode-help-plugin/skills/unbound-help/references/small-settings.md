@@ -9,7 +9,7 @@ Devices: Mac, iPhone, iPad.
 You need: Online server (for project/server views) and the app; no account beyond your existing provider/model. About 1–2 minutes per setting.
 
 ## Steps
-- **Settings** → **Appearance** — **Color mode** (**System** / **Light** / **Dark**); app theme picker (public build currently exposing the Unbound/Classic theme choices; a custom theme is exposed in current builds, colors only); **Code** section: **Code size**, **Font**, **Wrap long lines**, **Show + and − in changes**, with preview.
+- **Settings** → **Appearance** — **Color mode** (**System** / **Light** / **Dark**); app theme picker (Unbound or Classic; the Mac download adds a third one that changes only colors); **Code** section: **Code size**, **Font**, **Wrap long lines**, **Show + and − in changes**, with preview.
 - Chat text follows the device's text size.
 - **Settings** → **General** — default start tab / open behavior and device preferences where shown.
 - **Project settings** → **Goal** — see `goal`.

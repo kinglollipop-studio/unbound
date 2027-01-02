@@ -219,7 +219,11 @@ class HelpDatasetTests(unittest.TestCase):
             r"private-repo", r"Public-copy", r"Personal Hub", r"/data/" + "state", r"/" + "Volumes/Development",
             r"\bOC[A-Z][A-Za-z]+\b",
         ]
+        # The server guide's public commands may name the script they run.
+        script = "deploy/opencode/first-server/setup.sh"
+        self.assertTrue((REPO / script).is_file())
         for text in texts:
+            text = text.replace(f"bash unbound/{script}", "").replace(f"bash {script} update-pinned", "")
             for pattern in patterns:
                 with self.subTest(pattern=pattern):
                     self.assertIsNone(re.search(pattern, text), f"{pattern} leaked into help content")
