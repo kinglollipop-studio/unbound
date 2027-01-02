@@ -83,15 +83,27 @@ Left the tutorial with **Later**? **Settings → Setup checklist** shows what is
 
 ## Update your server
 
-When no work is running, go to the `unbound` folder on the server and run:
+For a server installed from this guide, run:
+
+```sh
+sudo unbound-server update
+```
+
+This installs only a tested, signed Unbound release. It waits for OpenCode work to finish before restarting. Your chats, files, settings and personal add-ons stay on the server. If the new release doesn't start, the updater tries to bring the previous release back and reports what happened.
+
+If the OpenCode version changes, the updater needs enough free disk space for a temporary local database backup. It checks before restarting, and restores the backup if the new OpenCode doesn't become ready. The backup is removed after a successful update. If you moved the OpenCode database outside the setup's default location, back it up and use the manual Git update instead.
+
+If a database restore can't finish, for example because the disk is full, OpenCode stays off until the restore can finish. A crash in the seconds before the update is recorded as complete can lose messages sent during those seconds.
+
+### Enable updates on a server installed earlier
+
+When no work is running, go to the `unbound` folder on the server and run this once:
 
 ```sh
 git pull --ff-only && bash deploy/opencode/first-server/setup.sh update-pinned
 ```
 
-This installs the OpenCode version and add-ons that belong to the updated source and keeps your chats, files and settings. Updated add-ons can restart OpenCode even when its version stays the same. If the new version doesn't start, setup puts the previous one back and tells you. If the update is interrupted, run it again.
-
-`sudo unbound-server update` needs a hosted installer that doesn't exist yet, so use the command above.
+You can still use the Git command to install the OpenCode and add-on versions pinned in the checkout. Use it again if Unbound tells you the signing key has changed and you have verified the new installer. A server you set up by hand is not managed by Unbound; update it the same way you installed it.
 
 ## If something goes wrong
 

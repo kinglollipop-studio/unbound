@@ -77,3 +77,46 @@ jobs:
           python3 -IB packages/opencode-help-plugin/test_help_package.py
           python3 -IB packages/opencode-secret-plugin/test_vault_install.py
           python3 -IB packages/opencode-server-chrome-plugin/test_install_units.py
+
+  server-updates:
+    name: Server update tests (${{ matrix.distribution }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        distribution: ['ubuntu:24.04', 'debian:13']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify release, transaction and stock plugin behavior
+        env:
+          DISTRIBUTION: ${{ matrix.distribution }}
+        run: |
+          docker run --rm --memory 768m --cpus 2 --security-opt no-new-privileges \
+            -v "$PWD:/source:ro" -w /source "$DISTRIBUTION" bash -euc '
+              apt-get -qq update
+              DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends \
+                ca-certificates curl python3 openssl nodejs qrencode git util-linux >/dev/null
+              install -d -m 700 /tmp/opencode
+              for test in deploy/opencode/first-server/test_*.py; do
+                python3 -IB "$test"
+              done
+              node --test deploy/opencode/first-server/test_update_plugin.mjs
+
+              source deploy/opencode/first-server/setup.sh
+              platform /etc/os-release "$(uname -m)"
+              fixture=$(mktemp -d)
+              chmod 755 "$fixture"
+              curl -qfsSL --proto =https --proto-redir =https \
+                --max-time 120 "https://github.com/anomalyco/opencode/releases/download/v$version/$asset" \
+                -o "$fixture/engine.tar.gz"
+              printf "%s  %s\n" "$checksum" "$fixture/engine.tar.gz" | sha256sum -c
+              tar -xOzf "$fixture/engine.tar.gz" opencode >"$fixture/opencode"
+              chmod 755 "$fixture/opencode"
+              runuser -u nobody -- env UNBOUND_TEST_OPENCODE="$fixture/opencode" \
+                python3 -IB deploy/opencode/first-server/test_update_plugin_stock.py
+              runuser -u nobody -- env UNBOUND_TEST_OPENCODE="$fixture/opencode" \
+                python3 -IB deploy/opencode/first-server/test_stock_update_recovery.py
+            '

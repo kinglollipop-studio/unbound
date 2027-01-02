@@ -10,7 +10,6 @@ fi
 set -Eeuo pipefail
 
 version=2.7.0
-setup_url=https://kinglollipop.com/unbound/setup
 packages_url=https://kinglollipop.com/unbound/packages
 claude_minimum=2.1.248
 account=unbound-opencode
@@ -170,7 +169,7 @@ install_new() {
 
 ensure_prerequisites() {
     local pkg missing=()
-    for pkg in ca-certificates curl git iproute2 python3 qrencode; do
+    for pkg in ca-certificates curl git iproute2 openssl python3 qrencode; do
         dpkg-query -W -f='${db:Status-Status}' "$pkg" 2>/dev/null | grep -qx installed || missing+=("$pkg")
     done
     if ((${#missing[@]})); then
@@ -618,8 +617,12 @@ select_release() {
 stage_engine() {
     local staged
     local release=https://github.com/anomalyco/opencode/releases/download/v$version
-    download "$release/$asset" "$work/engine.tar.gz" ||
+    if [[ -n ${verified_engine_archive:-} ]]; then
+        cp -- "$verified_engine_archive" "$work/engine.tar.gz"
+    else
+        download "$release/$asset" "$work/engine.tar.gz" ||
         fail "OpenCode couldn’t be downloaded; check the internet connection and $guide_retry."
+    fi
     printf '%s  %s\n' "$checksum" "$work/engine.tar.gz" | sha256sum -c --status ||
         fail "The OpenCode download didn’t match its checksum; discard that download and $guide_retry."
     tar -xOzf "$work/engine.tar.gz" opencode >"$work/opencode" 2>"$work/tar.log" ||
@@ -870,6 +873,18 @@ reset_sign_ins() {
 
 remove_server() {
     render_unit >"$work/unit"
+    if [[ -f /etc/systemd/system/unbound-server-update.path ]]; then
+        systemctl disable --now unbound-server-update.path >"$work/systemd.log" 2>&1
+        rm -f -- /etc/systemd/system/unbound-server-update.{path,service} \
+            /etc/systemd/system/unbound-server-update-recover.service \
+            /etc/systemd/system/unbound-server-update-boot.service \
+            /etc/systemd/system/unbound-opencode.service.d/50-unbound-update.conf \
+            /etc/tmpfiles.d/unbound-server-update.conf
+        service_user /bin/bash -ec '
+            link=$HOME/.config/opencode/plugins/unbound-server-update
+            if [[ -L $link && $(readlink "$link") == "$1" ]]; then rm -- "$link"; fi
+        ' unbound-remove-update "${program%/*}/update-plugin"
+    fi
     if exists "$unit_path"; then
         cmp -s "$work/unit" "$unit_path" ||
             fail 'The service file was changed outside setup; leave it in place and ask the Unbound support contact.'
@@ -896,6 +911,66 @@ remove_server() {
     say "OpenCode and the unbound-server command were removed; your chats, settings, and files are still in $home."
 }
 
+require_update_support() {
+    local directory=${program%/*}
+    [[ ! -L $directory && $(stat -c '%u:%a' "$directory") == 0:755 &&
+       -f $directory/server-update.sh && ! -L $directory/server-update.sh &&
+       $(stat -c '%u:%a' "$directory/server-update.sh") == 0:644 ]] ||
+        fail 'Run the git update from the Linux setup guide once to enable signed updates.'
+    source "$directory/server-update.sh"
+}
+
+install_update_support() {
+    local directory=${program%/*} name key generation
+    # The optional website-only script remains self-contained. The git
+    # bootstrap installs these additional files from the administrator's clone.
+    [[ -n ${source_dir:-} && -f $source_dir/server-update.sh ]] || return 0
+    for name in server-update.sh server_release.py update_activity.py update_settings.py update_database.py; do
+        install -m 644 -- "$source_dir/$name" "$directory/.$name"
+        mv -fT -- "$directory/.$name" "$directory/$name"
+    done
+    install -d -m 755 "$directory/update-plugin"
+    install -m 644 -- "$source_dir/update-plugin.mjs" "$directory/update-plugin/.index"
+    printf '%s\n' '{"name":"@unbound/server-update","type":"module","exports":{"./server":"./index.mjs"}}' \
+        >"$directory/update-plugin/.package"
+    chmod 644 "$directory/update-plugin/.package"
+    mv -fT -- "$directory/update-plugin/.index" "$directory/update-plugin/index.mjs"
+    mv -fT -- "$directory/update-plugin/.package" "$directory/update-plugin/package.json"
+    require_update_support
+    generation=$(update_field keyGeneration 1)
+    key=$source_dir/../../../apple/OpenCodeKit/Sources/OpenCodeKit/Resources/unbound-server-release-key.pem
+    if [[ -f $key && ! -L $key ]]; then
+        # A different trust root only enters by this deliberate local Git
+        # install. A signed feed cannot replace the trust root by itself.
+        cmp -s -- "$key" "$directory/server-release-key.pem" || generation=1
+        install -m 644 -- "$key" "$directory/.server-release-key.pem"
+        mv -fT -- "$directory/.server-release-key.pem" "$directory/server-release-key.pem"
+    fi
+    install -d -m 750 -o root -g "$account" "$state_dir"
+    for name in unbound-server-update.path unbound-server-update.service unbound-server-update-recover.service unbound-server-update-boot.service; do
+        install -m 644 -- "$source_dir/$name" "/etc/systemd/system/.$name"
+        mv -fT -- "/etc/systemd/system/.$name" "/etc/systemd/system/$name"
+    done
+    install -d -m 755 /etc/systemd/system/unbound-opencode.service.d
+    install -m 644 -- "$source_dir/unbound-update-boot.conf" \
+        /etc/systemd/system/unbound-opencode.service.d/50-unbound-update.conf
+    install -m 644 -- "$source_dir/unbound-server-update.conf" /etc/tmpfiles.d/unbound-server-update.conf
+    systemd-tmpfiles --create /etc/tmpfiles.d/unbound-server-update.conf
+    service_user /bin/bash -ec '
+        plugins=$HOME/.config/opencode/plugins
+        test ! -L "$plugins"
+        install -d -m 700 "$plugins"
+        name=$plugins/unbound-server-update
+        if test -L "$name"; then test "$(readlink "$name")" = "$1"
+        else ln -s -- "$1" "$name"; fi
+    ' unbound-update-link "$directory/update-plugin"
+    systemctl daemon-reload
+    systemctl start unbound-server-update-boot.service
+    systemctl enable --now unbound-server-update.path
+    record_installed "$(update_field sequence 0)" "$(active_release | sed 's|^releases/||')" "$generation"
+    status_update idle 'Unbound checks GitHub for tested server updates.'
+}
+
 install_command() {
     write_installer >"$work/installer.sh"
     install -m 755 -- "$work/installer.sh" "$command_path.new"
@@ -911,6 +986,7 @@ install_or_update() {
     connect_tailscale
     preflight_route
     start_service
+    install_update_support
     if [[ $action == update-pinned ]]; then
         say "OpenCode $version is ready; the starter add-ons are up to date, and your chats, settings, and files were kept."
     else
@@ -923,10 +999,18 @@ main() {
     local action=${1:-install}
     [[ $# -le 1 ]] || fail 'Use install, pair, claude, update, remove, or reset-sign-ins with this command.'
     case "$action" in
-        install|pair|claude|update|update-pinned|remove|reset-sign-ins) ;;
+        install|pair|claude|update|update-pinned|remove|reset-sign-ins|apply-signed-update|recover-signed-update|recover-before-start) ;;
         *) fail 'Use install, pair, claude, update, remove, or reset-sign-ins with this command.' ;;
     esac
-    platform /etc/os-release "$(uname -m)"
+    if [[ $action == recover-before-start && ! -f $control/update-backup/settings ]]; then
+        # A later distro upgrade must not make this dependency stop OpenCode.
+        # This also avoids locking during the one-time migration.
+        return 0
+    fi
+    case "$action" in
+        recover-before-start|recover-signed-update) ;;
+        *) platform /etc/os-release "$(uname -m)" ;;
+    esac
     if ((EUID != 0)); then
         command -v sudo >/dev/null || fail 'Sign in as an administrator with sudo or as root, then paste the setup command again.'
         if [[ -n $source_path && -f $source_path ]]; then
@@ -947,15 +1031,42 @@ main() {
     fi
     if [[ $action == update ]]; then
         require_managed
-        download "$setup_url" "$work/setup.sh" ||
-            fail 'The current installer couldn’t be downloaded; paste the setup command from the guide again instead.'
-        /bin/bash "$work/setup.sh" update-pinned || exit 1
-        return
+        require_update_support
+        local result=0
+        rearm_update_watcher >"$work/systemd.log" 2>&1 ||
+            fail 'The Unbound update watcher could not start; check sudo systemctl status unbound-server-update.path.'
+        queue_cli_update
+        update_marker_present || fail 'The Unbound update request could not be queued.'
+        systemctl start unbound-server-update.service >"$work/systemd.log" 2>&1 || result=$?
+        python3 -IB -c 'import json,sys; print(json.load(sys.stdin)["message"])' <"$state_dir/status.json" ||
+            fail 'The update could not start; check sudo systemctl status unbound-server-update.'
+        return "$result"
     fi
     exec 9>/run/unbound-opencode.lock
-    flock -n 9 || fail 'Setup is running in another terminal; let it finish, then try this command again.'
+    if [[ $action == apply-signed-update || $action == recover-signed-update || $action == recover-before-start ]]; then
+        flock -w 180 9 || fail 'Setup is running in another terminal; let it finish, then try this command again.'
+    else
+        flock -n 9 || fail 'Setup is running in another terminal; let it finish, then try this command again.'
+    fi
     if [[ $action != install ]]; then require_managed; fi
     case "$action" in
+        recover-before-start)
+            require_update_support
+            recover_before_start
+            ;;
+        apply-signed-update)
+            require_update_support
+            trap 'finish_signed_update "$?"' EXIT
+            trap 'exit 1' TERM
+            apply_signed_update
+            ;;
+        recover-signed-update)
+            require_update_support
+            if ! recover_signed_update; then
+                status_update failed 'The update failed and OpenCode did not come back. Check sudo systemctl status unbound-opencode.'
+                exit 1
+            fi
+            ;;
         pair) show_pair ;;
         claude) install_claude ;;
         reset-sign-ins) reset_sign_ins ;;
