@@ -492,6 +492,19 @@ struct OCChatReturnTests {
         #expect(try abs(stage.gap() - gap) <= 1)
     }
 
+    /// A quote of the project's plan names the plan, not a message that can be found in the chat.
+    @Test func aPlanQuoteIsNotOfferedAsAMessageLink() async throws {
+        let session = try session("planquote")
+        let quote = OCReplyTo(messageID: "plan:L1", partID: "plan:L1", mine: false, text: "Garden shed", date: nil)
+        let ask = try row("ask", "user", at: 1, ["text": .string(quote.prompt("Start later.")),
+                                                   "metadata": [OCReplyTo.key: quote.metadata]])
+        let stage = try Stage(session, rows: [ask], canBePressed: true)
+        defer { stage.close() }
+        try await stage.settle()
+        try #require(stage.exists("message.quote.ask"), "The plan quote is missing.")
+        #expect(try !stage.performsPress("message.quote.ask"), "Tapping the plan quote tries to find a message.")
+    }
+
     @Test func aQuoteLeadsToItsMessageWhenThatIsNotLaidOut() async throws {
         let session = try session("quote")
         var rows = try replies(1...500)
@@ -830,6 +843,33 @@ struct OCChatReturnTests {
             NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
             try await settle(2)
             NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+        }
+
+        private func element(_ id: String) -> AnyObject? {
+            let assistive = NSSelectorFromString("accessibilitySetValue:forAttribute:"), app = NSApplication.shared
+            _ = app.perform(assistive, with: true as NSNumber, with: "AXEnhancedUserInterface")
+            defer { _ = app.perform(assistive, with: false as NSNumber, with: "AXEnhancedUserInterface") }
+            var seen = Set<ObjectIdentifier>()
+            func find(_ node: Any) -> AnyObject? {
+                let element = node as AnyObject
+                guard seen.insert(ObjectIdentifier(element)).inserted else { return nil }
+                if element.accessibilityIdentifier?() == id { return element }
+                for child in (element.accessibilityChildren?() ?? nil) ?? [] {
+                    if let found = find(child) { return found }
+                }
+                return nil
+            }
+            return window.contentView.flatMap(find)
+        }
+
+        func exists(_ id: String) -> Bool {
+            element(id) != nil
+        }
+
+        /// Whether a control would act when activated by VoiceOver or a press helper.
+        func performsPress(_ id: String) throws -> Bool {
+            let found = try #require(element(id), "\(id) isn't on screen.")
+            return found.accessibilityPerformPress?() == true
         }
 
         /// Presses a button by its accessibility identifier.

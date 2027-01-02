@@ -34,6 +34,9 @@ struct OCReplyTo: Codable, Equatable, Sendable {
         messageID.hasPrefix(Self.planPrefix) ? String(messageID.dropFirst(Self.planPrefix.count)) : nil
     }
 
+    /// A plan quote points at the plan ledger, not at a message in the chat.
+    var isPlan: Bool { ledger != nil }
+
     /// A long message keeps its beginning and its end, where the point and the question usually are.
     static func shortened(_ text: String, start: Int = 800, end: Int = 400) -> String {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -549,13 +549,18 @@ struct OCMessageView: View {
                     .accessibilityIdentifier("message.earlier." + key)
                 }
                 if let quote {
-                    Button { openQuote(quote) } label: {
+                    if quote.isPlan {
                         OCReplyQuote(reply: quote, ink: palette.userBubbleInk, bar: palette.accent)
-                            .contentShape(Rectangle())
+                            .accessibilityIdentifier("message.quote." + key)
+                    } else {
+                        Button { openQuote(quote) } label: {
+                            OCReplyQuote(reply: quote, ink: palette.userBubbleInk, bar: palette.accent)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Shows the original message")
+                        .accessibilityIdentifier("message.quote." + key)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Shows the original message")
-                    .accessibilityIdentifier("message.quote." + key)
                 }
                 if choosing {
                     OCMessageSelection(text: updated?.text ?? text, verbatim: mine, ink: mine ? palette.userBubbleInk : palette.ink, press: press) {

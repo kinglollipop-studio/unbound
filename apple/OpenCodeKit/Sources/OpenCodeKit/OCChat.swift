@@ -1830,6 +1830,7 @@ struct OCChat: View {
 
     /// Finds the message an answer quotes, reading earlier pages when it isn't on screen yet.
     private func show(_ reply: OCReplyTo) {
+        guard !reply.isPlan else { return }
         keepReading()
         layout.quoteLookup?.cancel()
         layout.quoteLookup = Task {
