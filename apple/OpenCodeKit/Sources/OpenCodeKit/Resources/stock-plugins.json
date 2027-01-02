@@ -448,7 +448,7 @@
     "pin": "0.1.0",
     "publisher": "Unbound",
     "notice": "A film is a program and runs with the same rights as OpenCode. Only run films you made or read first. Adds a Bloodshot skill and tool that writes, checks and renders your own films. The first film takes longer because the app downloads the tool and the compiler it needs first: about 1.1 GB, usually a few minutes. No account is needed. Short previews render here; full-size 3D renders are best on a Mac with Apple Silicon.",
-    "bundleSHA256": "64e36d8dca4ee2035497f2e0a98d5dd96c133e88d4442947efed99a1fb7602a2",
+    "bundleSHA256": "cf14158feea0d0ecb7a3cfdd55d1ccc51cf7066bcb7cd3313364f7c762f1396a",
     "category": "Design & media"
   },
   {
