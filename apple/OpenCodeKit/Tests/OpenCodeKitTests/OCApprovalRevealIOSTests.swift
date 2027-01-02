@@ -62,13 +62,12 @@ struct OCApprovalRevealIOSTests {
         let approval = try #require(OCPendingApproval(Self.alert(), tapped: true))
         stage.workspace.show([approval])
         OCNotificationDelegate.point(at: approval.request, api: stage.workspace.api)
-        try await stage.until("the card after a tap", within: .seconds(3)) { stage.cardIsOn($0) }
-        try await stage.until("the tap to be done") { _ in
-            OCNotificationDelegate.decisionHint(api: stage.workspace.api, conversationID: "ses_channel") == nil
-        }
+        let time = try await stage.until("the card after a tap", within: .seconds(3)) { stage.cardIsOn($0) }
+        print("The card was on screen after \(time) from a tap, \(look.name).")
+        #expect(OCNotificationDelegate.decisionHint(api: stage.workspace.api, conversationID: "ses_channel") == nil)
         // History and layout can still move. The old place must not win.
-        for _ in 0..<12 {
-            try await Task.sleep(for: .milliseconds(250))
+        for _ in 0..<4 {
+            try await Task.sleep(for: .milliseconds(750))
             #expect(try await stage.cardIsOn(stage.words()))
         }
         try stage.capture("tapped-\(look.name)")
@@ -135,19 +134,27 @@ struct OCApprovalRevealIOSTests {
             workspace.api.transport.retire()
         }
 
-        /// How long it took, up to the moment that the matching picture was taken.
+        /// How long it took, up to the moment that the first matching picture was taken. Reading a picture takes
+        /// far longer than taking it, so that comes afterwards. What came up also has to stay.
         @discardableResult
         func until(_ what: String, within limit: Duration = .seconds(5), _ done: ([String]) -> Bool) async throws -> Duration {
             let start = ContinuousClock.now
-            while true {
-                let taken = ContinuousClock.now - start
-                if try await done(words()) { return taken }
-                guard ContinuousClock.now - start < limit else {
-                    try? capture("failed-" + what.replacing(" ", with: "-"))
-                    throw OCError("Waited in vain for " + what)
-                }
-                try await Task.sleep(for: .milliseconds(20))
+            var taken: [(time: Duration, picture: UIImage)] = []
+            repeat {
+                let image = picture()
+                taken.append((ContinuousClock.now - start, image))
+                try await Task.sleep(for: limit / 10)
+            } while ContinuousClock.now - start < limit
+            guard let last = taken.last, try await done(words(in: last.picture)) else {
+                try? capture("failed-" + what.replacing(" ", with: "-"))
+                throw OCError("Waited in vain for " + what)
             }
+            var (early, late) = (-1, taken.count - 1)
+            while late - early > 1 {
+                let middle = (early + late) / 2
+                if try await done(words(in: taken[middle].picture)) { late = middle } else { early = middle }
+            }
+            return taken[late].time
         }
 
         /// The first answer counts, because the card is there to be answered. With large text it can be further down.
@@ -156,8 +163,8 @@ struct OCApprovalRevealIOSTests {
         }
 
         /// What can be read on the screen now.
-        func words() async throws -> [String] {
-            let picture = try #require(picture().pngData())
+        func words(in image: UIImage? = nil) async throws -> [String] {
+            let picture = try #require((image ?? picture()).pngData())
             return try await Task.detached {
                 let request = VNRecognizeTextRequest()
                 request.usesLanguageCorrection = false
