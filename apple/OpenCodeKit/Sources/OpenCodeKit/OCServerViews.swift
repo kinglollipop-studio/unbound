@@ -6,6 +6,7 @@ struct OCServerView: View {
     var connecting: OCPairingReview?
     /// A page inside Settings, which already has a way back.
     var isPage = false
+    var update: OCServerUpdateController?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.duetPalette) private var palette
     @State private var text = ""
@@ -48,6 +49,7 @@ struct OCServerView: View {
             }
         }
         .ocStack(unless: isPage)
+        .ocServerUpdateSheet(update, serverName: selection.name, place: .servers)
         .onDisappear { selection.stay(in: listID) }
         .onChange(of:text) { _, _ in
             if issue != nil && editingLink { issue = nil }
@@ -127,17 +129,23 @@ struct OCServerView: View {
                 VStack(alignment: .leading, spacing: 9) {
                     Text("Saved servers").font(.headline)
                     ForEach(selection.servers, id:\.self) { server in
+                        let current = server == selection.api?.baseURL && !selection.local
                         HStack(spacing: 10) {
                             Button {
                                 issue = nil
                                 Task { await selection.connect(server) }
                             } label: {
-                                let current = server == selection.api?.baseURL && !selection.local
                                 serverButton(selection.title(of: server),
                                              detail: serverAddress(server) + "\n" + lastUsed(server, current: current),
                                              icon: current ? "checkmark.circle.fill" : "server.rack")
                             }
                             .buttonStyle(.plain)
+                            if current, let update, update.showsUpdateBadge {
+                                Button { update.review(from: .servers) } label: { OCServerUpdateBadge() }
+                                    .buttonStyle(.plain)
+                                    .frame(minHeight: 44)
+                                    .accessibilityLabel("Review server update")
+                            }
                             Menu {
                                 if server == selection.api?.baseURL && !selection.local {
                                     Button("Disconnect…", systemImage: "eject") { disconnecting = true }
@@ -155,6 +163,12 @@ struct OCServerView: View {
                             }
                             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                             .accessibilityLabel("Server options")
+                        }
+                        if current, let update, let row = update.settingsRow {
+                            OCServerUpdateSettingsRow(title: row.title, detail: row.detail, version: row.version,
+                                                      icon: row.icon, action: row.opensUpdate ? { update.review(from: .servers) }
+                                                        : row.retriesCheck ? { update.refreshSoon() } : nil)
+                                .duetCard(cornerRadius: 18)
                         }
                     }
                 }

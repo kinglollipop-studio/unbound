@@ -207,7 +207,23 @@ final class OCLiveCall {
     let workspace: OCWorkspace
     private(set) var place: Place
     var thread: OCThread { place.thread }
-    private(set) var phase: Phase = .loading
+    private(set) var phase: Phase = .loading {
+        didSet {
+            let was = Self.holdsMicrophone(oldValue)
+            let now = hasMicrophone
+            if was != now { onHoldChanged?(now) }
+        }
+    }
+    /// Tells the server-update state when a call holds the microphone: connecting, live, reconnecting, or still saving.
+    /// Never awaited, so voice is never delayed.
+    @ObservationIgnored var onHoldChanged: (@MainActor (Bool) -> Void)?
+
+    private static func holdsMicrophone(_ phase: Phase) -> Bool {
+        switch phase {
+        case .loading, .connecting, .live, .reconnecting, .ending: true
+        case .unavailable, .ended: false
+        }
+    }
     private(set) var muted = false
     private(set) var began: Date?
     private(set) var transcript: OCLiveTranscript

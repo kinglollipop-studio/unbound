@@ -66,16 +66,28 @@ private struct OCServerForm: View {
 
     private var api: OCAPI { workspace.api }
     private var directory: String { workspace.thread?.directory ?? workspace.home ?? "" }
+    private var update: OCServerUpdateController { workspace.serverUpdate }
+
+    private struct VersionKey: Hashable {
+        let scope: UUID
+        let installed: String?
+        let online: Bool
+    }
 
     var body: some View {
         OCSettingFilesPage(api: api, title: String(localized: "Server")) { files, selection in
             OCSettingsGroup {
-                NavigationLink { OCServerView(selection: server, isPage: true).ocEscapeGoesBack() } label: {
+                NavigationLink { OCServerView(selection: server, isPage: true, update: update).ocEscapeGoesBack() } label: {
                     OCSettingsLine(title: server.name, value: workspace.isOnline ? String(localized: "Connected") : String(localized: "Not connected"),
                                    dot: workspace.isOnline ? palette.ok : palette.warn)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("settings.server.list")
+                if let row = update.settingsRow {
+                    OCServerUpdateSettingsRow(title: row.title, detail: row.detail, version: row.version, icon: row.icon,
+                                              action: row.opensUpdate ? { update.review(from: .server) }
+                                                : row.retriesCheck ? { update.refreshSoon() } : nil)
+                }
                 if !server.local {
                     Button { pairing = true } label: { OCSettingsLine(title: String(localized: "Pair another device")) }
                         .buttonStyle(.plain)
@@ -101,7 +113,8 @@ private struct OCServerForm: View {
             OCSettingsGroup(String(localized: "About")) {
                 OCSettingsLine(title: String(localized: "App build"), value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String, indicator: nil)
                     .accessibilityIdentifier("settings.about.build")
-                OCSettingsLine(title: String(localized: "Server version"), value: version ?? String(localized: "Unavailable"), indicator: nil)
+                OCSettingsLine(title: String(localized: "Server version"),
+                               value: version ?? update.installedVersion ?? String(localized: "Unavailable"), indicator: nil)
                     .accessibilityIdentifier("settings.about.opencode")
             }
             OCSettingsGroup {
@@ -118,9 +131,9 @@ private struct OCServerForm: View {
             }
         }
         .sheet(isPresented: $pairing) { OCPairCode(api: api) }
-        .task(id: api.scopeID) {
-            let current = try? await api.get("/api/info")["version"].string
-            if !Task.isCancelled { version = current }
+        .ocServerUpdateSheet(update, serverName: server.name, place: .server)
+        .task(id: VersionKey(scope: api.scopeID, installed: update.installedVersion, online: workspace.isOnline)) {
+            if let current = try? await api.get("/api/info")["version"].string, !Task.isCancelled { version = current }
         }
     }
 
