@@ -2396,7 +2396,8 @@ struct OCWorkbench: View {
             .simultaneousGesture(edgePan(drawerWidth), including: fitsSidebar ? .subviews : .all)
             #else
             .gesture(OCDrawerSwipe(isOpen: drawer && !compactArtifact, yieldsToHorizontalContent: compactArtifact) {
-                compactArtifact || (!canShowSidebarBeside && (drawer || opensSidebar))
+                // A full-window pane closes like the page it came from; its edge swipe belongs to that page.
+                compactArtifact || (!canShowSidebarBeside && (drawer || (opensSidebar && cover == nil)))
             } moved: { distance in
                 if compactArtifact, let reader {
                     if artifactPull.reader == nil {
@@ -2752,10 +2753,10 @@ struct OCWorkbench: View {
                     #if os(iOS)
                     if !beside && !taskBeside {
                         OCSystemBackLayer(back: {
-                            if app.visibleTaskVisit(in: room) != nil {
-                                app.backFromTask(in: room, split: split)
+                            if app.visibleTaskVisit(in: windowRoom) != nil {
+                                app.backFromTask(in: windowRoom, split: split)
                             } else if thread.session.parentID != nil {
-                                Task { await app.returnToParent(of: thread, in: room) }
+                                Task { await app.returnToParent(of: thread, in: windowRoom) }
                             }
                         }) { chat }
                         .transition(.identity)
@@ -2781,7 +2782,7 @@ struct OCWorkbench: View {
                     }
                     #if os(iOS)
                     if !beside && !taskBeside {
-                        OCSystemBackLayer(back: { app.hidePane(in: room) }) { pane }
+                        OCSystemBackLayer(back: { app.hidePane(in: windowRoom) }) { pane }
                             .id(thread.id)
                             .transition(.opacity)
                     } else {
