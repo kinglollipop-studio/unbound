@@ -134,7 +134,7 @@ struct OCDemoStory: Sendable {
         guard let link, let ended = tasks[.dark]?.ended else { return nil }
         return [
             "info": ["id": .string(OCDemoContent.artifactID), "title": .string(OCDemoContent.artifactTitle), "entry": "index.html",
-                     "provider": "local", "sessionID": .string(Self.rootID),
+                     "provider": "local", "visibility": "private", "sessionID": .string(Self.rootID),
                      "time": ["created": number(ended), "updated": number(max(ended, linkedAt ?? 0))]],
             "files": ["index.html": .string(OCDemoContent.shop(link))]
         ]

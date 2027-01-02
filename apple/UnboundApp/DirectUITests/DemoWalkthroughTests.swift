@@ -101,7 +101,7 @@ final class DemoWalkthroughTests: XCTestCase {
         look("07 Shop preview", 2)
         let dark = page.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'light' OR label CONTAINS[c] 'dark'")).firstMatch
         if dark.waitForExistence(timeout: 5) { dark.tap(); look("08 Shop preview switched", 2) }
-        tap("artifacts.detail.comment")
+        touch(any("artifacts.detail.comment"), "artifacts.detail.comment")
         look("09 Choose what to comment on")
         press(page.staticTexts["Harbor mug"].firstMatch, "Harbor mug")
         let note = any("artifacts.comments.text")
@@ -115,6 +115,31 @@ final class DemoWalkthroughTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Your comment is on the shop preview'"))
             .firstMatch.waitForExistence(timeout: 20), "The comment gets an answer in the chat")
         look("12 Comment answered", 2)
+
+        // The code, the tests again, a task and the way out.
+        press(button("View code"), "View code")
+        XCTAssertTrue(app.staticTexts["Checkout.tsx"].firstMatch.waitForExistence(timeout: 20))
+        look("13 Code change", 2)
+        finish()
+        press(button("Run tests again"), "Run tests again")
+        XCTAssertTrue(any("opencode.permission.once").waitForExistence(timeout: 30), "Allowed once asks again")
+        look("14 Asked again", 2)
+        tap("opencode.permission.once")
+        waitForReport()
+        look("15 Tests ran again", 2)
+        if phone { tap("dock.tasks") }
+        look("16 Tasks", 2)
+        touch(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tasks.row.'")).firstMatch, "task row")
+        look("17 Task", 2)
+        touch(any("tasks.progress.back"), "tasks.progress.back")
+        if phone { tap("dock.chat") }
+        tap("conversation.settings")
+        look("18 Settings", 2)
+        finish()
+        tap("demo.exit")
+        XCTAssertTrue(any("learn.scan").waitForExistence(timeout: 10) || any("learn.link").waitForExistence(timeout: 5),
+                      "Leaving the demo goes on to connecting")
+        look("19 Connect your computer", 2)
     }
 
     func testEveryWayOut() {
@@ -261,7 +286,7 @@ final class DemoWalkthroughTests: XCTestCase {
         press(hittable("Permissions") ?? button("Permissions"), "Permissions")
         tap("permissions.add")
         look("83 Add a rule", 2)
-        press(button("Add"), "Add")
+        touch(app.navigationBars.buttons["Add"].firstMatch, "Add")
         look("84 Rule added", 2)
     }
 
