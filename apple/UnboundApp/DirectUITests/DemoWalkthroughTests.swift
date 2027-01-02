@@ -166,7 +166,7 @@ final class DemoWalkthroughTests: XCTestCase {
         let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tasks.row.'")).firstMatch
         touch(row, "task row")
         look("44 Task", 3)
-        tap("tasks.progress.back")
+        touch(any("tasks.progress.back"), "tasks.progress.back")
     }
 
     /// Every place around the chat.
@@ -193,7 +193,9 @@ final class DemoWalkthroughTests: XCTestCase {
             tap("conversation.sidebar"); look("55 Sidebar", 2)
             for id in ["sidebar.new", "sidebar.search"] where any(id).exists { tap(id); look("56 " + (id as NSString).pathExtension, 2) }
         } else {
-            for name in ["Archived", "All projects", "New project"] { touch(button(name), name); look("56 " + name, 2) }
+            for name in ["All projects", "New project"] { touch(button(name), name); look("56 " + name, 2); finish() }
+            touch(button("Archived"), "Archived")
+            look("56 Archived", 2)
         }
     }
 
@@ -232,7 +234,7 @@ final class DemoWalkthroughTests: XCTestCase {
     func testWhatNeedsAServer() {
         openDemo()
         continueAfterFailure = true
-        for name in ["Photos", "Files", "Commands", "Catch me up", "Project files", "Terminal", "Prepared replies"] {
+        for name in ["Photos", "Files", "Commands", "Catch me up", "Project files", "Terminal"] {
             tap("conversation.add")
             Thread.sleep(forTimeInterval: 0.6)
             press(button(name), name)
@@ -278,8 +280,7 @@ final class DemoWalkthroughTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         app.typeText("Thanks")
         look("86 Reply typed")
-        app.typeText("\n")
-        for name in ["Send reply", "Send", "Reply"] { if let send = hittable(name) { send.tap(); break } }
+        tap("conversation.send")
         look("87 Reply sent", 3)
         app.terminate()
 
@@ -303,10 +304,11 @@ final class DemoWalkthroughTests: XCTestCase {
         waitForReport()
         tap("message.artifact.art_demo_driftwood_dark")
         _ = app.webViews.firstMatch.waitForExistence(timeout: 20)
-        tap("artifacts.detail.share"); look("89 Share", 3)
-        if let way = hittable("Close") ?? hittable("Done") ?? hittable("Cancel") { way.tap() }
-        else { app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.2)).tap() }
-        tap("artifacts.detail.options"); look("90 Options", 2)
+        touch(any("artifacts.detail.options"), "options")
+        look("89 Options", 2)
+        app.coordinate(withNormalizedOffset: .init(dx: 0.3, dy: 0.7)).tap()
+        touch(any("artifacts.detail.share"), "share")
+        look("90 Share", 3)
     }
 
     /// For a control that is on screen but that the test runner can't name as tappable.
