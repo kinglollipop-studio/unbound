@@ -583,6 +583,46 @@ def export_screenshots(result, folder):
             pass
 
 
+ANSI_ESCAPES = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def sanitize(text, secrets):
+    text = ANSI_ESCAPES.sub("", text)
+    for secret in secrets:
+        if secret:
+            text = text.replace(secret, "[fixture]")
+    return text
+
+
+def report_failure_diagnostics(result, log_text, secrets, label):
+    """Print a bounded, redacted xcresult summary and log tail for a failed run."""
+    if result.exists():
+        try:
+            raw = subprocess.check_output(
+                ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(result)],
+                text=True, timeout=60, stderr=subprocess.DEVNULL)
+            summary = json.loads(raw)
+            failures = [
+                {key: row.get(key) for key in ("testName", "targetName", "fileName", "lineNumber", "failureText")
+                 if key in row}
+                for row in (summary.get("testFailures") or [])
+            ]
+            safe = {key: summary.get(key) for key in
+                    ("result", "totalTestCount", "passedTests", "failedTests", "skippedTests", "expectedFailures")
+                    if key in summary}
+            printable = sanitize(json.dumps({"summary": safe, "failures": failures}, ensure_ascii=False), secrets)
+            print(f"SERVER_UPDATE_XCRESULT {label} {printable[:2400]}", flush=True)
+        except Exception as error:
+            print(f"SERVER_UPDATE_XCRESULT {label} unavailable: " + sanitize(str(error), secrets)[:300], flush=True)
+    else:
+        print(f"SERVER_UPDATE_XCRESULT {label} unavailable: no result bundle", flush=True)
+    tail = [line.rstrip() for line in sanitize(log_text, secrets).splitlines() if line.strip()][-25:]
+    print(f"SERVER_UPDATE_LOG_TAIL {label} begin", flush=True)
+    for line in tail:
+        print(line[:300], flush=True)
+    print(f"SERVER_UPDATE_LOG_TAIL {label} end", flush=True)
+
+
 def run_test(manifest, device, workspace, environment, test, label, invite):
     # __TESTROOT__ resolves beside the build products, so keep the modified
     # manifest next to the one build-for-testing produced.
@@ -604,24 +644,32 @@ def run_test(manifest, device, workspace, environment, test, label, invite):
             timed_out = True
         finally:
             OFFLINE["stop_child"](child)
-    # Keep ephemeral fixture credentials out of uploaded logs.
-    text = log.read_text(errors="replace")
-    for secret in [invite, environment.get("OC_TEST_SERVER_UPDATE_CONTROL_TOKEN")]:
-        if secret:
-            text = text.replace(secret, "[fixture]")
+    secrets = [invite, environment.get("OC_TEST_SERVER_UPDATE_CONTROL_TOKEN")]
+    # Keep ephemeral fixture credentials out of logs and diagnostics.
+    text = sanitize(log.read_text(errors="replace"), secrets)
     log.write_text(text)
     for line in text.splitlines():
         if any(marker in line for marker in ("XCTAssert", "error:", "Test Case ", "** TEST ", "Could not scroll",
                                              "Couldn’t tap", "Failed to", "Missing")):
-            print(line.replace(invite, "[fixture invitation]"))
+            print(line)
     if result.exists():
         export_screenshots(result, workspace / "screenshots" / label)
+    failure = None
     if status:
-        raise RuntimeError(f"{test} timed out." if timed_out else f"{test} exited {status}.")
-    summary = json.loads(subprocess.check_output(
-        ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(result)]))
-    if [summary.get(key) for key in ("passedTests", "failedTests", "skippedTests")] != [1, 0, 0]:
-        raise RuntimeError(f"{test} did not pass without skips: {summary}")
+        failure = f"{test} timed out." if timed_out else f"{test} exited {status}."
+    else:
+        try:
+            summary = json.loads(subprocess.check_output(
+                ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(result)]))
+        except Exception as error:
+            summary = None
+            failure = f"{test} summary unavailable: {sanitize(str(error), secrets)[:200]}"
+        if summary is not None and [summary.get(key) for key in ("passedTests", "failedTests", "skippedTests")] != [1, 0, 0]:
+            counts = {key: summary.get(key) for key in ("passedTests", "failedTests", "skippedTests")}
+            failure = f"{test} did not pass without skips: {counts}"
+    if failure:
+        report_failure_diagnostics(result, text, secrets, label)
+        raise RuntimeError(failure)
     return result
 
 
@@ -656,8 +704,16 @@ def main():
         thread.start()
         # Long invented replies make the seeded transcript overflow every
         # supported simulator so the notice scroll-stability check is real.
-        model.answer = lambda body: "Fixture reply: " + (
-            "Checkout notes for the empty cart, the shop link and the contrast check stay readable on every screen. " * 3)
+        # The answer to the final seeding prompt is uniquely identifiable for the
+        # transcript-tail clearance assertion.
+        def fixture_answer(body):
+            messages = body.get("messages", [])
+            last = json.dumps(messages[-1]) if messages else ""
+            prefix = "Fixture reply final:" if "Then summarize what changed" in last else "Fixture reply:"
+            return prefix + " " + (
+                "Checkout notes for the empty cart, the shop link and the contrast check stay readable on every screen. " * 3)
+
+        model.answer = fixture_answer
         config = STOCK["base_config"](OFFLINE, model, plugins=[str(plugin_dir.resolve())], codemode=False)
         config["policies"] = [{"action": "experimental.server.pair", "resource": "*", "effect": "allow"}]
         STOCK["write_commented_config"](workspace / "home/.config/opencode/opencode.jsonc", config)
@@ -669,29 +725,52 @@ def main():
             updater.start()
             seed_chat(server, OFFLINE)
             server_name = server.request("GET", "/api/info").get("hostname") or HOST
+            failures = []
             for appearance, scenario in combos:
                 label = f"{appearance}-{scenario}"
-                # Every run starts from a clean install and a fresh one-time
-                # invitation so no earlier appearance or installed version can
-                # hide the notice or the update row.
-                bundle = uninstall_app(args.device, args.manifest)
-                updater.action("reset", {"scenario": scenario})
-                invite = server.request("POST", "/api/pair")["code"]
-                environment = {
-                    "OC_TEST_SERVER_UPDATE_PAIR": f"http://{HOST}:{server.port}/auth/connect/{invite}",
-                    "OC_TEST_SERVER_UPDATE_CONTROL": updater.control_url,
-                    "OC_TEST_SERVER_UPDATE_CONTROL_TOKEN": updater.token,
-                    "OC_TEST_SERVER_UPDATE_RELEASE_URL": updater.control_url + "/release",
-                    "OC_TEST_SERVER_UPDATE_RELEASE_KEY": updater.public_pem,
-                    "OC_TEST_SERVER_UPDATE_SERVER_NAME": server_name,
-                    "OC_TEST_SERVER_UPDATE_DEVICE": args.kind,
-                    "OC_TEST_SERVER_UPDATE_APPEARANCE": appearance,
-                    "OC_TEST_SERVER_UPDATE_SCENARIO": scenario,
-                    "OC_TEST_SERVER_UPDATE_BUNDLE": bundle,
-                }
-                print(f"Seeded stock OpenCode for {label}.", flush=True)
-                run_test(args.manifest, args.device, workspace, environment, args.test, label, invite)
-                print(f"{label} passed; screenshots are in {workspace / 'screenshots' / label}.", flush=True)
+                invite = None
+                try:
+                    # Every run starts from a clean install and a fresh one-time
+                    # invitation so no earlier appearance or installed version can
+                    # hide the notice or the update row.
+                    bundle = uninstall_app(args.device, args.manifest)
+                    updater.action("reset", {"scenario": scenario})
+                    if server.proc is None or server.proc.poll() is not None:
+                        server.start()
+                        wait_for_plugin(server)
+                    invite = server.request("POST", "/api/pair")["code"]
+                    environment = {
+                        "OC_TEST_SERVER_UPDATE_PAIR": f"http://{HOST}:{server.port}/auth/connect/{invite}",
+                        "OC_TEST_SERVER_UPDATE_CONTROL": updater.control_url,
+                        "OC_TEST_SERVER_UPDATE_CONTROL_TOKEN": updater.token,
+                        "OC_TEST_SERVER_UPDATE_RELEASE_URL": updater.control_url + "/release",
+                        "OC_TEST_SERVER_UPDATE_RELEASE_KEY": updater.public_pem,
+                        "OC_TEST_SERVER_UPDATE_SERVER_NAME": server_name,
+                        "OC_TEST_SERVER_UPDATE_DEVICE": args.kind,
+                        "OC_TEST_SERVER_UPDATE_APPEARANCE": appearance,
+                        "OC_TEST_SERVER_UPDATE_SCENARIO": scenario,
+                        "OC_TEST_SERVER_UPDATE_BUNDLE": bundle,
+                    }
+                    print(f"Seeded stock OpenCode for {label}.", flush=True)
+                    run_test(args.manifest, args.device, workspace, environment, args.test, label, invite)
+                    print(f"{label} passed; screenshots are in {workspace / 'screenshots' / label}.", flush=True)
+                except Exception as error:
+                    detail = sanitize(str(error), [invite, updater.token])[:300]
+                    failures.append(f"{label}: {detail}")
+                    print(f"SERVER_UPDATE_COMBO_FAILED {label}: {detail}", flush=True)
+                    try:
+                        updater.action("release-busy")
+                    except Exception:
+                        pass
+                    if server.proc is None or server.proc.poll() is not None:
+                        try:
+                            server.start()
+                            wait_for_plugin(server)
+                        except Exception as restart_error:
+                            detail = sanitize(str(restart_error), [invite, updater.token])[:300]
+                            print(f"Could not restart stock OpenCode after {label}: {detail}", flush=True)
+            if failures:
+                raise RuntimeError("Server update proof failed: " + " | ".join(failures))
             print("Server-update proof passed for every requested appearance and scenario.", flush=True)
         finally:
             updater.stop()

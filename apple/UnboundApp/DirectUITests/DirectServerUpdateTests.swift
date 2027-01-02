@@ -68,9 +68,17 @@ final class DirectServerUpdateTests: XCTestCase {
         let composer = app.descendants(matching: .any)["conversation.composer"].firstMatch
         try wait(composer, named: "conversation composer", timeout: 15)
         let anchor = try await transcriptAnchor()
+        let terminal = app.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@", "Fixture reply final:")).firstMatch
+        try wait(terminal, named: "last seeded reply", timeout: 20)
+        let dismiss = app.buttons["serverUpdate.dismiss"].firstMatch
+        try wait(dismiss, named: "serverUpdate.dismiss", timeout: 8)
         capture("01-chat-notice")
         XCTAssertLessThanOrEqual(review.frame.maxY, composer.frame.minY,
                                  "The update notice must not cover the message field before editing.")
+        let bannerTop = min(review.frame.minY, dismiss.frame.minY)
+        XCTAssertLessThanOrEqual(terminal.frame.maxY, bannerTop + 0.5,
+                                 "The update notice must not overlap the last seeded reply at the transcript tail.")
 
         // Scrolling the transcript updates what is read while the notice stays put.
         let noticeBeforeScroll = review.frame
@@ -244,6 +252,7 @@ final class DirectServerUpdateTests: XCTestCase {
         capture("08-update-rolled-back")
 
         try tapButton("serverUpdate.help", named: "Get help")
+        capture("09-help-entered")
         try waitText("Update help", timeout: 10)
         if let serverName {
             XCTAssertTrue(app.staticTexts["\(serverName) · 2.6.7 → 2.6.8"].firstMatch.exists,
@@ -255,7 +264,9 @@ final class DirectServerUpdateTests: XCTestCase {
         }
         try waitText("Check that the server has enough free space, then try again. If it still won’t start, ask for help with the update.")
         XCTAssertTrue(app.buttons["serverUpdate.retry"].firstMatch.exists)
-        XCTAssertTrue(app.buttons["serverUpdate.helpBack"].firstMatch.label == "Back to update")
+        let helpBack = app.buttons["serverUpdate.helpBack"].firstMatch
+        XCTAssertTrue(helpBack.exists && helpBack.label == "Back to update",
+                      "Update help offers Back to update.")
         capture("09-update-help")
         try tapButton("serverUpdate.helpBack", named: "Back to update")
         try waitText("Update didn’t finish", timeout: 10)

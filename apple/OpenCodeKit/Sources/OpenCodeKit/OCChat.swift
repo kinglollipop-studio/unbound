@@ -2337,7 +2337,9 @@ struct OCChat: View {
                 }
             }
             .padding(.horizontal, compactEditing ? 8 : 16)
-            .padding(.top, 12).padding(.bottom, compactEditing ? 0 : 12)
+            .padding(.top, 12)
+            // Leave room to read the last line without changing the scroll viewport.
+            .padding(.bottom, (compactEditing ? 0 : 12) + serverUpdateClearance)
             // A cached first row can be at the scroll limit before the server finds any earlier page.
             .modifier(OCTaskPill.HistoryClearance(enabled: clearsPill))
             .frame(maxWidth:760).frame(maxWidth:.infinity)
@@ -3423,11 +3425,19 @@ struct OCChat: View {
         }
     }
 
+    private var showsServerUpdateNotice: Bool {
+        isVisible && !typesInCard && revealsServerUpdate && workspace.serverUpdate.showsNotice
+    }
+
+    private var serverUpdateClearance: CGFloat {
+        showsServerUpdateNotice ? serverUpdateNoticeHeight : 0
+    }
+
     private var composer: some View {
         let waiting = !decisions.isEmpty || privateCards
         let update = workspace.serverUpdate
-        let showsUpdate = isVisible && revealsServerUpdate && update.showsNotice
-        let updateClearance = showsUpdate ? serverUpdateNoticeHeight : 0
+        let showsUpdate = showsServerUpdateNotice
+        let updateClearance = serverUpdateClearance
         return VStack(alignment:.leading,spacing:8) {
             if type.isAccessibilitySize, hasNotices {
                 // At these sizes a problem and what to do about it can be taller than the screen. The message stays in reach.
