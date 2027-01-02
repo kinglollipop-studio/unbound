@@ -586,8 +586,8 @@ final class OCThread: Identifiable {
     @ObservationIgnored private var modelPreferences: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var stopping: Set<Bool> = []
     @ObservationIgnored private var resumingWaiting = false
-    /// `connected` can become visible before the native receipt checks finish.
-    @ObservationIgnored private var deliverySnapshotEpoch: UInt64?
+    /// Spend a snapshot wake on a waiting head, not on an open connection alone.
+    @ObservationIgnored private var deliverySnapshotWake: (epoch: UInt64, messageID: String)?
     @ObservationIgnored private let readActivity: (@MainActor () async throws -> Set<String>)?
     @ObservationIgnored var onDeliverySettled: (@MainActor (String) -> Void)?
     var hasPendingDelivery: Bool { sending || awaitsDelivery }
@@ -1834,10 +1834,7 @@ final class OCThread: Identifiable {
                 confirmUnconfirmedHolds(in: queuedInputs, history: freshHistory)
                 await confirmTakeBack(in: queuedInputs, epoch: epoch)
                 guard !Task.isCancelled, epoch == connectionEpoch else { continue }
-                if deliverySnapshotEpoch != epoch {
-                    deliverySnapshotEpoch = epoch
-                    resumeWaitingDelivery()
-                }
+                resumeWaitingDelivery(epoch: epoch)
                 await readReplyTaskPrompts(in: rows, epoch: epoch)
             } catch {
                 needsWholePage = true
@@ -3198,10 +3195,12 @@ final class OCThread: Identifiable {
 
     /// A working connection restarts the oldest message that is still waiting, exactly as it was saved.
     /// Messages after it follow through the normal receipt path; a message the owner stopped stays stopped.
-    private func resumeWaitingDelivery() {
+    private func resumeWaitingDelivery(epoch: UInt64) {
         guard !deactivated, !retrying, !confirmingStoppedDelivery, !sending, sendTask == nil,
               let item = composer.pending, waitsForConnection else { return }
-        startTransmit(item)
+        if let wake = deliverySnapshotWake, wake.epoch == epoch, wake.messageID == item.id { return }
+        guard startTransmit(item) != nil else { return }
+        deliverySnapshotWake = (epoch, item.id)
     }
 
     var waitsForConnection: Bool {
