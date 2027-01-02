@@ -477,8 +477,7 @@ struct OCVisitorFeedback: ViewModifier {
 
     private func send(_ rows: [OCVisitorReviewRow], _ group: Bool) {
         guard attempt == nil, moving == nil, selectingAll == nil else { return }
-        let targets = group ? rows.filter { review.selected.contains($0.id) } : rows
-        guard !targets.isEmpty else {
+        guard !rows.isEmpty else {
             problem = String(localized: "No selected visitor comments are ready to send.")
             return
         }
@@ -486,27 +485,35 @@ struct OCVisitorFeedback: ViewModifier {
             problem = String(localized: "Visitor comments are still loading. Try again in a moment.")
             return
         }
-        guard !targets.contains(where: \.unavailable) else {
+        guard !rows.contains(where: \.unavailable) else {
             problem = String(localized: "Refresh the selected comments before sending.")
             return
         }
-        let ids = Set(targets.map(\.id))
+        let ids = Set(rows.map(\.id))
         if group {
+            let ready = Set(displayedRows.lazy.filter { row in
+                row.done == review.showsDone && !row.unavailable && review.selected.contains(row.id)
+            }.map(\.id))
+            // Do not silently turn a stale tap into a smaller batch after a refresh.
+            guard ids.isSubset(of: ready) else {
+                problem = String(localized: "The selection changed. Review the selected comments and try again.")
+                return
+            }
             guard !ids.contains(where: review.blocksGroupSend) else {
                 problem = String(localized: "Finish the note for each selected comment before sending.")
                 return
             }
         } else {
-            guard targets.count == 1, targets.first?.id == review.detail else {
+            guard rows.count == 1, rows.first?.id == review.detail else {
                 problem = String(localized: "Open the comment again before sending.")
                 return
             }
         }
         let sheetVisit = OCVisitorVisit()
         let artifactVisit = handoff
-        let namespaces = Dictionary(uniqueKeysWithValues: targets.map { ($0.number, $0.namespace) })
+        let namespaces = Dictionary(uniqueKeysWithValues: rows.map { ($0.number, $0.namespace) })
         let batch = OCVisitorFeedbackBatch(artifactID: client.scope.artifactID, artifactTitle: item.title,
-            quotes: targets.map { $0.quote(note: review.notes[$0.id] ?? "") },
+            quotes: rows.map { $0.quote(note: review.notes[$0.id] ?? "") },
             note: group ? review.selectionNote : "")
         (attempt, problem) = (sheetVisit, nil)
         Task {
