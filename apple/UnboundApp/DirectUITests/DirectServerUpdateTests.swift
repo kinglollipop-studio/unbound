@@ -146,7 +146,8 @@ final class DirectServerUpdateTests: XCTestCase {
         try tapButton("serverUpdate.cancel", named: "Cancel")
         try await waitButton("serverUpdate.update", label: "Update now", timeout: 12)
         _ = try await control("release-busy")
-        XCTAssertEqual(try await requestCount(), 0, "Cancel in the busy sheet sends no update request.")
+        let requestsAfterBusyCancel = try await requestCount()
+        XCTAssertEqual(requestsAfterBusyCancel, 0, "Cancel in the busy sheet sends no update request.")
 
         // Queue the update, cancel it while waiting, then queue again.
         _ = try await control("arm-busy")
@@ -154,7 +155,8 @@ final class DirectServerUpdateTests: XCTestCase {
         try await assertBusyWithTwoTasks()
         try tapButton("serverUpdate.update", named: "Update when they’re done")
         try await assertWaiting()
-        XCTAssertEqual(try await requestCount(), 1, "Queueing sends one update request.")
+        let requestsAfterQueue = try await requestCount()
+        XCTAssertEqual(requestsAfterQueue, 1, "Queueing sends one update request.")
         capture("07-waiting-for-tasks")
 
         try tapButton("serverUpdate.cancel", named: "Cancel update")
@@ -169,7 +171,8 @@ final class DirectServerUpdateTests: XCTestCase {
         try await assertBusyWithTwoTasks()
         try tapButton("serverUpdate.update", named: "Update when they’re done")
         try await assertWaiting()
-        XCTAssertEqual(try await requestCount(), 2, "A second queue after cancel sends one more request.")
+        let requestsAfterRequeue = try await requestCount()
+        XCTAssertEqual(requestsAfterRequeue, 2, "A second queue after cancel sends one more request.")
 
         // Installing, restarting, reconnecting, then success.
         _ = try await control("finish-tasks")
