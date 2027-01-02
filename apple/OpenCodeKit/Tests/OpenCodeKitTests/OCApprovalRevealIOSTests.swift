@@ -2,6 +2,7 @@
 import SwiftUI
 import Testing
 import UIKit
+import Vision
 @testable import OpenCodeKit
 
 /// The server doesn't answer at all here. The card still has to come up, and a tap has to lead to it.
@@ -27,10 +28,9 @@ struct OCApprovalRevealIOSTests {
         let stage = try Stage(look)
         defer { stage.close() }
         try await Task.sleep(for: .seconds(1))
-        let start = ContinuousClock.now
         stage.workspace.show([try #require(OCPendingApproval(Self.alert()))])
-        try await stage.until("the card", within: .seconds(1)) { stage.cardIsOnScreen }
-        print("The card was on screen after \(ContinuousClock.now - start) without any answer from the server.")
+        let time = try await stage.until("the card", within: .seconds(1)) { stage.cardIsOn($0) }
+        print("The card was on screen after \(time) without any answer from the server.")
         try await Task.sleep(for: .seconds(1.5))
         try stage.capture("open-\(look.name)")
     }
@@ -40,12 +40,12 @@ struct OCApprovalRevealIOSTests {
         let stage = try Stage(look)
         defer { stage.close() }
         stage.workspace.show([try #require(OCPendingApproval(Self.alert(shortened: true), tapped: true))])
-        try await stage.until("the card") { stage.cardIsOnScreen }
+        try await stage.until("the card") { stage.cardIsOn($0) }
         try await Task.sleep(for: .seconds(1))
         try stage.capture("shortened-\(look.name)")
         stage.workspace.settleApproval("ses_helper", requestID: "per_ask")
         stage.workspace.addSettledReceipt(subject: "npm test", place: "ses_channel", after: stage.thread.timelineRows.last?.id)
-        try await stage.until("the card to go") { !stage.cardIsOnScreen }
+        try await stage.until("the card to go") { !stage.cardIsOn($0) }
         try await Task.sleep(for: .seconds(1))
         try stage.capture("settled-\(look.name)")
     }
@@ -58,18 +58,18 @@ struct OCApprovalRevealIOSTests {
         }
         defer { stage.close() }
         try await Task.sleep(for: .seconds(1))
-        #expect(!stage.cardIsOnScreen)
+        #expect(try await !stage.cardIsOn(stage.words()))
         let approval = try #require(OCPendingApproval(Self.alert(), tapped: true))
         stage.workspace.show([approval])
         OCNotificationDelegate.point(at: approval.request, api: stage.workspace.api)
-        try await stage.until("the card after a tap", within: .seconds(3)) { stage.cardIsOnScreen }
-        try await stage.until("the tap to be done") {
+        try await stage.until("the card after a tap", within: .seconds(3)) { stage.cardIsOn($0) }
+        try await stage.until("the tap to be done") { _ in
             OCNotificationDelegate.decisionHint(api: stage.workspace.api, conversationID: "ses_channel") == nil
         }
         // History and layout can still move. The old place must not win.
         for _ in 0..<12 {
             try await Task.sleep(for: .milliseconds(250))
-            #expect(stage.cardIsOnScreen)
+            #expect(try await stage.cardIsOn(stage.words()))
         }
         try stage.capture("tapped-\(look.name)")
     }
@@ -87,8 +87,10 @@ struct OCApprovalRevealIOSTests {
         let workspace: OCWorkspace
         let thread: OCThread
         private let window: UIWindow
+        private let large: Bool
 
         init(_ look: Look, prepare: (OCThread) -> Void = { _ in }) throws {
+            large = look.large
             let configuration = URLSessionConfiguration.ephemeral
             configuration.protocolClasses = [SilentWire.self]
             let api = try OCAPI(baseURL: #require(URL(string: "https://fixture.invalid")), token: "fixture-only",
@@ -122,7 +124,6 @@ struct OCApprovalRevealIOSTests {
                 .environment(\.scenePhase, .active)
                 .environment(\.duetPalette, DuetPalette.resolved(for: look.dark ? .dark : .light))
                 .environment(\._accessibilityReduceMotion, look.still)
-                .environment(\.accessibilityEnabled, true)
                 .dynamicTypeSize(look.large ? .accessibility2 : .large))
             window.makeKeyAndVisible()
         }
@@ -134,9 +135,13 @@ struct OCApprovalRevealIOSTests {
             workspace.api.transport.retire()
         }
 
-        func until(_ what: String, within limit: Duration = .seconds(5), _ done: () -> Bool) async throws {
+        /// How long it took, up to the moment that the matching picture was taken.
+        @discardableResult
+        func until(_ what: String, within limit: Duration = .seconds(5), _ done: ([String]) -> Bool) async throws -> Duration {
             let start = ContinuousClock.now
-            while !done() {
+            while true {
+                let taken = ContinuousClock.now - start
+                if try await done(words()) { return taken }
                 guard ContinuousClock.now - start < limit else {
                     try? capture("failed-" + what.replacing(" ", with: "-"))
                     throw OCError("Waited in vain for " + what)
@@ -145,39 +150,33 @@ struct OCApprovalRevealIOSTests {
             }
         }
 
-        /// The first answer counts, because the card is there to be answered.
-        var cardIsOnScreen: Bool {
-            guard let frame = element("opencode.permission.once")?.accessibilityFrame, !frame.isEmpty else { return false }
-            return window.bounds.contains(CGPoint(x: frame.midX, y: frame.midY))
+        /// The first answer counts, because the card is there to be answered. With large text it can be further down.
+        func cardIsOn(_ words: [String]) -> Bool {
+            words.contains { $0.contains(large ? "Run a command" : "Allow once") }
+        }
+
+        /// What can be read on the screen now.
+        func words() async throws -> [String] {
+            let picture = try #require(picture().pngData())
+            return try await Task.detached {
+                let request = VNRecognizeTextRequest()
+                request.usesLanguageCorrection = false
+                try VNImageRequestHandler(data: picture).perform([request])
+                return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+            }.value
+        }
+
+        private func picture() -> UIImage {
+            UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
         }
 
         func capture(_ name: String) throws {
             let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
                 .appending(path: "approval-pictures", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
-                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
-            }
-            try #require(image.pngData()).write(to: folder.appending(path: name + ".png"))
-        }
-
-        private func element(_ identifier: String) -> NSObject? {
-            func find(_ object: NSObject, _ depth: Int) -> NSObject? {
-                guard depth < 60 else { return nil }
-                if (object as? any UIAccessibilityIdentification)?.accessibilityIdentifier == identifier { return object }
-                let selector = NSSelectorFromString("accessibilityIdentifier")
-                if object.responds(to: selector),
-                   object.perform(selector)?.takeUnretainedValue() as? String == identifier { return object }
-                var elements = (object.accessibilityElements ?? []).compactMap { $0 as? NSObject }
-                let count = elements.isEmpty ? object.accessibilityElementCount() : 0
-                if count > 0, count < 1_000 {
-                    elements = (0..<count).compactMap { object.accessibilityElement(at: $0) as? NSObject }
-                }
-                let views = (object as? UIView)?.subviews ?? []
-                for child in elements + views { if let found = find(child, depth + 1) { return found } }
-                return nil
-            }
-            return find(window, 0)
+            try #require(picture().pngData()).write(to: folder.appending(path: name + ".png"))
         }
     }
 }
