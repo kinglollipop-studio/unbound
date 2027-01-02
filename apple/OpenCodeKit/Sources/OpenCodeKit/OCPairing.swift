@@ -131,9 +131,13 @@ enum OCKeychain {
             kSecAttrSynchronizable as String:false
         ]
         #if os(macOS)
+        #if DEBUG
         if ProcessInfo.processInfo.environment["OC_TEST_FILE_KEYCHAIN"] == nil {
             attributes[kSecUseDataProtectionKeychain as String] = true
         }
+        #else
+        attributes[kSecUseDataProtectionKeychain as String] = true
+        #endif
         #endif
         return attributes
     }
