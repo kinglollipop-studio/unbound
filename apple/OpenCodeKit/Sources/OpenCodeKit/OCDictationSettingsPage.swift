@@ -243,7 +243,7 @@ struct OCDictationSettingsPage: View {
         let refresh = store.refresh(api: api)
         do {
             let loaded = try await models
-            await refresh?.value
+            _ = await refresh?.value
             try Task.checkCancellation()
             catalog = loaded
             problem = nil

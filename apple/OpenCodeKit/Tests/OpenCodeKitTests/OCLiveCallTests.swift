@@ -2132,7 +2132,7 @@ struct OCLiveCallTests {
             return value
         })
         held.reply(held.payload)
-        await read?.value
+        _ = await read?.value
         #expect(!store.snapshot(api: fixture.workspace.api).callFeedback)
     }
 
