@@ -483,7 +483,7 @@ struct OCPaneTests {
         workspace.taskDirectory = OCTaskDirectory(sessions: [main, one, two], active: [])
         workspace.select(main)
         let chat = try #require(workspace.thread)
-        app.setFixtureRoom(pane: true)
+        app.setFixtureRoom(side: true, pane: true)
         app.openTasks()
         #expect(app.showsTasks)
         workspace.openLinkedTask(one)

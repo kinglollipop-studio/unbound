@@ -90,6 +90,7 @@ struct OCChatConversationButtonTests {
 
     @Test func theSameArtifactCoversOnlyTheCompactWindowsChat() throws {
         defer { cleanUp() }
+        app.server.learn.finish()
         let wide = UUID(), compact = UUID()
         app.updateWindowRoom(.init(hasSideRoom: true, hasPaneRoom: true), for: wide)
         app.updateWindowRoom(.init(), for: compact)
