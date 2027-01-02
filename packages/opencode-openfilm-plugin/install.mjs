@@ -6,7 +6,9 @@ import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 
-export const VERSION = "0.6.1";
+export const VERSION = "1.0.0";
+// OpenFilm 1.0.0 still depends on playwright-core 1.64.1, whose pinned
+// headless shell is revision 1248 and ffmpeg helper is 1013.
 const PLAYWRIGHT_REVISION = "chromium_headless_shell-1248";
 
 export function toolsRoot() {
@@ -303,7 +305,7 @@ async function installInto(tmp) {
 
   const npmInstall = await command("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], { cwd: tmp, env, timeoutMs: 1800000 });
   if (npmInstall.code !== 0) {
-    throw new Error("Installing OpenFilm 0.6.1 failed: " + (npmInstall.stderr || npmInstall.stdout).trim().slice(0, 2000));
+    throw new Error("Installing OpenFilm 1.0.0 failed: " + (npmInstall.stderr || npmInstall.stdout).trim().slice(0, 2000));
   }
   const browser = await command("node", [path.join(tmp, "node_modules", "playwright-core", "cli.js"), "install", "chromium-headless-shell"], { cwd: tmp, env, timeoutMs: 1800000 });
   if (browser.code !== 0) {

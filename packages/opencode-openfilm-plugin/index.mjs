@@ -11,6 +11,15 @@ const SKILL_PATH = fileURLToPath(new URL("./skills/openfilm/SKILL.md", import.me
 const ALLOWED = new Set(["film", "cut", "media", "canvas", "sound", "skill", "skills", "doctor", "actions", "publish"]);
 const NEEDS_PROJECT = new Set(["film", "cut", "media", "canvas", "sound"]);
 
+function prepareArguments(args) {
+  // OpenFilm 1.0 opens Studio by default for film look/render; the tool stays headless.
+  if (args[0] === "film" && (args[1] === "look" || args[1] === "render") &&
+      !args.includes("--no-studio") && !args.includes("--noStudio")) {
+    return [...args.slice(0, 2), "--no-studio", ...args.slice(2)];
+  }
+  return args;
+}
+
 function clip(text, limit = 14000) {
   if (!text) return "";
   return text.length > limit ? text.slice(0, limit) + "\n… (" + (text.length - limit) + " more characters)" : text;
@@ -93,7 +102,7 @@ async function ensureProject(cwd) {
   }
 }
 
-export const __test = { runNode, ensureProject };
+export const __test = { runNode, ensureProject, prepareArguments };
 
 export default {
   id: PLUGIN_ID,
@@ -114,7 +123,7 @@ export default {
     await ctx.tool.transform((tools) => {
       tools.add({
         name: "openfilm_run",
-        description: "Run the pinned OpenFilm 0.6.1 film tool on this server. It prepares the pinned runtime once, keeps the project headless (no Studio window or service) and isolates caches. Use it to read OpenFilm's skills, check film.html, draw still frames or a contact sheet, and render a short video. All paths are relative to the project folder.",
+        description: "Run the pinned OpenFilm 1.0.0 film tool on this server. It prepares the pinned runtime once, keeps the project headless (no Studio window or service) and isolates caches. Use it to read OpenFilm's skills, check film.html, draw still frames or a contact sheet, and render a short video. All paths are relative to the project folder.",
         options: { codemode: false },
         input: {
           type: "object",
@@ -172,7 +181,8 @@ export default {
           }
           const timeoutMs = Math.min(1800, Math.max(5, Number(input?.timeout_seconds) || 600)) * 1000;
           await call?.progress?.({ status: "Running OpenFilm " + args.slice(0, 2).join(" ") })?.catch?.(() => {});
-          const result = await runNode(cliPath(), args, cwd, env, timeoutMs, signal);
+          const runArgs = prepareArguments(args);
+          const result = await runNode(cliPath(), runArgs, cwd, env, timeoutMs, signal);
           if (result.stopped === "aborted" || signal?.aborted) throw new Error("OpenFilm was stopped.");
           if (result.stopped === "timeout") throw new Error("OpenFilm ran longer than " + (timeoutMs / 1000) + " seconds and was stopped.\n" + clip(result.stdout + "\n" + result.stderr));
           const parts = [];

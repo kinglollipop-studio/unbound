@@ -461,7 +461,7 @@
     "pin": "0.1.0",
     "publisher": "Unbound",
     "notice": "Adds an OpenFilm skill and tool that writes, checks and renders your own films and motion graphics. The first film takes longer because the app downloads the tool and the files it needs first: about 600 MB, usually a few minutes. No account is needed. Short previews render here; full-length or high-resolution films are best on a Mac with room.",
-    "bundleSHA256": "a9a8169fd0fc96495812f57d63b88cee37f5d2f1debc44ec85bb797b65910a17",
+    "bundleSHA256": "d2edb65eb9d517f09ed8ae5b47aad4c73d3cd02d670d0a0804ab0920a38917da",
     "category": "Design & media"
   },
   {
@@ -474,6 +474,6 @@
     "pin": "0.1.16",
     "publisher": "Unbound",
     "notice": "Adds the Unbound help skill. When you ask how to set up or use Unbound, the agent reads the matching guide, checks what it can read-only, and points to the exact settings page. It has no account, tool or extra cost.",
-    "bundleSHA256": "7d227c3baf738e1479a3a92f2ce488f209b5c6ea0799b1a851f006e53f21e5f6"
+    "bundleSHA256": "0976eead3a0cf1b0db1b6897c33a973fae0ab7b62c8c37c8f5b8b6457cfb6e1e"
   }
 ]

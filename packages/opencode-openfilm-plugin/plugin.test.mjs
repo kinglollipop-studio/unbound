@@ -117,13 +117,13 @@ test("creates a project id for a new film folder and keeps an existing one", asy
 test("repairs execute bits on cached browser binaries before reporting ready", async () => {
   const dir = await tempDir();
   try {
-    const runtime = path.join(dir, "openfilm", "0.6.1");
+    const runtime = path.join(dir, "openfilm", "1.0.0");
     const headless = path.join(runtime, "browsers", "chromium_headless_shell-1248", "chrome-headless-shell-linux64", "chrome-headless-shell");
     const ffmpeg = path.join(runtime, "browsers", "ffmpeg-1013", "ffmpeg-linux");
     await mkdir(path.dirname(headless), { recursive: true });
     await mkdir(path.dirname(ffmpeg), { recursive: true });
     await mkdir(path.join(runtime, "node_modules", "openfilm", "bin"), { recursive: true });
-    await writeFile(path.join(runtime, ".ready"), "openfilm 0.6.1\n");
+    await writeFile(path.join(runtime, ".ready"), "openfilm 1.0.0\n");
     await writeFile(path.join(runtime, "node_modules", "openfilm", "bin", "openfilm.mjs"), "");
     await writeFile(headless, "#!/bin/sh\n");
     await writeFile(ffmpeg, "#!/bin/sh\n");
@@ -144,8 +144,8 @@ test("repairs execute bits on cached browser binaries before reporting ready", a
 test("replaces an incomplete cached runtime with the new one", async () => {
   const dir = await tempDir();
   try {
-    const runtime = path.join(dir, "0.6.1");
-    const tmp = path.join(dir, "0.6.1.tmp");
+    const runtime = path.join(dir, "1.0.0");
+    const tmp = path.join(dir, "1.0.0.tmp");
     await mkdir(runtime, { recursive: true });
     await mkdir(tmp, { recursive: true });
     await writeFile(path.join(runtime, "old.txt"), "old");
@@ -156,6 +156,14 @@ test("replaces an incomplete cached runtime with the new one", async () => {
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("adds --no-studio to film look and render for OpenFilm 1.0", () => {
+  assert.deepEqual(indexHooks.prepareArguments(["film", "look", "0.5"]), ["film", "look", "--no-studio", "0.5"]);
+  assert.deepEqual(indexHooks.prepareArguments(["film", "render", "0-5", "--out", "out/a.mp4"]), ["film", "render", "--no-studio", "0-5", "--out", "out/a.mp4"]);
+  assert.deepEqual(indexHooks.prepareArguments(["film", "look", "--no-studio", "0.5"]), ["film", "look", "--no-studio", "0.5"]);
+  assert.deepEqual(indexHooks.prepareArguments(["film", "look", "--check"]), ["film", "look", "--no-studio", "--check"]);
+  assert.deepEqual(indexHooks.prepareArguments(["skills"]), ["skills"]);
 });
 
 test("stopping a command kills its whole process group", async () => {

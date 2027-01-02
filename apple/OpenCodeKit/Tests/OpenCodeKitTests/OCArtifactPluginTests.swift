@@ -202,8 +202,8 @@ struct OCArtifactPluginTests {
             ("unbound.onscreen", "0.2.30", "009629f66626e2b9724b697033c593da44036407849ddc31f13479513563d89c"),
             ("unbound.proactive", "0.7.10", "23bdc51520c0c212c22016eb8b514258ecb48d252bd24cad98d23063c996692e"),
             ("unbound.bloodshot", "0.1.0", "1fd9dccd2a09a8254620499d8cf9f0279f40f3af3daadf754b98992675e43684"),
-            ("unbound.openfilm", "0.1.0", "a9a8169fd0fc96495812f57d63b88cee37f5d2f1debc44ec85bb797b65910a17"),
-            ("unbound.help", "0.1.16", "7d227c3baf738e1479a3a92f2ce488f209b5c6ea0799b1a851f006e53f21e5f6"),
+            ("unbound.openfilm", "0.1.0", "d2edb65eb9d517f09ed8ae5b47aad4c73d3cd02d670d0a0804ab0920a38917da"),
+            ("unbound.help", "0.1.16", "0976eead3a0cf1b0db1b6897c33a973fae0ab7b62c8c37c8f5b8b6457cfb6e1e"),
         ] {
             let plugin = try item(id)
             let bundle = try #require(plugin.bundle)
