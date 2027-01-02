@@ -102,6 +102,10 @@ export const isOpenScalePlan = (providerID, key) =>
 /** Reads a provider's key without returning it to logs. */
 async function providerKey(ctx, providerID) {
   const provider = (await ctx.provider.get({ providerID }).catch(() => null))?.data
+  return providerCredential(ctx, providerID, provider)
+}
+
+async function providerCredential(ctx, providerID, provider) {
   const settings = isObject(provider?.settings) ? provider.settings : {}
   if (typeof settings.apiKey === "string" && settings.apiKey.trim()) return settings.apiKey.trim()
   const integrationID = provider?.integrationID ?? providerID
@@ -114,20 +118,40 @@ async function providerKey(ctx, providerID) {
   return null
 }
 
-// Require the actual service endpoint, not a name that a custom provider can
-// borrow. Do not infer that an unknown provider, free model or plan is metered.
-export function meteredModelHost(provider, model, ref, providerCredential) {
+// Require the effective endpoint, not a name that a custom provider can borrow.
+// A model or variant can override its provider's endpoint and credential.
+function billingSettings(provider, model, ref) {
   const variant = model?.variants?.find(({ id }) => id === ref.variant)
   const baseURL = variant?.settings?.baseURL ?? model?.settings?.baseURL ?? provider?.settings?.baseURL
-  if (typeof baseURL !== "string") return false
-  try {
-    const url = new URL(baseURL)
-    if (url.protocol !== "https:" || url.username || url.password || url.port) return false
-    if (url.hostname === "api.openuncensored.com") return true
-    if (url.hostname !== "api.openscale.so" || isOpenScalePlan(ref.providerID, providerCredential)) return false
-    const key = variant?.settings?.apiKey ?? model?.settings?.apiKey ?? providerCredential
-    return typeof key === "string" && key.startsWith("sk-openscale-payg-")
-  } catch { return false }
+  let hostname
+  if (typeof baseURL === "string") {
+    try {
+      const url = new URL(baseURL)
+      if (url.protocol === "https:" && !url.username && !url.password && !url.port) hostname = url.hostname
+    } catch {}
+  }
+  return { hostname, apiKey: variant?.settings?.apiKey ?? model?.settings?.apiKey }
+}
+
+function paysPerUse({ hostname, apiKey }, ref, credential) {
+  if (hostname === "api.openuncensored.com") return true
+  const key = apiKey ?? credential
+  return hostname === "api.openscale.so" && !isOpenScalePlan(ref.providerID, key) &&
+    typeof key === "string" && key.startsWith("sk-openscale-payg-")
+}
+
+export function meteredModelHost(provider, model, ref, credential) {
+  return paysPerUse(billingSettings(provider, model, ref), ref, credential)
+}
+
+export async function oldModelBillsPerUse(ctx, model, ref, location) {
+  const { data: provider } = await ctx.provider.get({ providerID: ref.providerID, location })
+  const settings = billingSettings(provider, model, ref)
+  // Reuse the provider from this exact location. Only resolve a stored
+  // provider credential when the effective OpenScale route needs it.
+  const credential = settings.hostname === "api.openscale.so" && settings.apiKey == null && !isOpenScalePlan(ref.providerID)
+    ? await providerCredential(ctx, ref.providerID, provider) : undefined
+  return paysPerUse(settings, ref, credential)
 }
 
 export async function isOpenScaleCapacity(ctx, { model, error }) {
@@ -337,11 +361,8 @@ export default {
           ...(root.location.workspaceID ? { workspace: root.location.workspaceID } : {}) }
         const models = rows(await ctx.model.list({ location }))
         toName = models.find((model) => same(model, entry.to))?.name ?? toName
-        const { data: provider } = await ctx.provider.get({ providerID: entry.from.providerID, location })
         const before = models.find((model) => same(model, entry.from))
-        const key = provider?.settings?.baseURL?.startsWith("https://api.openscale.so/")
-          ? await providerKey(ctx, entry.from.providerID, location) : undefined
-        billsPerUse = meteredModelHost(provider, before, entry.from, key)
+        billsPerUse = await oldModelBillsPerUse(ctx, before, entry.from, location)
       } catch { /* Catalog activation or billing data can be unavailable. The receipt still applies. */ }
       await notices.record(root.id, { ...entry, toName, billsPerUse })
     }
