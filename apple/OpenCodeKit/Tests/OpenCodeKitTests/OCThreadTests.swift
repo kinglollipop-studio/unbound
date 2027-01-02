@@ -5533,18 +5533,23 @@ struct OCThreadTests {
         }
     }
 
-    @Test @MainActor func anArchivedChatDoesNotSendTheNextMessageWhenAnEarlierReceiptArrives() async throws {
-        let fixture = try makeFixture()
+    @Test(arguments: ["message", "command", "hold"]) @MainActor
+    func anArchivedChatDoesNotSendTheNextItemWhenAnEarlierReceiptArrives(_ kind: String) async throws {
+        let fixture = try makeFixture(enableHold: kind == "hold")
         defer { OCThreadProtocol.releaseReceipt(); cleanup(fixture) }
         let thread = fixture.thread
+        if kind == "hold" {
+            startReply()
+            await thread.synchronize()
+        }
         OCThreadProtocol.wire.withLock { $0.gateNextReceipt = true }
         thread.composer.text = "Already on its way"
         let first = thread.submitDraft()
         try #require(first.saved)
         try await waitForDeliveryFixture { OCThreadProtocol.receiptGate.withLock { $0 != nil } }
         let head = try #require(thread.pendingDelivery)
-        thread.composer.text = "Wait while archived"
-        try #require(thread.submitDraft().saved)
+        thread.composer.text = kind == "command" ? "/compact" : "Wait while archived"
+        try #require(thread.submitDraft(delivery: kind == "hold" ? .queue : .steer).saved)
         let follower = try #require(thread.waitingDeliveries.first)
         var archived = fixture.session.raw
         archived["time"]["archived"] = 1
@@ -5552,13 +5557,22 @@ struct OCThreadTests {
 
         OCThreadProtocol.releaseReceipt()
         await first.delivery?.value
-        #expect(thread.pendingDelivery == follower && !thread.sending && thread.canStopTrying)
+        #expect(thread.pendingDelivery?.id == follower.id && !thread.sending)
+        #expect(thread.canStopTrying == (kind == "message"))
         #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs } == [head.id])
 
         thread.session = fixture.session
         await thread.synchronize()
-        try await waitForDeliveryFixture { thread.pendingDelivery == nil && !thread.sending }
-        #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs } == [head.id, follower.id])
+        if kind == "message" {
+            try await waitForDeliveryFixture { thread.pendingDelivery == nil && !thread.sending }
+            #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs } == [head.id, follower.id])
+        } else {
+            #expect(!thread.awaitingReceipt && thread.canEditUnsent)
+            #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs } == [head.id])
+            #expect(OCThreadProtocol.wire.withLock { $0.commandCalls } == 0)
+            thread.restoreUnsent(messageID: follower.id)
+            #expect(thread.pendingDelivery == nil && thread.composer.text == follower.text)
+        }
     }
 
     @Test @MainActor func aMessageGivenUpWhileOfflineGoesOutInOrderWhenTheConnectionReturns() async throws {

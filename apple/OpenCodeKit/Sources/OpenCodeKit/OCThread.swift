@@ -2973,7 +2973,22 @@ final class OCThread: Identifiable {
         // A receipt can promote the next message while the chat is archived.
         // Keep the new head available for Stop or for delivery after restore.
         guard session.archivedAt == nil else {
-            if item.resumesOnConnection { deliveryError = Self.savedWaiting }
+            if item.resumesOnConnection {
+                deliveryError = Self.savedWaiting
+            } else if item.isCommand {
+                deliveryError = "The command wasn’t sent. Edit it to return it to your draft."
+            } else if item.delivery == .queue {
+                if item.postMayHaveStarted {
+                    deliveryError = Self.unconfirmedHold
+                } else {
+                    // Save that this Hold never started, so it stays editable
+                    // on restore and isn't mistaken for an uncertain receipt.
+                    var draft = composer
+                    draft.pending?.holdRejected = true
+                    commitDraft(draft)
+                    deliveryError = "The message wasn’t held. Edit it to return it to your draft."
+                }
+            }
             return nil
         }
         // Displaying an accepted checkpoint isn't proof that the pending prompt is on disk.
