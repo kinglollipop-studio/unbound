@@ -100,3 +100,13 @@ struct OCApprovalResponder: Sendable {
         error.localizedDescription
     }
 }
+
+extension OCApprovalAction {
+    var decision: OCPermissionDecision {
+        switch self {
+        case .allowOnce: .once
+        case .alwaysAllow: .always
+        case .decline: .reject
+        }
+    }
+}

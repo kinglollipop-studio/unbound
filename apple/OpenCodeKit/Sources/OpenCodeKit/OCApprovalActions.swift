@@ -100,14 +100,6 @@ enum OCApprovalAction: String, CaseIterable, Sendable {
         guard let action = Self(rawValue: notificationActionIdentifier) else { return nil }
         self = action
     }
-
-    var decision: OCPermissionDecision {
-        switch self {
-        case .allowOnce: .once
-        case .alwaysAllow: .always
-        case .decline: .reject
-        }
-    }
 }
 
 /// What happened when an alert action answered its request.
