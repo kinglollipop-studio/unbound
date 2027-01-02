@@ -52,6 +52,7 @@ struct OCVisitorFeedback: ViewModifier {
     @State private var publicSupportsState = false
     @State private var activeReleases: (read: ReleaseRead, values: [Publication: OCVisitorCommentsAPI.ActiveRelease])?
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.ocWindowRoom) private var room
 
     private struct Visit: Equatable {
         let server: UUID
@@ -109,7 +110,9 @@ struct OCVisitorFeedback: ViewModifier {
 
     private var seenKey: String { "unbound.visitor-comments.seen.\(workspace.profile).\(item.pinID)" }
 
-    private var dictationKey: OCVisitorReview.DictationKey { .init(profile: workspace.profile, artifact: item.pinID) }
+    private var dictationKey: OCVisitorReview.DictationKey {
+        .init(profile: workspace.profile, artifact: item.pinID, sceneID: room?.sceneID)
+    }
 
     private var releaseRead: ReleaseRead {
         .init(scope: workspace.isOnline ? currentClient?.scope : nil,
