@@ -41,6 +41,8 @@ struct OpenCodeBundledSkill: Identifiable {
             return [.init("Bloodshot", "Make and review short films with Bloodshot’s built-in renderer and quality checks.")]
         case ("unbound.openfilm", "0.1.0", "Bundled with Unbound"):
             return [.init("OpenFilm", "Make, look at and render videos or motion graphics from web pages with OpenFilm.")]
+        case ("unbound.bloodmotion", "0.1.0", "Bundled with Unbound"):
+            return [.init("Bloodmotion", "Make, look at and render HTML pages as fast videos or motion graphics with Bloodmotion.")]
         case ("unbound.help", "0.1.16", "Bundled with Unbound"):
             return [.init("Unbound Help", "Answer setup and feature questions from the guides that match the app and web tutorial.")]
         case ("opencode.figma", "2.6.6", figma): return figmaSkills

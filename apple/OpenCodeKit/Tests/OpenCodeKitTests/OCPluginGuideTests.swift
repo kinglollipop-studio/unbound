@@ -33,6 +33,7 @@ struct OCPluginGuideTests {
             "unbound.proactive": ["Proactive Workflows"],
             "unbound.bloodshot": ["Bloodshot"],
             "unbound.openfilm": ["OpenFilm"],
+            "unbound.bloodmotion": ["Bloodmotion"],
             "unbound.help": ["Unbound Help"],
         ]
         for (id, titles) in expected {
@@ -56,7 +57,7 @@ struct OCPluginGuideTests {
 
     @MainActor
     @Test func filmPluginsAreListedUnderDesignAndMedia() throws {
-        for id in ["unbound.bloodshot", "unbound.openfilm"] {
+        for id in ["unbound.bloodshot", "unbound.openfilm", "unbound.bloodmotion"] {
             let item = try #require(OCPlugin.catalog.first { $0.id == id })
             #expect(item.category == OCConnectionCategory.design.rawValue)
             #expect(item.visible(in: .design))

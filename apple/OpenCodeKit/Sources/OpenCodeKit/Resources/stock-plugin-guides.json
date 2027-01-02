@@ -501,7 +501,7 @@
     "overview": "Ask for a film and the agent writes it, looks at still pictures, corrects it and gives you a video with sound. Bloodshot builds 3D worlds, 2D motion graphics, camera moves, lighting, cuts and sound in one place.",
     "activation": "Install it here, then ask for a film in any project. The agent writes the film inside your project folder, renders still pictures to check the look, and renders a preview with sound. The first film takes longer because the app downloads Bloodshot and the compiler it needs first: about 1.1 GB, usually a few minutes. Guides and examples come with the tool.",
     "example": "Make a 5-second film of a paper boat crossing a moonlit pond, with sound.",
-    "considerations": "Rendering uses graphics hardware when it is available and falls back to the processor otherwise, so 3D scenes can be slow on a server without one. Short previews take seconds to a minute; full-length, full-resolution or heavy 3D renders belong on a Mac with Apple Silicon. Paid voices, footage and video models stay off unless you turn them on. Bloodshot is early software and may change a lot. Pick Bloodshot for 3D scenes, camera and lighting; pick OpenFilm for titles, text and web graphics.",
+    "considerations": "A film is a program and runs with the same rights as OpenCode. Only run films you made or read first. Rendering uses graphics hardware when it is available and falls back to the processor otherwise, so 3D scenes can be slow on a server without one. Short previews take seconds to a minute; full-length, full-resolution or heavy 3D renders belong on a Mac with Apple Silicon. Paid voices, footage and video models stay off unless you turn them on. Bloodshot is early software and may change a lot. Pick Bloodshot for 3D scenes, camera and lighting; pick OpenFilm for titles, text and web graphics. If Unbound can’t safely remove a download, it leaves it in ~/.local/share/unbound/film-tools/bloodshot by default.",
     "documentation": "https://github.com/anomalyco/bloodshot",
     "artwork": {
       "symbol": "drop.fill",
@@ -520,6 +520,19 @@
       "symbol": "play.rectangle.fill",
       "detail": "slider.horizontal.3",
       "colors": "ochre"
+    }
+  },
+  "unbound.bloodmotion": {
+    "author": "By the Bloodmotion project, packaged by Unbound",
+    "overview": "Ask for a clip and the agent writes an HTML page, checks it, looks at still pictures, fixes it and gives you a video. Bloodmotion is a fast renderer for motion graphics, titles, launch videos and product clips made from HTML, CSS, SVG, GSAP and canvas.",
+    "activation": "Install it here, then ask for a clip in any project. The agent writes the page inside your project folder, checks it, looks at still pictures, corrects it and renders the video. The first film takes longer because the app downloads Bloodmotion first: about 63 MB, usually a minute or two. No account or system-wide install is needed.",
+    "example": "Make a 5-second animated title clip for a coffee shop called Moonlight Roasters, 960x540, with a warm sunrise glow and the words “Open late”.",
+    "considerations": "A film is a program and runs with the same rights as OpenCode. Only run films you made or read first. A web address or redirect can still reach a local service; Bloodmotion does not return the local response. Bloodmotion works without an account and is early software that may change. Short clips render on the server; full-length, 4K or 60 fps renders belong on a Mac with room. WebGL is not drawn on macOS. Paid voices, footage and video models stay off unless you turn them on. Pick Bloodmotion for fast HTML, CSS, SVG and GSAP motion graphics, OpenFilm for web-style visuals or WebGL on a Mac, and Bloodshot for 3D scenes, camera and lighting. If Unbound can’t safely remove a download, it leaves it in ~/.local/share/unbound/film-tools/bloodmotion by default.",
+    "documentation": "https://github.com/bikinmotion/bloodmotion",
+    "artwork": {
+      "symbol": "film.fill",
+      "detail": "play.fill",
+      "colors": "coral"
     }
   },
   "unbound.help": {

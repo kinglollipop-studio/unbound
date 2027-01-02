@@ -41,6 +41,9 @@ struct OCPluginRequirements: Equatable, Sendable {
         "unbound.openfilm": .init(
             account: "No account needed.",
             cost: "No fee for making films. Paid voices, footage or AI video stay off unless you turn them on."),
+        "unbound.bloodmotion": .init(
+            account: "No account needed.",
+            cost: "No fee for making films. Paid voices, footage or AI video stay off unless you turn them on."),
         "tartinerlabs.design": .init(
             account: "Optional: App Store Connect access for regional App Store pricing reviews."),
         "tartinerlabs.workflow": .init(

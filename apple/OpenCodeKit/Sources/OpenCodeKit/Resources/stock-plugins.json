@@ -447,8 +447,8 @@
     "target": "@unbound/opencode-bloodshot@0.1.0",
     "pin": "0.1.0",
     "publisher": "Unbound",
-    "notice": "Adds a Bloodshot skill and tool that writes, checks and renders your own films. The first film takes longer because the app downloads the tool and the compiler it needs first: about 1.1 GB, usually a few minutes. No account is needed. Short previews render here; full-size 3D renders are best on a Mac with Apple Silicon.",
-    "bundleSHA256": "3d5c7c1f242c9065249d258afb0c094ec16c238d48a4e10f743a25715f4c62b9",
+    "notice": "A film is a program and runs with the same rights as OpenCode. Only run films you made or read first. Adds a Bloodshot skill and tool that writes, checks and renders your own films. The first film takes longer because the app downloads the tool and the compiler it needs first: about 1.1 GB, usually a few minutes. No account is needed. Short previews render here; full-size 3D renders are best on a Mac with Apple Silicon.",
+    "bundleSHA256": "3fccea97e799e4c41454bc53e242520b1f6bd96a88bdc40c5d60bebcfcb54f7f",
     "category": "Design & media"
   },
   {
@@ -465,6 +465,19 @@
     "category": "Design & media"
   },
   {
+    "id": "unbound.bloodmotion",
+    "title": "Bloodmotion",
+    "summary": "Make fast HTML motion graphics and short videos with Bloodmotion: titles, product clips and animated pages, with still pictures to check the look.",
+    "source": "Bundled with Unbound",
+    "version": "0.1.0",
+    "target": "@unbound/opencode-bloodmotion@0.1.0",
+    "pin": "0.1.0",
+    "publisher": "Unbound",
+    "notice": "A film is a program and runs with the same rights as OpenCode. Only run films you made or read first. A web address or redirect can still reach a local service; Bloodmotion does not return the local response. Adds a Bloodmotion skill and tool that writes, checks and renders HTML pages as videos and motion graphics. The first film takes longer because the app downloads Bloodmotion first: about 63 MB, usually a minute or two. No account is needed. Short clips render on the server; full-length or high-resolution renders are best on a Mac with room.",
+    "bundleSHA256": "c5907ef61b4caf0ea2ef1b55616111a848434f52bc9f8cb52ec058ba544b9c01",
+    "category": "Design & media"
+  },
+  {
     "id": "unbound.help",
     "title": "Unbound Help",
     "summary": "Answer questions about setting up and using Unbound from the same guides as the app and web tutorial.",
@@ -474,6 +487,6 @@
     "pin": "0.1.16",
     "publisher": "Unbound",
     "notice": "Adds the Unbound help skill. When you ask how to set up or use Unbound, the agent reads the matching guide, checks what it can read-only, and points to the exact settings page. It has no account, tool or extra cost.",
-    "bundleSHA256": "720c823c71a13d12db00a5fa4407c8fe48e1b0df44d75a3dff0af139ce3b74b9"
+    "bundleSHA256": "8c68a0ac1d3f4895c0be575181252cd87be655e155ed568ac9cf6ceeede34b24"
   }
 ]
