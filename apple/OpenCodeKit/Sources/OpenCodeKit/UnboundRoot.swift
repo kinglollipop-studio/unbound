@@ -112,9 +112,20 @@ public final class OpenCodeApplication {
     @ObservationIgnored private var pendingArtifact: OCArtifactReturn?
     @ObservationIgnored private var allowsArtifactRestore = true
     private var windowRooms: [UUID: OCWindowRoom] = [:]
+    @ObservationIgnored private var taskOriginWindows: Set<UUID> = []
 
     func updateWindowRoom(_ room: OCWindowRoom, for scene: UUID) {
         windowRooms[scene] = room
+    }
+
+    func showTaskOrigin(_ beside: Bool, in scene: UUID?, workspace: OCWorkspace? = nil) {
+        if let workspace, self.workspace !== workspace { return }
+        if let scene {
+            if beside { taskOriginWindows.insert(scene) } else { taskOriginWindows.remove(scene) }
+            self.workspace?.showsOrigin = !taskOriginWindows.isEmpty
+        } else {
+            workspace?.showsOrigin = beside
+        }
     }
 
     func windowRoom(in scene: UUID? = nil) -> OCWindowRoom {
@@ -146,6 +157,7 @@ public final class OpenCodeApplication {
     /// A window can close without reporting .background first, especially on macOS.
     func sceneClosed(_ id: UUID) {
         windowRooms.removeValue(forKey: id)
+        showTaskOrigin(false, in: id)
         let previous = sharedScenePhase
         guard foregroundScenes.removeValue(forKey: id) != nil else { return }
         updateSharedScene(from: previous)
@@ -267,6 +279,7 @@ public final class OpenCodeApplication {
     var coversChat: Bool { coversChat(in: windowRoom()) }
 
     func coversChat(in room: OCWindowRoom) -> Bool {
+        if pane != nil, !room.hasPaneRoom { return true }
         let learn = server.learn
         let setupCovers = learnSetupScreen == .tutorial
         return OCLearnGuideSurface.coversChat(
@@ -332,11 +345,13 @@ public final class OpenCodeApplication {
             && !(room.hasSideRoom && room.split && workspace?.taskVisit?.isOwnChat == false)
     }
 
-    func openTasks(fromActivityWidget: Bool = false) {
+    func openTasks(fromActivityWidget: Bool = false, room: OCWindowRoom? = nil) {
         if let profile = workspace?.profile { voiceShortcutLaunch.cancel(for: profile) }
-        hidePane()
+        let room = room ?? windowRoom()
+        hidePane(in: room)
         closeArtifact()
-        if workspace?.shownOrigin != nil { workspace?.closeTask() }
+        if room.hasSideRoom, workspace?.taskVisit?.isOwnChat == false,
+           tab == .chat || room.split { workspace?.closeTask() }
         taskPage = nil
         widgetActivityVisit = fromActivityWidget ? UUID() : nil
         if !fromActivityWidget { taskRequests += 1 }
@@ -352,7 +367,7 @@ public final class OpenCodeApplication {
 
     func toggleTasks(in room: OCWindowRoom? = nil) {
         if returnFromTask() { return }
-        if showsTasks(in: room ?? windowRoom()) { tab = .chat } else { openTasks() }
+        if showsTasks(in: room ?? windowRoom()) { tab = .chat } else { openTasks(room: room) }
     }
 
     var canReturnToTasks: Bool {
@@ -748,8 +763,7 @@ public final class OpenCodeApplication {
     /// A Live Activity opens only its current capture and can't dismiss sheets or bypass pairing.
     func openMicrophoneActivity(_ id: String, room: OCWindowRoom? = nil) {
         let room = room ?? windowRoom()
-        guard sheet == nil, link == nil, queuedLink == nil, queuedPanel == nil,
-              !server.isSettingUp, let workspace else { return }
+        guard canOpenExternalDestination, !server.isSettingUp, let workspace else { return }
         if workspace.voice?.ownsActivity(id) == true {
             if !room.hasSideRoom { closeArtifact() }
             openVoice(split: false)
@@ -875,6 +889,7 @@ public final class OpenCodeApplication {
         // The workspace could save again between disconnecting and closing.
         if api == nil, let workspace { OCLaunchSnapshot.remove(profile: workspace.profile) }
         workspace = nil
+        taskOriginWindows.removeAll()
         taskPage = nil
         tab = wasReading ? .chat : DuetTab(rawValue: UserDefaults.standard.string(forKey:"duet.app.defaultTab") ?? "") ?? .chat
         incomingLink = nil
@@ -1884,6 +1899,7 @@ struct OCWorkbench: View {
                     }
                 }, onDismiss: { app.artifactCoverClosed() }) { item in
                     OCOpenedItem(app: app, workspace: workspace, item: item, beside: false)
+                        .environment(\.ocWindowRoom, room)
                         .id(item.id)
                         .onAppear { app.artifactCover = workspace.api.scopeID }
                         // Also brings the system's swipes that close it.
@@ -1895,7 +1911,9 @@ struct OCWorkbench: View {
                     windowRoom = room
                     if let sceneID { app.updateWindowRoom(room, for: sceneID) }
                 }
-                .onChange(of: taskBeside, initial: true) { _, beside in workspace.showsOrigin = beside }
+                .onChange(of: taskBeside, initial: true) { _, beside in
+                    app.showTaskOrigin(beside, in: sceneID, workspace: workspace)
+                }
                 .onChange(of: app.taskRequests) { _, _ in if tablet && split { showsTasks = true } }
                 .onChange(of: cover) { _, cover in
                     guard cover != nil else { return }
