@@ -1072,6 +1072,7 @@ private struct OCNotificationHost: ViewModifier {
                         conversationID: workspace.thread != nil && (app.tab == .chat || app.tab == .tasks)
                             ? workspace.activeID : nil,
                         canOpen: app.canOpenExternalDestination, connecting: app.server.loading,
+                        connectionEnds: app.server.connectionEnds,
                         makeRoom: { if app.sheet?.yieldsToNotification == true { app.dismissPanel() } },
                         openServer: { origin, tap in
                             guard let server = app.server.servers.first(where: {
