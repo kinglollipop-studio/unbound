@@ -36,6 +36,10 @@ on:
         description: Also exercise server Chrome takeover hold across both Duo hinge moves and rotation
         type: boolean
         default: false
+      media_playback:
+        description: Check the real audio session on iPhone and iPad
+        type: boolean
+        default: false
       plans:
         description: Check flat plan usage and live agent counts on iPhone and the unfolded Duo
         type: boolean
@@ -74,7 +78,7 @@ jobs:
         env:
           PR: ${{ inputs.pr }}
           # A hinge-only dispatch needs one simulator; combined fixtures still need the full matrix.
-          FOLD_ONLY: ${{ (inputs.artifact_fold || inputs.artifact_fold_record || inputs.chrome_fold) && !(inputs.emoji_grid || inputs.sidebar_edge || inputs.sidebar_close || inputs.plans) }}
+          FOLD_ONLY: ${{ (inputs.artifact_fold || inputs.artifact_fold_record || inputs.chrome_fold) && !(inputs.emoji_grid || inputs.sidebar_edge || inputs.sidebar_close || inputs.plans || inputs.media_playback) }}
         run: |
           set -euo pipefail
           commit=$GITHUB_SHA
@@ -333,3 +337,22 @@ jobs:
             "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$UDID" \
             "$RUNNER_TEMP/chrome-fold" --hinge "$RUNNER_TEMP/duo_hinge" \
             --test testChromeTakeoverHoldsAcrossDuoLayouts
+
+      - name: Test the real playback audio session
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.media_playback && (matrix.kind == 'iPhone' || matrix.kind == 'iPad') && steps.build.outcome == 'success' }}
+        working-directory: apple/OpenCodeKit
+        run: |
+          set -euo pipefail
+          UDID=$(cat "$RUNNER_TEMP/device-id")
+          scheme=$(xcodebuild -list -json | jq -er '
+            [(.workspace.schemes // .project.schemes // [])[]
+              | select(. == "OpenCodeKit-Package" or . == "OpenCodeKit")]
+            | (sort | last) // error("OpenCodeKit package scheme not found")
+          ')
+          xcodebuild test -scheme "$scheme" -destination "platform=iOS Simulator,id=$UDID" \
+            -derivedDataPath "$RUNNER_TEMP/OpenCodeKit-iOS" -jobs 3 \
+            -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- \
+            "-only-testing:OpenCodeKitTests/OCDevicePlaybackSessionTests" \
+            2>&1 | tee "$RUNNER_TEMP/playback-session.log"
+          grep -F "Test playbackTakesTheRealPlaybackCategoryAndRestoresTheEarlierOne() passed" "$RUNNER_TEMP/playback-session.log"
+          grep -F "Test realPlayAndRecordSessionRefusesPlaybackAsMicrophoneInUse() passed" "$RUNNER_TEMP/playback-session.log"
