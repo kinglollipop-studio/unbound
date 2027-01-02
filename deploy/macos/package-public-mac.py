@@ -2,7 +2,7 @@
 """Stage, build, notarize and package a public Developer ID Mac release of Unbound.
 
 Everything project-specific is supplied through arguments or environment
-variables. The default bundle ID is org.example.unbound and no maintainer team,
+variables. Signing requires an explicit bundle ID and no maintainer team,
 path, repository address or signing account is built in. The Sparkle feed is
 derived from UNBOUND_PUBLIC_REPO_URL in apple/UnboundApp/project.yml (or
 --repo-url / UNBOUND_PUBLIC_REPO_URL). Requires Python 3.11+, macOS 27 SDK,
@@ -364,16 +364,22 @@ def resolve_repo_url(args, project_file=None):
 
 
 def mac_identity(bundle_id):
-    return f"Unbound-{bundle_id}/Tools", f"unbound-{bundle_id.lower()}"
+    lower = bundle_id.lower()
+    # Match OCBuildProfile.storageDirectory; Darwin's socket paths are short.
+    digest = hashlib.sha256(lower.encode("ascii")).hexdigest()[:10]
+    return f"UB-{digest}/Tools", f"unbound-{lower}"
 
 
 def validate_config(args, project_file=None):
     def option(attr, env, default=None):
         return getattr(args, attr, None) or os.environ.get(env) or default
 
-    bundle = option("bundle_id", "UNBOUND_BUNDLE_ID", DEFAULT_BUNDLE_ID)
+    stage_only = getattr(args, "stage_only", False)
+    bundle = option("bundle_id", "UNBOUND_BUNDLE_ID", DEFAULT_BUNDLE_ID if stage_only else None)
+    require(stage_only or (isinstance(bundle, str) and not bundle.lower().startswith("org.example.")),
+            "Provide an explicit non-example bundle ID for a signed release.")
     require(isinstance(bundle, str) and re.fullmatch(BUNDLE_ID, bundle),
-            "Provide a bundle identifier such as org.example.unbound.")
+            "Provide a valid reverse-DNS bundle identifier.")
     team = option("team_id", "UNBOUND_TEAM_ID")
     require(isinstance(team, str) and re.fullmatch(TEAM_ID, team), "Provide a 10-character Apple team ID.")
     version = option("version", "UNBOUND_VERSION", DEFAULT_VERSION)
@@ -979,7 +985,9 @@ def read_release(stage):
     require(all(isinstance(config.get(key), str) and config[key] for key in required),
             "The release configuration is incomplete.")
     require(re.fullmatch(BUNDLE_ID, config["bundleID"])
-            and (config["toolsStoragePath"], config["pairingScheme"]) == mac_identity(config["bundleID"]),
+            and not config["bundleID"].lower().startswith("org.example."),
+            "Provide an explicit non-example bundle ID for a signed release.")
+    require((config["toolsStoragePath"], config["pairingScheme"]) == mac_identity(config["bundleID"]),
             "The release configuration's Mac tools storage or pairing URL scheme is not isolated.")
     repo_url, feed = validate_repo_url(config.get("repoURL"))
     require(config.get("repoURL") == repo_url and config.get("feed") == feed,

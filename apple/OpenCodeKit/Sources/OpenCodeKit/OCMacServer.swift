@@ -45,8 +45,11 @@ final class OCMacServer {
 
     /// Where OpenCode looks for programs such as Claude Code. Its installer writes to ~/.local/bin, which comes before
     /// Homebrew's folders so that an update wins over an older copy there.
-    nonisolated static func searchPath(home: URL) -> String {
-        "/usr/bin:/bin:/usr/sbin:/sbin:" + home.appending(path: ".local/bin").path + ":/opt/homebrew/bin:/usr/local/bin"
+    nonisolated static let sharedExecutableDirectories = ["/opt/homebrew/bin", "/usr/local/bin"]
+
+    nonisolated static func searchPath(home: URL, shared: [String] = sharedExecutableDirectories) -> String {
+        (["/usr/bin", "/bin", "/usr/sbin", "/sbin", home.appending(path: ".local/bin").path] + shared)
+            .joined(separator: ":")
     }
 
     nonisolated static func claudeConfigDirectory(under home: URL) -> String {

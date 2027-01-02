@@ -25,7 +25,10 @@ struct OCClaudeCode: Sendable {
         let isolated = profile.usesIsolatedMacStorage
         return Self(state: { try await state(home: home, isolated: isolated) }, install: {
             let bash = URL(fileURLWithPath: "/bin/bash")
-            guard try await run(bash, ["-c", installer], home: home, isolated: isolated, limit: .seconds(600)).status == 0 else {
+            let path = installerPath(home: home, isolated: isolated)
+            let result = try await run(bash, ["-c", installer], home: home, isolated: isolated,
+                                       path: path, limit: .seconds(600))
+            guard result.status == 0 else {
                 throw OCError("Claude Code’s installer didn’t finish.")
             }
         }, signIn: {
@@ -34,6 +37,13 @@ struct OCClaudeCode: Sendable {
                 throw OCError("Claude Code didn’t finish signing in.")
             }
         })
+    }
+
+    static func installerPath(home: URL, isolated: Bool,
+                              shared: [String] = OCMacServer.sharedExecutableDirectories) -> String {
+        // The vendor installer may remove old global npm installs when it finds npm.
+        // Keep Homebrew and other shared programs out of an isolated install.
+        OCMacServer.searchPath(home: home, shared: isolated ? [] : shared)
     }
 
     static func state(home: URL, isolated: Bool = false) async throws -> State {
@@ -68,7 +78,7 @@ struct OCClaudeCode: Sendable {
 
     @concurrent
     private static func run(_ program: URL, _ arguments: [String], home: URL, isolated: Bool,
-                            limit: Duration) async throws -> (status: Int32, output: String) {
+                            path: String? = nil, limit: Duration) async throws -> (status: Int32, output: String) {
         let process = Process()
         let wantsOutput = arguments == ["--version"]
         let output = Pipe()
@@ -77,7 +87,7 @@ struct OCClaudeCode: Sendable {
         process.currentDirectoryURL = home
         var environment = [
             "HOME": home.path,
-            "PATH": OCMacServer.searchPath(home: home),
+            "PATH": path ?? OCMacServer.searchPath(home: home),
             "USER": NSUserName(),
             "LOGNAME": NSUserName(),
             "SHELL": "/bin/zsh",

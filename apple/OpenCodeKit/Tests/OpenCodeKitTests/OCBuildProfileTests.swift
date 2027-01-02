@@ -211,22 +211,25 @@ struct OCBuildProfileTests {
             "UnboundDisableMacChromeBridge": true
         ], bundleIdentifier: "net.example.release")
         #expect(!release.isPortable)
-        #expect(release.storageDirectory == "Unbound-net.example.release")
+        #expect(release.storageDirectory == "UB-15c45f8848")
         #expect(release.pairingKeychainService == "net.example.release.stock-opencode")
         #expect(release.pairingKeychainService != owner.pairingKeychainService)
         #expect(release.pairingKeychainService != trial.pairingKeychainService)
         #expect(release.pairingURLScheme == "unbound-net.example.release")
         #expect(!release.allowsMacChromeBridge)
+        #expect(release.sharedCopyPrefix == "unbound-net.example.release-share-")
 
         let home = URL(fileURLWithPath: "/Users/fixture")
         #expect(release.macOpenCodeHome(under: home)
-                == home.appending(path: "Library/Application Support/Unbound-net.example.release/Personal Hub/state/opencode/home",
+                == home.appending(path: "Library/Application Support/UB-15c45f8848/Personal Hub/state/opencode/home",
                                   directoryHint: .isDirectory))
         for existing in [owner, trial] {
             #expect(existing.storageDirectory == "Unbound")
             #expect(existing.macOpenCodeHome(under: home) == home)
             #expect(existing.pairingURLScheme == "unbound")
             #expect(existing.allowsMacChromeBridge)
+            #expect(existing.sharedCopyPrefix == "unbound-share-")
+            #expect(!release.sharedCopyPrefix.hasPrefix(existing.sharedCopyPrefix))
         }
         let oldURL = try #require(URL(string: "unbound://pair#https://example.com/auth/connect/fixture"))
         let newURL = try #require(URL(string: "unbound-net.example.release://pair#https://example.com/auth/connect/fixture"))

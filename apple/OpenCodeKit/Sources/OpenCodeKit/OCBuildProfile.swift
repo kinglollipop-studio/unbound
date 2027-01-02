@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Settings for this executable, not the Swift package or its containing app.
@@ -29,7 +30,12 @@ struct OCBuildProfile: Sendable {
 
     var storageDirectory: String {
         #if os(macOS)
-        guard isPortable || usesIsolatedMacStorage else { return "Unbound" }
+        if usesIsolatedMacStorage {
+            // Keep Darwin's short AF_UNIX paths usable under a long user home.
+            let digest = SHA256.hash(data: Data(storageNamespace.lowercased().utf8)).prefix(5)
+            return "UB-" + digest.map { String(format: "%02x", $0) }.joined()
+        }
+        guard isPortable else { return "Unbound" }
         let safe = String(storageNamespace.map { character -> Character in
             guard let ascii = character.asciiValue,
                   (48...57).contains(ascii) || (65...90).contains(ascii) || (97...122).contains(ascii)
@@ -42,6 +48,14 @@ struct OCBuildProfile: Sendable {
         #else
         return "Unbound"
         #endif
+    }
+
+    var sharedCopyPrefix: String {
+        #if os(macOS)
+        // Do not nest under "unbound-share-": existing builds would sweep it.
+        if usesIsolatedMacStorage { return "unbound-" + storageNamespace.lowercased() + "-share-" }
+        #endif
+        return "unbound-share-"
     }
 
     var pairingURLScheme: String {

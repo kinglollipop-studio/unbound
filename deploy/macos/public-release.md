@@ -2,7 +2,7 @@
 
 This route builds a ready-made, signed and notarized Mac download from the public source copy. It embeds stock OpenCode **2.7.0** and its license, the Mac tools helper and LaunchAgent, the compiled workspace resources, the LiveKitWebRTC license and third-party notices, the **Candy** color theme, and Sparkle **2.11.0** for signed automatic updates. The download expands to `Unbound for Mac.app`, not `Unbound.app`, so copying it into Applications does not replace an existing app. It includes the own-server Recap connection with no built-in server address: the app offers the neutral placeholder `https://recap.example.com/mcp`, requires the user to enter their own HTTPS server, and hides the Recap documentation link until `UNBOUND_PUBLIC_REPO_URL` is set. It does not include any notification relay.
 
-The default bundle identifier is `org.example.unbound`. No maintainer team ID, signing account, repository address, keychain profile or filesystem path is built into the scripts; supply your own with arguments or the matching `UNBOUND_*` environment variables.
+Signing requires an explicit production bundle identifier; `org.example.*` and the `org.example.unbound` default are for `--stage-only` inspection. No maintainer team ID, signing account, repository address, keychain profile or filesystem path is built into the scripts; supply your own with arguments or the matching `UNBOUND_*` environment variables.
 
 There is one public repository base, `UNBOUND_PUBLIC_REPO_URL`, configured in `apple/UnboundApp/project.yml` under `settings.base` (and exposed to the app as the `UnboundPublicRepoURL` Info.plist key). The app builds its repository links (Recap docs and issues) and its Sparkle update feed from that base. `package-public-mac.py` reads the same setting, validates that it is a plain HTTPS URL with no credentials, query or fragment (trailing slashes are normalized), and derives `SUFeedURL` as `<base>/releases/latest/download/appcast.xml`. It also writes the same base into the staged project setting and `UnboundPublicRepoURL` for the built app. `prepare`, `read_release` and final `package` validation fail with a clear message while the address is unset or empty; there is no separate feed URL or alternate URL knob.
 
@@ -61,17 +61,19 @@ Run from the source root. All commands expect `--stage` to be a fresh directory 
 # --repo-url / export UNBOUND_PUBLIC_REPO_URL with the same base (required while the setting is empty):
 # export UNBOUND_PUBLIC_REPO_URL="https://github.com/OWNER/REPO"
 export UNBOUND_TEAM_ID="YOURTEAMID"
+# Use the same expressly registered bundle ID and Sparkle account for every build.
+# Set UNBOUND_BUNDLE_ID and UNBOUND_SPARKLE_ACCOUNT before running the commands below.
 release_root="$(mktemp -d "$HOME/unbound-release.XXXXXX")"
 stage="$release_root/Release"            # must not exist yet
 fetch_dir="$HOME/unbound-opencode"       # output of fetch-opencode.py
 
 python3 -IB deploy/macos/package-public-mac.py prepare \
-  --stage "$stage" --bundle-id org.example.unbound \
+  --stage "$stage" --bundle-id "$UNBOUND_BUNDLE_ID" \
   --version 0.1.0 --build 1 --arch arm64 \
   --opencode-zip "$fetch_dir/opencode-darwin-arm64.zip" \
   --opencode-license "$fetch_dir/OpenCode-LICENSE.txt" \
   --sparkle "$HOME/Downloads/Sparkle-2.11.0.tar.xz" \
-  --sparkle-account org.example.unbound.private \
+  --sparkle-account "$UNBOUND_SPARKLE_ACCOUNT" \
   --signing-style automatic
 
 # On macOS, archive and export with Developer ID, then notarize and package:
@@ -86,7 +88,7 @@ python3 -IB deploy/macos/package-public-mac.py package --stage "$stage" \
 Useful options for `prepare`:
 
 - `--signing-style automatic` (default) or `manual` with `--provisioning-profile SPECIFIER` (and optional `--signing-identity`, e.g. `Developer ID Application`). The Developer ID export needs the app's Data Protection Keychain group authorized by a provisioning profile on any Mac; automatic signing fetches it through Xcode with `-allowProvisioningUpdates`.
-- `--bundle-id`, `--team-id`, `--version`, `--build`, `--arch arm64|x86_64`, `--repo-url` (public repository base URL; same as `UNBOUND_PUBLIC_REPO_URL` and must agree with `project.yml` and the environment when set), `--sparkle-account`, `--theme-alias` (default `candy`, never `unbound` or `classic`), `--theme-title` (default `Candy`). The public Mac tools path is always `Unbound-<bundle-id>/Tools`; `--tools-storage-path` is only accepted if it repeats that path.
+- `--bundle-id`, `--team-id`, `--version`, `--build`, `--arch arm64|x86_64`, `--repo-url` (public repository base URL; same as `UNBOUND_PUBLIC_REPO_URL` and must agree with `project.yml` and the environment when set), `--sparkle-account`, `--theme-alias` (default `candy`, never `unbound` or `classic`), `--theme-title` (default `Candy`). The public Mac tools path is `<short bundle-specific folder>/Tools`; `--tools-storage-path` is only accepted if it repeats that path.
 - `--stage-only --sparkle-public-key FIXTURE_KEY` stages and validates everything possible without signing or reading the Keychain. On non-macOS hosts it skips the Mach-O inspection of the helper.
 
 `archive` writes `$stage/Unbound.xcarchive`, `export` writes `$stage/Export/Unbound for Mac.app`, `notarize` checks signatures, entitlements, the paired Keychain group and provisioning profile, uploads to Apple's notary service, staples and validates the ticket, and `package` verifies the stapled app and writes `$stage/Release/Unbound-<build>.zip` and `$stage/Release/appcast.xml` signed with Sparkle. Use a fresh stage for each build.
@@ -117,4 +119,4 @@ Apple push alerts are an iPhone and iPad feature; the Mac app has no APNs entitl
 
 ## Source build versus ready-made app
 
-`Get started` and `Run on this Mac` need the bundled stock OpenCode helper at `Contents/Helpers/opencode`, its license, the compiled OpenCodeKit workspace resources, the Mac tools executable and a LaunchAgent configured in `Info.plist`; the plain source build does not include those. Source and ready-made builds both leave `UnboundPortableBuild` unset. The ready-made app opts into a separate, persistent `Unbound-<bundle-id>` folder in Application Support and Caches for its workspace, OpenCode home, drafts and tools. It uses its own bundle ID for preferences, its own Keychain services and group, its own tools LaunchAgent, and registers only `unbound-<bundle-id>` (lowercase) with macOS. Paste an existing pairing link into the app as usual. The bundled OpenCode server binds to loopback on an OS-selected port. There is no migration from other builds. The native bridge to Chrome running on this Mac is not included in this ready-made release; source builds and connections to Chrome on a server are unchanged. The custom color theme is exposed neutrally as the third theme (`Candy` by default); no private title or alias is required. Recording, live voice and contacts/Apple Events access need the matching usage descriptions already in `Info.plist`; the packager carries the corresponding microphone, address-book and Apple-events entitlements.
+`Get started` and `Run on this Mac` need the bundled stock OpenCode helper at `Contents/Helpers/opencode`, its license, the compiled OpenCodeKit workspace resources, the Mac tools executable and a LaunchAgent configured in `Info.plist`; the plain source build does not include those. Source and ready-made builds both leave `UnboundPortableBuild` unset. The ready-made app opts into a separate, persistent short bundle-specific folder in Application Support and Caches for its workspace, OpenCode home, drafts and tools. It uses its own bundle ID for preferences, its own Keychain services and group, its own tools LaunchAgent, and registers only `unbound-<bundle-id>` (lowercase) with macOS. Paste an existing pairing link into the app as usual. The bundled OpenCode server binds to loopback on an OS-selected port. As usual, OpenCode can discover project settings, skills and plugins in parent folders of the workspace, including the macOS home directory. There is no migration from other builds. The native bridge to Chrome running on this Mac is not included in this ready-made release; source builds and connections to Chrome on a server are unchanged. The custom color theme is exposed neutrally as the third theme (`Candy` by default); no private title or alias is required. Recording, live voice and contacts/Apple Events access need the matching usage descriptions already in `Info.plist`; the packager carries the corresponding microphone, address-book and Apple-events entitlements.
