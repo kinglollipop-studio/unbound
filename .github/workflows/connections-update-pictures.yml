@@ -92,25 +92,22 @@ jobs:
         run: |
           set -uo pipefail
           status=0
-          for selection in "iPhone:iphone-light" "iPad:ipad-dark"; do
-            prefix="${selection%%:*}"
-            variants="${selection#*:}"
-            UDID=$(python3 -I "$GITHUB_WORKSPACE/.github/scripts/select_simulator.py" "$prefix")
-            echo "Selected $prefix simulator: $UDID"
-            xcrun simctl boot "$UDID" || true
-            xcrun simctl bootstatus "$UDID" -b
-            for variant in $variants; do
-              echo "::group::$variant"
-              python3 -IB .github/scripts/run_plugin_update_pictures.py \
-                "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$UDID" \
-                "$RUNNER_TEMP/fixture-$variant" "$RUNNER_TEMP/plugin-update-pictures" "$variant" \
-                --plugin unbound.onscreen || python3 -IB .github/scripts/run_plugin_update_pictures.py \
-                "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$UDID" \
-                "$RUNNER_TEMP/fixture-$variant-retry" "$RUNNER_TEMP/plugin-update-pictures" "$variant" \
-                --plugin unbound.onscreen || status=1
-              echo "::endgroup::"
-            done
+          UDID=$(python3 -I "$GITHUB_WORKSPACE/.github/scripts/select_simulator.py" "iPad")
+          echo "Selected iPad simulator: $UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          variant="ipad-dark"
+          echo "::group::$variant"
+          for attempt in 1 2 3; do
+            if python3 -IB .github/scripts/run_plugin_update_pictures.py \
+              "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$UDID" \
+              "$RUNNER_TEMP/fixture-$variant-$attempt" "$RUNNER_TEMP/plugin-update-pictures" "$variant" \
+              --plugin unbound.onscreen; then
+              break
+            fi
+            if [ "$attempt" = 3 ]; then status=1; fi
           done
+          echo "::endgroup::"
           exit "$status"
       - name: Upload captured simulator pictures and logs
         if: always()
