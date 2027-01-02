@@ -4,16 +4,19 @@ import XCTest
 @MainActor
 final class DemoWalkthroughTests: XCTestCase {
     private let app = XCUIApplication()
-    private var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone && app.frame.width < 600 }
+    private var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone && app.windows.firstMatch.frame.width < 600 }
 
     /// `OC_DEMO_PAUSE` leaves each page up for a while, for a recording.
     private var pause: Double { Double(ProcessInfo.processInfo.environment["OC_DEMO_PAUSE"] ?? "") ?? 0.3 }
 
     override func setUp() async throws { continueAfterFailure = false }
 
+    /// The unfolded Duo shows the app on its inner display, which isn't the main screen.
+    private var unfolded: Bool { ProcessInfo.processInfo.environment["OC_TEST_DUO_UNFOLDED"] == "1" }
+
     private func look(_ name: String, _ scale: Double = 1) {
         Thread.sleep(forTimeInterval: pause * scale)
-        let item = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        let item = XCTAttachment(screenshot: unfolded ? XCUIScreen.screens.last!.screenshot() : XCUIScreen.main.screenshot())
         item.name = name
         item.lifetime = .keepAlways
         add(item)
