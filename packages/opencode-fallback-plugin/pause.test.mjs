@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { EventEmitter, on } from "node:events"
 import test, { afterEach, beforeEach } from "node:test"
 import fallbackPlugin, { fallbackFor, shouldWait } from "./index.mjs"
 import { combine, NOWHERE, setupPause } from "./pause.mjs"
@@ -22,7 +23,7 @@ function memory() {
   return store
 }
 
-function harness({ settings = { fallback: "good/m", agents: {}, planLimit: "ask" }, reading = ({ provider }) => provider === "openai" ? { reached: true, state: "reached", checkedAt: Date.now() } : { reached: false, state: "ok", checkedAt: Date.now() } } = {}) {
+function harness({ settings = { fallback: "good/m", agents: {}, planLimit: "ask" }, reading = ({ provider }) => provider === "openai" ? { reached: true, state: "reached", checkedAt: Date.now() } : { reached: false, state: "ok", checkedAt: Date.now() }, planAgents } = {}) {
   const storage = memory()
   const sessions = new Map()
   const transcripts = new Map()
@@ -45,7 +46,7 @@ function harness({ settings = { fallback: "good/m", agents: {}, planLimit: "ask"
   const ctx = {
     storage,
     rpc: ({ id }) => id === "unbound.limits"
-      ? { getLimits: async (input) => reading(input) }
+      ? { getLimits: async (input) => reading(input), ...(planAgents ? { getPlanAgents: async () => (typeof planAgents === "function" ? planAgents() : planAgents) } : {}) }
       : { getBackground: async () => ({ settings: { timeZone: "UTC" } }) },
     session: {
       hook: async (name, fn, filter) => {
@@ -582,7 +583,7 @@ test("plan-limit refusal holds against an immediate near reading and caps retrie
   })
 
   // First refusal retries once so model.request can pause and ask.
-  const first = retryEvent(1)
+  const first = retryEvent(2)
   assert.equal(await pause.onRetry(first), true)
   assert.deepEqual(first.decision, { retry: true, delay: 0 })
 
@@ -594,25 +595,25 @@ test("plan-limit refusal holds against an immediate near reading and caps retrie
   assert.equal(freshCalls, 1, "the refusal checks current allowance before deciding")
 
   // If a second refusal still occurs on the same failure chain, ask mode stops instead of looping.
-  const second = retryEvent(2)
+  const second = retryEvent(3)
   assert.equal(await pause.onRetry(second), true)
   assert.deepEqual(second.decision, { retry: false })
 
   // Fallback mode hands off instead of retrying forever.
   settings.planLimit = "fallback"
-  const fbFirst = retryEvent(1)
+  const fbFirst = retryEvent(2)
   assert.equal(await pause.onRetry(fbFirst), true)
   assert.deepEqual(fbFirst.decision, { retry: true, delay: 0 })
-  const fbSecond = retryEvent(2)
+  const fbSecond = retryEvent(3)
   assert.equal(await pause.onRetry(fbSecond), false)
 
-  // A transient failure on attempt 1 still lets a plan-limit refusal on attempt 2 retry once, then stop.
+  // A transient first failure still lets a plan-limit refusal on the same chain retry once, then stop.
   settings.planLimit = "ask"
-  assert.equal(await pause.onRetry(retryEvent(1, "provider.internal")), false)
-  const afterTransient = retryEvent(2)
+  assert.equal(await pause.onRetry(retryEvent(2, "provider.internal")), false)
+  const afterTransient = retryEvent(3)
   assert.equal(await pause.onRetry(afterTransient), true)
   assert.deepEqual(afterTransient.decision, { retry: true, delay: 0 })
-  const third = retryEvent(3)
+  const third = retryEvent(4)
   assert.equal(await pause.onRetry(third), true)
   assert.deepEqual(third.decision, { retry: false })
 })
@@ -628,7 +629,7 @@ test("refusal retry pauses and switches even when usage endpoint immediately rep
   const pause = await env.start()
   active.push(pause)
 
-  const first = { sessionID: "s1", attempt: 1, model: { providerID: "openai", id: "m" }, error: { type: "provider.chatgpt-limit" }, decision: { retry: false, delay: 0 } }
+  const first = { sessionID: "s1", attempt: 2, model: { providerID: "openai", id: "m" }, error: { type: "provider.chatgpt-limit" }, decision: { retry: false, delay: 0 } }
   assert.equal(await pause.onRetry(first), true)
   assert.deepEqual(first.decision, { retry: true, delay: 0 })
 
@@ -644,7 +645,7 @@ test("refusal retry pauses and switches even when usage endpoint immediately rep
   await held
   assert.equal(req.baseURL, "http://127.0.0.1:1/v1")
 
-  const switched = { sessionID: "s1", attempt: 2, model: { providerID: "openai", id: "m" }, error: { type: "provider.transport" }, decision: { retry: false, delay: 0 } }
+  const switched = { sessionID: "s1", attempt: 3, model: { providerID: "openai", id: "m" }, error: { type: "provider.transport" }, decision: { retry: false, delay: 0 } }
   assert.equal(await pause.onRetry(switched), true)
   assert.deepEqual(switched.decision, { retry: true, delay: 0 })
   assert.equal(env.moved.length, 1)
@@ -1057,7 +1058,7 @@ const until = async (test, ms = 1500) => {
 }
 const unknown = () => ({ state: "unknown", reached: null, hasCredits: null, checkedAt: null })
 const creditModel = { providerID: "openuncensored", id: "kimi-k3.1-pro-uncensored" }
-const creditRefusal = (sessionID, attempt = 1, model = creditModel) => ({
+const creditRefusal = (sessionID, attempt = 2, model = creditModel) => ({
   sessionID, model, agent: "build", kind: "primary", attempt,
   error: { type: "provider.quota", message: "Insufficient credits" }, decision: { retry: false, delay: 0 },
 })
@@ -1198,7 +1199,7 @@ test("a probe on one credit provider leaves another provider's hold and waiting 
   env.reply("f1", "wait")
   await held
 
-  await pause.onRetry(creditRefusal("other", 1, second))
+  await pause.onRetry(creditRefusal("other", 2, second))
   // Store a waiting chat on the second provider too.
   await env.storage.set(`${PAUSE}other`, { state: "waiting", provider: "deepseek", model: second.id, project: "proj-1", since: 1, resetAt: null, sessions: ["other"] })
   await env.storage.set(`${CHOICE}proj-1:deepseek`, { answer: "wait", model: second.id, target: null, until: Date.now() + 600000, at: 5 })
@@ -1537,4 +1538,662 @@ test("credits accepted for two limits of one provider keep their own expiry", as
   assert.equal((await ask("s2", "five-hour", "credits")).asked, true)
   await new Promise((resolve) => setTimeout(resolve, 600))
   assert.deepEqual(await ask("s2", "weekly", "credits"), { asked: false, sent: true }, "the newer expiry must not erase the older approval")
+})
+
+test("OpenScale placement reserves launch slots, releases streams, and keeps projects pinned", { timeout: 5000 }, async () => {
+  const { ctx, storage, hooks, addSession } = harness()
+  const home = "openscale-plan", other = "openscale-plan-2", id = "deepseek/deepseek-v4.1-flash"
+  const ref = (providerID) => ({ providerID, id, variant: "low" })
+  const project = addSession("placement-project", { model: ref(home) })
+  const locked = addSession("placement-locked", { model: ref(home) })
+  const nested = addSession("placement-nested", { parentID: project.id, model: ref(other) })
+  const workers = [{ id: "general", mode: "subagent" }]
+  await storage.set(`unbound.fallback.project:${project.id}`, { projectAgents: { general: `${other}/${id}` } })
+  await storage.set(`unbound.fallback.project:${locked.id}`, { projectAgents: { general: "off" } })
+  ctx.options = { placeOpenScaleWorkers: true }
+  ctx.tool = { hook: ctx.session.hook }
+  ctx.agent = { list: async () => ({ data: workers }) }
+  ctx.model = { list: async () => ({ data: [ref(home), { ...ref(other), variants: [{ id: "low" }] }] }) }
+  let providerReads = 0
+  ctx.provider = { get: async ({ providerID }) => {
+    providerReads++
+    return { data: { settings: { apiKey: `sk-openscale-plan-${providerID}` } } }
+  } }
+  ctx.rpc.register = async () => ({ events: { emit: async () => {} } })
+  active.push({ stop: await fallbackPlugin.setup(ctx) })
+
+  let next = 0
+  const dispatch = async (sessionID, input = {}) => {
+    const event = { tool: "subagent", id: `call-${++next}`, sessionID, input: { agent: "general", ...input } }
+    await hooks.get("execute.before")?.(event)
+    return event.input.model
+  }
+  const start = async (providerID) => {
+    const scope = { sessionID: `capacity-${++next}`, model: ref(providerID), kind: "primary" }
+    const request = new Request("https://api.openscale.so/v1/chat/completions", { method: "POST" })
+    const event = { ...scope, request }
+    await hooks.get(`http.request:${providerID}`)?.(event)
+    const response = { ...event, response: new Response("fixture") }
+    await hooks.get(`http.response:${providerID}`)?.(response)
+    return () => response.response.bodyUsed ? undefined : response.response.text()
+  }
+  // A project keeps its home while the home has space, without reading the backup's credentials or meter.
+  assert.equal(await dispatch(project.id), undefined)
+  assert.equal(providerReads, 0)
+  const live = []
+  for (let i = 0; i < 15; i++) live.push(await start(home))
+  for (let i = 0; i < 15; i++) live.push(await start(other))
+  try {
+    // Two simultaneous starts can't both take the spare slot on the second account.
+    const found = await Promise.all([dispatch(project.id), dispatch(project.id)])
+    assert.deepEqual(found.sort(), [`${other}/${id}`, undefined], "an unqualified backup uses its configured default effort")
+    assert.equal(await dispatch(locked.id), undefined)
+    assert.equal(await dispatch(project.id, { sessionID: "old-child" }), undefined)
+    assert.equal(await dispatch(project.id, { model: "chosen/model" }), "chosen/model")
+    assert.equal(await dispatch(nested.id), undefined, "a nested worker already on plan 2 never goes to plan 1")
+    await Promise.all([live[0](), live[1](), live[15]()])
+    assert.equal(await dispatch(project.id), undefined, "closed responses make a home slot available while the backup also has room")
+    let backupChecks = 0
+    ctx.provider.get = () => { backupChecks++; return new Promise(() => {}) }
+    assert.equal(await dispatch(project.id), undefined, "a hung backup lookup falls back to the ordinary home launch")
+    assert.equal(backupChecks, 2, "the timeout case was actually eligible to check the backup")
+  } finally {
+    for (const finish of live) await finish()
+  }
+})
+
+test("OpenScale placement uses each plan's own agent limit", { timeout: 5000 }, async () => {
+  const home = "openscale-plan", other = "openscale-plan-2", id = "deepseek/deepseek-v4.1-flash"
+  const ref = (providerID) => ({ providerID, id, variant: "low" })
+  const { ctx, storage, hooks, addSession } = harness({
+    planAgents: { agents: { [home]: 16, [other]: 8 }, default: 16 },
+  })
+  const project = addSession("limit-project", { model: ref(home) })
+  const workers = [{ id: "general", mode: "subagent" }]
+  await storage.set(`unbound.fallback.project:${project.id}`, { projectAgents: { general: `${other}/${id}` } })
+  ctx.options = { placeOpenScaleWorkers: true }
+  ctx.tool = { hook: ctx.session.hook }
+  ctx.agent = { list: async () => ({ data: workers }) }
+  ctx.model = { list: async () => ({ data: [ref(home), { ...ref(other), variants: [{ id: "low" }] }] }) }
+  ctx.provider = { get: async ({ providerID }) => ({ data: { settings: { apiKey: `sk-openscale-plan-${providerID}` } } }) }
+  ctx.rpc.register = async () => ({ events: { emit: async () => {} } })
+  active.push({ stop: await fallbackPlugin.setup(ctx) })
+  let next = 0
+  const dispatch = async () => {
+    const event = { tool: "subagent", id: `limit-call-${++next}`, sessionID: project.id, input: { agent: "general" } }
+    await hooks.get("execute.before")?.(event)
+    await hooks.get("execute.after")?.({ ...event, status: "error" })
+    return event.input.model
+  }
+  const start = async (providerID) => {
+    const event = { kind: "primary", sessionID: `limit-${++next}`, model: ref(providerID),
+      request: new Request("https://api.openscale.so/v1/chat/completions", { method: "POST" }) }
+    await hooks.get(`http.request:${providerID}`)?.(event)
+    const response = { ...event, response: new Response("fixture") }
+    await hooks.get(`http.response:${providerID}`)?.(response)
+    return () => response.response.bodyUsed ? undefined : response.response.text()
+  }
+  const live = []
+  try {
+    for (let i = 0; i < 8; i++) live.push(await start(home))
+    assert.equal(await dispatch(), undefined, "home still has room at 8 of 16")
+    for (let i = 0; i < 8; i++) live.push(await start(home))
+    for (let i = 0; i < 7; i++) live.push(await start(other))
+    assert.equal(await dispatch(), `${other}/${id}`, "a full home spills when the backup is under its own 8")
+    live.push(await start(other))
+    assert.equal(await dispatch(), undefined, "the backup is full at its own 8 even though home allows 16")
+    await live[16]()
+    assert.equal(await dispatch(), `${other}/${id}`, "a freed backup slot takes a new worker again")
+  } finally {
+    for (const finish of live) await finish()
+  }
+})
+
+test("OpenScale placement shares reservations across separately loaded folders and releases them on finish", async () => {
+  const home = { providerID: "openscale-plan", id: "deepseek/deepseek-v4.1-flash" }
+  const backup = { ...home, providerID: "openscale-plan-2" }
+  const option = `${backup.providerID}/${backup.id}`
+  const candidate = async () => ({ home, backup, inherited: home, usable: async () => true })
+  async function load(suffix) {
+    const { setupWorkerPlacement } = await import(`./worker-placement.mjs?${suffix}`)
+    const { ctx, hooks } = harness()
+    ctx.tool = { hook: ctx.session.hook }
+    const quiet = (name, run) => async (event) => { try { await run(event) } catch {} }
+    active.push({ stop: await setupWorkerPlacement(ctx, { candidate, quietly: quiet }) })
+    return hooks
+  }
+  const a = await load("placement-folder-a"), b = await load("placement-folder-b")
+  let next = 0
+  async function launch(hooks) {
+    const event = { tool: "subagent", sessionID: "parent", id: `launch-${++next}`, input: { agent: "general" } }
+    await hooks.get("execute.before")(event)
+    return event
+  }
+  async function request(hooks, model, sessionID = "hold", body = new Response("fixture")) {
+    const event = { kind: "primary", sessionID, model,
+      request: new Request("https://api.openscale.so/v1/chat/completions", { method: "POST" }) }
+    await hooks.get(`http.request:${model.providerID}`)(event)
+    const output = { ...event, response: body }
+    await hooks.get(`http.response:${model.providerID}`)(output)
+    return output.response
+  }
+  const holds = []
+  for (let i = 0; i < 15; i++) holds.push(await request(a, home))
+  holds.push(await request(a, { ...home, id: "another-plan-model" }))
+  for (let i = 0; i < 15; i++) holds.push(await request(b, backup))
+  try {
+    const first = await launch(b)
+    assert.equal(first.input.model, option, "pressure in folder A spills a new worker in folder B")
+    assert.equal((await launch(a)).input.model, undefined, "a launch in A cannot take B's reserved slot")
+    await b.get("execute.after")({ ...first, status: "error" })
+
+    const nextWorker = await launch(a)
+    assert.equal(nextWorker.input.model, option, "a failed launch gives back its reservation")
+    await a.get("execute.after")({ ...nextWorker, status: "completed", result: { metadata: { sessionID: "slow-child" } } })
+    const slow = await request(b, backup, "slow-child")
+    await slow.text()
+
+    const fastWorker = await launch(b)
+    assert.equal(fastWorker.input.model, option, "a finished request gives back the child's slot")
+    await (await request(a, backup, "fast-child")).text()
+    await b.get("execute.after")({ ...fastWorker, status: "completed", result: { metadata: { sessionID: "fast-child" } } })
+    const afterFast = await launch(a)
+    assert.equal(afterFast.input.model, option, "a child that finished before the tool returned leaves no reservation")
+    await a.get("execute.after")({ ...afterFast, status: "error" })
+
+    const locked = new Response("already locked")
+    const reader = locked.body.getReader()
+    try {
+      assert.equal(await request(a, backup, "locked-response", locked), locked)
+      assert.equal((await launch(b)).input.model, option, "an unwrappable response must not leave an in-flight slot")
+    } finally {
+      await reader.cancel()
+    }
+  } finally {
+    await Promise.all(holds.map((response) => response.text()))
+  }
+})
+
+test("OpenScale placement honors configured effort and refuses an unusable backup", async () => {
+  const home = "openscale-plan", other = "openscale-plan-2", id = "deepseek/deepseek-v4.1-flash"
+  let blocked = false
+  const { ctx, storage, hooks, addSession } = harness({
+    reading: ({ provider }) => ({ reached: blocked && provider === other, checkedAt: Date.now() }),
+  })
+  const worker = { id: "general", mode: "subagent" }
+  const project = addSession("eligibility-project", { model: { providerID: home, id, variant: "low" } })
+  const ref = { providerID: other, id, variants: [{ id: "high" }, { id: "low" }] }
+  await storage.set(`unbound.fallback.project:${project.id}`, { projectAgents: { general: `${other}/${id}#high` } })
+  ctx.options = { placeOpenScaleWorkers: true }
+  ctx.tool = { hook: ctx.session.hook }
+  ctx.agent = { list: async () => ({ data: [worker] }) }
+  let models = [ref]
+  ctx.model = { list: async () => ({ data: models }) }
+  let keys = { [home]: "sk-openscale-plan-home", [other]: "sk-openscale-plan-other" }
+  ctx.provider = { get: async ({ providerID }) => ({ data: { settings: { apiKey: keys[providerID] } } }) }
+  ctx.rpc.register = async () => ({ events: { emit: async () => {} } })
+  const { default: isolatedPlugin } = await import("./index.mjs?placement-eligibility")
+  active.push({ stop: await isolatedPlugin.setup(ctx) })
+
+  for (let i = 0; i < 16; i++) {
+    await hooks.get(`http.request:${home}`)({ kind: "primary", sessionID: `hold-${i}`, model: project.model,
+      request: new Request("https://api.openscale.so/v1/chat/completions", { method: "POST" }) })
+  }
+  let next = 0
+  const expect = async (model, detail, explicit, parent = project.id) => {
+    const event = { tool: "subagent", sessionID: parent, id: `eligibility-${++next}`, input: { agent: worker.id, ...(explicit ? { model: explicit } : {}) } }
+    await hooks.get("execute.before")(event)
+    assert.equal(event.input.model, model, detail)
+    await hooks.get("execute.after")({ ...event, status: "error" })
+  }
+
+  await expect(`${other}/${id}#high`, "the alternate uses the project's explicit effort, not the home effort")
+  const explicit = `${home}/${id}#low`
+  await expect(`${other}/${id}#low`, "an explicit plan 1 model is eligible and keeps its effort", explicit)
+  const pinned = addSession("pinned-to-backup", { model: { providerID: other, id } })
+  await expect(explicit, "an explicit launch in a plan 2 project is not rewritten", explicit, pinned.id)
+  await storage.remove(`unbound.fallback.project:${project.id}`)
+  models = [{ ...ref, variants: [{ id: "high" }, { id: "low" }] }]
+  await expect(`${other}/${id}#low`, "without a project override, keep the explicit worker effort", explicit)
+  await storage.set(`unbound.fallback.project:${project.id}`, { projectAgents: { general: `${other}/${id}#high` } })
+  models = []
+  await expect(undefined, "missing backup is not routed")
+  models = [{ ...ref, enabled: false }]
+  await expect(undefined, "disabled backup is not routed")
+  models = [{ ...ref, variants: [{ id: "low" }] }]
+  await expect(undefined, "unavailable effort is not routed")
+  models = [ref]
+  keys[other] = "fixture-pay-as-you-go"
+  await expect(undefined, "the backup must be a plan key")
+  keys[other] = keys[home]
+  await expect(undefined, "the same key is not a second plan")
+  keys[other] = "sk-openscale-plan-other"
+  blocked = true
+  await expect(undefined, "a blocked allowance is not routed")
+  blocked = false
+  const backupSession = addSession("boot-failed", { agent: worker.id, model: ref })
+  await hooks.get("retry")({ sessionID: backupSession.id, agent: worker.id, model: ref,
+    error: { type: "provider.auth", message: "bad fixture key" }, attempt: 2, decision: { retry: false } })
+  await expect(undefined, "a resting backup is not routed")
+})
+
+const homePlan = "openscale-plan", secondPlan = "openscale-plan-2"
+const placementModel = "deepseek/deepseek-v4.1-flash"
+const onPlan = (providerID) => ({ providerID, id: placementModel, variant: "low" })
+let reviewInstance = 0
+
+async function placementReview({ workerModel, rootModel = onPlan(homePlan) } = {}) {
+  const { ctx, hooks, addSession, sessions } = harness()
+  const root = addSession("review-root", { model: rootModel })
+  const switches = []
+  ctx.options = { placeOpenScaleWorkers: true, waitForOpenScaleCapacity: true }
+  ctx.tool = { hook: ctx.session.hook }
+  ctx.agent = { list: async () => ({ data: [{ id: "general", mode: "subagent", model: workerModel }] }) }
+  ctx.model = { list: async () => ({ data: [onPlan(homePlan), onPlan(secondPlan), { providerID: "paid", id: "m" }].map(
+    (model) => ({ ...model, variants: [{ id: "low" }] })) }) }
+  ctx.provider = { get: async ({ providerID }) => ({ data: { settings: { apiKey: `sk-openscale-plan-${providerID}` } } }) }
+  const bus = new EventEmitter()
+  ctx.event.subscribe = ({ types, signal }) => {
+    const events = on(bus, "event", { signal })
+    return { async *[Symbol.asyncIterator]() {
+      try {
+        for await (const [event] of events) if (types.includes(event.type)) yield event
+      } catch (error) { if (!signal.aborted) throw error }
+    } }
+  }
+  ctx.session.switchModel = async ({ sessionID, model }) => {
+    switches.push({ sessionID, model })
+    const session = sessions.get(sessionID), previous = session.model
+    session.model = model
+    bus.emit("event", { type: "session.model.selected", created: Date.now(), data: { sessionID, previous, model } })
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+  let rpc
+  ctx.rpc.register = async (_, handlers) => { rpc = handlers; return { events: { emit: async () => {} } } }
+  const { default: isolatedPlugin } = await import(`./index.mjs?placement-review-${++reviewInstance}`)
+  active.push({ stop: await isolatedPlugin.setup(ctx) })
+  let sequence = 0
+  const dispatch = async (input = {}, parent = root) => {
+    const event = { tool: "subagent", sessionID: parent.id, id: `review-tool-${++sequence}`, input: { agent: "general", ...input } }
+    await hooks.get("execute.before")(event)
+    return event
+  }
+  const send = async (sessionID, { providerID = homePlan, kind = "primary" } = {}) => {
+    const request = new Request("https://api.openscale.so/v1/chat/completions", { method: "POST" })
+    const event = { sessionID, request, kind, model: onPlan(providerID) }
+    await hooks.get("model.request")?.({ ...event, baseURL: "https://api.openscale.so/v1" })
+    await hooks.get(`http.request:${providerID}`)(event)
+    return async () => {
+      const output = { ...event, response: new Response("fixture") }
+      await hooks.get(`http.response:${providerID}`)(output)
+      return output.response
+    }
+  }
+  const fill = () => Promise.all(Array.from({ length: 16 }, (_, i) => send(`review-pressure-${i}`)))
+  const place = async () => {
+    await fill()
+    const launch = await dispatch({ model: `${homePlan}/${placementModel}#low` })
+    assert.equal(launch.input.model, `${secondPlan}/${placementModel}#low`)
+    const child = addSession(`review-child-${sequence}`, { parentID: root.id, agent: "general", model: onPlan(secondPlan) })
+    await hooks.get("execute.after")({ ...launch, status: "completed", result: { metadata: { sessionID: child.id } } })
+    return child
+  }
+  const busy = async (session, code = "plan_slots_busy", status = 429) => {
+    const event = { sessionID: session.id, agent: "general", model: session.model ?? workerModel, attempt: 4, decision: { retry: true, delay: 200 },
+      error: { type: "provider.rate-limit", status, response: { body: JSON.stringify({ error: { code } }) } } }
+    await hooks.get("retry")(event)
+    return event.decision.delay
+  }
+  return { ctx, hooks, root, addSession, rpc, switches, dispatch, send, fill, place, busy }
+}
+
+test("placement review: a repeated plan-one model keeps a placed child on plan two even when disabled", async () => {
+  const { root, addSession, rpc, dispatch, place } = await placementReview()
+  const child = await place()
+  const prior = `${homePlan}/${placementModel}#low`, actual = `${secondPlan}/${placementModel}#low`
+  assert.equal((await dispatch({ sessionID: child.id, model: prior })).input.model, actual)
+  await rpc.updateFallbacks({ settings: { placeOpenScaleWorkers: false } })
+  assert.equal((await dispatch({ sessionID: child.id, model: prior })).input.model, actual)
+  for (const model of [`${homePlan}/different`, "paid/m"]) {
+    assert.equal((await dispatch({ sessionID: child.id, model })).input.model, model)
+  }
+  const native = addSession("review-not-placed", { parentID: root.id, model: onPlan(secondPlan) })
+  assert.equal((await dispatch({ sessionID: native.id, model: prior })).input.model, prior)
+})
+
+test("placement review: a different main provider can launch a worker configured for plan one", async () => {
+  const { fill, dispatch } = await placementReview({ workerModel: onPlan(homePlan), rootModel: { providerID: "paid", id: "m" } })
+  await fill()
+  assert.equal((await dispatch()).input.model, `${secondPlan}/${placementModel}#low`)
+})
+
+test("placement review: repeated pre-header failures do not fill the plan", async () => {
+  const { send, dispatch } = await placementReview()
+  for (let i = 0; i < 16; i++) await send(`failed-${i % 2}`)
+  assert.equal((await dispatch()).input.model, undefined)
+})
+
+test("placement review: a primary request on a different provider also retires its pre-header plan attempt", async () => {
+  const { hooks, send, dispatch } = await placementReview()
+  for (let i = 0; i < 15; i++) await send(`other-${i}`)
+  await send("moved")
+  await hooks.get("model.request")?.({ kind: "primary", sessionID: "moved", model: { providerID: "paid", id: "m" },
+    baseURL: "https://example.invalid" })
+  assert.equal((await dispatch()).input.model, undefined)
+})
+
+test("placement review: a retry leaves a responding stream and a different request kind counted", async () => {
+  const { send, dispatch } = await placementReview()
+  for (let i = 0; i < 13; i++) await send(`other-${i}`)
+  const stream = await (await send("multi"))()
+  await send("multi", { kind: "compaction" })
+  await send("multi")
+  try {
+    assert.equal((await dispatch()).input.model, `${secondPlan}/${placementModel}#low`)
+  } finally { await stream.text() }
+})
+
+test("placement review: a worker without a paired fallback keeps ordinary slot refusal handling", async () => {
+  const { root, addSession, rpc, switches, busy } = await placementReview()
+  await rpc.updateFallbacks({ settings: { fallback: "paid/m" } })
+  const worker = addSession("review-unpaired", { parentID: root.id, agent: "general", model: onPlan(secondPlan) })
+  assert.equal(await busy(worker), 0)
+  assert.equal(switches.at(-1)?.model.providerID, "paid")
+})
+
+test("placement review: an unrelated worker's slot refusal does not move a placed worker on its next prompt", async () => {
+  const { root, hooks, addSession, rpc, switches, busy, place } = await placementReview()
+  const placed = await place()
+  await rpc.updateFallbacks({ settings: { fallback: "paid/m" } })
+  const worker = addSession("review-unpaired", { parentID: root.id, agent: "general", model: onPlan(secondPlan) })
+  assert.equal(await busy(worker), 0)
+  await hooks.get("prompt")({ sessionID: placed.id })
+  assert.deepEqual(switches.map((event) => event.sessionID), [worker.id])
+  const failed = addSession("review-real-provider-failure", { parentID: root.id, agent: "general", model: onPlan(secondPlan) })
+  await hooks.get("retry")({ sessionID: failed.id, agent: "general", model: failed.model, attempt: 4,
+    decision: { retry: false }, error: { type: "provider.auth" } })
+  await hooks.get("prompt")({ sessionID: placed.id })
+  assert.deepEqual(switches.map((event) => event.sessionID), [worker.id, failed.id, placed.id], "a real provider failure still uses the ordinary fallback")
+})
+
+test("placement review: the off switch keeps wait for placed workers but not new paired workers", async () => {
+  const { root, addSession, rpc, busy, switches, place } = await placementReview()
+  const placed = await place()
+  await rpc.updateFallbacks({ settings: { fallback: `${homePlan}/${placementModel}` } })
+  const old = addSession("review-paired-on", { parentID: root.id, agent: "general", model: onPlan(secondPlan) })
+  assert.ok(await busy(old) >= 5000, "paired worker waits when enabled")
+  await rpc.updateFallbacks({ settings: { placeOpenScaleWorkers: false } })
+  assert.ok(await busy(placed) >= 5000, "already placed worker still waits")
+  const fresh = addSession("review-paired-off", { parentID: root.id, agent: "general", model: onPlan(secondPlan) })
+  assert.equal(await busy(fresh), 0)
+  assert.equal(switches.at(-1)?.model.providerID, homePlan)
+  assert.ok(await busy(fresh, "model_at_capacity", 200) >= 5000, "legacy capacity wait is unchanged")
+})
+
+test("placement review: an early provider refusal waits for the real child ID, not just a matching parent", async () => {
+  const { root, hooks, addSession, rpc, fill, dispatch, busy } = await placementReview()
+  await rpc.updateFallbacks({ settings: { fallback: "paid/m" } })
+  await fill()
+  const launch = await dispatch()
+  assert.equal(launch.input.model, `${secondPlan}/${placementModel}#low`)
+  const worker = (id) => addSession(id, { parentID: root.id, agent: "general", model: onPlan(secondPlan) })
+  const child = worker("review-early-child"), twin = worker("review-early-unplaced")
+  const refused = busy(child), unplaced = busy(twin)
+  await new Promise((resolve) => setImmediate(resolve))
+  await hooks.get("execute.after")({ ...launch, status: "completed", result: { metadata: { sessionID: child.id } } })
+  assert.ok(await refused >= 5000, "the actual placed child stays on plan 2")
+  assert.equal(await unplaced, 0, "a different child with the same parent and model is not placed")
+})
+
+test("placement review: expired capacity reservations do not erase provenance of a slow launch", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() })
+  const { root, hooks, addSession, fill, dispatch } = await placementReview()
+  await fill()
+  const launch = await dispatch()
+  assert.equal(launch.input.model, `${secondPlan}/${placementModel}#low`)
+  t.mock.timers.tick(31_000)
+  await dispatch({}, addSession("sweep-expired", { model: onPlan(homePlan) }))
+  const child = addSession("review-slow-child", { parentID: root.id, agent: "general", model: onPlan(secondPlan) })
+  await hooks.get("execute.after")({ ...launch, status: "completed", result: { metadata: { sessionID: child.id } } })
+  const followup = await dispatch({ sessionID: child.id, model: `${homePlan}/${placementModel}#low` })
+  assert.equal(followup.input.model, `${secondPlan}/${placementModel}#low`)
+})
+
+test("placement review: a slow initial lookup cannot delay home admission or mutate it later", async () => {
+  const { ctx, fill, dispatch } = await placementReview()
+  await fill()
+  const original = ctx.storage.get
+  let release
+  const held = new Promise((resolve) => { release = resolve })
+  ctx.storage.get = async (key) => { await held; return original(key) }
+  const launch = dispatch()
+  let timer
+  try {
+    const event = await Promise.race([launch, new Promise((resolve) => { timer = setTimeout(resolve, 650, null) })])
+    assert.ok(event, "the whole launch must finish well before a hung initial lookup")
+    assert.equal(event.input.model, undefined)
+    release()
+    await new Promise((resolve) => setImmediate(resolve))
+    assert.equal(event.input.model, undefined, "expired lookup cannot change tool input after admission")
+  } finally { clearTimeout(timer); release(); await launch }
+})
+
+for (const { home, backup, launches, spill } of [
+  { home: 15, backup: 0, launches: 2, spill: 1 },
+  { home: 0, backup: 0, launches: 20, spill: 4 },
+  { home: 15, backup: 15, launches: 4, spill: 1 },
+]) {
+  test(`final review: counts reservations during a ${home}+${launches} parallel batch with ${backup} on backup`, async () => {
+    const { send, dispatch } = await placementReview()
+    await Promise.all([
+      ...Array.from({ length: home }, (_, i) => send(`pre-home-${i}`)),
+      ...Array.from({ length: backup }, (_, i) => send(`pre-backup-${i}`, { providerID: secondPlan })),
+    ])
+    const results = await Promise.all(Array.from({ length: launches }, () => dispatch()))
+    assert.equal(results.filter(({ input }) => input.model?.startsWith(`${secondPlan}/`)).length, spill)
+  })
+}
+
+test("final review: automatic recovery keeps a placement, deliberate model changes clear it", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() })
+  const { ctx, hooks, rpc, place, dispatch } = await placementReview()
+  const child = await place()
+  await rpc.updateFallbacks({ settings: { fallback: "paid/m" } })
+  await hooks.get("retry")({ sessionID: child.id, agent: "general", model: child.model, attempt: 4,
+    decision: { retry: false }, error: { type: "provider.auth" } })
+  assert.equal(child.model.providerID, "paid")
+  t.mock.timers.tick(12 * 60_000)
+  await hooks.get("prompt")({ sessionID: child.id })
+  assert.equal(child.model.providerID, secondPlan)
+  const repeat = `${homePlan}/${placementModel}`
+  assert.equal((await dispatch({ sessionID: child.id, model: repeat })).input.model, `${secondPlan}/${placementModel}#low`)
+  await ctx.session.switchModel({ sessionID: child.id, model: { providerID: "paid", id: "m" } })
+  await ctx.session.switchModel({ sessionID: child.id, model: onPlan(secondPlan) })
+  assert.equal((await dispatch({ sessionID: child.id, model: repeat })).input.model, repeat)
+})
+
+test("final review: a plan-two project with a plan-one backup gets the ordinary retry", async () => {
+  const { root, addSession, rpc, busy } = await placementReview({ rootModel: onPlan(secondPlan) })
+  await rpc.updateProjectFallbacks({ projectSessionID: root.id, settings: { agents: { general: `${homePlan}/${placementModel}` } } })
+  const worker = addSession("reverse-pair", { parentID: root.id, agent: "general", model: onPlan(secondPlan) })
+  assert.equal(await busy(worker), 0)
+})
+
+test("final review: an ordinary settings patch does not persist the runtime placement default", async () => {
+  const { ctx, rpc } = await placementReview()
+  assert.equal((await rpc.getFallbacks()).settings.placeOpenScaleWorkers, true)
+  await rpc.updateFallbacks({ settings: { fallback: "paid/m" } })
+  assert.equal(Object.hasOwn((await ctx.storage.get("unbound.fallback.settings")).settings, "placeOpenScaleWorkers"), false)
+  await rpc.updateFallbacks({ settings: { placeOpenScaleWorkers: false } })
+  assert.equal((await ctx.storage.get("unbound.fallback.settings")).settings.placeOpenScaleWorkers, false)
+})
+
+test("final review: the paired wait follows an inherited worker model", async () => {
+  const { root, addSession, rpc, busy } = await placementReview({ workerModel: onPlan(homePlan) })
+  await rpc.updateProjectFallbacks({ projectSessionID: root.id, settings: { agents: { general: `${secondPlan}/${placementModel}` } } })
+  const worker = addSession("inherited-pair", { parentID: root.id, agent: "general" })
+  assert.ok(await busy(worker) >= 5000)
+})
+
+test("final review: an accepted spill is recorded after a slow child lookup", async () => {
+  const { ctx, hooks, root, addSession, fill, dispatch } = await placementReview()
+  await fill()
+  const launch = await dispatch()
+  const child = addSession("late-attribution", { parentID: root.id, agent: "general", model: onPlan(secondPlan) })
+  const get = ctx.session.get
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  let saved
+  const stored = new Promise((resolve) => { saved = resolve })
+  const set = ctx.storage.set
+  ctx.storage.set = async (key, value) => { await set(key, value); if (key.endsWith(`placement:${child.id}`)) saved(true) }
+  ctx.session.get = async (input) => { await gate; return get(input) }
+  const ending = hooks.get("execute.after")({ ...launch, status: "completed", result: { metadata: { sessionID: child.id } } })
+  let timer
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 315))
+    release()
+    await ending
+    const recorded = await Promise.race([stored, new Promise((resolve) => { timer = setTimeout(resolve, 350, false) })])
+    assert.equal(recorded, true)
+    assert.equal((await dispatch({ sessionID: child.id, model: `${homePlan}/${placementModel}` })).input.model, `${secondPlan}/${placementModel}#low`)
+  } finally { release(); clearTimeout(timer); await ending }
+})
+
+for (const kind of ["title", "compaction"]) {
+  test(`final review: an unanswered ${kind} is replaced by the next attempt of its kind`, async () => {
+    const { send, dispatch } = await placementReview()
+    for (let i = 0; i < 16; i++) await send(`repeated-${kind}`, { kind })
+    assert.equal((await dispatch()).input.model, undefined)
+  })
+}
+
+test("a later refusal in the same chat pauses again at stock attempt 2 and after a finished turn", async () => {
+  const settings = { fallback: "good/m", agents: {}, planLimit: "ask" }
+  const env = harness({ settings, reading: () => ({ state: "near", reached: false, hasCredits: true, checkedAt: Date.now() + 50 }) })
+  env.addSession("s1")
+  const pause = await env.start()
+  active.push(pause)
+  const refusal = (attempt) => ({ sessionID: "s1", attempt, model: { providerID: "openai", id: "m" },
+    error: { type: "provider.chatgpt-limit" }, decision: { retry: false, delay: 0 } })
+
+  // First failure of one turn is attempt 2. A later turn starts at attempt 2 again.
+  const first = refusal(2)
+  assert.equal(await pause.onRetry(first), true)
+  assert.deepEqual(first.decision, { retry: true, delay: 0 })
+  const req = { sessionID: "s1", kind: "primary", model: { providerID: "openai", id: "m" } }
+  const held = env.hooks.get("model.request")(req)
+  assert.equal(await until(() => env.forms.size === 1), true)
+  env.reply("f1", "wait")
+  await held
+  const second = refusal(2)
+  assert.equal(await pause.onRetry(second), true)
+  assert.deepEqual(second.decision, { retry: true, delay: 0 }, "a new failure chain asks again")
+
+  // After a successful step the retry guard is clear even if the next failure reports a later attempt.
+  env.emit("session.step.started", { assistantMessageID: "ok", sessionID: "s1", model: { providerID: "good", id: "m" } })
+  env.emit("session.step.ended", { assistantMessageID: "ok", sessionID: "s1" })
+  const third = refusal(3)
+  assert.equal(await pause.onRetry(third), true)
+  assert.deepEqual(third.decision, { retry: true, delay: 0 })
+})
+
+test("an empty credit wallet does not pause a request before the provider refuses", async () => {
+  const env = harness({ reading: () => ({ state: "reached", reached: true, hasCredits: null, checkedAt: Date.now() + 1000, credits: { left: 0 } }) })
+  env.addSession("s1")
+  const pause = await env.start()
+  active.push(pause)
+  const req = { sessionID: "s1", kind: "primary", model: { providerID: "openuncensored", id: "m" } }
+  const hook = env.hooks.get("model.request")(req)
+  const result = await Promise.race([hook.then(() => "done"), new Promise((resolve) => setTimeout(resolve, 60, "held"))])
+  assert.equal(result, "done", "a wallet balance alone never holds a request")
+  assert.equal(req.baseURL, undefined)
+  assert.equal(env.forms.size, 0)
+})
+
+test("an empty wallet timestamp does not end an existing credit hold; a refill does", async () => {
+  let reading = unknown()
+  const env = harness({ reading: () => reading })
+  env.addSession("root")
+  const pause = await env.start()
+  active.push(pause)
+  await pause.onRetry(creditRefusal("root"))
+  const req = { sessionID: "root", kind: "primary", model: creditModel }
+  const held = env.hooks.get("model.request")(req)
+  assert.equal(await until(() => env.forms.size === 1), true)
+  env.reply("f1", "wait")
+  await held
+  // A newer empty-wallet reading must not clear the refusal hold.
+  reading = { state: "ok", reached: false, hasCredits: null, checkedAt: Date.now() + 100000, credits: { left: 0 } }
+  assert.equal((await pause.limitOf(creditModel)).reached, true)
+  // A positive refill still ends it.
+  reading = { state: "ok", reached: false, hasCredits: null, checkedAt: Date.now() + 100001, credits: { left: 4 } }
+  assert.equal((await pause.limitOf(creditModel)).reached, false)
+})
+
+test("a cold plan lookup uses the known 16 default at once and learns in the background", { timeout: 5000 }, async () => {
+  const home = "openscale-plan", other = "openscale-plan-2", id = "deepseek/deepseek-v4.1-flash"
+  const ref = (providerID) => ({ providerID, id, variant: "low" })
+  let release
+  const slow = new Promise((resolve) => { release = resolve })
+  const { ctx, storage, hooks, addSession } = harness({ planAgents: () => slow })
+  const project = addSession("cold-placement", { model: ref(home) })
+  const workers = [{ id: "general", mode: "subagent" }]
+  await storage.set(`unbound.fallback.project:${project.id}`, { projectAgents: { general: `${other}/${id}` } })
+  ctx.options = { placeOpenScaleWorkers: true }
+  ctx.tool = { hook: ctx.session.hook }
+  ctx.agent = { list: async () => ({ data: workers }) }
+  ctx.model = { list: async () => ({ data: [ref(home), { ...ref(other), variants: [{ id: "low" }] }] }) }
+  ctx.provider = { get: async ({ providerID }) => ({ data: { settings: { apiKey: `sk-openscale-plan-${providerID}` } } }) }
+  ctx.rpc.register = async () => ({ events: { emit: async () => {} } })
+  active.push({ stop: await fallbackPlugin.setup(ctx) })
+  let next = 0
+  const start = async (providerID) => {
+    const event = { kind: "primary", sessionID: `cold-${++next}`, model: ref(providerID),
+      request: new Request("https://api.openscale.so/v1/chat/completions", { method: "POST" }) }
+    await hooks.get(`http.request:${providerID}`)?.(event)
+    const response = { ...event, response: new Response("fixture") }
+    await hooks.get(`http.response:${providerID}`)?.(response)
+    return () => response.response.bodyUsed ? undefined : response.response.text()
+  }
+  const live = []
+  try {
+    for (let i = 0; i < 16; i++) live.push(await start(home))
+    const event = { tool: "subagent", id: "cold-launch", sessionID: project.id, input: { agent: "general" } }
+    const at = Date.now()
+    await hooks.get("execute.before")?.(event)
+    assert.equal(event.input.model, `${other}/${id}`, "first worker spills immediately when home has its known 16")
+    assert.ok(Date.now() - at < 240, "the cold plan lookup did not wait for placement budget")
+    release({ agents: { [home]: 16, [other]: 4 }, default: 16 })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  } finally {
+    release?.({ agents: {}, default: 16 })
+    for (const finish of live) await finish()
+  }
+})
+
+
+test("after a restart an empty wallet does not clear a saved wait; a positive balance or a successful turn does", async () => {
+  let reading = { state: "ok", reached: false, hasCredits: null, checkedAt: Date.now() + 1, credits: { left: 0 } }
+  const env = harness({ reading: () => reading })
+  env.addSession("root", { time: { updated: 50, idle: 50 } })
+  const pause = await env.start()
+  active.push(pause)
+  await env.storage.set(`${PAUSE}root`, { state: "waiting", provider: "openuncensored", model: creditModel.id, project: "proj-1", since: 100, resetAt: null, credit: true, sessions: ["root"] })
+  await env.storage.set(`${CHOICE}proj-1:openuncensored`, { answer: "wait", model: creditModel.id, target: null, until: Date.now() + 86400_000, at: 100, credit: true })
+  await env.runCheck()
+  assert.ok(await env.storage.get(`${PAUSE}root`), "empty wallet did not end the saved wait")
+  assert.equal((await env.storage.get(`${CHOICE}proj-1:openuncensored`))?.answer, "wait")
+  assert.deepEqual(env.wakes, [])
+  reading = { state: "ok", reached: false, hasCredits: null, checkedAt: Date.now() + 2, credits: { left: 0 } }
+  success(env, "root")
+  assert.equal(await until(async () => (await env.storage.get(`${PAUSE}root`)) === undefined), true, "a successful turn ends it")
+  assert.equal(await env.storage.get(`${CHOICE}proj-1:openuncensored`), undefined)
+  // A positive refill also ends a saved wait, without a successful turn.
+  await env.storage.set(`${PAUSE}root`, { state: "waiting", provider: "openuncensored", model: creditModel.id, project: "proj-1", since: 200, resetAt: null, credit: true, sessions: ["root"] })
+  await env.storage.set(`${CHOICE}proj-1:openuncensored`, { answer: "wait", model: creditModel.id, target: null, until: Date.now() + 86400_000, at: 200, credit: true })
+  reading = { state: "ok", reached: false, hasCredits: null, checkedAt: Date.now() + 3, credits: { left: 3 } }
+  await env.runCheck()
+  assert.equal(await env.storage.get(`${PAUSE}root`), undefined, "positive balance ends the saved wait")
+  assert.equal(await env.storage.get(`${CHOICE}proj-1:openuncensored`), undefined)
 })

@@ -235,6 +235,33 @@ extension OCJSONDocument {
         return result
     }
 
+    /// Replace only one string member in an array, keeping every other byte and comment in place.
+    func replacingString(_ replacement: String, at index: Int, in path: [String]) throws -> Data {
+        guard let node = try arrayNode(path), case .array(var list) = node.value,
+              list.indices.contains(index), case .string = list[index] else { throw Self.invalid }
+        var result = bytes
+        result.replaceSubrange(node.fields[index].value.range, with: try OCValue.string(replacement).json().utf8)
+        list[index] = .string(replacement)
+        try verify(result, path: path, values: list)
+        return result
+    }
+
+    /// Replace only the package string inside an object array member, keeping its options and comments.
+    func replacingPackage(_ replacement: String, at index: Int, in path: [String]) throws -> Data {
+        guard let node = try arrayNode(path), case .array(var list) = node.value,
+              list.indices.contains(index), case .object = list[index] else { throw Self.invalid }
+        let entry = node.fields[index].value
+        guard case .object = entry.value, let field = entry.fields.first(where: { $0.key == "package" }),
+              case .string = field.value.value else { throw Self.invalid }
+        var result = bytes
+        result.replaceSubrange(field.value.range, with: try OCValue.string(replacement).json().utf8)
+        var object = list[index].object
+        object["package"] = .string(replacement)
+        list[index] = .object(object)
+        try verify(result, path: path, values: list)
+        return result
+    }
+
     func containsMarked(_ item: OCValue, at path: [String], marker: String) throws -> Bool {
         try markedRange(item, at: path, marker: marker) != nil
     }

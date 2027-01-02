@@ -11,6 +11,7 @@ final class OCMacServer {
     private let executable: URL
     private let port: UInt16
     private let loginHome: URL?
+    private let isolatesProviderConfig: Bool
     private var startup: Task<OCAPI, Error>?
     private var generation: UUID?
     private var run: Run?
@@ -18,16 +19,20 @@ final class OCMacServer {
     var onFailure: ((String) -> Void)?
 
     convenience init() {
+        let profile = OCBuildProfile.current
+        let home = FileManager.default.homeDirectoryForCurrentUser
         self.init(
-            root: FileManager.default.homeDirectoryForCurrentUser
-                .appending(path: "Library/Application Support/\(OCBuildProfile.current.storageDirectory)/Personal Hub", directoryHint: .isDirectory),
+            root: profile.macOpenCodeRoot(under: home),
             executable: Bundle.main.bundleURL.appending(path: "Contents/Helpers/opencode"),
-            loginHome: OCBuildProfile.current.isPortable ? nil : FileManager.default.homeDirectoryForCurrentUser
+            loginHome: profile.isPortable || profile.usesIsolatedMacStorage ? nil : home,
+            isolatesProviderConfig: profile.usesIsolatedMacStorage
         )
     }
 
-    init(root: URL, executable: URL, port: UInt16 = 0, loginHome: URL? = nil) {
+    init(root: URL, executable: URL, port: UInt16 = 0, loginHome: URL? = nil,
+         isolatesProviderConfig: Bool = false) {
         self.loginHome = loginHome
+        self.isolatesProviderConfig = isolatesProviderConfig
         self.root = root
         self.executable = executable
         self.port = port
@@ -40,8 +45,15 @@ final class OCMacServer {
 
     /// Where OpenCode looks for programs such as Claude Code. Its installer writes to ~/.local/bin, which comes before
     /// Homebrew's folders so that an update wins over an older copy there.
-    nonisolated static func searchPath(home: URL) -> String {
-        "/usr/bin:/bin:/usr/sbin:/sbin:" + home.appending(path: ".local/bin").path + ":/opt/homebrew/bin:/usr/local/bin"
+    nonisolated static let sharedExecutableDirectories = ["/opt/homebrew/bin", "/usr/local/bin"]
+
+    nonisolated static func searchPath(home: URL, shared: [String] = sharedExecutableDirectories) -> String {
+        (["/usr/bin", "/bin", "/usr/sbin", "/sbin", home.appending(path: ".local/bin").path] + shared)
+            .joined(separator: ":")
+    }
+
+    nonisolated static func claudeConfigDirectory(under home: URL) -> String {
+        home.appending(path: ".claude").path
     }
 
     var hasOpenCodeProfile: Bool { Self.entryExists(openCodeState) }
@@ -179,6 +191,9 @@ final class OCMacServer {
         for directory in [work, stagedHome, config, profile] { try Self.privateDirectory(directory) }
         // Existing native documents and credentials remain where OpenCode saved them.
         guard !["opencode.json", "opencode.jsonc"].contains(where: { Self.entryExists(profile.appending(path: $0)) }) else {
+            // The updated app carries newer bundled archives. Move the owner's existing declarations to
+            // them, keeping their settings and choices. A config that can't be read stays untouched.
+            _ = try? OCNewWorkspace.upgradeBundledPlugins(in: profile, for: profile.path)
             return home
         }
         var settings = ["experimental": try OCNewWorkspace.experiments(fresh: isNewProfile)]
@@ -240,10 +255,10 @@ final class OCMacServer {
             throw problem
         }
         // The child retains the profile lock until it exits. The parent's pipe writer is never inherited.
-        // OpenCode owns its data in the workspace XDG directories. Installed
-        // providers (notably Claude Code) resolve user sign-in through HOME.
+        // OpenCode owns its data in the workspace XDG directories. Older
+        // non-portable builds still resolve provider sign-ins through the login home.
         let home = loginHome ?? profile
-        let environment = [
+        var environment = [
             "HOME": home.path,
             "PATH": Self.searchPath(home: home),
             "LANG": "en_US.UTF-8",
@@ -256,6 +271,9 @@ final class OCMacServer {
             // The signed app updates the bundled executable as a unit.
             "OPENCODE_DISABLE_AUTOUPDATE": "1",
         ]
+        if isolatesProviderConfig {
+            environment["CLAUDE_CONFIG_DIR"] = Self.claudeConfigDirectory(under: home)
+        }
         var argv = [executable.path, "serve", "--stdio", "--hostname", "127.0.0.1", "--port", String(port)].map { strdup($0) }
         var envp = environment.map { strdup("\($0.key)=\($0.value)") }
         defer {
@@ -290,7 +308,7 @@ final class OCMacServer {
         }
     }
 
-    private static func privateDirectory(_ path: URL, parents: Bool = false, privateOnly: Bool = false) throws {
+    static func privateDirectory(_ path: URL, parents: Bool = false, privateOnly: Bool = false) throws {
         var metadata = stat()
         if lstat(path.path, &metadata) != 0 && errno == ENOENT {
             try FileManager.default.createDirectory(at: path, withIntermediateDirectories: parents,

@@ -53,7 +53,7 @@ struct OCPermissionRule: Equatable, Sendable {
 
     /// OpenCode uses the last rule that matches, so one with the same or a wider reach replaces those before it.
     func replaces(_ earlier: Self) -> Bool {
-        (action == "*" || action == earlier.action) && (resource == "*" || resource == earlier.resource)
+        OCWildcard.covers(action, earlier.action) && OCWildcard.covers(resource, earlier.resource)
     }
 
     /// The rules that still count, each with its place in the list.

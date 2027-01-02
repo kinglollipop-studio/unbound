@@ -18,28 +18,42 @@ struct OCClaudeCode: Sendable {
     script=$(/usr/bin/curl --proto '=https' --tlsv1.2 --max-time 60 -fsSL https://claude.ai/install.sh) && exec /bin/bash -c "$script"
     """
 
-    static func onThisMac(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Self {
-        Self(state: { try await state(home: home) }, install: {
+    static func onThisMac() -> Self {
+        let profile = OCBuildProfile.current
+        let loginHome = FileManager.default.homeDirectoryForCurrentUser
+        let home = profile.usesIsolatedMacStorage ? profile.macOpenCodeHome(under: loginHome) : loginHome
+        let isolated = profile.usesIsolatedMacStorage
+        return Self(state: { try await state(home: home, isolated: isolated) }, install: {
             let bash = URL(fileURLWithPath: "/bin/bash")
-            guard try await run(bash, ["-c", installer], home: home, limit: .seconds(600)).status == 0 else {
+            let path = installerPath(home: home, isolated: isolated)
+            let result = try await run(bash, ["-c", installer], home: home, isolated: isolated,
+                                       path: path, limit: .seconds(600))
+            guard result.status == 0 else {
                 throw OCError("Claude Code’s installer didn’t finish.")
             }
         }, signIn: {
             guard let program = find(home: home) else { throw OCError("Claude Code isn’t on this Mac.") }
-            guard try await run(program, ["auth", "login", "--claudeai"], home: home, limit: .seconds(600)).status == 0 else {
+            guard try await run(program, ["auth", "login", "--claudeai"], home: home, isolated: isolated, limit: .seconds(600)).status == 0 else {
                 throw OCError("Claude Code didn’t finish signing in.")
             }
         })
     }
 
-    static func state(home: URL) async throws -> State {
+    static func installerPath(home: URL, isolated: Bool,
+                              shared: [String] = OCMacServer.sharedExecutableDirectories) -> String {
+        // The vendor installer may remove old global npm installs when it finds npm.
+        // Keep Homebrew and other shared programs out of an isolated install.
+        OCMacServer.searchPath(home: home, shared: isolated ? [] : shared)
+    }
+
+    static func state(home: URL, isolated: Bool = false) async throws -> State {
         guard let program = find(home: home) else { return .missing }
-        let version = try await run(program, ["--version"], home: home, limit: .seconds(20))
+        let version = try await run(program, ["--version"], home: home, isolated: isolated, limit: .seconds(20))
         guard version.status == 0, let current = isCurrent(version.output) else {
             throw OCError("Claude Code didn’t start.")
         }
         guard current else { return .outdated }
-        return try await run(program, ["auth", "status"], home: home, limit: .seconds(20)).status == 0 ? .ready : .signedOut
+        return try await run(program, ["auth", "status"], home: home, isolated: isolated, limit: .seconds(20)).status == 0 ? .ready : .signedOut
     }
 
     /// Looks where OpenCode looks, in the same order, so both use the same copy.
@@ -63,23 +77,25 @@ struct OCClaudeCode: Sendable {
     }
 
     @concurrent
-    private static func run(_ program: URL, _ arguments: [String], home: URL,
-                            limit: Duration) async throws -> (status: Int32, output: String) {
+    private static func run(_ program: URL, _ arguments: [String], home: URL, isolated: Bool,
+                            path: String? = nil, limit: Duration) async throws -> (status: Int32, output: String) {
         let process = Process()
         let wantsOutput = arguments == ["--version"]
         let output = Pipe()
         process.executableURL = program
         process.arguments = arguments
         process.currentDirectoryURL = home
-        process.environment = [
+        var environment = [
             "HOME": home.path,
-            "PATH": OCMacServer.searchPath(home: home),
+            "PATH": path ?? OCMacServer.searchPath(home: home),
             "USER": NSUserName(),
             "LOGNAME": NSUserName(),
             "SHELL": "/bin/zsh",
             "LANG": "en_US.UTF-8",
             "TMPDIR": NSTemporaryDirectory(),
         ]
+        if isolated { environment["CLAUDE_CONFIG_DIR"] = OCMacServer.claudeConfigDirectory(under: home) }
+        process.environment = environment
         process.standardInput = FileHandle.nullDevice
         // Only the version is read. A sign-in can print a private link.
         process.standardOutput = wantsOutput ? output : FileHandle.nullDevice

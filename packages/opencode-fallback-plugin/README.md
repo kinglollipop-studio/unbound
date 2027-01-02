@@ -1,4 +1,4 @@
-# `@unbound/opencode-fallback` 0.2.16
+# `@unbound/opencode-fallback` 0.2.22
 
 An opt-in plugin for stock OpenCode. When an agent's model fails, the conversation moves to that agent's fallback model and answers the same message. When a plan runs out, the conversation pauses and asks first.
 
@@ -19,6 +19,20 @@ Set `"waitForOpenScaleCapacity": true` in this plugin's options to keep any Open
 
 Matching context-compaction requests use the same retry policy. OpenCode 2.6.7 and 2.7.0 do not pass the `Retry-After` response header through to this HTTP 200 stream error; if OpenCode supplies a longer delay, the plugin keeps it.
 
+### OpenScale worker placement (off by default)
+
+Set `"placeOpenScaleWorkers": true` in the plugin options alongside `"waitForOpenScaleCapacity": true`. This lets a new native `subagent` tool worker on `openscale-plan` start on the same model on `openscale-plan-2`, including when its coordinator uses another provider. It never places work in the reverse direction. A project on plan 2, a worker starting on another provider, and a project worker whose fallback is explicitly off keep their existing behavior.
+
+An explicit `openscale-plan/model#effort` tool model is eligible and keeps the same model and effort. For a launch without an explicit model, an applicable project backup may set the effort; otherwise the new worker also keeps its original effort. The alternate must offer the model and effort and use a distinct plan key. The main chat's selection does not change.
+
+The hook chooses before OpenCode creates the worker, with one 250 ms budget for all placement lookups. It keeps the original selection unless this server sees the plan's full number of outstanding requests or reservations on plan 1 and room on plan 2. The per-plan capacity comes from Unbound Limits' `getPlanAgents` RPC, which learns OpenScale Unlimited's Lite/Plus/Pro/Crew size from the plan key (16 for both plans until it arrives or when Limits is unavailable). The first worker uses the known 16-agent default at once; placement never waits for the cold lookup and learns the real number in the background. Choosing and reserving happen together, so launches in a batch see each other's reservations across folders. A new request replaces any older attempt of the same kind for that session that never reached response headers; responding streams still count. Completions, stops, and restarts clear the relevant estimates. Two full plans, a broken counter, a timeout, or an unavailable backup leave the worker on home with normal waiting. The placement hook never forces a compaction or sends the fail-fast header.
+
+If a native follow-up repeats the same model on `openscale-plan`, a previously placed worker that still uses that model on `openscale-plan-2` stays there. The record survives restart, the settings off switch, and Fallback's own failover and recovery. An explicit change to another model or provider clears it and goes through normally. The `plan_slots_busy` wait applies only to placed workers and, while placement is enabled, workers whose configured fallback is the other plan and whose project isn't pinned to plan 2. The original DeepSeek `model_at_capacity` wait is unchanged.
+
+Each completed spill logs its time and both local counts, with no conversation data. Requests from other clients are invisible to these estimates. A direct child-session create or a separate worker mechanism that bypasses the native `subagent` tool is not changed by this option.
+
+To stop new placements without a reload, write `{ "settings": { "placeOpenScaleWorkers": false } }` with the `unbound.fallback` `updateFallbacks` RPC. `true` resumes placement while the plugin option is enabled. This override does not change a worker's selected model or any plan wait setting.
+
 ## When a plan runs out
 
 With Unbound Limits 0.1.4 or later and a Claude model pinned to the second account, limits and saved choices apply to that account only. For two Claude models, Fallback checks the provider, model, and selected variant settings. It skips the switch if their configured account directories or endpoints differ, the account can rotate, or credential overrides make the account uncertain.
@@ -35,7 +49,7 @@ A provider that refuses because its pay-as-you-go credit is empty has no reset t
 
 - **A new message tries once.** Sending a new message to a waiting chat, including a paused subagent (or any chat on that provider), lets one real request through. If it works, the hold ends for every conversation on that provider and paused chats and subagents carry on by themselves; a pending card in another chat is released so its request goes through instead of being cancelled into stop. For a second Claude account, a success clears only that account's waits. If it is refused again, the card says it is still out of credits and keeps the work paused.
 - **The card's retry sends once.** **I've topped up, try again** sends the held message. If it is refused again, the same "still out of credits" card appears.
-- **A readable balance ends it too.** Unbound Limits reporting a balance above zero also clears the hold. Subscriptions with a known reset time keep their usual behaviour, and nothing spends purchased ChatGPT credits by itself.
+- **A readable balance ends it too.** Unbound Limits reporting a balance above zero also clears the hold. An empty wallet never pauses or blocks a request by itself: only the provider's refusal does, and a flat plan's wallet never matters. A request without a hold does not read balances; a held provider's known balance is read without waiting while a refresh runs in the background. Subscriptions with a known reset time keep their usual behaviour, and nothing spends purchased ChatGPT credits by itself.
 - **Waits don't outlive a refill.** A successful request clears the old wait choice and waiting pause, so the next time credit runs out the owner is asked again. If some sessions in a waiting group have worked since, only the still-waiting ones keep their resume record, including the parent of a paused child; only a successful finished turn counts as having worked, not viewing or changing metadata. After installing this version, leftover waits whose conversation has worked since, or that were left behind while `planLimit` was `"continue"`, are cleared quietly by themselves.
 
 The answer covers the whole project until the plan is available again. Folders without a repository share no project, so each conversation there asks for itself. A subagent's question appears in its main conversation. An agent without a usable fallback can't follow a project's switch, so it asks for itself, and that answer leaves the others switching. Skip or Stop ends the turn without choosing.
@@ -94,7 +108,38 @@ node --test pause.test.mjs
 python3 -B test_fallback.py --opencode /path/to/opencode-2.6.7
 python3 -B test_fallback.py --only refill --opencode /path/to/opencode-2.7.0
 python3 -B test_fallback.py --only capacity --opencode /path/to/opencode-2.7.0
+python3 -B test_fallback.py --only placement --opencode /path/to/opencode-2.7.0
 python3 -B test_claude.py --opencode /path/to/opencode-2.6.7 --claude /path/to/claude
 ```
 
 The test starts a temporary OpenCode with scripted models. It makes no outside requests.
+
+## Follow model settings in existing work
+
+On stock OpenCode 2.7.0, changing the configured default or an agent’s model
+updates conversations in that configuration scope. Running and queued work is
+checked without scanning finished conversations. An idle conversation is
+checked when it next receives a prompt. A model explicitly supplied in a
+native subagent continuation or separately selected in the conversation after
+the settings change takes precedence, until the next settings change. A
+settings update does not interrupt a running step. Stock scheduled automation
+uses the synthetic inbox rather than prompt admission. The plugin checks that
+inbox event and the step boundary, but a timer fired immediately after a save
+can start its first step on the previous model.
+
+The plugin uses the native configuration, active-session and session-model
+APIs. A managed OpenCode service uses its own private local registration. A
+foreground `serve --port` with `OPENCODE_PASSWORD` also works. The connection
+stays on literal loopback and the plugin never copies the service password to
+its settings or logs. Without a compatible local API, existing fallback
+behavior continues. The first read establishes a baseline rather than changing
+unrelated existing selections. Route changes are taken from native decoded
+settings documents, not inferred from the runtime agent catalog during reload.
+An existing source that temporarily fails to load does not advance the baseline.
+Model choices supplied only by a custom agent file or plugin are not settings
+changes. To turn off only this behavior, set `"followModelSettings": false`
+in this plugin’s options.
+
+`node --test settings-routing.test.mjs` checks scope, precedence and the
+active/queued inventory. The notification and restore control are not part of
+this server version.

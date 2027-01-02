@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import WatchKit
 
 enum WatchPlace: Hashable { case chat(String), ask(String) }
 
@@ -59,9 +60,17 @@ struct WatchAsk: Identifiable, Equatable {
     }
 }
 
+/// The result of an alert action shown in the Watch app.
+struct WatchApprovalNotice: Identifiable, Equatable {
+    var id = UUID()
+    var outcome: OCApprovalOutcome?
+    var target: OCApprovalTarget?
+}
+
 /// Everything on the Watch comes from the server, so nothing here needs the iPhone once it is linked.
 @MainActor @Observable
 final class WatchModel {
+    enum AskLookup: Equatable { case checking, failed(String), otherServer }
     private(set) var link: OCWatchLink?
     private(set) var api: OCAPI?
     private(set) var chats: [OCSession] = []
@@ -73,7 +82,25 @@ final class WatchModel {
     private(set) var loaded = false
     private(set) var linking = false
     var path: [WatchPlace] = []
-    var call: WatchCall?
+    var call: WatchCall? {
+        didSet {
+            // A request opened over a call stays open when the call ends.
+            guard call == nil, let id = callPath.last else { return }
+            callPath = []
+            path = [.ask(id)]
+        }
+    }
+    /// The request opened over the call, which covers everything on `path`.
+    var callPath: [String] = []
+    /// Whether an approval opened from an alert is still being looked up on the server.
+    private(set) var askLookups: [String: AskLookup] = [:]
+    /// Shown when an alert action answered a request or failed to.
+    var approvalNotice: WatchApprovalNotice?
+    @ObservationIgnored private let approvals = OCApprovalQueue()
+    @ObservationIgnored private var approvalTargets: [String: OCApprovalTarget] = [:]
+    @ObservationIgnored private var approvalLookups: [String: (token: UUID, task: Task<Void, Never>)] = [:]
+    /// The last server identity the iPhone handed over WatchConnectivity.
+    @ObservationIgnored private var phoneHandoff: OCWatchOriginHandoff?
 
     private var faceVoice = OCWatchVoiceLaunch()
     @ObservationIgnored private var faceVoiceChat: OCSession?
@@ -156,13 +183,44 @@ final class WatchModel {
             let api = try link.api()
             _ = try await api.get("/api/info")
             try WatchKeychain.save(link)
+            if self.api != nil { leaveServer() }
             install(link, api: api)
             await refresh(force: true)
+            retryLookups()
         } catch { problem = Self.explain(error) }
+    }
+
+    /// The iPhone shares its paired origin over the existing WatchConnectivity connection.
+    func startPhoneHandoff() {
+        WatchPhone.shared.start { [weak self] handoff in
+            self?.receivePhoneHandoff(handoff)
+        }
+    }
+
+    private func receivePhoneHandoff(_ handoff: OCWatchOriginHandoff) {
+        phoneHandoff = handoff
+        // The address and sign-in are unchanged, so the connection and saved chats stay valid.
+        guard let updated = link?.adopting(handoff), (try? WatchKeychain.save(updated)) != nil else { return }
+        link = updated
+    }
+
+    /// Nothing from the last server may stay when the link changes, except the alerts still being looked for.
+    private func leaveServer() {
+        let visible = foreground != nil
+        let (path, targets) = (callPath.isEmpty ? path : callPath.map { .ask($0) }, approvalTargets.filter { askLookups[$0.key] != nil })
+        reset()
+        self.path = path.filter { if case .ask(let id) = $0 { targets[id] != nil } else { false } }
+        approvalTargets = targets
+        askLookups = targets.mapValues { _ in .otherServer }
+        setForeground(visible)
     }
 
     func disconnect() {
         WatchKeychain.remove()
+        reset()
+    }
+
+    private func reset() {
         setForeground(false)
         cache?.clear()
         cache = nil
@@ -177,7 +235,15 @@ final class WatchModel {
         approvalsAfterInterrupt = [:]
         decisionReadAt = nil
         folderReadAt = [:]
+        askLookups = [:]
+        phoneHandoff = nil
+        approvalTargets = [:]
+        for lookup in approvalLookups.values { lookup.task.cancel() }
+        approvalLookups = [:]
+        approvalNotice = nil
         call?.end()
+        callPath = []
+        call = nil
         faceVoice.cancel()
         faceVoiceChat = nil
         faceVoiceProblem = nil
@@ -202,7 +268,11 @@ final class WatchModel {
 
     func setForeground(_ visible: Bool) {
         if visible {
-            if foreground == nil { foreground = UUID() }
+            if foreground == nil {
+                foreground = UUID()
+                // Returning to the wrist reads at once. Folders go on in turn, so short glances reach all of them.
+                decisionReadAt = nil
+            }
             if lookups == nil, foreground != nil, let client {
                 lookups = OCWatchLookups { id in
                     await OCAPI.$readTimeout.withValue(3) { try? await client.session(id) }
@@ -210,6 +280,7 @@ final class WatchModel {
             }
         } else {
             foreground = nil
+            decisionReadAt = nil
             followingDecisions?.cancel()
             followingDecisions = nil
             refreshing?.cancel()
@@ -271,6 +342,7 @@ final class WatchModel {
                         guard connected else { throw OCError("OpenCode has not confirmed the decision subscription.") }
                         if event["type"] == "session.execution.interrupted",
                            let owner = event["data"]["sessionID"].string {
+                            decisions.interrupt(owner: owner)
                             if decisions.readingSnapshot { interruptedDuringRead.insert(owner) }
                             if decisions.readingSnapshot || !decisions.permissionIDs(for: owner).isEmpty {
                                 unverifiedApprovals.insert(owner)
@@ -334,8 +406,9 @@ final class WatchModel {
             }
         }
         // Connect, disconnect and audit share one budget, even if the
-        // connection keeps flapping before a full snapshot returns.
-        if let due = decisionReadAt?.advanced(by: .seconds(12)) { try? await Task.sleep(until: due) }
+        // connection keeps flapping before a full snapshot returns. A retry of
+        // specific folders reads right away, and a fresh wrist visit starts clean.
+        if retrying == nil, let due = decisionReadAt?.advanced(by: .seconds(12)) { try? await Task.sleep(until: due) }
         guard canRead(visit, api) else { return nil }
         decisionReadAt = .now
         var haveInventory = true
@@ -345,29 +418,32 @@ final class WatchModel {
         } else {
             let loadedFolders = await OCAPI.$readTimeout.withValue(3) { try? await api.loadedLocationDirectories() }
             guard canRead(visit, api) else { return nil }
-            // With no folder inventory, use only folders of known running sessions.
-            let folders = loadedFolders ?? Set(activeSessions.compactMap { known[$0]?.directory })
-            haveInventory = loadedFolders != nil
-            if haveInventory {
+            let folders: Set<String>
+            if let loadedFolders {
+                folders = loadedFolders
                 decisions.retain(folders: folders)
                 folderReadAt = folderReadAt.filter { folders.contains($0.key) }
+            } else {
+                // With no folder inventory, read every folder we already know about,
+                // including cached chats, so a cold start or slow debug endpoint still shows approvals.
+                haveInventory = false
+                folders = Set(activeSessions.compactMap { known[$0]?.directory })
+                    .union(chats.compactMap(\.directory))
+                    .union(known.values.compactMap(\.directory))
+                    .union(decisions.rows.keys.filter { !$0.isEmpty })
             }
             wanted = Dictionary(uniqueKeysWithValues: folders.map { ($0, [.permission, .form]) })
         }
         let open = path.reversed().lazy.compactMap { if case .chat(let id) = $0 { id } else { nil } }.first
         let first = open.flatMap { chat($0)?.directory }
         let pending = Set(decisions.rows.filter { !($0.value.permissions ?? []).isEmpty || !($0.value.forms ?? []).isEmpty }.keys)
-        func priority(_ folder: String) -> Int { folder == first ? 0 : pending.contains(folder) ? 1 : 2 }
-        // Rotate the bounded sweep rather than starving quiet or unknown folders.
-        let never = ContinuousClock.now - .seconds(86_400)
-        let order = wanted.keys.sorted {
-            (folderReadAt[$0] ?? never, priority($0), $0) < (folderReadAt[$1] ?? never, priority($1), $1)
-        }
+        // The open chat comes first; every other folder rotates by last read so
+        // quiet or unknown folders are never starved by folders already waiting.
+        let order = OCWatchReads.sweepOrder(Array(wanted.keys), open: first, pending: pending,
+                                            readAt: folderReadAt, now: ContinuousClock.now)
         // On an established stream, take the complete starting inventory. Only
-        // the repeatedly polled fallback needs to rotate through larger inventories.
-        let ordered = fallback ? Array(order.prefix(8)) : order
-        let now = ContinuousClock.now
-        for folder in ordered { folderReadAt[folder] = now }
+        // the repeatedly polled fallback and a failed inventory rotate through larger inventories.
+        let ordered = (fallback || !haveInventory) ? Array(order.prefix(8)) : order
         let results = await OCWatchReads.bounded(ordered, limit: 2) { directory in
             let read = await OCAPI.$readTimeout.withValue(3) {
                 await OCWatchDecisionRows.read(in: directory, api: api, kinds: wanted[directory] ?? [])
@@ -375,6 +451,8 @@ final class WatchModel {
             return (directory, read)
         } each: { directory, read in
             guard canRead(visit, api) else { return }
+            // Also after a failed read, so one slow folder can't hold up the others.
+            folderReadAt[directory] = .now
             decisions.merge(read, in: directory)
             publishAsks()
             resolveAskOwners(client, visit: visit)
@@ -382,6 +460,8 @@ final class WatchModel {
         guard canRead(visit, api) else { return nil }
         publishAsks()
         resolveAskOwners(client, visit: visit)
+        // With no folder inventory, the recovery retry should not wait out the full budget.
+        if !haveInventory { decisionReadAt = nil }
         guard haveInventory else { return nil }
         var missing = wanted
         for (directory, read) in results {
@@ -406,19 +486,31 @@ final class WatchModel {
                     if confirmAgain.remove(owner) != nil { confirmInterrupted(owner, client: client, visit: visit) }
                 }
             }
-            guard canRead(visit, client.api) else { return }
-            let live = await OCAPI.$readTimeout.withValue(3) {
-                try? await client.api.inventory("/api/session/\(OCAPI.segment(owner))/permission")
+            var pause = 1
+            while canRead(visit, client.api) {
+                let waiting = decisions.permissionIDs(for: owner).subtracting(approvalsAfterInterrupt[owner] ?? [])
+                guard !waiting.isEmpty else {
+                    if !interruptedDuringRead.contains(owner) { clearInterrupted(owner) }
+                    return
+                }
+                let live = await OCAPI.$readTimeout.withValue(3) {
+                    try? await client.api.inventory("/api/session/\(OCAPI.segment(owner))/permission")
+                }
+                guard canRead(visit, client.api), !Task.isCancelled else { return }
+                if let live, live.complete, case let .array(rows) = live.data["data"] {
+                    for id in waiting.subtracting(Set(rows.compactMap { $0["id"].string })) {
+                        decisions.close(.permission, id: id, owner: owner)
+                    }
+                    if !interruptedDuringRead.contains(owner), confirmAgain.contains(owner) == false {
+                        clearInterrupted(owner)
+                    }
+                    publishAsks()
+                    return
+                }
+                // A failed check must not leave approvals hidden until the next audit.
+                try? await Task.sleep(for: .seconds(pause))
+                pause = min(15, pause * 2)
             }
-            guard let live, live.complete, case let .array(rows) = live.data["data"],
-                  canRead(visit, client.api) else { return }
-            for id in ids.subtracting(Set(rows.compactMap { $0["id"].string })) {
-                decisions.close(.permission, id: id, owner: owner)
-            }
-            if !interruptedDuringRead.contains(owner), confirmAgain.contains(owner) == false {
-                clearInterrupted(owner)
-            }
-            publishAsks()
         }
     }
 
@@ -433,7 +525,7 @@ final class WatchModel {
         resolvingAsks.formUnion(owners)
         Task {
             defer { if foreground == visit { resolvingAsks.subtract(owners) } }
-            var pause = 2
+            var pause = 1
             while canRead(visit, client.api) {
                 let missing = unresolvedAskOwners().intersection(owners)
                 guard !missing.isEmpty, canRead(visit, client.api),
@@ -549,6 +641,28 @@ final class WatchModel {
                   listed.insert(chat.id).inserted else { return nil }
             return chat
         }
+        // A live list that now holds this request answers an earlier failed lookup.
+        for ask in asks {
+            if askLookups[ask.id] != .checking { askLookups.removeValue(forKey: ask.id) }
+        }
+    }
+
+    private static let linkChanged = String(localized: "This Watch’s server connection changed meanwhile.")
+    private static let notLinked = String(localized: "Connect this Watch to your iPhone first.")
+
+    private func responder(_ client: OCSessionClient, for target: OCApprovalTarget) -> OCApprovalResponder {
+        OCApprovalResponder(client: client, isAlertsServer: link?.server(for: target, handoff: phoneHandoff) == .here)
+    }
+
+    /// Checks again on the server this Watch just connected to.
+    private func retryLookups() {
+        for id in askLookups.keys { retryApprovalLookup(id) }
+    }
+
+    /// Done on a failed open forgets that failure, not the request.
+    func dismissApprovalLookup(_ id: String) {
+        // The call it was opened over can end, which moves the request to the main screens.
+        if askLookups[id] != .checking, path.last != .ask(id) { askLookups.removeValue(forKey: id) }
     }
 
     func root(of id: String) -> OCSession? {
@@ -561,13 +675,160 @@ final class WatchModel {
     /// What a chat and its tasks wait for.
     func asks(in chat: String) -> [WatchAsk] { asks.filter { root(of: $0.sessionID)?.id == chat } }
 
+    func askLookup(_ id: String) -> AskLookup? { askLookups[id] }
+
+    /// Opens the exact request an alert was about, fetching it directly when it isn't loaded yet.
+    /// True once the request is shown or known to be settled; false when it couldn't be checked.
+    @discardableResult
+    func openApproval(_ target: OCApprovalTarget) async -> Bool {
+        show(target, as: .checking)
+        // Verify the exact request on the server before showing its buttons or calling it settled.
+        await beginApprovalLookup(target, replacing: false).value
+        return askLookups[target.requestID] == nil
+    }
+
+    /// The Watch's own server doesn't have this request, so connect to the one the iPhone uses now.
+    func connectAgain(for target: OCApprovalTarget) async {
+        show(target, as: .otherServer)
+        await connect()
+    }
+
+    private func show(_ target: OCApprovalTarget, as lookup: AskLookup) {
+        approvalNotice = nil
+        approvalTargets[target.requestID] = target
+        askLookups[target.requestID] = lookup
+        if call != nil {
+            // The call goes on, so its screen shows the request.
+            if callPath.last != target.requestID { callPath = [target.requestID] }
+        } else if path.last != .ask(target.requestID) {
+            path = [.ask(target.requestID)]
+        }
+    }
+
+    func retryApprovalLookup(_ id: String) {
+        guard let target = approvalTargets[id] else { return }
+        askLookups[id] = .checking
+        _ = beginApprovalLookup(target, replacing: true)
+    }
+
+    private func beginApprovalLookup(_ target: OCApprovalTarget, replacing: Bool) -> Task<Void, Never> {
+        if !replacing, let running = approvalLookups[target.requestID] { return running.task }
+        let token = UUID()
+        let task = Task { [weak self] in
+            await self?.lookupApproval(target)
+            if let self, self.approvalLookups[target.requestID]?.token == token {
+                self.approvalLookups.removeValue(forKey: target.requestID)
+            }
+        }
+        approvalLookups[target.requestID] = (token, task)
+        return task
+    }
+
+    private func lookupApproval(_ target: OCApprovalTarget) async {
+        let id = target.requestID
+        guard let client else {
+            askLookups[id] = .failed(Self.notLinked)
+            return
+        }
+        let api = client.api
+        func current() -> Bool { api.scopeID == self.api?.scopeID && askLookups[id] == .checking }
+        let kind: OCWatchDecisionBook.Kind = target.kind == .permission ? .permission : .form
+        var revision = decisions.revision
+        let found: OCValue?
+        do {
+            found = try await responder(client, for: target).waiting(target) { revision = decisions.revision }
+        } catch is OCApprovalResponder.NotHere {
+            if current() { askLookups[id] = .otherServer }
+            return
+        } catch {
+            if current() { askLookups[id] = .failed(Self.explain(error)) }
+            return
+        }
+        guard current() else { return }
+        guard let row = found else {
+            askLookups.removeValue(forKey: id)
+            decisions.close(kind, id: id, owner: target.sessionID)
+            publishAsks()
+            return
+        }
+        // The request belongs in its session's folder, where the regular reads later drop it once it's answered.
+        let missing = Set([target.sessionID, target.conversationID].filter { id in
+            known[id] == nil || known[id]?.directory == nil || (id == target.sessionID && known[id]?.parentID != nil)
+        })
+        if !missing.isEmpty {
+            let found = await OCWatchReads.resolve(missing, known: known) { id in
+                await OCAPI.$readTimeout.withValue(3) { try? await client.session(id) }
+            }
+            guard current() else { return }
+            for (id, resolved) in found { known[id] = resolved }
+        }
+        let sessionFolder = known[target.sessionID]?.directory
+            ?? root(of: target.sessionID)?.directory
+            ?? known[target.conversationID]?.directory
+            ?? chats.first { $0.id == target.conversationID }?.directory
+        guard let folder = sessionFolder ?? target.directory, !folder.isEmpty else {
+            askLookups[id] = .failed(String(localized: "Couldn’t load this request."))
+            return
+        }
+        // Something happened to this request while it was being read, so ask the server once more.
+        guard decisions.open(kind, in: folder, item: row, since: revision) else { return await lookupApproval(target) }
+        // It was just confirmed open on the server, even if the tool was interrupted earlier.
+        approvalsAfterInterrupt[target.sessionID, default: []].insert(id)
+        askLookups.removeValue(forKey: id)
+        publishAsks()
+    }
+
+    /// Answers the exact request an alert action belongs to, and reports what happened.
+    /// The notification center calls this, so no screen can cancel it. Answers take turns, and the
+    /// notice always shows the latest one.
+    func performApprovalAction(_ target: OCApprovalTarget, _ action: OCApprovalAction) async -> OCApprovalOutcome {
+        guard let scope = api?.scopeID else {
+            showApprovalFailure(Self.notLinked)
+            return .failed(Self.notLinked)
+        }
+        let notice = WatchApprovalNotice(target: target)
+        return await approvals.answer(target, action) { [self] in
+            approvalNotice = notice
+            // An answer is meant for the server it was tapped on. Nothing is sent if the link changed since.
+            guard let client, client.api.scopeID == scope else { throw OCApprovalQueue.Stop(reason: Self.linkChanged) }
+            return responder(client, for: target)
+        } finish: { [self] outcome in
+            if !outcome.stillOpen, api?.scopeID == scope {
+                decisions.close(.permission, id: target.requestID, owner: target.sessionID)
+                askLookups.removeValue(forKey: target.requestID)
+                publishAsks()
+            }
+            // An answer that didn't go through is always shown, even if its progress was swiped away.
+            if approvalNotice?.id == notice.id || outcome.stillOpen {
+                approvalNotice = WatchApprovalNotice(id: notice.id, outcome: outcome, target: target)
+            }
+            WKInterfaceDevice.current().play(outcome.stillOpen ? .failure : .success)
+        }.value
+    }
+
+    func showApprovalFailure(_ message: String) {
+        approvalNotice = WatchApprovalNotice(outcome: .failed(message))
+        WKInterfaceDevice.current().play(.failure)
+    }
+
     /// Returns what the owner should know when the request went through but Always allow wasn’t kept.
     func answer(_ ask: WatchAsk, _ decision: OCPermissionDecision) async throws -> String? {
         guard let client else { throw OCError("Connect your Watch first.") }
         let grant = decision == .always ? ask.grant : nil
         // Answer first, because a configuration change can cancel an open request.
-        try await client.answerPermission(ask.sessionID, requestID: ask.id, decision: grant == nil ? decision : .once,
-                                          message: decision.feedback)
+        do {
+            try await client.answerPermission(ask.sessionID, requestID: ask.id, decision: grant == nil ? decision : .once,
+                                              message: decision.feedback)
+        } catch {
+            // Answered on the iPhone first: the screen then says so instead of offering the buttons again.
+            let target = OCApprovalTarget(conversationID: ask.sessionID, sessionID: ask.sessionID,
+                                          requestID: ask.id, kind: .permission)
+            if await OCApprovalResponder(client: client, limit: .zero).isSettled(target), api?.scopeID == client.api.scopeID {
+                decisions.close(.permission, id: ask.id, owner: ask.sessionID)
+                publishAsks()
+            }
+            throw error
+        }
         guard api?.scopeID == client.api.scopeID else { return nil }
         decisions.close(ask.kind == .permission ? .permission : .form, id: ask.id, owner: ask.sessionID)
         publishAsks()

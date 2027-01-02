@@ -48,6 +48,8 @@ export function parseOpenUncensored(body) {
   return left === null ? null : { kind: "credit", amount: round(left), currency: currencyOf(data.currency) }
 }
 
+export const OPEN_SCALE_PLAN_AGENTS = Object.freeze({ lite: 2, plus: 4, pro: 8, crew: 16 })
+
 export function parseOpenScale(body, { plan = false } = {}) {
   const data = isObject(body?.data) ? body.data : body
   if (!isObject(data)) return null
@@ -57,6 +59,23 @@ export function parseOpenScale(body, { plan = false } = {}) {
   if (plan || data.planCovered === true) return { kind: "plan", planName: null }
   const micro = number(data.balanceUusd)
   return micro === null ? null : { kind: "credit", amount: round(micro / 1e6), currency: "USD" }
+}
+
+/** The wallet balance in /api/cli/balance, for both pay-as-you-go and plan keys. */
+export function parseOpenScaleWallet(body) {
+  const data = isObject(body?.data) ? body.data : body
+  if (!isObject(data)) return null
+  const micro = number(data.balanceUusd)
+  return micro === null ? null : { amount: round(micro / 1e6), currency: "USD" }
+}
+
+/** The plan tier in /api/cli/limits; Lite/Plus/Pro/Crew map to 2/4/8/16 agents at once. */
+export function parseOpenScaleLimits(body) {
+  const data = isObject(body?.data) ? body.data : body
+  if (!isObject(data)) return null
+  const plan = typeof data.plan === "string" ? data.plan.trim() : ""
+  const agentsAtOnce = OPEN_SCALE_PLAN_AGENTS[plan.toLowerCase()] ?? number(data.agentsAtOnce) ?? null
+  return { planName: plan || null, agentsAtOnce: Number.isSafeInteger(agentsAtOnce) && agentsAtOnce > 0 ? agentsAtOnce : null }
 }
 
 export function parseOpenRouterCredits(body) {
@@ -386,11 +405,27 @@ async function probeGeneric(target, fetchImpl, now) {
   return { probe: true, result: { kind: "unavailable", note: DEFAULT_NOTE } }
 }
 
+async function readOpenScalePlan(target, fetchImpl) {
+  const result = { kind: "plan", planName: null }
+  if (!target.origin || !target.https) return { result, partial: false }
+  const get = (path) => requestJson(target.origin, path, target.key, fetchImpl)
+  const [wallet, limits] = await Promise.all([get("/api/cli/balance"), get("/api/cli/limits")])
+  let partial = false
+  const parsedWallet = wallet.ok ? parseOpenScaleWallet(wallet.body) : null
+  if (parsedWallet) Object.assign(result, parsedWallet)
+  else partial = true
+  const parsedLimits = limits.ok ? parseOpenScaleLimits(limits.body) : null
+  if (parsedLimits?.agentsAtOnce) result.agentsAtOnce = parsedLimits.agentsAtOnce
+  else partial = true
+  return { result, partial }
+}
+
 async function readTarget(target, fetchImpl, now) {
   const known = target.known
   const origin = target.origin
   if (isOpenScalePlan(target)) {
-    return { result: { kind: "plan", planName: null }, billingUrl: known?.billingUrl ?? target.billingUrl ?? OPENSCALE_BILLING_URL }
+    const outcome = await readOpenScalePlan(target, fetchImpl)
+    return { result: outcome.result, partial: outcome.partial, billingUrl: known?.billingUrl ?? target.billingUrl ?? OPENSCALE_BILLING_URL }
   }
   if (known?.notOffered) return { result: { kind: "unavailable", note: known.notOffered, billingUrl: known.billingUrl } }
   if (!origin) {
@@ -437,15 +472,15 @@ export async function planProviderIDs(ctx, { exclude = new Set() } = {}) {
   return targets.filter(isOpenScalePlan).map((target) => target.provider)
 }
 
-export async function creditTargets(ctx, { exclude = new Set() } = {}) {
+export async function creditTargets(ctx, { exclude = new Set(), only = null } = {}) {
   const [providers, integrations] = await Promise.all([
     ctx.provider.list().then(rows, () => []),
-    ctx.integration.list().then(rows, () => []),
+    only ? Promise.resolve([]) : ctx.integration.list().then(rows, () => []),
   ])
   const names = new Map(integrations.map((item) => [item.id, item.name]))
   const targets = []
   for (const provider of providers) {
-    if (!provider?.id || exclude.has(provider.id)) continue
+    if (!provider?.id || exclude.has(provider.id) || (only && provider.id !== only)) continue
     if (provider.activation === "disabled") continue
     const rawURL = isObject(provider.settings) ? provider.settings.baseURL : null
     let baseURL = null
@@ -490,9 +525,10 @@ const providerPrefix = (provider) => `${provider}\u0000`
 function baselineEntry(target, now) {
   const billingUrl = target.billingUrl ?? null
   const fingerprint = fingerprintOf(target)
-  // Flat plan identity needs no request and applies even without an HTTPS address.
+  // Flat plan identity applies even without an HTTPS address; with one, OpenScale's wallet and plan tier are read.
   if (isOpenScalePlan(target)) {
-    return { fingerprint, result: { kind: "plan", planName: null, billingUrl: billingUrl ?? OPENSCALE_BILLING_URL }, checkedAt: now, nextAt: Infinity, static: true, source: "table" }
+    const readable = Boolean(target.origin && target.https)
+    return { fingerprint, result: { kind: "plan", planName: null, billingUrl: billingUrl ?? OPENSCALE_BILLING_URL }, checkedAt: readable ? null : now, nextAt: readable ? 0 : Infinity, static: !readable, source: readable ? "pending" : "table" }
   }
   if (target.known?.notOffered) {
     return { fingerprint, result: { kind: "unavailable", note: target.known.notOffered, billingUrl }, checkedAt: now, nextAt: Infinity, static: true, source: "table" }
@@ -508,10 +544,15 @@ function baselineEntry(target, now) {
   return { fingerprint, result: { kind: "unknown", note: CHECKING_NOTE, billingUrl }, checkedAt: null, nextAt: 0, static: false, source: "pending" }
 }
 
+function groupOf(target) {
+  if (isOpenScalePlan(target)) return "openscale"
+  return target.known?.id ?? (hostOf(target.baseURL) || target.provider)
+}
+
 function viewOf(target, entry) {
   const result = entry?.result
   const billingUrl = result?.billingUrl ?? target.billingUrl ?? null
-  const base = { provider: target.provider, name: target.name, billingUrl, checkedAt: entry?.checkedAt ?? null }
+  const base = { provider: target.provider, name: target.name, group: groupOf(target), billingUrl, checkedAt: entry?.checkedAt ?? null }
   if (!entry || result?.kind === "unknown") {
     return { ...base, kind: "unknown", state: "unknown", balance: null, plan: null, note: result?.note ?? CHECKING_NOTE }
   }
@@ -519,7 +560,9 @@ function viewOf(target, entry) {
     return { ...base, kind: "not-offered", state: "unavailable", balance: null, plan: null, note: result.note ?? DEFAULT_NOTE }
   }
   if (result.kind === "plan") {
-    return { ...base, kind: "plan", state: "ok", balance: null, plan: { name: result.planName || "Plan" }, note: result.note ?? null }
+    const balance = result.amount == null ? null : { left: result.amount, currency: result.currency ?? "USD" }
+    // A plan does not need its wallet, so a low balance stays plain and never becomes a warning or alert.
+    return { ...base, kind: "plan", state: "ok", balance, plan: { name: result.planName || "Plan" }, note: result.note ?? null }
   }
   const left = result.amount
   const state = left <= 0 ? "reached" : left <= LOW_BALANCE ? "near" : "ok"
@@ -548,12 +591,19 @@ export function createCredits({ fetchImpl = fetch, now = Date.now } = {}) {
       const previous = entries.get(fingerprint)
       const billingUrl = outcome.billingUrl ?? target.billingUrl ?? null
       if (outcome.result) {
-        const result = { ...outcome.result, billingUrl: outcome.result.billingUrl ?? billingUrl }
+        let result = { ...outcome.result, billingUrl: outcome.result.billingUrl ?? billingUrl }
+        if (result.kind === "plan" && previous?.result?.kind === "plan") {
+          // Keep the last good wallet or plan size when one endpoint fails; retry soon rather than caching the gap.
+          if (result.amount == null && previous.result.amount != null) {
+            result = { ...result, amount: previous.result.amount, currency: previous.result.currency }
+          }
+          if (result.agentsAtOnce == null && previous.result.agentsAtOnce != null) result.agentsAtOnce = previous.result.agentsAtOnce
+        }
         // Permanent caching is only for facts from the provider table or the address itself,
         // never for an answer a provider could change (such as a key that now has a limit).
         const knownStatic = Boolean(target.known?.notOffered) || !target.baseURL || !target.https
         const staticRow = knownStatic
-        const wait = result.kind === "credit" || result.kind === "plan" ? CREDIT_FRESH : outcome.probe ? NOT_OFFERED_RETRY : ERROR_RETRY
+        const wait = outcome.partial ? ERROR_RETRY : result.kind === "credit" || result.kind === "plan" ? CREDIT_FRESH : outcome.probe ? NOT_OFFERED_RETRY : ERROR_RETRY
         entries.set(fingerprint, {
           fingerprint,
           result,
@@ -613,6 +663,26 @@ export function createCredits({ fetchImpl = fetch, now = Date.now } = {}) {
     return targets.map((target) => viewOf(target, entries.get(fingerprintOf(target))))
   }
 
+  /**
+   * One provider's already-known balance, without waiting for a network refresh. A stale entry
+   * starts that provider's refresh in the background; other providers are never resolved or read.
+   */
+  async function peek(ctx, provider, { exclude = new Set(), fresh = false } = {}) {
+    if (!provider) return null
+    const targets = await creditTargets(ctx, { exclude, only: provider }).catch(() => [])
+    const target = targets.find((item) => item.provider === provider)
+    if (!target) return null
+    const fingerprint = fingerprintOf(target)
+    const at = clock()
+    let entry = entries.get(fingerprint)
+    if (!entry || entry.fingerprint !== fingerprint) {
+      entry = baselineEntry(target, at)
+      entries.set(fingerprint, entry)
+    }
+    if (shouldRefresh(entry, fresh, at)) void refresh(target, fingerprint)
+    return viewOf(target, entries.get(fingerprint) ?? entry)
+  }
+
   /** Whether one provider is a flat plan, waiting for its first probe if it hasn't finished. */
   async function planStatus(ctx, provider, { exclude = new Set() } = {}) {
     if (!provider) return false
@@ -632,6 +702,34 @@ export function createCredits({ fetchImpl = fetch, now = Date.now } = {}) {
     return entry.result?.kind === "plan"
   }
 
+  /** Learned plan sizes for this folder's current providers, resolved by credential fingerprint. */
+  async function planAgents(ctx, { exclude = new Set(), probe = false } = {}) {
+    const targets = await creditTargets(ctx, { exclude })
+    if (probe) {
+      // A folder that hasn't won the shared tick still needs its own keys probed before placement decides.
+      const at = clock()
+      const waits = []
+      for (const target of targets) {
+        if (!isOpenScalePlan(target)) continue
+        const fingerprint = fingerprintOf(target)
+        let entry = entries.get(fingerprint)
+        if (!entry || entry.fingerprint !== fingerprint) {
+          entry = baselineEntry(target, at)
+          entries.set(fingerprint, entry)
+        }
+        if (shouldRefresh(entry, false, at)) waits.push(refresh(target, fingerprint))
+      }
+      if (waits.length) await Promise.all(waits)
+    }
+    const out = {}
+    for (const target of targets) {
+      if (!isOpenScalePlan(target)) continue
+      const count = entries.get(fingerprintOf(target))?.result?.agentsAtOnce
+      if (Number.isSafeInteger(count) && count > 0) out[target.provider] = count
+    }
+    return out
+  }
+
   function forget(provider) {
     if (!provider) return
     const prefix = providerPrefix(provider)
@@ -646,5 +744,5 @@ export function createCredits({ fetchImpl = fetch, now = Date.now } = {}) {
     }
   }
 
-  return { list, forget, planStatus }
+  return { list, peek, forget, planStatus, planAgents }
 }

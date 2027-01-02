@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Synchronization
 
 struct OCPluginBundle: Sendable {
     enum Package: String, CaseIterable, Sendable {
@@ -14,10 +15,10 @@ struct OCPluginBundle: Sendable {
         var version: String {
             switch self {
             case .artifacts: "0.3.11"
-            case .limits: "0.2.4"
-            case .onscreen: "0.2.30"
-            case .proactive: "0.7.10"
-            case .fallback: "0.2.16"
+            case .limits: "0.2.7"
+            case .onscreen: "0.2.31"
+            case .proactive: "0.7.15"
+            case .fallback: "0.2.22"
             case .coordinator: "0.1.3"
             case .chrome, .nanolize, .bloodshot, .openfilm: "0.1.0"
             case .help: "0.1.16"
@@ -55,16 +56,28 @@ struct OCPluginBundle: Sendable {
         "private-packages/" + package.version + "-" + digest + "/" + package.archiveName + ".tgz"
     }
 
-    private static let resources: [Package: (data: Data, digest: String)] = {
-        Dictionary(uniqueKeysWithValues: Package.allCases.compactMap { package in
+    private static let resources = Mutex<[Package: (data: Data, digest: String)]?>(nil)
+
+    /// Reads and checks every bundled archive away from the main thread before the list asks about them.
+    static func prepare() async {
+        guard !resources.withLock({ $0 != nil }) else { return }
+        await Task.detached(priority: .utility) { _ = loadResources() }.value
+    }
+
+    private static func loadResources() -> [Package: (data: Data, digest: String)] {
+        if let loaded = resources.withLock({ $0 }) { return loaded }
+        var loaded: [Package: (data: Data, digest: String)] = [:]
+        for package in Package.allCases {
             guard let url = Bundle.module.url(forResource: package.archiveName, withExtension: "tgz"),
-                  let data = try? Data(contentsOf: url) else { return nil }
-            return (package, (data, sha256(data)))
-        })
-    }()
+                  let data = try? Data(contentsOf: url) else { continue }
+            loaded[package] = (data, sha256(data))
+        }
+        resources.withLock { if $0 == nil { $0 = loaded } }
+        return resources.withLock { $0 } ?? loaded
+    }
 
     var archive: Data? {
-        guard let resource = Self.resources[package], resource.digest == digest else { return nil }
+        guard let resource = Self.loadResources()[package], resource.digest == digest else { return nil }
         return resource.data
     }
 

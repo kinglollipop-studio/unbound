@@ -9,7 +9,7 @@ Devices: Mac, iPhone, iPad (with microphone/audio). Watch calls are separate (`w
 You need: An OpenCode experimental voice/GPT Live model with `openai-live`/WebRTC support in the current chat's directory, your own OpenAI API key that can use a GPT Live model, microphone permission, and network. OpenAI receives call audio and bills the connected API account separately from any ChatGPT/Claude subscription; app warning: “OpenAI processes what you say and charges your API account.” The text work request also uses the chat model. About 3–10 minutes after API credentials.
 
 ## Steps
-- Connect OpenAI: **Settings** → **Connections** → **Models** (or **Sign in to a model provider**) → **OpenAI** → **Use an API key** → **Save API key**.
+- Connect OpenAI: **Settings** → **Connections** → **Sign in to a model provider** → **OpenAI** → **Use an API key** → **Save API key**.
 - Open the chat, leave the composer empty, and tap the waveform **Live voice**.
 - If not configured, the app says: “Live voice needs a GPT Live model. Connect OpenAI with an API key that can use it, then try again.” During the call use **Mute** / **Unmute** and **End live voice**.
 - In another chat, **Move here** explicitly changes where later requests go; browsing alone does not.

@@ -4,7 +4,7 @@ import {
   KNOWN, LOW_BALANCE, createCredits, creditTargets,
   parseDeepSeek, parseGenericCredits, parseMoonshot, parseNewApiToken, parseNewApiUnit, parseNovita,
   parseOneApiLimit, parseOneApiUsage, parseOpenRouterCredits, parseOpenRouterKey, parseOpenScale,
-  parseOpenUncensored, parseRunPod, parseSiliconFlow, parseVercel,
+  parseOpenScaleLimits, parseOpenScaleWallet, parseOpenUncensored, parseRunPod, parseSiliconFlow, parseVercel,
 } from "./provider-credits.mjs"
 
 const NOW = Date.UTC(2026, 11, 31, 5, 0)
@@ -56,6 +56,15 @@ test("Parsers read each provider's documented balance shape", () => {
   assert.deepEqual(parseOpenScale({ planCovered: true, balanceUusd: 0 }), { kind: "plan", planName: null })
   assert.deepEqual(parseOpenScale({ planCovered: true, planName: "Forge" }), { kind: "plan", planName: null })
   assert.deepEqual(parseOpenScale({ balanceUusd: 993448, spent24hUusd: 6552, runwayHours: 3639.003663003663, planCovered: false }, { plan: true }), { kind: "plan", planName: null })
+  assert.deepEqual(parseOpenScaleWallet({ balanceUusd: 993448, planCovered: false }), { amount: 0.993448, currency: "USD" })
+  assert.deepEqual(parseOpenScaleWallet({ balanceUusd: 1000000, planCovered: true }), { amount: 1, currency: "USD" })
+  assert.equal(parseOpenScaleWallet({}), null)
+  assert.deepEqual(parseOpenScaleLimits({ plan: "Crew" }), { planName: "Crew", agentsAtOnce: 16 })
+  assert.deepEqual(parseOpenScaleLimits({ plan: "Pro" }), { planName: "Pro", agentsAtOnce: 8 })
+  assert.deepEqual(parseOpenScaleLimits({ plan: "Plus" }), { planName: "Plus", agentsAtOnce: 4 })
+  assert.deepEqual(parseOpenScaleLimits({ plan: "Lite" }), { planName: "Lite", agentsAtOnce: 2 })
+  assert.deepEqual(parseOpenScaleLimits({ plan: "Enterprise" }), { planName: "Enterprise", agentsAtOnce: null })
+  assert.equal(parseOpenScaleLimits(null), null)
   assert.deepEqual(parseOpenRouterCredits({ data: { total_credits: 20, total_usage: 11.58 } }), { kind: "credit", amount: 8.42, currency: "USD" })
   assert.deepEqual(parseOpenRouterKey({ data: { limit: 10, limit_remaining: 8.42, usage: 1.58 } }), { kind: "credit", amount: 8.42, currency: "USD" })
   assert.equal(parseOpenRouterKey({ data: { limit: null, usage: 1 } }), null)
@@ -96,7 +105,7 @@ test("A known provider is read at its own HTTPS host and the key is never in the
   assert.equal(calls[0].headers.authorization, "Bearer secret-key-123")
   assert.equal(calls[0].redirect, "error")
   assert.deepEqual(rows, [{
-    provider: "openuncensored", name: "OpenUncensored", kind: "credit", state: "ok",
+    provider: "openuncensored", name: "OpenUncensored", group: "openuncensored", kind: "credit", state: "ok",
     balance: { left: 8.42, currency: "USD" }, plan: null, note: null,
     billingUrl: "https://openuncensored.com/credits", checkedAt: NOW,
   }])
@@ -171,49 +180,69 @@ test("Providers without a key balance say so in plain words with a billing link,
   assert.equal(rows.find((row) => row.provider === "openai").billingUrl, "https://platform.openai.com/settings/organization/billing/overview")
 })
 
-test("OpenScale plan keys and openscale-plan stay plan rows on the live response", async () => {
-  // Real /api/cli/balance shape for the owner's account: planCovered is false even for the plan key,
-  // and both keys see the same small pay-as-you-go balance.
-  const live = { balanceUusd: 993448, spent24hUusd: 6552, runwayHours: 3639.003663003663, planCovered: false }
-  const { fetchImpl, calls } = server({ "https://api.openscale.so/api/cli/balance": { body: live } })
+test("OpenScale plan and credit rows share one group, read each key's wallet and plan size, and low plan balances stay plain", async () => {
+  const wallets = {
+    "sk-openscale-payg-fixture": { balanceUusd: 993448, spent24hUusd: 0, planCovered: false },
+    "sk-openscale-plan-fixture": { balanceUusd: 993448, spent24hUusd: 0, planCovered: false },
+    "sk-openscale-plan-two-fixture": { balanceUusd: 1000000, spent24hUusd: 0, planCovered: true },
+    "sk-openscale-plan-low-fixture": { balanceUusd: 50000, spent24hUusd: 0, planCovered: false },
+  }
+  const tiers = {
+    "sk-openscale-payg-fixture": "Crew",
+    "sk-openscale-plan-fixture": "Crew",
+    "sk-openscale-plan-two-fixture": "Pro",
+    "sk-openscale-plan-low-fixture": "Enterprise",
+  }
+  const calls = []
+  const fetchImpl = async (url, init = {}) => {
+    calls.push(url)
+    const key = String(init.headers?.authorization ?? "").replace(/^Bearer /, "")
+    const path = new URL(url).pathname
+    if (path === "/api/cli/balance") return wallets[key] ? response(wallets[key]) : response({ error: "unauthorized" }, 401)
+    if (path === "/api/cli/limits") return response({ ...(tiers[key] ? { plan: tiers[key] } : {}), limits: {} })
+    return response({ error: "not found" }, 404)
+  }
   const credits = createCredits({ fetchImpl, now: () => NOW })
   const ctx = ctxOf([
     provider("openscale", "OpenScale (pay as you go)", "https://api.openscale.so/v1", "sk-openscale-payg-fixture"),
-    provider("openscale-plan", "OpenScale Unlimited", "https://api.openscale.so/v1", "sk-openscale-plan-fixture"),
+    provider("openscale-plan", "OpenScale 1", "https://api.openscale.so/v1", "sk-openscale-plan-fixture"),
+    provider("openscale-plan-2", "OpenScale 2", "https://api.openscale.so/v1", "sk-openscale-plan-two-fixture"),
   ])
   const rows = await credits.list(ctx, { fresh: true })
-  // The plan key is never sent to the balance endpoint; only the pay-as-you-go key is read.
-  assert.equal(calls.length, 1)
-  assert.equal(calls[0].url, "https://api.openscale.so/api/cli/balance")
-  assert.equal(calls[0].headers.authorization, "Bearer sk-openscale-payg-fixture")
-  assert.deepEqual(rows.map((row) => [row.provider, row.kind, row.state, row.balance, row.plan, row.note]), [
-    ["openscale", "credit", "near", { left: 0.993448, currency: "USD" }, null, null],
-    ["openscale-plan", "plan", "ok", null, { name: "Plan" }, null],
+  assert.deepEqual(rows.map((row) => [row.provider, row.kind, row.state, row.group, row.balance, row.plan, row.note]), [
+    ["openscale", "credit", "near", "openscale", { left: 0.993448, currency: "USD" }, null, null],
+    ["openscale-plan", "plan", "ok", "openscale", { left: 0.993448, currency: "USD" }, { name: "Plan" }, null],
+    ["openscale-plan-2", "plan", "ok", "openscale", { left: 1, currency: "USD" }, { name: "Plan" }, null],
   ])
-  assert.equal(rows[1].billingUrl, "https://app.openscale.so/credits")
+  assert.deepEqual(await credits.planAgents(ctx), { "openscale-plan": 16, "openscale-plan-2": 8 })
+  assert.ok(calls.some((url) => url === "https://api.openscale.so/api/cli/limits"))
+
+  // A low wallet on a plan stays plain ok, never near or reached, because the plan does not need it.
+  const [low] = await createCredits({ fetchImpl, now: () => NOW }).list(ctxOf([
+    provider("openscale-plan", "OpenScale 1", "https://api.openscale.so/v1", "sk-openscale-plan-low-fixture"),
+  ]), { fresh: true })
+  assert.deepEqual([low.kind, low.state, low.balance.left, low.plan.name], ["plan", "ok", 0.05, "Plan"])
 
   // The plan key prefix identifies a plan even when the provider id is not openscale-plan.
   const [byKey] = await createCredits({ fetchImpl, now: () => NOW }).list(ctxOf([
     provider("crew", "Crew", "https://api.openscale.so/v1", "sk-openscale-plan-fixture"),
   ]), { fresh: true })
-  assert.deepEqual([byKey.kind, byKey.state, byKey.balance, byKey.plan], ["plan", "ok", null, { name: "Plan" }])
+  assert.deepEqual([byKey.kind, byKey.state, byKey.group, byKey.balance, byKey.plan], ["plan", "ok", "openscale", { left: 0.993448, currency: "USD" }, { name: "Plan" }])
   assert.equal(byKey.billingUrl, "https://app.openscale.so/credits")
-  assert.equal(calls.length, 1)
 
-  // And the openscale-plan provider id can never show the credit, even with an ordinary key shape,
+  // And the openscale-plan provider id stays a plan, even with an ordinary key shape,
   // a different configured host, no baseURL, or a non-HTTPS address.
   const byId = await createCredits({ fetchImpl, now: () => NOW }).list(ctxOf([
-    provider("openscale-plan", "OpenScale Unlimited", "https://api.openscale.so/v1", "fixture-key"),
-    provider("openscale-plan", "OpenScale Unlimited", "https://proxy.example/v1", "fixture-key-2"),
-    provider("openscale-plan", "OpenScale Unlimited", null, "fixture-key-3"),
-    provider("openscale-plan", "OpenScale Unlimited", "http://public.example/v1", "fixture-key-4"),
+    provider("openscale-plan", "OpenScale 1", "https://api.openscale.so/v1", "fixture-key"),
+    provider("openscale-plan", "OpenScale 1", "https://proxy.example/v1", "fixture-key-2"),
+    provider("openscale-plan", "OpenScale 1", null, "fixture-key-3"),
+    provider("openscale-plan", "OpenScale 1", "http://public.example/v1", "fixture-key-4"),
     provider("crew", "Crew", "http://public.example/v1", "sk-openscale-plan-fixture"),
   ]), { fresh: true })
   for (const row of byId) {
-    assert.deepEqual([row.kind, row.state, row.balance, row.plan, row.note], ["plan", "ok", null, { name: "Plan" }, null])
+    assert.deepEqual([row.kind, row.state, row.group, row.plan, row.note], ["plan", "ok", "openscale", { name: "Plan" }, null])
     assert.equal(row.billingUrl, "https://app.openscale.so/credits")
   }
-  assert.equal(calls.length, 1)
 })
 
 test("OpenRouter uses account credits, then falls back to a key budget when credits aren't allowed", async () => {
@@ -585,4 +614,62 @@ test("Credential changes forget cached rows", async () => {
   credits.forget("openuncensored")
   ;[row] = await credits.list(ctx, { fresh: true })
   assert.equal(row.balance.left, 7)
+})
+test("learned plan sizes stay scoped to each folder's key for the same provider id", async () => {
+  const lite = { balanceUusd: 100000, planCovered: false }
+  const crew = { balanceUusd: 200000, planCovered: false }
+  const fetchImpl = async (url, init = {}) => {
+    const key = String(init.headers?.authorization ?? "").replace(/^Bearer /, "")
+    const path = new URL(url).pathname
+    if (path === "/api/cli/balance") return response(key === "key-lite" ? lite : crew)
+    if (path === "/api/cli/limits") return response({ plan: key === "key-lite" ? "Lite" : "Crew" })
+    return response({ error: "not found" }, 404)
+  }
+  const credits = createCredits({ fetchImpl, now: () => NOW })
+  const liteCtx = ctxOf([provider("openscale-plan", "Lite account", "https://api.openscale.so/v1", "key-lite")])
+  const crewCtx = ctxOf([provider("openscale-plan", "Crew account", "https://api.openscale.so/v1", "key-crew")])
+  await credits.list(liteCtx, { fresh: true })
+  await credits.list(crewCtx, { fresh: true })
+  assert.deepEqual(await credits.planAgents(liteCtx), { "openscale-plan": 2 })
+  assert.deepEqual(await credits.planAgents(crewCtx), { "openscale-plan": 16 })
+  // The cached Lite folder still sees its own key's plan size after the Crew folder refreshed.
+  const cached = await credits.list(liteCtx, { fresh: false })
+  assert.equal(cached[0].balance.left, 0.1)
+  assert.deepEqual(await credits.planAgents(liteCtx), { "openscale-plan": 2 })
+})
+test("a failed refresh keeps the last learned plan size and wallet", async () => {
+  let fail = false
+  const fetchImpl = async (url) => {
+    if (fail) return response({ error: "unavailable" }, 503)
+    const path = new URL(url).pathname
+    if (path === "/api/cli/balance") return response({ balanceUusd: 100000, planCovered: false })
+    if (path === "/api/cli/limits") return response({ plan: "Lite" })
+    return response({ error: "not found" }, 404)
+  }
+  const credits = createCredits({ fetchImpl, now: () => NOW })
+  const ctx = ctxOf([provider("openscale-plan", "OpenScale 1", "https://api.openscale.so/v1", "key-lite")])
+  const first = await credits.list(ctx, { fresh: true })
+  assert.deepEqual([first[0].balance.left, await credits.planAgents(ctx)], [0.1, { "openscale-plan": 2 }])
+
+  fail = true
+  const second = await credits.list(ctx, { fresh: true })
+  assert.deepEqual([second[0].kind, second[0].state, second[0].balance.left], ["plan", "ok", 0.1])
+  assert.deepEqual(await credits.planAgents(ctx), { "openscale-plan": 2 })
+})
+test("a due plan refresh picks up a changed plan tier on the same key", async () => {
+  let tier = "Crew"
+  let now = NOW
+  const fetchImpl = async (url) => {
+    const path = new URL(url).pathname
+    if (path === "/api/cli/balance") return response({ balanceUusd: 100000, planCovered: false })
+    if (path === "/api/cli/limits") return response({ plan: tier })
+    return response({ error: "not found" }, 404)
+  }
+  const credits = createCredits({ fetchImpl, now: () => now })
+  const ctx = ctxOf([provider("openscale-plan", "OpenScale 1", "https://api.openscale.so/v1", "key-plan")])
+  assert.deepEqual(await credits.planAgents(ctx, { probe: true }), { "openscale-plan": 16 })
+
+  tier = "Lite"
+  now += 6 * 60 * 1000
+  assert.deepEqual(await credits.planAgents(ctx, { probe: true }), { "openscale-plan": 2 })
 })

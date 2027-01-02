@@ -151,3 +151,15 @@ test("a model's own limit counts, another model's doesn't, and an unclear one do
   for (const name of ["GPT-5.3-Codex", "GPT-5.3-Codex limit", "Codex", "GPT-5.2-Codex", undefined]) assert.equal(await check("openai/gpt-5.3-codex", name), "plan_limit", name)
   assert.equal(await check("openai/gpt-5.3-codex-spark", "GPT-5.3-Codex-Spark"), "plan_limit")
 })
+
+test("plan checks keep the model variant all the way to limits", async () => {
+  const asked = []
+  const models = startModels({
+    provider: { get: async () => ({ data: { settings: {} } }) },
+    integration: { connection: { active: async () => ({ method: "oauth" }) } },
+    rpc: () => ({ getLimits: async (input) => { asked.push(input); return { state: "reached" } } }),
+    agent: { list: async () => [] },
+  })
+  assert.equal(await models.blockedFor({ model: { providerID: "claude-agent", id: "sonnet", variant: "account2" } }), "plan_limit")
+  assert.deepEqual(asked, [{ provider: "claude-agent", model: "sonnet", variant: "account2" }])
+})

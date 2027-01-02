@@ -174,7 +174,7 @@ def scenario(opencode, alone=False):
         root = Path(raw).resolve(); folders = [root / "one", root / "two"]; home, probe, plugin, usage = root / "home", root / "probe", root / "plugin", root / "usage"
         for path in (*folders, home / ".config/opencode", home / ".local/share/opencode", root / "tmp", probe, plugin, usage): path.mkdir(parents=True)
         secure = SecureCredits(root / "tls")
-        for name in ("package.json", "readers.mjs", "claude.mjs", "routerplus.mjs", "pace.mjs", "plan-usage.mjs"): (plugin / name).write_text((HERE / name).read_text())
+        for name in ("package.json", "readers.mjs", "claude.mjs", "routerplus.mjs", "pace.mjs", "plan-usage.mjs", "live.mjs"): (plugin / name).write_text((HERE / name).read_text())
         for name in ("package.json", "index.mjs", "count.mjs", "prices.mjs"): (usage / name).write_text((HERE.parent / "opencode-usage-plugin" / name).read_text())
         credits_source = (HERE / "provider-credits.mjs").read_text()
         credits_old = "export function createCredits({ fetchImpl = fetch, now = Date.now } = {}) {"
@@ -210,7 +210,7 @@ def scenario(opencode, alone=False):
         }
         def config_text(extra=None):
             providers = {"paid": paid, "remote-http": remote_http, "custom-https": https, **(extra or {})}
-            return json.dumps({"plugins": [f"file://{plugin}", f"file://{usage}", f"file://{probe}"], "model": "openai/gpt-6.3-astra", "experimental": {"codemode": True}, "providers": providers})
+            return json.dumps({"plugins": [{"package": f"file://{plugin}", "options": {"openScaleAgents": {"openscale-plan": 16, "openscale-plan-2": 8}}}, f"file://{usage}", f"file://{probe}"], "model": "openai/gpt-6.3-astra", "experimental": {"codemode": True}, "providers": providers})
         (home / ".config/opencode/opencode.json").write_text(config_text({"openai": {"settings": {"transport": "http"}}} if alone else None))
         with socket.socket() as s: s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
         env = {"PATH": os.environ["PATH"], "HOME": str(home), "TMPDIR": str(root / "tmp"), "OPENCODE_PASSWORD": "fixture-only", "OPENCODE_CLAUDE_PATH": str(root / "claude"), "NODE_EXTRA_CA_CERTS": secure.cert, "OPENCODE_DISABLE_AUTOUPDATE": "1", "OPENCODE_DISABLE_MODELS_FETCH": "1"}
@@ -309,7 +309,19 @@ def scenario(opencode, alone=False):
                 plan_chat = chat("openscale-plan", deepseek)
                 history_chat = chat("openscale-plan", deepseek)
                 until(lambda: rpc("listLimits", {"fresh": True, "timeZone": "America/New_York"}).get("balances"), 20)
-                answer = ask(plan_chat, "run on the flat plan")
+                services.plan_delay = 1.2
+                call("POST", f"/api/session/{plan_chat}/prompt", {"text": "run on the flat plan"})
+                mid_row = {}
+                def live_omitted():
+                    usage = (plan_rows().get("openscale-plan") or {}).get("usage")
+                    if not usage: return False
+                    mid_row.update(usage)
+                    return "today" in usage and "live" not in usage
+                saw_omitted = until(live_omitted, 6)
+                until(lambda: any(m["type"] == "idle" for m in messages(plan_chat)), 20)
+                answer = "".join(part.get("text", "") for m in messages(plan_chat) if m["type"] == "assistant" for part in m["content"])
+                services.plan_delay = 0.35
+                check("live agent counts are omitted on OpenCode 2.6.7", saw_omitted, mid_row)
                 check("a flat plan answers through its provider", "Plan reply" in answer, answer)
                 now = int(time.time() * 1000)
                 def old_message(mid, at, tokens):
@@ -335,8 +347,10 @@ def scenario(opencode, alone=False):
                       and rows["openscale-plan"]["usage"]["wait"]["samples"] == 1
                       and rows["openscale-plan"]["usage"]["wait"]["minutes"] == 15
                       and 200 <= rows["openscale-plan"]["usage"]["wait"]["averageMs"] <= 5000
+                      and "live" not in rows["openscale-plan"]["usage"]
                       and rows["openscale-plan-2"]["usage"]["today"] == {"answers": 0, "tokens": 0, "costUsd": 0}
                       and rows["openscale-plan-2"]["usage"]["last7Days"] == {"answers": 0, "tokens": 0, "costUsd": 0}
+                      and "live" not in rows["openscale-plan-2"]["usage"]
                       and "wait" not in rows["openscale-plan-2"]["usage"],
                       rows)
             tell(pauses=[{"provider": "openai", "state": "waiting"}]); time.sleep(1); tell(pauses=[])
