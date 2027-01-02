@@ -129,11 +129,11 @@ struct OCRecentReactions: Equatable, RawRepresentable, Sendable {
         return row
     }
 
-    static func update(_ change: (inout Self) -> Void) {
-        let old = UserDefaults.standard.string(forKey: key).flatMap(Self.init) ?? .init()
+    static func update(in defaults: UserDefaults = .standard, _ change: (inout Self) -> Void) {
+        let old = defaults.string(forKey: key).flatMap(Self.init) ?? .init()
         var new = old
         change(&new)
-        if new != old { UserDefaults.standard.set(new.rawValue, forKey: key) }
+        if new != old { defaults.set(new.rawValue, forKey: key) }
     }
 }
 

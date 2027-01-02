@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Driftwood · Dark mode</title>
+<style>
+*{box-sizing:border-box}
+html{color-scheme:dark;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{--wood:#fff3d9;--milk:#122925;--pot:#23423b;--dust:#c3d6ca;--line:#476056;--button:#f9cb80;--on-button:#172c27;margin:0;min-height:100vh;min-height:100dvh;background:var(--milk);color:var(--wood);font:1rem/1.4 -apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased;transition:background-color .2s,color .2s}
+body.light{color-scheme:light;--wood:#203b35;--milk:#f8f2e4;--pot:#e5decc;--dust:#53665d;--line:#d8d6c8;--button:#193c35;--on-button:#fff9ed}
+main{width:100%;max-width:640px;margin:0 auto;padding:18px max(20px,env(safe-area-inset-right)) 40px max(20px,env(safe-area-inset-left))}
+button{font:inherit;color:inherit;background:none;border:0;min-height:44px;padding:0 6px;display:inline-flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;border-radius:12px}
+button:focus-visible{outline:3px solid var(--button);outline-offset:2px}
+svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.modes{display:flex;justify-content:flex-end;margin-bottom:8px}
+.mode{padding:0 16px;border:1px solid var(--line);border-radius:25px;font-size:.95rem;font-weight:600}
+header,.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+header{margin-bottom:18px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.wordmark{font:600 1.65rem Georgia,serif;letter-spacing:-.6px;padding-left:0}
+h1{font:500 1.75rem/1.15 Georgia,serif;letter-spacing:-.5px;margin:0 0 8px;text-wrap:balance}
+p{color:var(--dust);font-size:1rem;margin:0 0 14px}
+.product{display:flex;align-items:center;gap:18px;margin:16px 0;padding-bottom:18px;border-bottom:1px solid var(--line)}
+.pot{background:var(--pot);border-radius:16px;width:42%;max-width:190px;min-width:92px;padding:6px}
+.pot svg{display:block;width:100%;height:auto;stroke:none}
+.product b{display:block;font-size:1.08rem}.product span{display:block;color:var(--dust);margin:2px 0 8px}
+.buy{width:100%;min-height:48px;border-radius:25px;background:var(--button);color:var(--on-button);font-weight:650;margin:8px 0}
+.row{margin:12px 0 4px}.row button{text-decoration:underline}
+.empty{text-align:center;padding:34px 0 8px}.empty>svg{display:block;margin:0 auto 18px}
+@media (prefers-reduced-motion:reduce){body{transition:none}}
+</style>
+</head>
+<body>
+<main>
+<div class="modes"><button class="mode" id="mode" type="button"></button></div>
+<header><button class="wordmark" type="button" data-go="browse">Driftwood</button><button type="button" data-go="cart" id="cart"></button></header>
+<section id="page" aria-live="polite"></section>
+</main>
+<template id="mug"><svg viewBox="0 0 160 130" role="img" aria-label="Sand-colored mug with a painted shore"><ellipse cx="81" cy="109" rx="62" ry="9" fill="#071d17" opacity=".2"/><path d="M106 46C149 26 151 91 109 88" fill="none" stroke="#c78551" stroke-width="12"/><path d="M29 32Q30 100 48 105Q72 112 98 105Q114 100 115 32Z" fill="#d69458"/><path d="M29 32Q28 64 34 76Q43 71 50 78Q60 84 69 77Q75 72 86 78Q99 83 112 75L115 32Z" fill="#f9e4bc"/><ellipse cx="72" cy="32" rx="43" ry="10.5" fill="#fcf3d2"/><ellipse cx="72" cy="32" rx="36" ry="7" fill="#a46946"/><ellipse cx="72" cy="35" rx="32" ry="4" fill="#663725"/><circle cx="69" cy="57" r="10" fill="#ee7443"/><path d="M38 71l17-13 17 12 18-16 17 16z" fill="#41776a"/><path d="M58 72l15-11 13 11 16-8 9 9z" fill="#23483e"/></svg></template>
+<script>
+const saved = __SAVED__, link = "__LINK__";
+let light = false, inCart = false, view = "browse";
+const page = document.getElementById("page"), mug = document.getElementById("mug").innerHTML;
+const icon = (d, size) => `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24">${d}</svg>`;
+const bag = '<path d="M5 7h14l2 14H3L5 7Zm3 2V6a4 4 0 1 1 8 0v3"/>';
+const sun = '<circle cx="12" cy="12" r="4.5"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4.2 4.2l2.2 2.2m11.2 11.2 2.2 2.2m0-15.6-2.2 2.2M6.4 17.6l-2.2 2.2"/>';
+const moon = '<path d="M20.8 15.4A9.4 9.4 0 0 1 8.6 3.2a9.5 9.5 0 1 0 12.2 12.2Z"/>';
+const go = (to, label, kind = "") => `<button type="button" data-go="${to}" class="${kind}">${label}</button>`;
+function draw() {
+  document.body.classList.toggle("light", light);
+  document.documentElement.style.colorScheme = light ? "light" : "dark";
+  document.getElementById("mode").innerHTML = icon(light ? moon : sun, 18) + (light ? "Dark mode" : "Light mode");
+  const cart = document.getElementById("cart");
+  cart.innerHTML = icon(bag, 20) + (inCart ? "1" : "0");
+  cart.setAttribute("aria-label", inCart ? "Open cart, 1 item" : "Open cart, empty");
+  const empty = (view === "cart" && !inCart) || (view === "checkout" && !inCart);
+  if (empty) {
+    page.innerHTML = `<div class="empty">${icon(bag, 52)}<h1>Your cart is empty</h1><p>There’s nothing to check out yet.</p>${go("browse", link, "buy")}</div>`;
+    return;
+  }
+  const title = view === "checkout" ? "Checkout" : view === "cart" ? "Your cart" : saved ? "Saved items" : "By the shore";
+  const product = `<div class="product"><div class="pot">${mug}</div><div><b>Harbor mug</b><span>Sand · 12 oz</span><b>$28</b></div></div>`;
+  const total = '<div class="row"><b>Subtotal</b><b>$28</b></div>';
+  page.innerHTML = `<h1>${title}</h1>` + (view === "browse"
+    ? `<p>Stoneware for slow mornings.</p>${product}${inCart ? go("cart", "View cart · 1", "buy") : go("add", "Add to cart · $28", "buy")}`
+    : view === "cart"
+      ? `${product}${total}${go("checkout", "Checkout", "buy")}<div class="row">${go("remove", "Remove mug")}${go("browse", "Keep shopping")}</div>`
+      : `${product}${total}<p>Payment isn’t part of this preview.</p>${go("cart", "Back to cart", "buy")}`);
+}
+document.addEventListener("click", event => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  if (button.id === "mode") light = !light;
+  else if (button.dataset.go === "add") { inCart = true; view = "cart"; }
+  else if (button.dataset.go === "remove") { inCart = false; view = "cart"; }
+  else if (button.dataset.go) view = button.dataset.go;
+  draw();
+});
+draw();
+</script>
+</body>
+</html>

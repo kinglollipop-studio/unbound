@@ -227,7 +227,7 @@ struct OCModelChoiceSheet: View {
                 }
             }
         }
-        .task(id: bookmarkKey) { favorites = Set(UserDefaults.standard.stringArray(forKey: bookmarkKey) ?? []) }
+        .task(id: bookmarkKey) { favorites = Set(UserDefaults.ocProfile(profile).stringArray(forKey: bookmarkKey) ?? []) }
         .task(id: windowRead) { [windowRead] in
             if windowRead != nil, let windows {
                 await catalogs?.contextWindows.refresh(using: OCModelClient(api: windows), project: windowsProject)
@@ -381,7 +381,7 @@ struct OCModelChoiceSheet: View {
             }
             Button {
                 if favorite { favorites.remove(option.id) } else { favorites.insert(option.id) }
-                UserDefaults.standard.set(favorites.sorted(), forKey:bookmarkKey)
+                UserDefaults.ocProfile(profile).set(favorites.sorted(), forKey:bookmarkKey)
             } label: {
                 Image(systemName:favorite ? "star.fill" : "star").font(.callout)
                     .foregroundStyle(favorite ? palette.accentInk : palette.muted)

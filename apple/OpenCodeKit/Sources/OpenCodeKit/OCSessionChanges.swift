@@ -262,10 +262,7 @@ struct OCSessionChanges: View {
                     } else {
                         let bar: Color? = line.kind == .added ? palette.ok : (line.kind == .removed ? palette.channelTint("red") : nil)
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            HStack(spacing: 4) {
-                                Text(line.oldLine.map(String.init) ?? "").frame(width: gutterCol, alignment: .trailing)
-                                Text(line.newLine.map(String.init) ?? "").frame(width: gutterCol, alignment: .trailing)
-                            }
+                            OCDiffLineNumbers(old: line.oldLine, new: line.newLine, column: gutterCol)
                             .font(typeface.font(size: gutterSize)).monospacedDigit().lineLimit(1).foregroundStyle(palette.faint)
                             .accessibilityHidden(true)
                             if showDiffSigns || differentiateWithoutColor {
@@ -520,4 +517,25 @@ enum OCDiffEngine {
         return (oldNum, newNum)
     }
 
+}
+
+/// A line's two numbers. An added or removed line has one: the other keeps a space, because empty words
+/// have no baseline and would push the number down and make the row taller.
+struct OCDiffLineNumbers: View {
+    let old: Int?
+    let new: Int?
+    let column: CGFloat
+
+    var body: some View {
+        HStack(spacing: 4) {
+            number(old)
+            number(new)
+        }
+        // Only the code can be selected and copied.
+        .textSelection(.disabled)
+    }
+
+    private func number(_ line: Int?) -> some View {
+        Text(line.map(String.init) ?? " ").frame(width: column, alignment: .trailing)
+    }
 }

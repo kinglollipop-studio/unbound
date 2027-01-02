@@ -289,6 +289,7 @@ public final class OpenCodeApplication {
     func prepareExternalNavigation(in workspace: OCWorkspace) -> Bool {
         guard canOpenExternalDestination, self.workspace === workspace,
               server.api?.scopeID == workspace.api.scopeID, !server.isSettingUp else { return false }
+        closeDemo()
         pauseLearnForChat()
         return true
     }
@@ -1043,6 +1044,7 @@ public final class OpenCodeApplication {
             return false
         }
         voiceShortcutLaunch.userNavigated()
+        closeDemo()
         closeArtifact(in: room)
         reviewPairing(OCPairingReview(pairing))
         return true
@@ -1131,7 +1133,7 @@ public final class OpenCodeApplication {
         sheet = nil
         sheetThread = nil
         if let api, let profile {
-            let next = OCWorkspace(api:api, profile:profile, snapshot:snapshot, voiceSettings: .shared)
+            let next = OCWorkspace(api:api, profile:profile, snapshot:snapshot, voiceSettings: api.isDemo ? nil : .shared)
             workspace = next
             if appInBackground { enterBackground(next) }
             else if !foregroundScenes.isEmpty {
@@ -1267,7 +1269,68 @@ public final class OpenCodeApplication {
         return String(localized: "This device couldn’t save unsent drafts on \(names).")
     }
 
+    /// The built-in demo while it is open. The server, chats and settings here stay as they are behind it.
+    private(set) var demo: OCDemo?
+    /// What the menu bar and keyboard act on.
+    public var front: OpenCodeApplication { demo?.app ?? self }
+
+    func openDemo() {
+        guard demo == nil, !server.isSettingUp else { return }
+        voiceShortcutLaunch.userNavigated()
+        if workspace?.voice != nil {
+            workspace?.error = String(localized: "End live voice before you open the demo.")
+            return
+        }
+        workspace?.saveDrafts()
+        workspace?.replySpeech.stop()
+        demo = makeDemo()
+    }
+
+    private func makeDemo() -> OCDemo? {
+        OCDemo { [weak self] way in
+            guard let self else { return }
+            switch way {
+            case .exit: closeDemo()
+            case .connect: closeDemo(connecting: true)
+            case .again:
+                demo?.end()
+                demo = makeDemo()
+            }
+        }
+    }
+
+    /// Newcomers go on to the screen that connects a computer. Everyone else is back in their chats.
+    func closeDemo(connecting: Bool = false) {
+        guard let open = demo else { return }
+        demo = nil
+        open.end()
+        let learn = server.learn
+        if learnSetupScreen == .tutorial || connecting && learn.canResume && learn.progress.phase == .setup {
+            #if os(macOS)
+            let fallback = OCLearnFlowDecision.resumedSetupPage(
+                isMac: true, local: server.local, serversEmpty: server.servers.isEmpty,
+                showsWelcome: server.showsWelcome, isSettingUp: server.isSettingUp)
+            #else
+            let fallback = "pair"
+            #endif
+            let connected = workspace.map {
+                $0.isOnline && $0.hasDirectorySnapshot && (server.local || !($0.home ?? "").isEmpty)
+            } ?? false
+            let page = OCLearnFlowDecision.demoExitPage(
+                remembered: learn.progress.setupPage, hasConnection: connected, fallback: fallback)
+            learn.update {
+                $0.paused = false
+                $0.pausedPage = nil
+                $0.pausedLabel = nil
+                $0.setupPage = page
+            }
+        } else if connecting, workspace != nil {
+            present(.settings, settingsPage: .server)
+        }
+    }
+
     public func stop() {
+        closeDemo()
         workspace?.saveDrafts(beforeClosing: true)
         if let reader = checkpointedReader, let owner = presentations.first(where: { $0.artifact === reader }) {
             checkpointArtifact(in: owner)
@@ -1435,8 +1498,6 @@ public struct UnboundRoot: View {
     @State private var showNotificationsAfterRestore = false
     @State private var learnHelpOpen = false
     @State private var pendingLearnHelp: OCLearnHelpDestination?
-    @State private var learnHelpSample = false
-    @State private var sampleConnectPending = false
     #if os(macOS)
     @State private var choosesComputer = false
     #else
@@ -1446,7 +1507,13 @@ public struct UnboundRoot: View {
     #endif
     @AppStorage("duet.visualTheme") private var theme: DuetVisualTheme = .unbound
     @AppStorage("unbound.appearance") private var appearance = 0
-    private var forcedScheme: ColorScheme? { appearance == 0 ? nil : appearance == 2 ? .dark : .light }
+    private var forcedScheme: ColorScheme? {
+        switch app.demo?.appearance ?? appearance {
+        case 0: nil
+        case 2: .dark
+        default: .light
+        }
+    }
     private var palette: DuetPalette {
         .resolved(for: forcedScheme ?? scheme, theme:theme)
     }
@@ -1527,44 +1594,10 @@ public struct UnboundRoot: View {
         let learn = app.server.learn
         switch destination {
         case .sample:
-            learnHelpSample = true
+            app.openDemo()
         default:
             OCLearnHelpRouter.open(destination, app: app, workspace: app.workspace, visit: learn, room: app.windowRoom(in: sceneID), choosing: false)
         }
-    }
-
-    private func sampleConnectFromHelp() {
-        let learn = app.server.learn
-        if OCLearnHelpRouter.sampleConnectResumesSetup(learn) {
-            #if os(macOS)
-            let fallback = OCLearnFlowDecision.resumedSetupPage(
-                isMac: true, local: app.server.local, serversEmpty: app.server.servers.isEmpty,
-                showsWelcome: app.server.showsWelcome, isSettingUp: app.server.isSettingUp)
-            #else
-            let fallback = "pair"
-            #endif
-            let connected = app.workspace.map {
-                $0.isOnline && $0.hasDirectorySnapshot && (app.server.local || !($0.home ?? "").isEmpty)
-            } ?? false
-            let page = OCLearnFlowDecision.sampleConnectPage(
-                remembered: learn.progress.setupPage, hasConnection: connected, fallback: fallback)
-            learn.update {
-                $0.paused = false
-                $0.pausedPage = nil
-                $0.pausedLabel = nil
-                $0.setupPage = page
-            }
-        } else {
-            sampleConnectPending = true
-        }
-        learnHelpSample = false
-    }
-
-    private func runPendingSampleConnect() {
-        guard sampleConnectPending else { return }
-        sampleConnectPending = false
-        OCLearnHelpRouter.open(.settings(.server), app: app, workspace: app.workspace, visit: app.server.learn,
-                               room: app.windowRoom(in: sceneID))
     }
 
     private var previewRequested: Bool {
@@ -1581,6 +1614,8 @@ public struct UnboundRoot: View {
                 #if DEBUG
                 OCLearnPreviewHost()
                 #endif
+            } else if let demo = app.demo {
+                OCDemoRoot(demo: demo, sceneID: sceneID).id(demo.id)
             } else if app.server.opening && app.incomingLink == nil {
                 UnboundEmblemMedallion(size:70)
                     .frame(maxWidth:.infinity, maxHeight:.infinity)
@@ -1705,13 +1740,7 @@ public struct UnboundRoot: View {
             })
             .environment(\.duetPalette, palette)
         }
-        .sheet(isPresented: $learnHelpSample, onDismiss: { runPendingSampleConnect() }) {
-            OCLearnHelpSamplePage(visit: app.server.learn, onConnect: sampleConnectFromHelp, onClose: {
-                learnHelpSample = false
-            })
-            .environment(\.duetPalette, palette)
-        }
-        .onChange(of: learnHelpOpen || learnHelpSample || pendingLearnHelp != nil || sampleConnectPending, initial: true) { _, open in
+        .onChange(of: learnHelpOpen || pendingLearnHelp != nil, initial: true) { _, open in
             app.setLearnSheetOpen(open, by: sceneID)
         }
         // First-run setup, Welcome and the workbench are the same app scene.
@@ -1750,6 +1779,11 @@ public struct UnboundRoot: View {
             if offer && !learnActive && app.server.learn.progress.finished { app.present(.setupChecklist, choosing: false) }
         }
         .task { await app.restoreServer() }
+        .task {
+            // A demo that the system ended goes once the app has opened, so it never slows the start.
+            guard (try? await Task.sleep(for: .seconds(4))) != nil, app.demo == nil else { return }
+            OCDemoStorage.clearLeftovers()
+        }
         .task(id: app.learnSetupScreen) {
             if !previewRequested { app.settleLearnSetup() }
         }
@@ -2094,6 +2128,7 @@ struct OCWorkbench: View {
     /// The keyboard belongs to a task's chat on the right, beside the list of tasks or the main conversation.
     @State private var typesBeside = false
     @State private var windowRoom: OCWindowRoom?
+    @Environment(\.ocDemo) private var demo
     /// How wide the owner made an open artifact, or zero.
     @AppStorage("unbound.artifacts.width") private var artifactWidth = 0.0
     init(app: OpenCodeApplication, workspace: OCWorkspace, sceneID: UUID? = nil,
@@ -2258,6 +2293,7 @@ struct OCWorkbench: View {
                         // One mounted reader: filling the window must not end its editors, playback or WebKit.
                         OCOpenedItem(app: app, workspace: workspace, opening: reader, beside: sideRoom)
                             .id(reader.id)
+                            .modifier(OCDemoMarked(isShown: artifactFills))
                             .environment(\.ocWindowRoom, room)
                             .environment(\.ocArtifactToolbarInHeader,
                                           sideStatus && !tablet && !artifactFills && visibleTab == .chat && cover == nil)
@@ -2527,6 +2563,13 @@ struct OCWorkbench: View {
 
     /// `expanded` is left out where the pane already has the whole place of the chat.
     @ViewBuilder private func paneContent(_ pane: OCPane, thread: OCThread, expanded: Binding<Bool>? = nil) -> some View {
+        let panel: OCPanel = pane == .terminal ? .terminal : .connections
+        if let demo, let needs = panel.demoNeeds {
+            NavigationStack {
+                OCDemoNeedsServer(title: needs.title, detail: needs.detail, demo: demo)
+                    .toolbar { OCFinishToolbarItem { Button("Done") { app.hidePane(in: windowRoom) } } }
+            }
+        } else {
         switch pane {
         case .terminal:
             OCTerminal(workspace: workspace, directory: thread.directory, hostName: app.server.name,
@@ -2534,6 +2577,7 @@ struct OCWorkbench: View {
         case .connections:
             OCConnections(api: workspace.api, directory: thread.directory, close: { app.hidePane(in: windowRoom) })
                 .id(thread.directory)
+        }
         }
     }
 
@@ -2699,12 +2743,13 @@ struct OCWorkbench: View {
                                       taskPageApplication: hasTasksDock ? nil : app)
                     }
                     .id(origin.id)
+                    .modifier(OCDemoMarked())
                     .allowsHitTesting(!behind || beside)
                     .accessibilityHidden(behind && !beside)
                     .disabled(behind && !beside)
                     .environment(\.ocOutOfSight, behind && !beside)
                 case .make, .sessions:
-                    place(visibleTab, thread: thread, menu: menu)
+                    place(visibleTab, thread: thread, menu: menu).modifier(OCDemoMarked())
                 }
                 if visiting {
                     HStack(spacing:1) {
@@ -2712,6 +2757,7 @@ struct OCWorkbench: View {
                         OCChat(app:app, workspace:workspace, thread:thread, showMenu:showMenu && !taskBeside,
                                toggleSidebar:{ menu?() }, editorFocused:beside || taskBeside ? $typesBeside : $editorFocused, isVisible:taskVisible,
                                neighborTypes: (beside || taskBeside) && editorFocused)
+                            .environment(\.ocDemoMarked, beside || taskBeside)
                             .frame(minWidth:rightWidth ?? 0, maxWidth:rightWidth ?? .infinity)
                             .background(palette.background.ignoresSafeArea())
                             .overlay(alignment:.leading) { if taskBeside { divider } }
@@ -2789,6 +2835,21 @@ struct OCWorkbench: View {
                         draftIsUnreadable: thread?.draftReadFailed == true,
                         onCreate:submitIdea(in:thread, action:action))
                 .id(thread?.id)
+        case .sessions where demo != nil:
+            if let demo {
+                NavigationStack {
+                    OCDemoNeedsServer(title: String(localized: "Computer"),
+                                      detail: String(localized: "See and control the computer that does the work."), demo: demo)
+                        .toolbar {
+                            if let menu {
+                                ToolbarItem(placement: .navigation) {
+                                    Button("Channels and sidebar", systemImage: "line.3.horizontal", action: menu)
+                                        .accessibilityIdentifier("conversation.sidebar")
+                                }
+                            }
+                        }
+                }
+            }
         case .sessions:
             NavigationStack {
                 OCComputer(app:app, workspace:workspace, onOpenChannel:menu)

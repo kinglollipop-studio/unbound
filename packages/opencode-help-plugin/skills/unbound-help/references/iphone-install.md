@@ -16,7 +16,7 @@ You need: A Mac with Xcode 27 or later (iOS 27 and macOS 27 SDKs), XcodeGen, an 
 - In `project.yml`, set `DEVELOPMENT_TEAM` to your team and `UNBOUND_APP_BUNDLE_ID` to an identifier of your own. The other identifiers follow from it.
 - Run `./generate.sh`, or `./generate.sh --without-companions` to leave out the widgets and the Watch app. Then open `Unbound.xcodeproj`.
 - Connect and unlock the iPhone or iPad, accept Trust This Computer, choose the Unbound scheme and your device, and press Run. Turn on Developer Mode when the device asks.
-- Open Unbound, send the first message and connect it to your server (see `pair-device`).
+- Open Unbound, choose **Connect your computer** and connect it to your server (see `pair-device`). To look around without a server first, choose **Try the demo**.
 
 ### TestFlight
 

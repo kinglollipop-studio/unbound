@@ -46,9 +46,9 @@ At the end, the terminal shows a QR code and the same private link as text.
 
 The link works once, for one device, for five minutes. For a new one, run `sudo unbound-server pair`. Treat it like a password: whoever uses it gets full access to this server and its files. Don't open it in a browser or paste it into a chat.
 
-**New iPhone or iPad:** open Unbound, send the first message, choose **Scan the code** and point it at the QR code. Use the scanner inside Unbound, not the Camera app. Can't scan? Choose **Use a link instead**, paste the whole link into **Pairing link** and choose **Continue**.
+**New iPhone or iPad:** open Unbound, choose **Connect your computer**, then **Scan the code** and point it at the QR code. Use the scanner inside Unbound, not the Camera app. Can't scan? Choose **Use a link instead**, paste the whole link into **Pairing link** and choose **Continue**.
 
-**New Mac:** open Unbound, send the first message, choose **Another computer**, paste the whole link into **Pairing link** and click **Continue**.
+**New Mac:** open Unbound, choose **Connect your computer**, then **Another computer**, paste the whole link into **Pairing link** and click **Continue**.
 
 On **Is this your computer?**, compare the address with the `https://…ts.net` address in the terminal. If they match, choose **Connect this device**. If not, choose **Use another link**.
 

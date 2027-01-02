@@ -319,11 +319,11 @@ struct OCArtifacts: View {
             if workspace.isOnline && !previous.isSubset(of: current) { reads.request() }
         }
         .onChange(of: pinPreferenceKey, initial: true) {
-            pins = Set(UserDefaults.standard.stringArray(forKey: pinPreferenceKey) ?? [])
+            pins = Set(UserDefaults.ocProfile(workspace.profile).stringArray(forKey: pinPreferenceKey) ?? [])
         }
         // The artifact that is open beside the list has a pin of its own.
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main)) { _ in
-            let stored = Set(UserDefaults.standard.stringArray(forKey: pinPreferenceKey) ?? [])
+            let stored = Set(UserDefaults.ocProfile(workspace.profile).stringArray(forKey: pinPreferenceKey) ?? [])
             if pins != stored { pins = stored }
         }
         .sheet(item: $files) { place in
@@ -462,9 +462,9 @@ struct OCArtifacts: View {
             pins.contains(item.pinID)
         } set: { pinned in
             let key = pinPreferenceKey
-            var stored = Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+            var stored = Set(UserDefaults.ocProfile(workspace.profile).stringArray(forKey: key) ?? [])
             if pinned { stored.insert(item.pinID) } else { stored.remove(item.pinID) }
-            UserDefaults.standard.set(stored.sorted(), forKey: key)
+            UserDefaults.ocProfile(workspace.profile).set(stored.sorted(), forKey: key)
             pins = stored
         }
     }

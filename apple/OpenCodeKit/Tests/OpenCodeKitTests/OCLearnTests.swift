@@ -28,12 +28,11 @@ struct OCLearnTests {
         return store
     }
 
-    @Test func freshInstallOpensWithTheSampleDraft() {
+    @Test func freshInstallOpensWithTheShopMessage() {
         let store = defaults()
         let visit = OCLearnVisit(defaults: store, alreadyPaired: false)
         #expect(visit.showsOnLaunch)
-        #expect(visit.progress.place == .lake)
-        #expect(visit.currentDraft == OCLearnPlace.lake.draft)
+        #expect(visit.currentDraft == OCLearnShop.draft)
     }
 
     @Test func setupPageSurvivesRelaunchButOrdinaryEditsDoNotRestartIt() {
@@ -173,11 +172,10 @@ struct OCLearnTests {
         #expect(again.progress.pausedLabel == "Your first message")
     }
 
-    @Test func replayKeepsThePlaceAndClearsTheRun() {
+    @Test func replayClearsTheRun() {
         let store = defaults()
         let visit = OCLearnVisit(defaults: store, alreadyPaired: true)
         visit.update {
-            $0.place = .trail
             $0.draft = "My own message"
             $0.draftEdited = true
             $0.sent = "My own message"
@@ -186,19 +184,18 @@ struct OCLearnTests {
             $0.paused = true
         }
         visit.replay()
-        #expect(visit.progress.place == .trail)
-        #expect(visit.progress.draft == OCLearnPlace.trail.draft)
+        #expect(visit.progress.draft == OCLearnShop.draft)
         #expect(visit.progress.sent == nil && visit.progress.history.isEmpty && !visit.progress.made)
         #expect(visit.showsOnLaunch)
     }
 
-    @Test func checklistAmountsFollowTheNumberOfPeople() {
-        #expect(OCLearnPlace.lake.checklist(people: 1) == ["1 tomato sandwich", "1 peach", "Picnic blanket", "Walk the shoreline"])
-        #expect(OCLearnPlace.lake.checklist(people: 4) == ["4 tomato sandwiches", "4 peaches", "Picnic blanket", "Walk the shoreline"])
-        #expect(OCLearnPlace.trail.checklist(people: 2) == ["2 water bottles", "2 trail mix portions", "Trail map", "Check the weather"])
-        #expect(OCLearnPlace.city.checklist(people: 1) == ["1 pastry", "1 coffee cup", "Market tote", "Find a sunny bench"])
-        #expect(OCLearnPlace.city.checklist(people: 99).first == "12 pastries")
-        #expect(OCLearnPlace.city.checklist(people: 0).first == "1 pastry")
+    @Test func savedProgressFromTheDayOutStillLoads() throws {
+        let store = defaults()
+        store.set(Data(#"{"phase":"setup","place":"trail","people":4,"checks":[1],"setupPage":"sample","draft":"Plan a short hike for two."}"#.utf8),
+                  forKey: OCLearnVisit.key)
+        let visit = OCLearnVisit(defaults: store, alreadyPaired: false)
+        #expect(visit.showsOnLaunch && visit.currentDraft == "Plan a short hike for two.")
+        #expect(visit.progress.setupPage == "sample")
     }
 
     @Test func sendingHandsOverToTheRealChat() {
@@ -232,7 +229,7 @@ struct OCLearnTests {
         #expect(again.active)
     }
 
-    @Test func replaySetsUpTheTutorialAgainButKeepsThePlace() {
+    @Test func replaySetsUpTheTutorialAgain() {
         let store = defaults()
         let visit = OCLearnVisit(defaults: store, alreadyPaired: true)
         visit.replay()
@@ -251,35 +248,32 @@ struct OCLearnTests {
         #expect(!visit.active && !visit.showsSetup && !visit.canResume)
     }
 
-    @Test func workerRequestNamesTheStarterPageAndThePlan() {
-        let request = OCLearnCatalog.workerRequest(place: .lake, people: 4, custom: nil)
-        #expect(request.contains("Artifacts/.day-plan-starter.html"))
-        #expect(request.contains("Artifacts/Day plan.html"))
-        #expect(request.contains("people: 4"))
-        #expect(request.contains("one: \"tomato sandwich\""))
-        #expect(request.contains("many: \"tomato sandwiches\""))
-        #expect(request.contains("title: \"By the lake\""))
-        #expect(request.contains("All packed."))
-        let custom = OCLearnCatalog.workerRequest(place: .trail, people: 2, custom: "a beach day")
-        #expect(custom.contains("My plan: a beach day"))
-        #expect(custom.contains("scene: \"trail\""))
+    @Test func workerRequestNamesTheStarterPageAndItsValues() {
+        let request = OCLearnCatalog.workerRequest()
+        #expect(request.contains(OCLearnCatalog.starterPath))
+        #expect(request.contains("Artifacts/Checkout test list.html"))
+        #expect(request.contains("count: 2"))
+        #expect(request.contains("one: \"mug in the cart\""))
+        #expect(request.contains("title: \"Checkout test list\""))
+        #expect(request.contains("All checked."))
+        #expect(OCLearnCatalog.workerRequest(output: "Artifacts/other.html").contains("Copy it to Artifacts/other.html"))
     }
 
-    @Test func packingListUsesThePrivateArtifactStateBridge() throws {
-        let page = try #require(OCLearnCatalog.packingListStarterURL)
+    @Test func testListUsesThePrivateArtifactStateBridge() throws {
+        let page = try #require(OCLearnCatalog.testListStarterURL)
         let html = try String(contentsOf: page, encoding: .utf8)
         #expect(html.contains("messageHandlers?.unboundAnswers"))
         #expect(html.contains("stateAction: \"load\""))
         #expect(html.contains("stateAction: \"save\""))
         #expect(html.contains("version: 1"))
-        let files = try OCLearnCatalog.packingListFiles(html)
+        let files = try OCLearnCatalog.testListFiles(html)
         let entry = try #require(files["index.html"])
         #expect(entry.utf8.count < 64 * 1_024)
         #expect(entry.contains("<script src=\"scenes.js\">"))
         #expect(entry.contains("messageHandlers?.unboundAnswers"))
         #expect(files["scenes.js"]?.hasPrefix("const SCENES = ") == true)
         let windows = html.replacingOccurrences(of: "\n", with: "\r\n")
-        #expect(try OCLearnCatalog.packingListFiles(windows) == files)
+        #expect(try OCLearnCatalog.testListFiles(windows) == files)
     }
 
     @Test func theCoachWaitsForAReplyToTheTutorialMessage() throws {
@@ -348,7 +342,8 @@ struct OCLearnTests {
         #expect(Set(topics.map(\.id)).count == topics.count)
         let sample = topics.first { $0.id == "sample" }
         let phone = topics.first { $0.id == "mac-only" }
-        #expect(sample?.answer.contains("without signing in") == true)
+        #expect(sample?.question.localizedCaseInsensitiveContains("demo") == true)
+        #expect(sample?.answer.contains("sends nothing to a server") == true)
         #expect(phone?.answer.contains("can’t connect") == true)
     }
 
@@ -406,8 +401,8 @@ struct OCLearnTests {
         let worker = OCLearnCatalog.guide("worker")
         #expect(worker.steps[0].copy.contains("Unbound can hand a job to a helper and keep chatting with you. Both use your AI plan."))
         #expect(!worker.steps[0].copy.lowercased().contains("coordinator"))
-        #expect(worker.proof == "Your packing list is ready.")
-        #expect(worker.doneTitle == "Open your packing list")
+        #expect(worker.proof == "Your test list is ready.")
+        #expect(worker.doneTitle == "Open your test list")
         #expect(worker.goalDetail == "Uses the AI you connected.")
         #expect(OCLearnCatalog.guide("voice").goalDetail == "Costs extra: needs an OpenAI account with pay-as-you-go.")
         #expect(OCLearnCatalog.guide("call").goalDetail == "Costs extra: needs paid Twilio and OpenAI accounts.")
@@ -555,65 +550,20 @@ struct OCLearnTests {
         #expect(!OCSettingsHome.usesStackedLayout(iPad: true, showsSplit: true))
         #expect(OCSettingsHome.routedCompactPath([.help], to: .server, stacked: true) == [.server])
         #expect(OCSettingsHome.routedCompactPath([.help], to: .server, stacked: false) == [.help])
-        // Help was opened from Settings already on Server, so selection already equals .server.
-        let sameSelection = OCSettingsHome.helpServerFromSample(selection: .server, compactPath: [.help], stacked: true)
-        #expect(sameSelection.selection == .server)
-        #expect(sameSelection.compactPath == [.server])
-        let split = OCSettingsHome.helpServerFromSample(selection: .server, compactPath: [.help], stacked: false)
-        #expect(split.selection == .server)
-        #expect(split.compactPath == [.help])
     }
 
-    @Test func sampleBackToConnectingOnlyResumesSetupNotAnActiveGuide() {
-        let fresh = OCLearnVisit(defaults: defaults(), alreadyPaired: false)
-        #expect(OCLearnHelpRouter.sampleConnectResumesSetup(fresh))
-        fresh.update { $0.paused = true }
-        #expect(OCLearnHelpRouter.sampleConnectResumesSetup(fresh))
-        let guide = OCLearnVisit(defaults: defaults(), alreadyPaired: false)
-        guide.update { $0.phase = .guide; $0.paused = true; $0.queue = ["mic"] }
-        #expect(!OCLearnHelpRouter.sampleConnectResumesSetup(guide))
-        let done = OCLearnVisit(defaults: defaults(), alreadyPaired: true)
-        #expect(!OCLearnHelpRouter.sampleConnectResumesSetup(done))
-    }
-
-    @Test func sampleBackToConnectingReturnsToTheStepItCameFrom() {
-        // Returning to the step the person came from.
-        #expect(OCLearnFlowDecision.sampleConnectPage(
-            remembered: "pair", hasConnection: false, fallback: "whereToWork") == "pair")
-        #expect(OCLearnFlowDecision.sampleConnectPage(
-            remembered: "whereToWork", hasConnection: false, fallback: "pair") == "whereToWork")
-        #expect(OCLearnFlowDecision.sampleConnectPage(
-            remembered: "newServer", hasConnection: false, fallback: "pair") == "newServer")
-        #expect(OCLearnFlowDecision.sampleConnectPage(
-            remembered: "start", hasConnection: true, fallback: "pair") == "start")
-        // Mac already connected during setup: sample was opened from Choose your AI.
-        #expect(OCLearnFlowDecision.sampleConnectPage(
-            remembered: "provider", hasConnection: true, fallback: "whereToWork") == "provider")
-        // Paired device: the same rule returns to Choose your AI, not pairing.
-        #expect(OCLearnFlowDecision.sampleConnectPage(
-            remembered: "provider", hasConnection: true, fallback: "pair") == "provider")
-        // Offline: never return to an empty Choose your AI screen.
-        #expect(OCLearnFlowDecision.sampleConnectPage(
-            remembered: "provider", hasConnection: false, fallback: "whereToWork") == "whereToWork")
-        #expect(OCLearnFlowDecision.sampleConnectPage(
-            remembered: "provider", hasConnection: false, fallback: "pair") == "pair")
-        // A connect step whose connection became ready continues to Choose your AI.
-        #expect(OCLearnFlowDecision.sampleConnectPage(
-            remembered: "pair", hasConnection: true, fallback: "pair") == "provider")
-        #expect(OCLearnFlowDecision.sampleConnectPage(
-            remembered: "newServer", hasConnection: true, fallback: "pair") == "provider")
-        // No remembered step (relaunch on sample or root Help sample): use the connection
-        // or the platform's connecting step; never reopen an unknown saved page.
-        #expect(OCLearnFlowDecision.sampleConnectPage(
-            remembered: nil, hasConnection: false, fallback: "pair") == "pair")
-        #expect(OCLearnFlowDecision.sampleConnectPage(
-            remembered: nil, hasConnection: true, fallback: "whereToWork") == "provider")
-        #expect(OCLearnFlowDecision.sampleConnectPage(
-            remembered: "sample", hasConnection: true, fallback: "whereToWork") == "provider")
-        #expect(OCLearnFlowDecision.sampleConnectPage(
-            remembered: "goals", hasConnection: true, fallback: "pair") == "provider")
-        #expect(OCLearnFlowDecision.sampleConnectPage(
-            remembered: "goals", hasConnection: false, fallback: "whereToWork") == "whereToWork")
+    @Test func leavingTheDemoGoesOnToConnecting() {
+        let page = OCLearnFlowDecision.demoExitPage
+        #expect(page("start", false, "pair") == "pair")
+        #expect(page("start", false, "whereToWork") == "whereToWork")
+        #expect(page("newServer", false, "pair") == "newServer")
+        #expect(page("whereToWork", false, "pair") == "whereToWork")
+        #expect(page(nil, false, "pair") == "pair")
+        #expect(page("sample", true, "pair") == "provider")
+        #expect(page("pair", true, "pair") == "provider")
+        // Never an empty Choose your AI screen.
+        #expect(page("provider", false, "provider") == "whereToWork")
+        #expect(page("provider", false, "pair") == "pair")
     }
 
     @Test func useThisMacConnectedGoesStraightToChooseYourAI() {
@@ -629,7 +579,7 @@ struct OCLearnTests {
             currentStep: "pair", handled: true, hasChats: false,
             replaying: false, isLocal: false) == .ignore)
         #expect(OCLearnFlowDecision.connectionReady(
-            currentStep: "sample", handled: false, hasChats: false,
+            currentStep: "done", handled: false, hasChats: false,
             replaying: false, isLocal: false) == .ignore)
         #expect(OCLearnFlowDecision.connectionReady(
             currentStep: "start", handled: false, hasChats: false,
@@ -1108,13 +1058,7 @@ struct OCLearnTests {
         #expect(OCLearnFlowDecision.connectedNote(connected: true, isLocal: true)?.isEmpty == false)
     }
 
-    @Test func offlineSampleBackOnLocalMacAndReconnectDoNotStrandSetup() {
-        // A disconnected local Mac goes back to Where should I work?, not to an
-        // empty offline Choose your AI screen.
-        #expect(OCLearnFlowDecision.sampleConnectPage(
-            remembered: "provider", hasConnection: false, fallback: "provider") == "whereToWork")
-        #expect(OCLearnFlowDecision.sampleConnectPage(
-            remembered: nil, hasConnection: false, fallback: "provider") == "whereToWork")
+    @Test func reconnectingDoesNotStrandSetup() {
         // On a paired device, a fallback from Choose your AI returns there when
         // the connection comes back, even though that scope was handled before.
         #expect(OCLearnFlowDecision.connectionReady(
@@ -1123,7 +1067,7 @@ struct OCLearnTests {
         #expect(OCLearnFlowDecision.connectionReady(
             currentStep: "whereToWork", handled: true, hasChats: false,
             replaying: false, isLocal: true, resumedFromProvider: true) == .goToProvider)
-        // Without that sample return, a handled connection still ignores the
+        // Without that return, a handled connection still ignores the
         // connecting screen.
         #expect(OCLearnFlowDecision.connectionReady(
             currentStep: "pair", handled: true, hasChats: false,

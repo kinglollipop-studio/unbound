@@ -61,6 +61,8 @@ struct OCChatTopBar: ViewModifier {
 
 struct OCChatHeader: View {
     @Environment(\.ocWindowRoom) private var room
+    @Environment(\.ocDemo) private var demo
+    @Environment(\.ocDemoMarked) private var demoMarked
     let app: OpenCodeApplication
     let thread: OCThread
     let showMenu: Bool
@@ -113,9 +115,15 @@ struct OCChatHeader: View {
     }
 
     var body: some View {
-        bar
-            .background(palette.background.opacity(0.65)
-                .mask(LinearGradient(colors:[.black,.black,.clear],startPoint:.top,endPoint:.bottom))
+        VStack(spacing: 0) {
+            bar
+            if let demo, !demoMarked { OCDemoStrip(demo: demo).padding(.bottom, 6) }
+        }
+            // The Demo line has no glass of its own, so the words behind it must not show through.
+            .background(palette.background.opacity(demo == nil || demoMarked ? 0.65 : 0.96)
+                .mask(LinearGradient(stops:[.init(color:.black,location:0),
+                                            .init(color:.black,location:demo == nil || demoMarked ? 0.5 : 0.92),
+                                            .init(color:.clear,location:1)],startPoint:.top,endPoint:.bottom))
                 .allowsHitTesting(false))
             .foregroundStyle(palette.ink)
             .modifier(OCTaskActions(thread: thread, workspace: app.workspace, renaming: $renaming, confirmsStop: $confirmsStop))

@@ -20,12 +20,9 @@ struct OCLearnPreviewHost: View {
         #endif
     }
 
-    @State private var place = OCLearnPlace.lake
-    @State private var draft = OCLearnPlace.lake.draft
+    @State private var draft = OCLearnShop.draft
     @State private var link = ""
     @State private var empty = ""
-    @State private var people = 2
-    @State private var checks = Set<Int>()
 
     var body: some View {
         content
@@ -54,18 +51,13 @@ struct OCLearnPreviewHost: View {
         #endif
         case "provider":
             OCLearnProviderScreen(
-                connectedNote: String(localized: "Your computer is connected."),
+                connectedNote: String(localized: "Your computer is connected."), message: $draft,
                 providers: [
                     .init(id: "openai", name: "ChatGPT", detail: "Sign in to use this provider", ready: false),
                     .init(id: "claude-agent", name: "Claude", detail: "Sign in to use this provider", ready: false),
                 ],
                 busy: false, checking: false,
                 onChoose: { _ in }, onLocal: {}, onOther: {}, onLater: {}, onHelp: {})
-        case "sample":
-            OCLearnSampleChecklistScreen(place: place, people: $people, checks: checks,
-                                         onToggle: { index in
-                if checks.contains(index) { checks.remove(index) } else { checks.insert(index) }
-            }, onChangePeople: { _ in }, onConnect: {}, onLater: {}, onHelp: {}, onMenu: {})
         case "goals":
             OCLearnGoalsScreen(
                 items: OCLearnCatalog.goalOrder.map { id in
@@ -80,7 +72,7 @@ struct OCLearnPreviewHost: View {
             let step = meta.steps[0]
             OCLearnGuideScreen(
                 content: .init(id: meta.id, title: meta.title, stepIndex: 0, stepCount: meta.steps.count, checkedNote: nil,
-                               copy: step.copy, actionTitle: step.actionTitle, note: place.draft, footnote: step.footnote),
+                               copy: step.copy, actionTitle: step.actionTitle, note: OCLearnShop.draft, footnote: step.footnote),
                 busy: false, onAction: {}, onSkip: {}, onHelp: {})
         case "done":
             let meta = OCLearnCatalog.guide("worker")
@@ -97,10 +89,7 @@ struct OCLearnPreviewHost: View {
                 canResume: true, resumeLabel: "Your first reply",
                 onAsk: {}, onResume: {}, onReplay: {}, onStart: { _ in }, onClose: {})
         default:
-            OCLearnStartScreen(place: place, draft: $draft, onPlace: { picked in
-                place = picked
-                draft = picked.draft
-            }, onSkip: {}, onLater: {}, onHelp: {}, onMenu: {}, onSend: {}, onTools: {}, onMic: {}, onVoice: {})
+            OCLearnStartScreen(onDemo: {}, onConnect: {}, onHelp: {}, onMenu: {})
         }
     }
 

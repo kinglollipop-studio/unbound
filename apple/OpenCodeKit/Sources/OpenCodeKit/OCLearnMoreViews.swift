@@ -538,9 +538,11 @@ struct OCLearnHelpScreen: View {
                     Text(verbatim: item.answer).font(.subheadline).foregroundStyle(palette.muted)
                         .lineSpacing(2).fixedSize(horizontal: false, vertical: true)
                     if !item.featureID.isEmpty {
+                        let action = item.featureID == "sample"
+                            ? String(localized: "Open the demo") : String(localized: "Read the guide")
                         Button { onStart(item.featureID) } label: {
                             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                                Text(verbatim: String(localized: "Read the guide"))
+                                Text(verbatim: action)
                                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                                 Image(systemName: "arrow.right").font(.caption.weight(.semibold)).accessibilityHidden(true)
                             }
@@ -548,7 +550,7 @@ struct OCLearnHelpScreen: View {
                             .frame(minHeight: 44, alignment: .leading).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(String(localized: "Read the guide"))
+                        .accessibilityLabel(action)
                         .accessibilityIdentifier("learn.help.faq.guide." + item.id)
                     }
                 }
