@@ -9,7 +9,7 @@ struct OCUnsentPicturesTests {
     @Test func printOfflineStatePictures() throws {
         let app = NSApplication.shared
         if !app.isActive, app.activationPolicy() != .accessory {
-            app.setActivationPolicy(.accessory)
+            _ = app.setActivationPolicy(.accessory)
             app.finishLaunching()
         }
         let bounds = NSScreen.screens.map(\.frame).reduce(NSRect.null) { $0.union($1) }
