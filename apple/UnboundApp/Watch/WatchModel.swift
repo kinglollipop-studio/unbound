@@ -647,6 +647,7 @@ final class WatchModel {
         }
     }
 
+    private static let linkChanged = String(localized: "This Watch’s server connection changed meanwhile.")
     private static let notLinked = String(localized: "Connect this Watch to your iPhone first.")
 
     private func responder(_ client: OCSessionClient, for target: OCApprovalTarget) -> OCApprovalResponder {
@@ -781,17 +782,18 @@ final class WatchModel {
     /// The notification center calls this, so no screen can cancel it. Answers take turns, and the
     /// notice always shows the latest one.
     func performApprovalAction(_ target: OCApprovalTarget, _ action: OCApprovalAction) async -> OCApprovalOutcome {
-        guard client != nil else {
+        guard let scope = api?.scopeID else {
             showApprovalFailure(Self.notLinked)
             return .failed(Self.notLinked)
         }
         let notice = WatchApprovalNotice(target: target)
         return await approvals.answer(target, action) { [self] in
             approvalNotice = notice
-            // The link can change while an earlier answer is sent, so it's read only now.
-            return client.map { responder($0, for: target) }
+            // An answer is meant for the server it was tapped on. Nothing is sent if the link changed since.
+            guard let client, client.api.scopeID == scope else { throw OCApprovalQueue.Stop(reason: Self.linkChanged) }
+            return responder(client, for: target)
         } finish: { [self] outcome in
-            if !outcome.stillOpen {
+            if !outcome.stillOpen, api?.scopeID == scope {
                 decisions.close(.permission, id: target.requestID, owner: target.sessionID)
                 askLookups.removeValue(forKey: target.requestID)
                 publishAsks()
