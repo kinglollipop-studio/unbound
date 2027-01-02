@@ -2305,6 +2305,27 @@ struct OCWorkspaceIncomingTests {
         #expect(FixtureProtocol.state.withLock { $0.olderReads } == 0)
     }
 
+    @Test func offlineLaunchKeepsTheSavedChatWhenTheNewSelectionWasNotSaved() async throws {
+        let (first, _, profile) = try await readyWorkspace()
+        defer { cleanUp(profile) }
+        first.saveSnapshot(waiting: true)
+        let newlyOpened = try OCSession(raw: ["id": "ses_new", "title": "New chat"])
+        first.select(newlyOpened)
+        #expect(first.lastSelectedRootID == newlyOpened.id)
+        first.deactivate()
+
+        let saved = try #require(await OCLaunchSnapshot.load(profile: profile))
+        FixtureProtocol.state.withLock { $0 = .init(offline: true) }
+        let workspace = try makeWorkspace(profile: profile, snapshot: saved)
+        defer { workspace.deactivate() }
+        await workspace.synchronize()
+
+        #expect(!workspace.isOnline)
+        #expect(workspace.sessions.map(\.id).contains("ses_1"))
+        #expect(workspace.activeID == "ses_1")
+        #expect(workspace.thread?.rows.last?.id == "msg_2")
+    }
+
     @Test func launchLeavesASavedConversationThatNoLongerExists() async throws {
         let (first, _, profile) = try await readyWorkspace()
         defer { cleanUp(profile) }

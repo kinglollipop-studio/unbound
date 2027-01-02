@@ -738,8 +738,11 @@ final class OCWorkspace {
 
     private func restore(_ snapshot: OCLaunchSnapshot) {
         let rows = snapshot.sessions.compactMap { try? OCSession(raw: $0) }
-        let last = lastSelectedRootID ?? snapshot.conversationID
-        guard let row = rows.first(where: { $0.id == last }) else { return }
+        // A newer selection may have been saved before its history and directory were read.
+        guard let row = rows.first(where: { $0.id == lastSelectedRootID })
+            ?? rows.first(where: { $0.id == snapshot.conversationID })
+            ?? rows.first(where: { $0.appearance.primary })
+            ?? rows.first else { return }
         home = snapshot.home
         sessions = rows
         directoryArchived = false
