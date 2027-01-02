@@ -2459,6 +2459,68 @@ final class DirectOpenCodeTests: XCTestCase {
         capture("10-connections-reconnected")
     }
 
+    func testPluginUpdatePictures() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        let pair = "OC_TEST_PLUGIN_UPDATE_PAIR"
+        try XCTSkipUnless(environment[pair] != nil, "Use the isolated plugin-update wire fixture.")
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let theme = try XCTUnwrap(environment["OC_TEST_PLUGIN_UPDATE_THEME"])
+        let id = try XCTUnwrap(environment["OC_TEST_PLUGIN_UPDATE_ID"])
+        let title = try XCTUnwrap(environment["OC_TEST_PLUGIN_UPDATE_TITLE"])
+        let oldVersion = try XCTUnwrap(environment["OC_TEST_PLUGIN_UPDATE_OLD"])
+        let newVersion = try XCTUnwrap(environment["OC_TEST_PLUGIN_UPDATE_NEW"])
+        let control = try XCTUnwrap(environment[pair].flatMap(URLComponents.init(string:)))
+        try launchAndPair(pair, arguments: ["-unbound.appearance", theme], pasteLink: true, pauseTutorial: true)
+        try tapVisibleButton("conversation.connections", timeout: 30)
+        try openPluginDetails(id, matching: title)
+        try waitForVisibleFrame(app.staticTexts[title].firstMatch, named: "plugin title")
+
+        let status = app.descendants(matching: .any)["plugin.status"].firstMatch
+        let progress = app.descendants(matching: .any)["plugin.progress"].firstMatch
+        let update = app.buttons["plugin.update"].firstMatch
+        func version(_ value: String) -> XCUIElement {
+            app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", " · " + value)).firstMatch
+        }
+        func send(_ action: String) async throws {
+            var target = control
+            target.path = "/fixture/plugin-update/" + action
+            var request = URLRequest(url: try XCTUnwrap(target.url))
+            request.httpMethod = "POST"
+            let (_, result) = try await URLSession.shared.data(for: request)
+            XCTAssertEqual((result as? HTTPURLResponse)?.statusCode, 204)
+        }
+
+        XCTAssertTrue(waitForLabel("Update available", on: status, timeout: 20))
+        try waitForVisibleFrame(version(oldVersion), named: "previous version")
+        try waitForVisibleFrame(update, named: "update action")
+        XCTAssertEqual(update.label, "Update to " + newVersion)
+        capture("01-update-available")
+
+        try tap("plugin.update")
+        try waitForVisibleFrame(progress, named: "updating progress", timeout: 15)
+        XCTAssertTrue(progress.label.contains("Updating…"))
+        capture("02-updating")
+        // The synthetic wire holds the candidate inactive until XCTest has the picture.
+        try await send("activate")
+        XCTAssertTrue(waitForLabel("Installed", on: status, timeout: 30))
+        try waitForVisibleFrame(version(newVersion), named: "installed version")
+        XCTAssertFalse(update.exists)
+        capture("03-installed")
+
+        // Use a fresh previous version on the fixture before exercising failure.
+        try await send("reset-for-rollback")
+        try tap("plugin.refresh")
+        XCTAssertTrue(waitForLabel("Update available", on: status, timeout: 20))
+        try tap("plugin.update")
+        let issue = app.descendants(matching: .any)["plugin.issue"].firstMatch
+        try waitForVisibleFrame(issue, named: "rollback notice", timeout: 25)
+        XCTAssertTrue(issue.label.contains("restored the previous version"))
+        XCTAssertTrue(waitForLabel("Update available", on: status, timeout: 15))
+        try waitForVisibleFrame(version(oldVersion), named: "restored version")
+        capture("04-rollback")
+    }
+
     func testNativePluginInstallAndRemove() async throws {
         continueAfterFailure = false
         let orientation = ProcessInfo.processInfo.environment["OC_TEST_WIDE"]
