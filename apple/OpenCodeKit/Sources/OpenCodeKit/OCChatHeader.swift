@@ -213,7 +213,7 @@ struct OCChatHeader: View {
             }
             // The card has to be gone before the artifact can cover the window.
             .onDisappear {
-                if let artifact { app.open(.artifact(artifact), room: room) }
+                if let artifact { app.open(.artifact(artifact), room: room, from: thread) }
                 artifact = nil
             }
             .frame(width: split ? 520 : 350)
@@ -455,7 +455,7 @@ struct OCChatTasks: View {
                     guard app.workspace === workspace, workspace.showsArtifactDelivery(item.delivery) else { return }
                     thread.flushDraft()
                     dismiss()
-                    app.open(.artifact(item), room: room)
+                    app.open(.artifact(item), room: room, from: thread)
                 }
                     .padding(.horizontal, 16).padding(.vertical, 8)
                 let own = self.own
@@ -540,7 +540,7 @@ struct OCWorkspaceActions: View {
     @Environment(\.ocSplitWorkbench) private var split
 
     var body: some View {
-        let connectionsOpen = app.isPaneOpen(.connections, in: thread)
+        let connectionsOpen = app.isPaneOpen(.connections, in: thread, room: sceneRoom)
         HStack(spacing:0) {
             Button { app.present(.connections, in: thread, room: sceneRoom) } label: {
                 Image(systemName:"square.grid.2x2").ocIconSize().modifier(OCPanelButton(isOpen: connectionsOpen))

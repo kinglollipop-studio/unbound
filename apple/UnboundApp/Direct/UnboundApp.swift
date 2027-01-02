@@ -82,7 +82,7 @@ struct UnboundCommands: Commands {
         #else
         CommandGroup(before: .sidebar) {
             viewCommands
-            Button("Search This Chat") { app.search() }.keyboardShortcut("f").disabled(!app.canSearchChat)
+            Button("Search This Chat") { app.search() }.keyboardShortcut("f").disabled(!app.canSearchChat(in: scene))
             Divider()
         }
         #endif
@@ -92,9 +92,9 @@ struct UnboundCommands: Commands {
                     .keyboardShortcut(KeyEquivalent(Character(String(index + 1))))
             }
             Divider()
-            Button("Previous Channel") { app.changeChannel(by: -1) }
+            Button("Previous Channel") { app.changeChannel(by: -1, in: scene) }
                 .keyboardShortcut(.upArrow, modifiers: [.command, .option])
-            Button("Next Channel") { app.changeChannel(by: 1) }
+            Button("Next Channel") { app.changeChannel(by: 1, in: scene) }
                 .keyboardShortcut(.downArrow, modifiers: [.command, .option])
         }
     }

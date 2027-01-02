@@ -76,7 +76,35 @@ final class OCWorkspace {
 
     /// One of the conversations that are open, by its session.
     func openThread(_ id: String?) -> OCThread? {
-        [thread, taskVisit?.origin].compactMap { $0 }.first { $0.id == id }
+        ([thread, taskVisit?.origin].compactMap { $0 } + readerThreads).first { $0.id == id }
+    }
+
+    /// Both halves of a task conversation are part of the scene's retained transcript.
+    private struct ReaderChat {
+        let thread: OCThread
+        let visit: TaskVisit?
+
+        var threads: [OCThread] { [thread, visit?.origin].compactMap { $0 } }
+    }
+
+    private var readerChats: [UUID: ReaderChat] = [:]
+    private var readerThreads: [OCThread] { readerChats.values.flatMap(\.threads) }
+
+    func readerChat(in scene: UUID?) -> OCThread? {
+        scene.flatMap { readerChats[$0]?.thread }
+    }
+
+    func readerTaskVisit(in scene: UUID?) -> TaskVisit? {
+        scene.flatMap { readerChats[$0]?.visit }
+    }
+
+    func keepReaderChat(_ chat: OCThread?, visit: TaskVisit? = nil, in scene: UUID) {
+        let previous = readerChats[scene]
+        if previous?.thread === chat, previous?.visit?.origin === visit?.origin,
+           previous?.visit?.item.id == visit?.item.id, previous?.visit?.fromBoard == visit?.fromBoard { return }
+        readerChats[scene] = chat.map { ReaderChat(thread: $0, visit: visit) }
+        for thread in previous?.threads ?? [] { pruneThread(thread.id) }
+        if chat != nil { changed([.others]) }
     }
 
     func unreadThread(_ id: String) -> OCThread? { retainedThreads[id] ?? openThread(id) }
@@ -1271,6 +1299,7 @@ final class OCWorkspace {
             // A task's originating chat stays mounted in case it is shown beside it.
             for chat in [previous, previousOrigin].compactMap({ $0 })
                 where chat !== thread && chat !== shownOrigin && chat !== taskVisit?.origin {
+                guard !readerThreads.contains(where: { $0 === chat }) else { continue }
                 chat.dictation.discardQuietTake()
             }
             forgetShownDraft()
@@ -1291,7 +1320,9 @@ final class OCWorkspace {
             return
         }
         selected = row
-        previous?.leavesTranscript?()
+        if let previous, !readerThreads.contains(where: { $0 === previous }) {
+            previous.leavesTranscript?()
+        }
         previous?.flushDraft()
         thread = retainThread(row)
         cancelVisibleDecisionScan()
@@ -1366,7 +1397,7 @@ final class OCWorkspace {
            draft.dictation.arrivedUnseen || draft.move != nil { return }
         // Reopening the destination while dictation finishes has to show the same composer.
         if case let .moving(destination, _) = spokenDraft?.move, destination == id { return }
-        guard selected?.id != id, taskVisit?.origin.id != id,
+        guard selected?.id != id, taskVisit?.origin.id != id, !readerThreads.contains(where: { $0.id == id }),
               let thread = retainedThreads[id], !thread.isNeeded, !thread.keepsHistoryUntilCopyLoaded else { return }
         retainedThreads.removeValue(forKey: id)
         remember(thread)
@@ -1966,6 +1997,7 @@ final class OCWorkspace {
             selected = nil
             thread = nil
         }
+        readerChats = readerChats.filter { !$0.value.threads.contains(where: { $0.id == id }) }
         retainedThreads.removeValue(forKey: id)?.deactivate()
         recent.removeAll { $0.id == id }
         OCConversationCopy.remove(id, profile: profile)
@@ -2026,6 +2058,7 @@ final class OCWorkspace {
         voice = nil
         for thread in retainedThreads.values { thread.deactivate() }
         retainedThreads.removeAll()
+        readerChats.removeAll()
         for slot in permissionSlots.values { slot.submission.invalidate() }
         permissionSlots.removeAll()
         recent.removeAll()
@@ -2280,7 +2313,8 @@ final class OCWorkspace {
     private var otherThreads: [OCThread] {
         var seen = Set([thread?.id].compactMap { $0 })
         let sending = retainedThreads.values.filter(\.needsOffscreenDeliveryReads)
-        return ([shownOrigin].compactMap { $0 } + (voice?.threads ?? []) + sending).filter { seen.insert($0.id).inserted }
+        return ([shownOrigin].compactMap { $0 } + readerThreads + (voice?.threads ?? []) + sending)
+            .filter { seen.insert($0.id).inserted }
     }
 
     /// The sidebar opens just one chat on launch. Find the others with a saved
@@ -2689,7 +2723,9 @@ final class OCWorkspace {
                 || (outline && thread.childSessions.contains(where: { targets.contains($0.id) }))
         }
         if relevant, let thread, concerns(thread) { kinds.insert(.thread) }
-        if relevant, let shownOrigin, concerns(shownOrigin) { kinds.insert(.others) }
+        if relevant, shownOrigin.map(concerns) == true || readerThreads.contains(where: concerns) {
+            kinds.insert(.others)
+        }
         if relevant, let voice, voice.threads.contains(where: { unnamed || targets.contains($0.id) }) {
             kinds.insert(.others)
         }

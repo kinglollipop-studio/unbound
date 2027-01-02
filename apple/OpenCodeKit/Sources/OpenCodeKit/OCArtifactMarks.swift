@@ -554,6 +554,32 @@ struct OCPageMarks: Encodable, Equatable {
         }
         return true;
       }
+      function boxInClips(element, box, css) {
+        let left = box.left, right = box.right, top = box.top, bottom = box.bottom;
+        const rootStyle = css(root);
+        for (let node = element.parentElement; node && node !== root; node = node.parentElement) {
+          const style = css(node), clips = /^(auto|scroll|hidden|clip)$/;
+          let across = clips.test(style.overflowX), down = clips.test(style.overflowY);
+          if (node === document.body) {
+            if (rootStyle.overflowX === 'visible') across = false;
+            if (rootStyle.overflowY === 'visible') down = false;
+          }
+          if (!across && !down) continue;
+          const rect = node.getBoundingClientRect();
+          const scaleX = node.offsetWidth > 0 ? rect.width / node.offsetWidth : 1;
+          const scaleY = node.offsetHeight > 0 ? rect.height / node.offsetHeight : 1;
+          if (across) {
+            left = Math.max(left, rect.left + node.clientLeft * scaleX);
+            right = Math.min(right, rect.left + (node.clientLeft + node.clientWidth) * scaleX);
+          }
+          if (down) {
+            top = Math.max(top, rect.top + node.clientTop * scaleY);
+            bottom = Math.min(bottom, rect.top + (node.clientTop + node.clientHeight) * scaleY);
+          }
+          if (right <= left || bottom <= top) return false;
+        }
+        return pointInClips(element, (left + right) / 2, (top + bottom) / 2, css);
+      }
       function scrollMovement(element, css, watchers) {
         let moves = false;
         for (let node = element; node; node = node.parentElement) {
@@ -902,7 +928,7 @@ struct OCPageMarks: Encodable, Equatable {
             if (!onScreen) continue;
             const box = (text ?? element).getBoundingClientRect();
             if (!box.width || !box.height) { visitorPlacements[visitor.key] = false; continue; }
-            const xPoint = precise ? box.left + box.width * dx : box.right;
+            const xPoint = precise ? box.left + box.width * dx : box.left + box.width / 2;
             const yPoint = precise ? box.top + box.height * dy : box.top + box.height / 2;
             if (scrollMovement(element, css, watchers)) movesOnScroll = true;
             const inView = xPoint >= 0 && xPoint < innerWidth && yPoint >= 0 && yPoint < innerHeight;
@@ -912,8 +938,11 @@ struct OCPageMarks: Encodable, Equatable {
             }
             if (!placed) continue;
             // A clipped place is still found; it keeps its page position and
-            // appears when its own scroll container shows it.
-            if (!pointInClips(element, xPoint, yPoint, css)) continue;
+            // appears when its own scroll container shows it. A legacy label
+            // anchor has no tapped point, so test whatever part of its box
+            // survives clipping rather than its exclusive right edge.
+            if (precise ? !pointInClips(element, xPoint, yPoint, css)
+                : !boxInClips(element, box, css)) continue;
             // A precise badge belongs next to the highlighted spot, not on
             // top of it. Use the tap itself only for a page-sized target.
             const targetBox = precise && (box.width > innerWidth * .9 || box.height > innerHeight * .6)

@@ -110,3 +110,58 @@ struct OCArtifactReturn: Codable, Equatable, Sendable {
         changed?()
     }
 }
+
+/// One back action per visible layer, local to an actual reader opening.
+@MainActor
+final class OCArtifactBack {
+    enum Layer: Int {
+        case ownerEditor, visitor, visitorDetail, visitorInspector, dictation
+    }
+
+    private struct Entry {
+        let layer: Layer
+        let owner: UUID
+        let dismiss: @MainActor () -> Void
+    }
+
+    private var entries: [Entry] = []
+
+    var top: UUID? { entries.sorted { $0.layer.rawValue < $1.layer.rawValue }.last?.owner }
+
+    func set(_ layer: Layer, owner: UUID, dismiss: @escaping @MainActor () -> Void) {
+        remove(owner)
+        entries.append(.init(layer: layer, owner: owner, dismiss: dismiss))
+    }
+
+    func remove(_ owner: UUID) {
+        entries.removeAll { $0.owner == owner }
+    }
+
+    /// Nothing underneath takes over a gesture that started on a layer which has already closed.
+    @discardableResult func perform(ifTop owner: UUID) -> Bool {
+        guard top == owner, let entry = entries.first(where: { $0.owner == owner }) else { return false }
+        entry.dismiss()
+        return true
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var ocArtifactBack: OCArtifactBack?
+}
+
+struct OCArtifactBackLayer: ViewModifier {
+    let layer: OCArtifactBack.Layer
+    var active = true
+    let dismiss: @MainActor () -> Void
+    @Environment(\.ocArtifactBack) private var back
+    @State private var owner = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: active, initial: true) { _, active in
+                if active { back?.set(layer, owner: owner, dismiss: dismiss) }
+                else { back?.remove(owner) }
+            }
+            .onDisappear { back?.remove(owner) }
+    }
+}

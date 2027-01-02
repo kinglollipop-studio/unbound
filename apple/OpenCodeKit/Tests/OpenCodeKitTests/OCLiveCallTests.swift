@@ -312,23 +312,27 @@ struct OCLiveCallTests {
         app.openConnections()
         app.tab = .make
         app.openMicrophoneActivity("stale")
-        #expect(app.tab == .make && app.pane == .connections)
+        #expect(app.tab == .make && app.windowPresentation(in: nil)?.pane == .connections)
         app.present(.settings)
         app.openMicrophoneActivity(id)
         #expect(app.sheet == .settings && app.tab == .make)
         app.dismissPanel()
         app.openMicrophoneActivity(id)
-        #expect(app.pane == .connections && app.tab == .chat && app.workspace?.thread === fixture.thread)
+        #expect(app.windowPresentation(in: nil)?.pane == .connections && app.tab == .chat && app.workspace?.thread === fixture.thread)
 
         let scene = UUID(), sibling = UUID()
         app.updateWindowRoom(.init(), for: sibling)
         app.updateWindowRoom(.init(hasSideRoom: true, hasPaneRoom: true, split: true), for: scene)
-        app.openMicrophoneActivity(id, room: app.windowRoom(in: scene))
-        #expect(app.pane == .connections)
+        let wide = try #require(app.windowRoom(in: scene))
+        app.present(.connections, room: wide)
+        try #require(app.shownPane(in: wide) == .connections)
+        app.openMicrophoneActivity(id, room: wide)
+        #expect(app.windowPresentation(in: wide)?.pane == .connections)
+        #expect(app.windowPresentation(in: app.windowRoom(in: sibling))?.pane == nil)
 
         app.updateWindowRoom(.init(), for: scene)
         app.openMicrophoneActivity(id, room: app.windowRoom(in: scene))
-        #expect(app.pane == nil && app.tab == .chat && app.workspace?.thread === fixture.thread)
+        #expect(app.windowPresentation(in: app.windowRoom(in: scene))?.pane == nil && app.tab == .chat && app.workspace?.thread === fixture.thread)
 
         app.tab = .make
         app.present(.settings)

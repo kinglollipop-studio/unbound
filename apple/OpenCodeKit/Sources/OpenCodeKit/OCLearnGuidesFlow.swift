@@ -93,6 +93,7 @@ struct OCLearnGuidesFlow: View {
     let workspace: OCWorkspace
 
     @Environment(\.duetPalette) private var palette
+    @Environment(\.ocWindowRoom) private var room
     @State private var sheetOwner = UUID()
     @State private var action = OCLearnGuideActionState()
     @State private var actionTask: Task<Void, Never>?
@@ -219,7 +220,7 @@ struct OCLearnGuidesFlow: View {
         guard let text = pendingAsk else { return }
         pendingAsk = nil
         Task {
-            if await OCLearnChat.ask(text, in: workspace, visit: visit, app: app) {
+            if await OCLearnChat.ask(text, in: workspace, visit: visit, app: app, room: room) {
                 cancelGuideAction()
                 fail(nil)
             } else {
@@ -236,7 +237,7 @@ struct OCLearnGuidesFlow: View {
     private func runPendingSampleConnect() {
         guard sampleConnectPending else { return }
         sampleConnectPending = false
-        OCLearnHelpRouter.open(.settings(.server), app: app, workspace: workspace, visit: visit)
+        OCLearnHelpRouter.open(.settings(.server), app: app, workspace: workspace, visit: visit, room: room)
     }
 
     // MARK: Goals
@@ -456,7 +457,7 @@ struct OCLearnGuidesFlow: View {
             app.present(.settings, settingsPage: .permissions)
             fail(String(localized: "This step is done on your Mac. Come back to Unbound when it is on."))
         case "share", "call", "film":
-            app.openConnections()
+            app.openConnections(in: room)
             fail(String(localized: "You can finish setting it up now or come back from Help."))
         case "time":
             app.present(.schedules)
@@ -604,7 +605,7 @@ struct OCLearnGuidesFlow: View {
             fail(String(localized: "Couldn’t find the packing list. Open Make to look for it."))
             return
         }
-        app.open(.artifact(item))
+        app.open(.artifact(item), room: room)
     }
 
     private func checkOpenAI(_ ticket: OCLearnGuideActionTicket) async {
@@ -794,7 +795,7 @@ struct OCLearnGuidesFlow: View {
             // the draft, then come back by ourselves with the result.
             yieldingForChat = true
             app.tab = .chat
-            app.uncoverChat()
+            app.uncoverChat(in: room)
             fail(nil)
         }
     }
@@ -835,7 +836,7 @@ struct OCLearnGuidesFlow: View {
         case "phone": app.present(.settings, settingsPage: .server)
         case "mac": app.present(.settings, settingsPage: .permissions)
         case "time": app.present(.schedules)
-        case "share", "call", "film": app.openConnections()
+        case "share", "call", "film": app.openConnections(in: room)
         default: goToChat()
         }
     }
@@ -900,7 +901,7 @@ struct OCLearnGuidesFlow: View {
             fail(nil)
             OCLearnHelpRouter.launchGuide(guide, visit: visit)
         default:
-            OCLearnHelpRouter.open(destination, app: app, workspace: workspace, visit: visit, choosing: false)
+            OCLearnHelpRouter.open(destination, app: app, workspace: workspace, visit: visit, room: room, choosing: false)
         }
     }
 }

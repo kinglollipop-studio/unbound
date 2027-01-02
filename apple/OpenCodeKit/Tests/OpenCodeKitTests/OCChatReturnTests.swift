@@ -824,7 +824,7 @@ struct OCChatReturnTests {
             try await stage.settle()
         }
         stage.app.choose(.chat, room: .init(hasSideRoom: !covered))
-        #expect(stage.app.artifact == nil && stage.app.latestRequests == 0)
+        #expect(stage.app.windowPresentation(in: nil)?.artifact == nil && stage.app.latestRequests == 0)
         if covered {
             stage.window.contentView = chat
             try await stage.settle()

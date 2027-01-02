@@ -418,18 +418,18 @@ private final class ArtifactProtocol: URLProtocol {
     let item = OCArtifactItem(location: fixtureEast, file: .init(path: fixtureFile, isDirectory: false))
     let wide = OCWindowRoom(hasSideRoom: true, hasPaneRoom: true, split: true)
     app.tab = .tasks
-    app.open(.artifact(item))
+    app.open(.artifact(item), room: wide)
     #expect(!app.showsTasks(in: wide))
     app.showTask("task", room: wide)
-    #expect(app.artifact == nil)
+    #expect(app.windowPresentation(in: wide)?.artifact == nil)
     #expect(app.showsTasks(in: wide))
     #expect(app.taskPage == "task")
 
     // With no room beside the chat the artifact fills the window, so the tasks would open under it.
     let compact = OCWindowRoom()
-    app.open(.artifact(item))
+    app.open(.artifact(item), room: compact)
     app.openTasks(room: compact)
-    #expect(app.artifact == nil && app.showsTasks(in: compact))
+    #expect(app.windowPresentation(in: compact)?.artifact == nil && app.showsTasks(in: compact))
 }
 
 /// A server whose artifacts can change between two visits. It counts what each visit reads.

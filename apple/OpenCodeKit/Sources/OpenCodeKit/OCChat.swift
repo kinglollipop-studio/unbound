@@ -577,6 +577,9 @@ struct OCInlineRequestIDs: PreferenceKey {
 
 struct OCChat: View {
     @Environment(\.ocWindowRoom) private var room
+    #if os(iOS)
+    @Environment(\.ocWorkbenchKeyboardTarget) private var keyboardTarget
+    #endif
     let app: OpenCodeApplication
     let workspace: OCWorkspace
     @Bindable var thread: OCThread
@@ -836,8 +839,11 @@ struct OCChat: View {
     }
     private var dictating: Bool { thread.dictation.busy }
     private var importing: Bool { thread.importing }
+    private var canUseComposer: Bool {
+        OCReadPresentation.composerReachable(visible: isVisible, underArtifact: underArtifact)
+    }
     private var canSubmit: Bool {
-        (thread.canSend || dictating && thread.dictation.canSend && !thread.waitingForTranscript(in: thread.composer))
+        canUseComposer && (thread.canSend || dictating && thread.dictation.canSend && !thread.waitingForTranscript(in: thread.composer))
             && !importing && !thread.dictation.sending && !thread.dictation.control.stopAfterCapture
     }
 
@@ -1653,7 +1659,7 @@ struct OCChat: View {
             enabled: transcriptExposed && phase == .active && selectingText == nil,
             canOpenTasks: app.canReturnToTasks || !app.showsTasks(in: room),
             openTasks: { openTasksBySwipe() },
-            focusReply: { if isVisible && !typesInCard { focused = true } }
+            focusReply: { if canUseComposer && !typesInCard { focused = true } }
         ))
         #else
         return canvas
@@ -1669,14 +1675,22 @@ struct OCChat: View {
                                    headerHeightChanged: { layout.header = $0; fitMessage() }))
             .scrollEdgeEffectStyle(.soft,for:.top)
             .onChange(of: isVisible) { _, visible in if !visible { focused = false; leaveQuote() } }
-            .task(id: workspace.typing == thread.id && isVisible) {
+            .onChange(of: underArtifact, initial: true) { _, covered in
+                // The reader has the keyboard now; keep the chat's draft and quote behind it.
+                if covered { focused = false }
+            }
+            .task(id: workspace.typing == thread.id && canUseComposer) {
                 // "Reply to task" on a task's page opens its chat ready to type.
-                guard workspace.typing == thread.id, isVisible else { return }
+                guard workspace.typing == thread.id, canUseComposer else { return }
                 do { try await Task.sleep(for: .milliseconds(reduceMotion ? 50 : 250)) } catch { return }
                 workspace.typing = nil
-                if thread.session.archivedAt == nil { focused = true }
+                if canUseComposer && thread.session.archivedAt == nil { focused = true }
             }
             .onChange(of:focused) { _, value in
+                if value && !canUseComposer {
+                    focused = false
+                    return
+                }
                 editorFocused = value
                 layout.settle(for: .milliseconds(350))
                 if value { dropPlace() }
@@ -1718,8 +1732,8 @@ struct OCChat: View {
                 OCOwnBody {
                     Color.clear.accessibilityHidden(true)
                         .onChange(of: thread.composer.text) { _, _ in thread.saveDraftSoon() }
-                        .onChange(of: thread.composer.replyTo) { _, reply in if reply != nil, isVisible { focused = true } }
-                        .onChange(of: thread.composer.editing?.correction) { _, message in if message != nil, isVisible { focused = true } }
+                        .onChange(of: thread.composer.replyTo) { _, reply in if reply != nil, canUseComposer { focused = true } }
+                        .onChange(of: thread.composer.editing?.correction) { _, message in if message != nil, canUseComposer { focused = true } }
                 }
             }
             .sheet(item:$messagePanel) { $0.content(api:workspace.api).environment(\.ocDecisionApp, app).preferredColorScheme(forcedScheme) }
@@ -1835,7 +1849,7 @@ struct OCChat: View {
     private func open(_ item: OCOpened) {
         focused = false
         keepReading()
-        app.open(item, room: room)
+        app.open(item, room: room, from: thread)
     }
 
     private func leaveQuote() {
@@ -2796,7 +2810,7 @@ struct OCChat: View {
         .gesture(TapGesture().onEnded {
             if focused { focused = false }
             else if typesInCard || neighborTypes {
-                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                keyboardTarget?.window?.endEditing(true)
             }
         })
         #endif
@@ -3260,11 +3274,13 @@ struct OCChat: View {
         let fieldType = type
         let prompt = composerPrompt(in: room)
         return TextField(prompt, text: Binding(get: { thread.composer.text }, set: { words in
+            guard canUseComposer else { return }
             if words != thread.composer.text { thread.pressedComposerKey() }
             thread.composer.text = words
         }),
                   prompt:palette.composerPrompt(prompt), axis:.vertical)
             .focused($focused).lineLimit(1...fittedComposer.lines).textFieldStyle(.plain)
+            .disabled(!canUseComposer)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { layout.setMessage($0, type: fieldType); fitMessage() }
             .onDisappear { layout.clearMessage(type: fieldType); fitMessage() }
             // Before the paste view goes behind the field, which would get the name too.
@@ -3299,7 +3315,8 @@ struct OCChat: View {
                 .accessibilityHint(dictating && !thread.dictation.sending ? "Finishes dictation, then sends." : "")
                 .accessibilityIdentifier("conversation.send")
                 // With two conversations side by side, the keys belong to the one being written in.
-                .keyboardShortcut(focused || workspace.shownOrigin == nil ? KeyboardShortcut(.return, modifiers:.command) : nil)
+                .keyboardShortcut(canUseComposer && (focused || workspace.shownOrigin == nil)
+                                  ? KeyboardShortcut(.return, modifiers: .command) : nil)
         }
     }
 
@@ -3715,6 +3732,7 @@ struct OCChat: View {
 
     private func open(_ paste: OCPastedText) {
         messagePanel = .pasted(.init(text: paste, insert: {
+            guard canUseComposer else { return }
             thread.composer.insertPaste(paste.id)
             thread.flushDraft()
             focused = true
@@ -3751,6 +3769,7 @@ struct OCChat: View {
     }
 
     private func submit() {
+        guard canUseComposer else { return }
         thread.dictation.discardQuietTake()
         guard canSubmit else { return }
         OCTap.light()

@@ -1492,6 +1492,7 @@ struct OCArtifactDetail: View {
     private var protectsOpenWork: Bool {
         pageState?.isInUse == true || comments?.hasDraft == true || comments?.picking == true
             || comments?.part != nil || sharePanel != nil || shareInvite != nil || answers?.isVisible == true
+            || commentCovered
     }
 
     private func keepOpenWorkspace() -> Bool {

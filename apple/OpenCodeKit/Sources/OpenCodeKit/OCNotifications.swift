@@ -986,6 +986,7 @@ private struct OCNotificationLifecycle: ViewModifier {
     private struct ApprovalRoute: Equatable {
         let scope: UUID
         let canOpen: Bool
+        let phase: ScenePhase
     }
 
     private struct ActiveScope: Hashable {
@@ -1031,8 +1032,10 @@ private struct OCNotificationLifecycle: ViewModifier {
                 }
                 await state.routeTap(api: api, connecting: connecting, openServer: openServer, openSession: openSession)
             }
-            .onChange(of: ApprovalRoute(scope: api.scopeID, canOpen: canOpen), initial: true) { _, _ in
-                state.attachApprovals(.init(id: window, api: api, canOpen: canOpen, openSession: openSession))
+            .onChange(of: ApprovalRoute(scope: api.scopeID, canOpen: canOpen, phase: phase), initial: true) { _, route in
+                if route.phase == .active {
+                    state.attachApprovals(.init(id: window, api: api, canOpen: canOpen, openSession: openSession))
+                } else { state.detachApprovals(window: window) }
             }
     }
 }

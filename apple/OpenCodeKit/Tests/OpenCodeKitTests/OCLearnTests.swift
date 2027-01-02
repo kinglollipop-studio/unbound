@@ -810,7 +810,7 @@ struct OCLearnTests {
         defer { workspace.deactivate(); api.transport.retire() }
 
         app.present(.settings)
-        app.queuedHelpOpen = .settings(.server)
+        app.queuedHelpOpen = (destination: .settings(.server), sceneID: nil)
         app.dismissPanel()
         #expect(!app.canOpenExternalDestination)
         #expect(!app.prepareExternalNavigation(in: workspace))
