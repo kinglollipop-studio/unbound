@@ -524,6 +524,7 @@ private final class OCNotificationState {
     }
 
     func receiveTap(_ envelope: OCPushEnvelope, requestID: String) {
+        OCVoiceShortcutLaunch.shared.userNavigated()
         decisionHint = nil
         newestApproval = nil
         let origin = try? OCPushKeychain().enrolledOrigin(deviceID: envelope.deviceID)
@@ -718,7 +719,7 @@ private final class OCNotificationState {
     }
 
     func forgetAlerts(deviceID: String, through time: Date) {
-        if tap?.envelope.deviceID == deviceID { tap = nil }
+        if let tap, tap.envelope.deviceID == deviceID { clearTap(if: tap.id) }
         queuedClears.removeAll { $0.deviceID == deviceID }
         Task { await removeRetiredAlerts(.init(deviceID: deviceID, through: time)) }
     }

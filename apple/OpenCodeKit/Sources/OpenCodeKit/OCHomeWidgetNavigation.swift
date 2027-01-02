@@ -101,7 +101,7 @@ struct OCHomeWidgetNavigation: ViewModifier {
             }) ?? current.flatMap({ $0.isSidebarRoot && $0.archivedAt == nil ? $0 : nil }),
                   app.prepareExternalNavigation(in: workspace) else { return }
             makeRoom(in: workspace)
-            workspace.select(destination, clearingUnread: false)
+            workspace.select(destination, clearingUnread: false, choosing: false)
             app.widgetChatRequest = .init(focus: nil)
             if route.action == .needs {
                 app.showLatest()

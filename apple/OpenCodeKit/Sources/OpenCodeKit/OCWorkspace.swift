@@ -1386,8 +1386,8 @@ final class OCWorkspace {
         reopened(row)
     }
 
-    func open(_ id: String) async {
-        noteUserNavigation()
+    func open(_ id: String, choosing: Bool = true) async {
+        if choosing { noteUserNavigation() }
         _ = await open(id, containingChannel: false, while: { true })
     }
 

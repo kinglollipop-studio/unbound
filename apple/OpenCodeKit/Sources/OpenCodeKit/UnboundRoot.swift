@@ -348,7 +348,7 @@ public final class OpenCodeApplication {
     }
 
     func openTasks(fromActivityWidget: Bool = false, room: OCWindowRoom? = nil) {
-        voiceShortcutLaunch.userNavigated()
+        if !fromActivityWidget { voiceShortcutLaunch.userNavigated() }
         let room = room ?? windowRoom()
         hidePane(in: room)
         closeArtifact()
@@ -795,12 +795,12 @@ public final class OpenCodeApplication {
 
     // A full-screen cover must finish closing before a sheet can be presented.
     func present(_ destination: OCPanel, in thread: OCThread? = nil,
-                 settingsPage: OCSettingsPage? = nil, settingsLink: OCSettingsLink? = nil, room: OCWindowRoom? = nil) {
+                 settingsPage: OCSettingsPage? = nil, settingsLink: OCSettingsLink? = nil, room: OCWindowRoom? = nil, choosing: Bool = true) {
         queuedHelpOpen = nil
         guard canPresentPanel else { return }
         // The rest works in a conversation, and there is none before the setup is finished.
         guard !server.isSettingUp || [.settings, .server].contains(destination) else { return }
-        if destination != .setupChecklist { voiceShortcutLaunch.userNavigated() }
+        if choosing { voiceShortcutLaunch.userNavigated() }
         if destination == .settings {
             initialSettingsPage = settingsPage
             initialSettingsLink = settingsLink ?? settingsPage.map { .page($0) }
@@ -875,7 +875,7 @@ public final class OpenCodeApplication {
         if let destination = queuedHelpOpen {
             queuedHelpOpen = nil
             if !preempted, sheet == nil, queuedLink == nil, queuedPanel == nil {
-                OCLearnHelpRouter.open(destination, app: self, workspace: workspace, visit: server.learn)
+                OCLearnHelpRouter.open(destination, app: self, workspace: workspace, visit: server.learn, choosing: false)
             }
         }
     }
@@ -943,7 +943,9 @@ public final class OpenCodeApplication {
     private(set) var initialSettingsLink: OCSettingsLink?
 
     /// A Help row waiting for the Settings sheet to finish closing before it opens.
-    var queuedHelpOpen: OCLearnHelpDestination?
+    var queuedHelpOpen: OCLearnHelpDestination? {
+        didSet { if queuedHelpOpen != nil { voiceShortcutLaunch.userNavigated() } }
+    }
     public func settings() { if canOpenSettings { present(.settings) } }
     func openDictationSettings() { present(.settings, settingsPage: .dictation) }
 
@@ -1131,9 +1133,9 @@ private struct OCNotificationHost: ViewModifier {
                         }
                         app.cancelArtifactReturn()
                         if decision != nil {
-                            await OCAPI.$readTimeout.withValue(workspace.reconnectTimeout) { await workspace.open(sessionID) }
+                            await OCAPI.$readTimeout.withValue(workspace.reconnectTimeout) { await workspace.open(sessionID, choosing: false) }
                         } else {
-                            await workspace.open(sessionID)
+                            await workspace.open(sessionID, choosing: false)
                         }
                         guard !Task.isCancelled, app.workspace === workspace,
                               app.canOpenExternalDestination,
@@ -1279,7 +1281,7 @@ public struct UnboundRoot: View {
         case .sample:
             learnHelpSample = true
         default:
-            OCLearnHelpRouter.open(destination, app: app, workspace: app.workspace, visit: learn)
+            OCLearnHelpRouter.open(destination, app: app, workspace: app.workspace, visit: learn, choosing: false)
         }
     }
 
@@ -1436,6 +1438,7 @@ public struct UnboundRoot: View {
         .preferredColorScheme(forcedScheme)
         .sheet(isPresented: $learnHelpOpen, onDismiss: { runPendingLearnHelp() }) {
             OCLearnHelpSheet(app: app, workspace: app.workspace, visit: app.server.learn, onOpen: { destination in
+                app.voiceShortcutLaunch.userNavigated()
                 pendingLearnHelp = destination
                 learnHelpOpen = false
             }, onClose: {
@@ -1480,12 +1483,12 @@ public struct UnboundRoot: View {
             #if os(iOS)
             if showNotificationsAfterRestore, let workspace = app.workspace {
                 showNotificationsAfterRestore = false
-                if app.prepareExternalNavigation(in: workspace) { app.present(.notifications) }
+                if app.prepareExternalNavigation(in: workspace) { app.present(.notifications, choosing: false) }
             }
             #endif
         }
         .onChange(of: phase == .active && app.canOfferSetupChecklist, initial: true) { _, offer in
-            if offer && !learnActive && app.server.learn.progress.finished { app.present(.setupChecklist) }
+            if offer && !learnActive && app.server.learn.progress.finished { app.present(.setupChecklist, choosing: false) }
         }
         .task { await app.restoreServer() }
         .task(id: app.learnSetupScreen) {
@@ -1504,7 +1507,9 @@ public struct UnboundRoot: View {
             #if os(iOS)
             if url.scheme == "unbound", url.host == "home-widget" {
                 guard OCCompanionFeatures.included else { return }
-                homeWidgetLaunch = OCHomeWidgetRoute(url: url).map { OCHomeWidgetLaunch(route: $0) }
+                guard let route = OCHomeWidgetRoute(url: url) else { return }
+                app.voiceShortcutLaunch.userNavigated()
+                homeWidgetLaunch = OCHomeWidgetLaunch(route: route)
                 return
             }
             if url.scheme == "unbound", url.host == "microphone" {
@@ -1519,10 +1524,11 @@ public struct UnboundRoot: View {
             // Navigation only. Enrollment always requires the button in Settings.
             if url.absoluteString == "unbound://settings/notifications" {
                 guard app.canOpenExternalDestination else { return }
+                app.voiceShortcutLaunch.userNavigated()
                 if let workspace = app.workspace {
                     guard app.prepareExternalNavigation(in: workspace) else { return }
                     app.closeArtifact()
-                    app.present(.notifications)
+                    app.present(.notifications, choosing: false)
                 } else { showNotificationsAfterRestore = true }
                 return
             }
