@@ -148,6 +148,7 @@ struct OCDictationButton: View {
 struct OCDictationKeptBar: View {
     let dictation: OCDictation
     var enabled = true
+    var retryEnabled = true
     var idPrefix = "dictation.kept"
     var retry: (@MainActor () -> Void)? = nil
     @Environment(\.duetPalette) private var palette
@@ -172,7 +173,7 @@ struct OCDictationKeptBar: View {
     private var actions: some View {
         HStack(spacing: 2) {
             OCBarAction(title: "Try again", tint: palette.accentInk) { retryRecording() }
-                .disabled(!enabled)
+                .disabled(!enabled || !retryEnabled)
                 .accessibilityIdentifier(idPrefix + ".retry")
             OCBarAction(title: "Discard", tint: palette.warn) { discardRecording() }
                 .disabled(!enabled)
@@ -181,7 +182,7 @@ struct OCDictationKeptBar: View {
     }
 
     private func retryRecording() {
-        guard enabled, dictation.control.canRetry else { return }
+        guard enabled, retryEnabled, dictation.control.canRetry else { return }
         if let retry { retry() } else { dictation.retry() }
     }
 
@@ -454,6 +455,7 @@ final class OCDictationControl {
     @ObservationIgnored private var dictation = OCLiveDictation()
     /// Where the audio behind the words in the draft ends.
     @ObservationIgnored private(set) var shownEnd = 0
+    @ObservationIgnored var reconcileBeforeFinalWords: (@MainActor () -> Void)?
     /// Counts edits to those words. A clip sent before one no longer fits.
     @ObservationIgnored private var edits = 0
     @ObservationIgnored private(set) var operation: Task<Void, Never>?
@@ -481,7 +483,8 @@ final class OCDictationControl {
     @ObservationIgnored var onLive: (@MainActor (String, LivePosition) -> Bool)?
     /// Called once when a dictation ends by itself, with no outcome if it was canceled.
     @ObservationIgnored var onEnd: (@MainActor (Outcome?) -> Void)?
-    @ObservationIgnored var onQuietStop: (@MainActor () -> Void)?
+    /// The finished capture had no speech, rather than merely being short or untranscribed.
+    @ObservationIgnored var onNoSpeech: (@MainActor () -> Void)?
 
     init(recorder: any OCDictationRecording, liveInterval: Duration = .seconds(1),
          connectionWait: Duration = .seconds(4), quietWait: Duration = .seconds(4)) {
@@ -843,7 +846,7 @@ final class OCDictationControl {
         case let .failure(error):
             if (error as? OCVoiceRecorder.Issue) == .empty {
                 // A tap that captured no audio at all said nothing.
-                drop(id: id, scope: scope)
+                drop(id: id, scope: scope, noSpeech: true)
             } else {
                 fail(error, id: id, scope: scope)
             }
@@ -851,7 +854,7 @@ final class OCDictationControl {
             let work = Unfinished(scope: scope, transcriber: transcriber, recording: recording)
             // Nothing said: an accidental tap or a silent start leaves the draft and cursor alone.
             if recording.issue == nil, !hasLiveWords, !possibleSpeech, OCLiveDictation.isSilence(recording.pcm) {
-                drop(id: id, scope: scope)
+                drop(id: id, scope: scope, noSpeech: true)
                 return
             }
             if stopAfterCapture {
@@ -882,13 +885,13 @@ final class OCDictationControl {
             discardQuietTake()
         }
         phase = .idle
-        onQuietStop?()
     }
 
     private func finishQuietly(_ recording: OCVoiceRecorder.Recording, id: UUID, scope: Scope, transcriber: Transcriber) {
-        guard let deadline = quietUntil, recording.issue == nil, !OCLiveDictation.isSilence(recording.pcm) else {
+        guard let deadline = quietUntil, recording.issue == nil else {
             return drop(id: id, scope: scope)
         }
+        if OCLiveDictation.isSilence(recording.pcm) { return drop(id: id, scope: scope, noSpeech: true) }
         operation = Task { [weak self] in
             let words = try? await transcriber.words(in: OCVoiceWAV.file(recording.pcm))
             guard let self, active == id, !Task.isCancelled else { return }
@@ -900,8 +903,9 @@ final class OCDictationControl {
     }
 
     /// Ends a recording that yielded no words without touching the draft.
-    private func drop(id: UUID, scope: Scope) {
+    private func drop(id: UUID, scope: Scope, noSpeech: Bool = false) {
         guard active == id else { return }
+        if noSpeech { onNoSpeech?() }
         unfinished = nil
         if sendsWhenDone {
             // The owner asked to send the draft as it already is.
@@ -920,13 +924,16 @@ final class OCDictationControl {
         let pcm = work.recording.pcm
         operation = Task { [weak self] in
             do {
-                while let self, let clip = dictation.remaining(in: pcm.subdata(in: min(dictation.base, pcm.count)..<pcm.count)) {
+                while let self {
+                    reconcileBeforeFinalWords?()
+                    guard let clip = dictation.remaining(in: pcm.subdata(in: min(dictation.base, pcm.count)..<pcm.count)) else { break }
                     let edit = edits
                     let range = dictation.base + clip.range.lowerBound..<dictation.base + clip.range.upperBound
                     let audio = pcm.subdata(in: range)
                     let part = try await self.words(in: OCVoiceWAV.file(audio), for: work)
                     try Task.checkCancellation()
                     guard active == id else { return }
+                    reconcileBeforeFinalWords?()
                     guard edit == edits else { continue }
                     // An empty answer only needs a retry if this passage may have had speech.
                     if part.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -938,6 +945,7 @@ final class OCDictationControl {
                         }
                         try Task.checkCancellation()
                         guard active == id else { return }
+                        reconcileBeforeFinalWords?()
                         guard edit == edits else { continue }
                         // Earlier words are already done. Retrying only this tail would
                         // fail again and hide the words that came before it.
@@ -952,7 +960,7 @@ final class OCDictationControl {
                 // After an edit, the draft may already hold everything that was said.
                 // With no text, the owner may already have saved or edited the live words.
                 if transcript.isEmpty, edits == 0, shownEnd == 0, work.recording.issue == nil {
-                    return drop(id: id, scope: work.scope)
+                    return drop(id: id, scope: work.scope, noSpeech: true)
                 }
                 guard !transcript.isEmpty || edits > 0 || shownEnd > 0 else { throw OCTranscriptionError.noSpeech }
                 unfinished = nil

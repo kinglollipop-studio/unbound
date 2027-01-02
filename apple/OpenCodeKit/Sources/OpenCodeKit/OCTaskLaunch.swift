@@ -9,7 +9,8 @@ struct OCTaskLaunch: Codable, Equatable, Sendable {
     var messageID = OCSessionClient.newMessageID()
 
     var title: String {
-        let line = text.split(whereSeparator: \.isNewline).first ?? Substring(text)
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let line = words.split(whereSeparator: \.isNewline).first ?? Substring(words)
         return line.count > 80 ? String(line.prefix(79)) + "…" : String(line)
     }
 
@@ -125,6 +126,7 @@ struct OCTaskDraft: Codable, Equatable {
     var pending: OCTaskLaunch?
     /// The child session an earlier attempt created before its prompt failed.
     var createdSessionID: String?
+    var recordingCheckpoints: [OCKeptRecording.Checkpoint]?
 
     static func read(at path: URL) throws -> Self {
         guard FileManager.default.fileExists(atPath: path.path) else { return Self() }
@@ -249,24 +251,40 @@ final class OCTaskDraftState {
     var text: String {
         get { draft.text }
         set {
-            guard ready, draft.pending == nil, !submitting else { return }
+            guard canWriteDraft else { return }
             draft.text = newValue
+            dictation.edited(newValue)
             save()
         }
     }
 
-    func save() {
-        guard ready, !submitting else { return }
+    var canWriteDraft: Bool { ready && draft.pending == nil && !submitting }
+    var canLaunch: Bool { ready && !submitting && !dictation.control.canRetry }
+
+    @discardableResult
+    func save() -> Bool {
+        guard ready, !submitting else { return false }
+        return commit(draft, failure: "This device couldn’t save the task draft.")
+    }
+
+    /// Publish one draft or one launch only after the file has that same owner.
+    private func commit(_ next: OCTaskDraft, failure: String) -> Bool {
+        var next = next
+        let checkpoint = dictation.checkpoint(for: next.text)
+        next.recordingCheckpoints = OCKeptRecording.checkpoints(next.recordingCheckpoints, adding: checkpoint)
         do {
-            try draft.store(at: path)
-            dictation.draftWasSaved(draft.text)
+            try next.store(at: path)
+            if draft != next { draft = next }
+            dictation.draftWasSaved(checkpoint)
             saveFailed = false
             issue = nil
             Self.unsaved.removeValue(forKey: path)
+            return true
         } catch {
             saveFailed = true
-            issue = "This device couldn’t save the task draft."
+            issue = failure
             Self.unsaved[path] = self
+            return false
         }
     }
 
@@ -274,39 +292,31 @@ final class OCTaskDraftState {
     func dictationDestination(start: @escaping @MainActor (OCTaskLaunch) async throws -> Void,
                               onSubmit: @escaping () -> Void = {}) -> OCDictation.Destination {
         .init(text: Binding(get: { self.text }, set: { self.text = $0 }), save: {
-            self.save()
-            return !self.saveFailed
+            self.canWriteDraft && self.save()
         }, send: {
-            if await self.submit({ try await start($0) }) { onSubmit() }
-            // An unconfirmed task keeps its own message and retry.
-            return true
-        }, place: .init(profile: scope.profile, sessionID: scope.parentID, isNewTask: true))
+            let sent = await self.submit(fromDictation: true) { try await start($0) }
+            if sent { onSubmit() }
+            return sent
+        }, place: .init(profile: scope.profile, sessionID: scope.parentID, isNewTask: true),
+           acceptsWords: { self.canWriteDraft })
     }
 
-    func submit(_ send: (OCTaskLaunch) async throws -> Void) async -> Bool {
+    func submit(fromDictation: Bool = false, _ send: (OCTaskLaunch) async throws -> Void) async -> Bool {
         dictation.discardQuietTake()
-        guard ready, !submitting else { return false }
+        guard canLaunch, !dictation.busy, fromDictation || dictation.delivery == nil else { return false }
         let isRetry = draft.pending != nil
         let launch: OCTaskLaunch
         if let pending = draft.pending {
             launch = pending
         } else {
-            let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { return false }
+            let text = draft.text
+            guard text.contains(where: { !$0.isWhitespace }) else { return false }
             let createdSessionID = draft.createdSessionID
             launch = OCTaskLaunch(parentID: scope.parentID, text: text,
                                   sessionID: createdSessionID ?? OCSessionClient.newSessionID())
-            let next = OCTaskDraft(text: draft.text, pending: launch, createdSessionID: createdSessionID)
-            do { try next.store(at: path) }
-            catch {
-                issue = "This device couldn’t save the task before sending."
-                saveFailed = true
-                Self.unsaved[path] = self
-                return false
-            }
-            draft = next
-            saveFailed = false
-            Self.unsaved.removeValue(forKey: path)
+            let next = OCTaskDraft(text: draft.text, pending: launch, createdSessionID: createdSessionID,
+                                   recordingCheckpoints: draft.recordingCheckpoints)
+            guard commit(next, failure: "This device couldn’t save the task before sending.") else { return false }
         }
         submitting = true
         issue = nil
@@ -319,29 +329,16 @@ final class OCTaskDraftState {
                 // OpenCode may already have created the child before accepting the prompt failed.
                 // Keep its ID so the next edited send reuses that task instead of leaving it empty.
                 next.createdSessionID = launch.sessionID
-                do {
-                    try next.store(at: path)
-                    draft = next
-                    saveFailed = false
-                    Self.unsaved.removeValue(forKey: path)
+                if commit(next, failure: "This device couldn’t save the task draft.") {
                     issue = "OpenCode didn’t start this task. " + OCServerSelection.explain(error)
-                } catch {
-                    saveFailed = true
-                    Self.unsaved[path] = self
-                    issue = "This device couldn’t save the task draft."
                 }
             } else {
                 issue = "Couldn’t confirm task delivery. Retry to check this task. " + OCServerSelection.explain(error)
             }
             return false
         }
-        do {
-            let empty = OCTaskDraft()
-            try empty.store(at: path)
-            draft = empty
-        } catch {
-            issue = "OpenCode accepted this task. Retry to clear the saved delivery."
-        }
+        _ = commit(OCTaskDraft(recordingCheckpoints: draft.recordingCheckpoints),
+                   failure: "OpenCode accepted this task. Retry to clear the saved delivery.")
         dictation.draftWasSent()
         return true
     }

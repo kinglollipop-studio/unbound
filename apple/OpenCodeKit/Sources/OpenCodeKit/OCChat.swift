@@ -3293,6 +3293,7 @@ struct OCChat: View {
             || (isVisible && thread.artifactDraftNotice != nil) || thread.pendingDelivery?.isCommand == true
             || thread.waitingDeliveries.contains(where: \.isCommand)
             || thread.dictation.isSlow || thread.dictation.sending
+            || thread.showsKeptDictationBar
             || (isVisible && (thread.messageDeletions.undo != nil || thread.messageDeletions.issue != nil))
     }
 
@@ -3407,7 +3408,7 @@ struct OCChat: View {
             if thread.dictation.isSlow || thread.dictation.sending {
                 OCSlowDictation(sending: thread.dictation.sending).padding(.horizontal, 9).padding(.top, 5)
             }
-            if thread.dictation.control.canRetry, thread.dictation.issue == nil {
+            if thread.showsKeptDictationBar {
                 OCDictationKeptBar(dictation: thread.dictation, enabled: isVisible, retry: {
                     guard isVisible, !workspace.editorHoldsMicrophone else { return }
                     thread.dictation.retry()
@@ -3419,8 +3420,10 @@ struct OCChat: View {
     }
 
     private func deliveryStatus(_ pending: OCOutgoing, showsWords: Bool) -> some View {
-        OCUnsentMessage(pending: pending, sending: thread.awaitingReceipt, slow: thread.sending && slowSend, problem: thread.deliveryError,
-                        retry: thread.canRestoreUnsent && !pending.isCommand ? { Task { await thread.retry(messageID: pending.id) } } : nil,
+        let retrying = thread.showsDeliveryRetry
+        return OCUnsentMessage(pending: pending, sending: thread.awaitingReceipt && !retrying, slow: thread.sending && slowSend,
+                        retrying: retrying, manualSend: thread.requiresManualSend, problem: thread.deliveryStatusReason,
+                        retry: !retrying && thread.canRestoreUnsent && !pending.isCommand ? { Task { await thread.retry(messageID: pending.id) } } : nil,
                         stop: thread.canStopTrying ? { Task { await thread.stopTrying(messageID: pending.id) } } : nil,
                         edit: thread.canEditUnsent ? { thread.restoreUnsent(messageID: pending.id) } : nil,
                         showsWords: showsWords, announcesFailure: !showsWords && isVisible && phase == .active)
@@ -3583,8 +3586,7 @@ struct OCChat: View {
                     }
                     .accessibilityIdentifier("conversation.visitor-feedback.preview")
                     Button {
-                        thread.composer.visitorFeedback = nil
-                        thread.saveDraft()
+                        thread.removeVisitorFeedback()
                     } label: {
                         Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(palette.muted)
                             .frame(width: 44, height: 44).contentShape(Rectangle())
@@ -3600,8 +3602,7 @@ struct OCChat: View {
                                  lines: type.isAccessibilitySize ? 1 : 2, announces: true)
                     Spacer(minLength: 0)
                     Button {
-                        thread.composer.replyTo = nil
-                        thread.flushDraft()
+                        thread.removeQuote()
                     } label: {
                         Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(palette.muted)
                             .ocIconSize().frame(width: 44, height: 44).contentShape(Rectangle())

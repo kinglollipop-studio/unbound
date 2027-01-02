@@ -99,6 +99,22 @@ struct OCThreadTests {
         #expect(try writer.load() == restored)
     }
 
+    @Test @MainActor func reopeningAReadableOutboxChecksTheConnectionWithoutAnotherEvent() async throws {
+        let fixture = try makeFixture()
+        defer { cleanup(fixture) }
+        try FileManager.default.createDirectory(at: fixture.draftPath.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try Data("not readable yet".utf8).write(to: fixture.draftPath, options: .atomic)
+        let thread = OCThread(client: fixture.client, session: fixture.session, profile: fixture.profile)
+        defer { thread.deactivate() }
+        try #require(thread.draftReadFailed)
+        let head = OCOutgoing(id: "msg_readable_again", text: "Recovered outgoing words", files: [])
+        try OCDraftFile(pending: head).store(at: fixture.draftPath)
+        try #require(thread.retryOpeningDraft())
+        try await waitForDeliveryFixture { thread.pendingDelivery == nil && !thread.sending }
+        #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs } == [head.id])
+    }
+
     @Test @MainActor func aClosedChatsSaveFailureIsVisibleAndRetriedWhenTheAppLeavesTheForeground() throws {
         let fixture = try makeFixture()
         defer { cleanup(fixture) }
@@ -318,7 +334,7 @@ struct OCThreadTests {
         #expect(thread.composer.editing?.correction.messageID == "msg_old")
         let question = OCReplyTo(messageID: "msg_question", partID: "msg_question-0", mine: false, text: "Which?", date: nil)
         if action == .laterWriting {
-            // A later write to the field is not part of the Send already in progress.
+            // A later write still edits the same message while Send waits.
             thread.composer.text = "Next change."
             thread.composer.files = []
         }
@@ -339,23 +355,23 @@ struct OCThreadTests {
             #expect(thread.composer.files.map(\.name) == ["edit.txt"])
             #expect(thread.composer.editing?.correction.messageID == "msg_old")
             thread.cancelEdit()
+            expected.replyTo = question
             #expect(thread.composer == expected)
+            #expect(try JSONDecoder().decode(OCDraftFile.self, from: Data(contentsOf: fixture.draftPath)) == expected)
             return
         }
         #expect(prompts.count == 1)
         let body = try #require(prompts.first)
         #expect(body["metadata"][OCCorrection.key]["messageID"] == "msg_old")
         #expect(body["metadata"][OCReplyTo.key] == .null)
-        #expect(body["text"].string?.hasSuffix("\n\nPaint it. Blue.") == true)
-        #expect(body["files"].array.map { $0["name"].string } == ["edit.txt"])
+        // Edits and removals made while the last words arrive belong to the message being sent.
+        let written = action == .laterWriting ? "Next change. Blue." : "Paint it. Blue."
+        let files = action == .laterWriting ? [] : ["edit.txt"]
+        #expect(body["text"].string?.hasSuffix("\n\n" + written) == true)
+        #expect(body["files"].array.map { $0["name"].string } == files)
         #expect(workspace.thread?.composer == OCDraftFile())
-        var reopened = try JSONDecoder().decode(OCDraftFile.self, from: Data(contentsOf: fixture.draftPath))
+        let reopened = try JSONDecoder().decode(OCDraftFile.self, from: Data(contentsOf: fixture.draftPath))
         #expect(reopened == thread.composer)
-        if action == .laterWriting {
-            #expect(reopened.text == "Next change." && reopened.files.isEmpty && reopened.replyTo == nil)
-            #expect(reopened.editing?.correction.messageID == "msg_old")
-            reopened.endEditing()
-        }
         expected.replyTo = question
         #expect(reopened == expected)
     }
@@ -1147,7 +1163,7 @@ struct OCThreadTests {
         OCThreadProtocol.wire.withLock { $0.activeIDs = [OCThreadProtocol.sessionID] }
     }
 
-    @Test @MainActor func replyingDuringADictatedSendOnlyQuotesTheNextMessage() async throws {
+    @Test(arguments: [false, true]) @MainActor func replyingDuringADictatedSendOnlyQuotesTheNextMessage(_ interrupted: Bool) async throws {
         let fixture = try makeFixture()
         defer { cleanup(fixture) }
         let workspace = OCWorkspace(api: fixture.client.api, profile: fixture.profile)
@@ -1168,16 +1184,23 @@ struct OCThreadTests {
         thread.dictation.send()
         thread.reply(to: first)
         thread.reply(to: next)
+        if interrupted { thread.dictation.stopTranscribing() }
         let complete = try #require(recorder.completion)
         complete(.success(.init(pcm: OCDictationTestAudio.speech())))
         await thread.dictation.settled()
+        if interrupted {
+            // Stopping transcription doesn't lose the response the owner chose for the next draft.
+            #expect(thread.composer.text == "Use" && thread.composer.replyTo == first)
+            thread.dictation.discardRecording()
+            await thread.submit()
+        }
         try await waitForDeliveryFixture { !thread.sending }
         await workspace.refresh()
         #expect(thread.composer.isEmpty && thread.composer.replyTo == next)
         thread.composer.text = "Today."
         await thread.submit()
         let prompts = OCThreadProtocol.wire.withLock { $0.promptBodies }
-        #expect(prompts.map { $0["text"].string } == [first.prompt("Use blue."), next.prompt("Today.")])
+        #expect(prompts.map { $0["text"].string } == [first.prompt(interrupted ? "Use" : "Use blue."), next.prompt("Today.")])
     }
 
     @Test @MainActor func pastingAFileCannotInterruptADictatedSend() async throws {
@@ -4989,7 +5012,7 @@ struct OCThreadTests {
         #expect(shown["fields"].array[0]["description"].string?.hasSuffix("Pick one") == true)
     }
 
-    @Test @MainActor func sendingAManuallyCompletedMessageDropsTheKeptDictationRecording() async throws {
+    @Test @MainActor func aManuallyCompletedDraftDoesNotSilentlyDiscardTheKeptDictationRecording() async throws {
         let fixture = try makeFixture()
         defer {
             cleanup(fixture)
@@ -5016,9 +5039,13 @@ struct OCThreadTests {
         let kept = try #require(recorder.kept)
         #expect(kept.read() != nil)
 
-        // The owner chose Later, finished the message by hand and sent it.
+        // "Later" only dismisses the alert. Typing something else is not consent to delete audio.
         thread.dictation.dismissIssue()
         thread.composer.text = "Note: finished by hand"
+        #expect(!thread.submitDraft().saved)
+        #expect(thread.composer.text == "Note: finished by hand")
+        #expect(thread.dictation.control.canRetry && kept.read() != nil)
+        thread.dictation.discardRecording()
         #expect(thread.submitDraft().saved)
         #expect(!thread.dictation.control.canRetry)
         #expect(kept.read() == nil)
@@ -5058,7 +5085,7 @@ struct OCThreadTests {
         writer.close()
         control.stop(quietIfShort: true)
         #expect(control.phase == .idle && !control.canRetry)
-        #expect(kept.read() == nil)
+        #expect(kept.read() != nil, "A short recording can contain words that have not been saved.")
         recorder.completion?(.success(.init(pcm: pcm)))
         let background = control.operation
         let result = thread.submitDraft()
@@ -5072,9 +5099,722 @@ struct OCThreadTests {
         #expect(prompts.compactMap { $0["text"].string } == (text.isEmpty ? [] : [text]))
         #expect(thread.composer.text == "Next draft")
         #expect(thread.dictation.issue == nil)
+        #expect(OCKeptRecording.waiting(profile: fixture.profile).map(\.id) == [kept.id])
     }
 
-    @MainActor private func makeFixture(enableHold: Bool = false) throws -> Fixture {
+    enum DictatedSendEdit: CaseIterable, Sendable { case typing, attachment, paste, quote }
+
+    @Test(arguments: DictatedSendEdit.allCases) @MainActor
+    func editsMadeWhileTheLastWordsArriveGoWithTheMessageOnce(_ action: DictatedSendEdit) async throws {
+        let fixture = try makeFixture()
+        defer { cleanup(fixture) }
+        let workspace = OCWorkspace(api: fixture.client.api, profile: fixture.profile)
+        defer { workspace.deactivate() }
+        workspace.select(fixture.session)
+        let thread = try #require(workspace.thread)
+        let recorder = StubDictationRecorder()
+        thread.dictation = OCDictation(control: OCDictationControl(recorder: recorder, liveInterval: .seconds(60)))
+        let attachment = OCComposeFile(name: "draft.txt", mime: "text/plain", data: Data("draft".utf8))
+        thread.composer.text = "Use"
+        thread.composer.files = [attachment]
+        thread.composer.paste("pasted words")
+        let paste = try #require(thread.composer.pastes?.first)
+        let quote = OCReplyTo(messageID: "msg_q", partID: "msg_q-0", mine: false, text: "Which?", date: nil)
+        thread.composer.replyTo = quote
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        thread.dictation.start(scope: .init(server: fixture.client.api.scopeID, directory: thread.directory, context: thread.id),
+                               to: workspace.dictationDestination(in: thread),
+                               resolve: { OCModelReference(providerID: "fixture", modelID: "speech") },
+                               transcribe: { _, _ in
+                                   for await _ in gate.stream {}
+                                   return "blue."
+                               })
+        await thread.dictation.control.operation?.value
+        try #require(thread.dictation.control.phase == .recording)
+        thread.dictation.send()
+        let complete = try #require(recorder.completion)
+        complete(.success(.init(pcm: OCDictationTestAudio.speech())))
+        switch action {
+        case .typing:
+            thread.composer.text = "Use it"
+        case .attachment:
+            thread.removeFile(attachment.id)
+        case .paste:
+            thread.composer.removePaste(paste.id)
+            thread.flushDraft()
+        case .quote:
+            thread.removeQuote()
+        }
+        gate.continuation.finish()
+        await thread.dictation.settled()
+        try await waitForDeliveryFixture { !thread.sending }
+        await workspace.refresh()
+
+        let prompts = OCThreadProtocol.wire.withLock { $0.promptBodies }
+        #expect(prompts.count == 1)
+        let body = try #require(prompts.first)
+        let expected = OCSentText.prompt(action == .typing ? "Use it blue." : "Use blue.",
+                                         pastes: action == .paste ? [] : [paste], replyTo: action == .quote ? nil : quote)
+        #expect(body["text"].string == expected)
+        #expect(body["files"].array.map { $0["name"].string } == (action == .attachment ? [] : ["draft.txt"]))
+        #expect((body["metadata"][OCSentText.pastesKey] != .null) == (action != .paste))
+        #expect((body["metadata"][OCReplyTo.key] != .null) == (action != .quote))
+        // Nothing of the message that went out stays in the box to be sent again.
+        #expect(thread.composer.text.isEmpty && thread.composer.files.isEmpty && thread.composer.pastes == nil && thread.composer.replyTo == nil)
+        #expect(thread.dictation.issue == nil)
+    }
+
+    @Test(arguments: ["send to rob", "send", "", "Please send to bob asap"]) @MainActor
+    func editsToTheLiveWordsAfterSendAreNeverAppendedToTheOriginal(_ edit: String) async throws {
+        let fixture = try makeFixture()
+        defer { cleanup(fixture); OCKeptRecording.removeAll(profile: fixture.profile) }
+        let workspace = OCWorkspace(api: fixture.client.api, profile: fixture.profile)
+        defer { workspace.deactivate() }
+        workspace.select(fixture.session)
+        let thread = try #require(workspace.thread)
+        let recorder = StubDictationRecorder()
+        recorder.audio = OCDictationTestAudio.speech(seconds: 1)
+        let captured = recorder.audio + OCDictationTestAudio.silence(seconds: 0.2)
+        thread.dictation = OCDictation(control: OCDictationControl(recorder: recorder, liveInterval: .milliseconds(150)))
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        var finalRead = false
+        thread.dictation.start(scope: .init(server: fixture.client.api.scopeID, directory: thread.directory, context: thread.id),
+                               to: workspace.dictationDestination(in: thread),
+                               resolve: { OCModelReference(providerID: "fixture", modelID: "speech") },
+                               transcribe: { wav, _ in
+                                   // A cancelled preview request can enter the model after Stop.
+                                   // Only the whole recording should reach the final-pass gate.
+                                   if wav == OCVoiceWAV.file(recorder.audio) { return "send to bob" }
+                                   if wav != OCVoiceWAV.file(captured) { return "" }
+                                   finalRead = true
+                                   for await _ in gate.stream {}
+                                   return "Send to Bob."
+                               })
+        try await waitForDeliveryFixture { thread.composer.text == "send to bob" }
+        #expect(thread.dictation.control.shownEnd == recorder.audio.count)
+        thread.dictation.send()
+        let complete = try #require(recorder.completion)
+        complete(.success(.init(pcm: captured)))
+        try await waitForDeliveryFixture { finalRead }
+        try #require(thread.dictation.sending && thread.dictation.busy)
+        thread.composer.text = edit
+        thread.dictation.edited(edit)
+        gate.continuation.finish()
+        await thread.dictation.settled()
+        try await waitForDeliveryFixture { !thread.sending }
+
+        let expected = edit == "Please send to bob asap" ? "Please Send to Bob. asap" : edit
+        let texts = OCThreadProtocol.wire.withLock { $0.promptBodies.compactMap { $0["text"].string } }
+        #expect(texts == (expected.isEmpty ? [] : [expected]))
+        #expect(thread.composer.text.isEmpty)
+    }
+
+    @Test @MainActor func aKeptRecordingIsNotDiscardedOrMovedByEditingASentMessage() async throws {
+        let fixture = try makeFixture()
+        defer {
+            cleanup(fixture)
+            OCKeptRecording.removeAll(profile: fixture.profile)
+        }
+        let thread = fixture.thread
+        let recorder = StubDictationRecorder()
+        thread.dictation = OCDictation(control: OCDictationControl(recorder: recorder, liveInterval: .seconds(60)))
+        let scope = OCDictationControl.Scope(server: fixture.client.api.scopeID, directory: thread.directory, context: thread.id)
+        let destination = OCDictation.Destination(
+            text: Binding(get: { thread.composer.text }, set: { thread.composer.text = $0 }),
+            save: { thread.saveDraft() }, send: nil,
+            place: .init(profile: fixture.profile, sessionID: thread.id))
+        thread.composer.text = "Note: "
+        thread.dictation.start(scope: scope, to: destination,
+                               resolve: { OCModelReference(providerID: "fixture", modelID: "speech") },
+                               transcribe: { _, _ in throw OCTranscriptionError.modelUnavailable })
+        await thread.dictation.control.operation?.value
+        try #require(thread.dictation.control.phase == .recording)
+        thread.dictation.leave()
+        recorder.completion?(.success(.init(pcm: OCDictationTestAudio.speech())))
+        await thread.dictation.settled()
+        #expect(thread.dictation.control.canRetry)
+        let kept = try #require(recorder.kept)
+        #expect(kept.read() != nil)
+
+        let sent = try OCMessage(raw: rawMessage("msg_old", "Red."))
+        thread.edit(sent)
+        #expect(thread.composer.editing == nil)
+        #expect(thread.error != nil)
+        #expect(kept.read() != nil && thread.composer.text == "Note: ")
+
+        thread.dictation.discardRecording()
+        thread.edit(sent)
+        #expect(thread.composer.editing?.correction.messageID == "msg_old")
+        #expect(thread.composer.text == "Red.")
+    }
+
+    @Test @MainActor func aKeptRecordingStaysAvailableAfterDismissingItsIssue() async throws {
+        let fixture = try makeFixture()
+        defer {
+            cleanup(fixture)
+            OCKeptRecording.removeAll(profile: fixture.profile)
+        }
+        let thread = fixture.thread
+        let recorder = StubDictationRecorder()
+        thread.dictation = OCDictation(control: OCDictationControl(recorder: recorder, liveInterval: .seconds(60)))
+        let scope = OCDictationControl.Scope(server: fixture.client.api.scopeID, directory: thread.directory, context: thread.id)
+        let destination = OCDictation.Destination(
+            text: Binding(get: { thread.composer.text }, set: { thread.composer.text = $0 }),
+            save: { thread.saveDraft() }, send: nil,
+            place: .init(profile: fixture.profile, sessionID: thread.id))
+        thread.dictation.start(scope: scope, to: destination,
+                               resolve: { OCModelReference(providerID: "fixture", modelID: "speech") },
+                               transcribe: { _, _ in throw OCTranscriptionError.modelUnavailable })
+        await thread.dictation.control.operation?.value
+        try #require(thread.dictation.control.phase == .recording)
+        thread.dictation.leave()
+        recorder.completion?(.success(.init(pcm: OCDictationTestAudio.speech())))
+        await thread.dictation.settled()
+        #expect(thread.dictation.issue != nil && thread.dictation.control.canRetry)
+        #expect(!thread.showsKeptDictationBar)
+        thread.dictation.dismissIssue()
+        #expect(thread.showsKeptDictationBar)
+        let kept = try #require(recorder.kept)
+        #expect(kept.read() != nil)
+        thread.dictation.discardRecording()
+        #expect(!thread.showsKeptDictationBar && kept.read() == nil)
+    }
+
+    @Test @MainActor func aRecordingThatFailsDuringAnEditHoldsTheEditUntilItIsRetriedOrDiscarded() async throws {
+        let fixture = try makeFixture()
+        defer {
+            cleanup(fixture)
+            OCKeptRecording.removeAll(profile: fixture.profile)
+        }
+        let thread = fixture.thread
+        let recorder = StubDictationRecorder()
+        thread.dictation = OCDictation(control: OCDictationControl(recorder: recorder, liveInterval: .seconds(60)))
+        let sent = try OCMessage(raw: rawMessage("msg_old", "Red."))
+        thread.edit(sent)
+        try #require(thread.composer.editing?.correction.messageID == "msg_old")
+        let scope = OCDictationControl.Scope(server: fixture.client.api.scopeID, directory: thread.directory, context: thread.id)
+        let destination = OCDictation.Destination(
+            text: Binding(get: { thread.composer.text }, set: { thread.composer.text = $0 }),
+            save: { thread.saveDraft() }, send: nil,
+            place: .init(profile: fixture.profile, sessionID: thread.id))
+        thread.dictation.start(scope: scope, to: destination,
+                               resolve: { OCModelReference(providerID: "fixture", modelID: "speech") },
+                               transcribe: { _, _ in throw OCTranscriptionError.modelUnavailable })
+        await thread.dictation.control.operation?.value
+        try #require(thread.dictation.control.phase == .recording)
+        thread.dictation.leave()
+        recorder.completion?(.success(.init(pcm: OCDictationTestAudio.speech())))
+        await thread.dictation.settled()
+        #expect(thread.dictation.control.canRetry)
+        let kept = try #require(recorder.kept)
+        #expect(kept.read() != nil)
+        #expect(!thread.canSend)
+        let unchanged = thread.submitDraft()
+        #expect(!unchanged.saved)
+        #expect(kept.read() != nil)
+        #expect(thread.composer.editing?.correction.messageID == "msg_old")
+        thread.cancelEdit()
+        #expect(thread.composer.editing?.correction.messageID == "msg_old")
+        #expect(thread.error != nil)
+        thread.leaveQuote()
+        #expect(thread.composer.editing?.correction.messageID == "msg_old")
+        let quote = OCReplyTo(messageID: "msg_other", partID: "msg_other-0", mine: false, text: "Which?", date: nil)
+        thread.reply(to: quote)
+        #expect(thread.composer.editing?.correction.messageID == "msg_old")
+        #expect(thread.composer.replyTo == nil && kept.read() != nil)
+        thread.dictation.discardRecording()
+        thread.cancelEdit()
+        #expect(thread.composer.editing == nil)
+        #expect(kept.read() == nil)
+    }
+
+    @Test(arguments: ["edit", "visitor review", "import"]) @MainActor
+    func recoveredAudioWaitsForTheDraftItActuallyBelongsTo(_ occupant: String) async throws {
+        let fixture = try makeFixture()
+        defer { cleanup(fixture) }
+        let folder = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let workspace = OCWorkspace(api: fixture.client.api, profile: fixture.profile)
+        defer { workspace.deactivate() }
+        workspace.sessions = [fixture.session]
+        workspace.select(fixture.session)
+        let thread = try #require(workspace.thread)
+        switch occupant {
+        case "edit":
+            thread.edit(try OCMessage(raw: rawMessage("msg_old", "Paint it red.")))
+        case "visitor review":
+            let review = OCVisitorFeedbackBatch(artifactID: "fixture", artifactTitle: "Fixture", quotes: [])
+            try thread.writeVisitorFeedback(review)
+        default:
+            thread.beginAttachment()
+        }
+        let before = thread.composer
+        let place = OCKeptRecording.Place(profile: fixture.profile, sessionID: thread.id)
+        let recording = try #require(OCKeptRecording.create(for: place, in: folder))
+        let writer = try #require(recording.writer())
+        writer.append(OCDictationTestAudio.speech())
+        writer.close()
+        recording.letGo()
+        await workspace.recoverDictations(in: folder)
+        #expect(OCKeptRecording.waiting(profile: fixture.profile, in: folder).map(\.id) == [recording.id])
+        #expect(thread.composer == before && !thread.dictation.busy && !thread.dictation.control.canRetry)
+        if occupant == "import" { thread.finishAttachment() }
+    }
+
+    @Test(arguments: [false, true]) @MainActor
+    func audioLeftAfterAnAtomicDraftWriteDoesNotReplaySavedWords(_ outgoing: Bool) async throws {
+        let fixture = try makeFixture()
+        defer { cleanup(fixture); OCKeptRecording.removeAll(profile: fixture.profile) }
+        let place = OCKeptRecording.Place(profile: fixture.profile, sessionID: fixture.session.id)
+        let recording = try #require(OCKeptRecording.create(for: place))
+        let pcm = OCDictationTestAudio.speech()
+        let writer = try #require(recording.writer())
+        writer.append(pcm)
+        writer.close()
+        recording.letGo()
+        // Only the draft/outbox write made it to disk before the interruption.
+        let item = OCOutgoing(id: "msg_fixture", text: "Saved words", files: [])
+        fixture.thread.composer.text = outgoing ? "" : "Saved words"
+        fixture.thread.composer.pending = outgoing ? item : nil
+        fixture.thread.composer.recordingCheckpoints = [
+            .init(recording: recording.id, shown: outgoing ? 0 : pcm.count, replay: nil, finished: outgoing),
+        ]
+        try #require(fixture.thread.saveDraft())
+        let workspace = OCWorkspace(api: fixture.client.api, profile: fixture.profile)
+        defer { workspace.deactivate() }
+        workspace.sessions = [fixture.session]
+        workspace.select(fixture.session)
+        let reopened = try #require(workspace.thread)
+        await workspace.recoverDictations()
+        #expect(recording.read() == nil)
+        #expect(reopened.pendingDelivery == (outgoing ? item : nil))
+        #expect(reopened.composer.text == (outgoing ? "" : "Saved words"))
+        #expect(!reopened.dictation.busy)
+    }
+
+    @Test @MainActor func deliveryRetryOffersEditAndStopWhileReconnecting() async throws {
+        let fixture = try makeFixture()
+        defer { cleanup(fixture) }
+        let thread = fixture.thread
+        OCThreadProtocol.wire.withLock { $0.failAll = true }
+        thread.composer.text = "Wait for me"
+        let submitted = thread.submitDraft()
+        #expect(submitted.saved)
+        await submitted.delivery?.value
+        let pending = try #require(thread.composer.pending)
+        #expect(thread.deliveryError == "Reconnecting to confirm delivery…")
+        #expect(!pending.postMayHaveStarted)
+        #expect(thread.canStopTrying && thread.canEditUnsent)
+        OCThreadProtocol.wire.withLock { $0.failAll = false }
+        await thread.stopTrying()
+        #expect(thread.composer.pending?.stopped == true && thread.deliveryError == "Stopped trying.")
+        #expect(thread.canRestoreUnsent && thread.canEditUnsent)
+    }
+
+    @Test @MainActor func deliveryRetryExplainsItselfAndOffersControlsAfterAShortGrace() async throws {
+        let fixture = try makeFixture(deliveryGrace: .milliseconds(300), retryDelays: [30])
+        defer { cleanup(fixture) }
+        let thread = fixture.thread
+        OCThreadProtocol.wire.withLock { $0.failAll = true }
+        thread.composer.text = "Wait for me"
+        let submitted = thread.submitDraft()
+        #expect(submitted.saved)
+        await submitted.delivery?.value
+        let pending = try #require(thread.composer.pending)
+        #expect(thread.deliveryRetrying && !thread.deliveryRetryIsSlow)
+        #expect(thread.deliveryError == "Reconnecting to confirm delivery…")
+        #expect(!pending.postMayHaveStarted)
+        #expect(thread.canStopTrying && thread.canEditUnsent)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(!thread.deliveryRetryIsSlow)
+        try await waitForDeliveryFixture { thread.deliveryRetryIsSlow }
+        #expect(thread.deliveryRetrying)
+        OCThreadProtocol.wire.withLock { $0.failAll = false }
+        await thread.stopTrying()
+        #expect(!thread.deliveryRetrying && !thread.deliveryRetryIsSlow)
+        #expect(thread.composer.pending?.stopped == true && thread.deliveryError == "Stopped trying.")
+        #expect(thread.canRestoreUnsent && thread.canEditUnsent)
+    }
+
+    @Test(arguments: [false, true]) @MainActor
+    func blockedEditDoesNotChangeWhoOwnsTheWaitingMessage(_ stop: Bool) async throws {
+        let fixture = try makeFixture(deliveryGrace: .zero, retryDelays: [30])
+        defer { cleanup(fixture) }
+        let thread = fixture.thread
+        OCThreadProtocol.wire.withLock { $0.failAll = true }
+        thread.composer.text = "Waiting"
+        await thread.submit()
+        let pending = try #require(thread.pendingDelivery)
+        let reconnecting = thread.deliveryError
+        try await waitForDeliveryFixture { thread.deliveryRetryIsSlow }
+        thread.composer.text = "Next draft"
+        thread.restoreUnsent(messageID: pending.id)
+        #expect(thread.composer.text == "Next draft" && thread.pendingDelivery == pending)
+        #expect(thread.deliveryError == reconnecting && thread.canStopTrying)
+        if stop { await thread.stopTrying() }
+        OCThreadProtocol.wire.withLock { $0.failAll = false }
+        await thread.synchronize()
+        if stop {
+            #expect(thread.pendingDelivery?.stopped == true)
+            #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs.isEmpty })
+        } else {
+            try await waitForDeliveryFixture { thread.pendingDelivery == nil && !thread.sending }
+            #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs } == [pending.id])
+        }
+        #expect(thread.composer.text == "Next draft")
+    }
+
+    @Test @MainActor func anImportKeepsTheEmptyComposerFromTakingAnUnsentMessage() async throws {
+        let fixture = try makeFixture(retryDelays: [30])
+        defer { cleanup(fixture) }
+        let thread = fixture.thread
+        OCThreadProtocol.wire.withLock { $0.failAll = true }
+        thread.composer.text = "Waiting"
+        await thread.submit()
+        let pending = try #require(thread.pendingDelivery)
+        thread.beginAttachment()
+        thread.restoreUnsent(messageID: pending.id)
+        #expect(thread.composer.text.isEmpty && thread.pendingDelivery == pending)
+        thread.finishAttachment()
+        thread.restoreUnsent(messageID: pending.id)
+        #expect(thread.composer.text == "Waiting" && thread.pendingDelivery == nil)
+    }
+
+    @Test @MainActor func aShortDropoutStaysQuietAndSendsOnceWhenTheConnectionReturns() async throws {
+        let fixture = try makeFixture(deliveryGrace: .seconds(2), retryDelays: [30])
+        defer { cleanup(fixture) }
+        let thread = fixture.thread
+        OCThreadProtocol.wire.withLock { $0.failAll = true }
+        thread.composer.text = "After a short dropout"
+        let submitted = thread.submitDraft()
+        #expect(submitted.saved)
+        await submitted.delivery?.value
+        #expect(thread.deliveryRetrying && !thread.deliveryRetryIsSlow)
+        OCThreadProtocol.wire.withLock { $0.failAll = false }
+        await thread.synchronize()
+        try await waitForDeliveryFixture { thread.composer.pending == nil && !thread.sending }
+        #expect(!thread.deliveryRetrying && !thread.deliveryRetryIsSlow && thread.deliveryError == nil)
+        #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs.count } == 1)
+    }
+
+    @Test(arguments: [false, true]) @MainActor
+    func archivingPausesAWaitingSendWithoutHidingItsStatusOrStop(_ stop: Bool) async throws {
+        let fixture = try makeFixture(deliveryGrace: .zero, retryDelays: [30])
+        defer { cleanup(fixture) }
+        let thread = fixture.thread
+        OCThreadProtocol.wire.withLock { $0.failAll = true }
+        thread.composer.text = "Waiting before archive"
+        await thread.submit()
+        let pending = try #require(thread.pendingDelivery)
+        try await waitForDeliveryFixture { thread.deliveryRetryIsSlow }
+        var archived = fixture.session.raw
+        archived["time"]["archived"] = 1
+        thread.session = try OCSession(raw: archived)
+        try #require(thread.session.archivedAt != nil)
+        #expect(!thread.awaitingReceipt && thread.canStopTrying)
+        #expect(!thread.canRestoreUnsent)
+        #expect(thread.deliveryStatusReason == "This conversation is archived. Restore it to send this message.")
+        #expect(!thread.showsDeliveryRetry && thread.pendingDelivery?.copyableText == pending.text)
+
+        OCThreadProtocol.wire.withLock { $0.failAll = false }
+        await thread.retry()
+        #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs.isEmpty })
+        if stop { await thread.stopTrying() }
+        thread.session = fixture.session
+        await thread.synchronize()
+        if stop {
+            #expect(thread.pendingDelivery?.stopped == true)
+            #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs.isEmpty })
+        } else {
+            try await waitForDeliveryFixture { thread.pendingDelivery == nil && !thread.sending }
+            #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs } == [pending.id])
+        }
+    }
+
+    @Test(arguments: ["message", "command", "hold"]) @MainActor
+    func anArchivedChatDoesNotSendTheNextItemWhenAnEarlierReceiptArrives(_ kind: String) async throws {
+        let fixture = try makeFixture(enableHold: kind == "hold")
+        defer { OCThreadProtocol.releaseReceipt(); cleanup(fixture) }
+        let thread = fixture.thread
+        if kind == "hold" {
+            startReply()
+            await thread.synchronize()
+        }
+        OCThreadProtocol.wire.withLock { $0.gateNextReceipt = true }
+        thread.composer.text = "Already on its way"
+        let first = thread.submitDraft()
+        try #require(first.saved)
+        try await waitForDeliveryFixture { OCThreadProtocol.receiptGate.withLock { $0 != nil } }
+        let head = try #require(thread.pendingDelivery)
+        thread.composer.text = kind == "command" ? "/compact" : "Wait while archived"
+        try #require(thread.submitDraft(delivery: kind == "hold" ? .queue : .steer).saved)
+        let follower = try #require(thread.waitingDeliveries.first)
+        var archived = fixture.session.raw
+        archived["time"]["archived"] = 1
+        thread.session = try OCSession(raw: archived)
+
+        OCThreadProtocol.releaseReceipt()
+        await first.delivery?.value
+        #expect(thread.pendingDelivery?.id == follower.id && !thread.sending)
+        #expect(thread.canStopTrying == (kind == "message"))
+        #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs } == [head.id])
+
+        thread.session = fixture.session
+        await thread.synchronize()
+        if kind == "message" {
+            try await waitForDeliveryFixture { thread.pendingDelivery == nil && !thread.sending }
+            #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs } == [head.id, follower.id])
+        } else {
+            #expect(!thread.awaitingReceipt && thread.canEditUnsent)
+            #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs } == [head.id])
+            #expect(OCThreadProtocol.wire.withLock { $0.commandCalls } == 0)
+            thread.restoreUnsent(messageID: follower.id)
+            #expect(thread.pendingDelivery == nil && thread.composer.text == follower.text)
+        }
+    }
+
+    @Test @MainActor func aMessageGivenUpWhileOfflineGoesOutInOrderWhenTheConnectionReturns() async throws {
+        let fixture = try makeFixture()
+        defer { OCThreadProtocol.releaseReceipt(); cleanup(fixture) }
+        let thread = fixture.thread
+        OCThreadProtocol.wire.withLock { $0.failAll = true }
+        thread.composer.text = "First while offline"
+        let first = thread.submitDraft()
+        #expect(first.saved)
+        await first.delivery?.value
+        thread.composer.text = "Second after it"
+        let second = thread.submitDraft()
+        #expect(second.saved)
+        #expect(thread.composer.pending?.text == "First while offline")
+        #expect(thread.composer.queued?.map(\.text) == ["Second after it"])
+        // The retry loop has given up, as it does after about a minute offline.
+        thread.deliveryError = "Still offline. Your message is saved on this device."
+        OCThreadProtocol.wire.withLock { $0.failAll = false; $0.gateNextReceipt = true }
+        await thread.synchronize()
+        try await waitForDeliveryFixture { OCThreadProtocol.receiptGate.withLock { $0 != nil } }
+        #expect(thread.deliveryRetrying && thread.deliveryRetryIsSlow && thread.canStopTrying)
+        #expect(thread.deliveryError == "Reconnecting to confirm delivery…")
+        OCThreadProtocol.releaseReceipt()
+        try await waitForDeliveryFixture { thread.composer.pending == nil && thread.composer.queued == nil && !thread.sending }
+        let texts = OCThreadProtocol.wire.withLock { $0.promptBodies.compactMap { $0["text"].string } }
+        #expect(texts == ["First while offline", "Second after it"])
+        #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs.count } == 2)
+        #expect(thread.deliveryError == nil)
+    }
+
+    @Test @MainActor func aMessageStoppedWhileOfflineStaysStoppedWhenTheConnectionReturns() async throws {
+        let fixture = try makeFixture()
+        defer { cleanup(fixture) }
+        let thread = fixture.thread
+        OCThreadProtocol.wire.withLock { $0.failAll = true }
+        thread.composer.text = "Stopped on purpose"
+        let submitted = thread.submitDraft()
+        #expect(submitted.saved)
+        await submitted.delivery?.value
+        #expect(thread.deliveryError == "Reconnecting to confirm delivery…")
+        await thread.stopTrying()
+        #expect(thread.composer.pending?.stopped == true && thread.deliveryError == "Stopped trying.")
+        OCThreadProtocol.wire.withLock { $0.failAll = false }
+        await thread.synchronize()
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(thread.composer.pending?.stopped == true)
+        #expect(thread.deliveryError == "Stopped trying.")
+        #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs.isEmpty })
+    }
+
+    @Test @MainActor func reconnectFindsTheOnlyWaitingMessageInAClosedChat() async throws {
+        let fixture = try makeFixture()
+        defer { cleanup(fixture) }
+        let workspace = OCWorkspace(api: fixture.client.api, profile: fixture.profile)
+        defer { workspace.deactivate() }
+        workspace.select(fixture.session)
+        let first = try #require(workspace.thread)
+        OCThreadProtocol.wire.withLock { $0.failAll = true }
+        first.composer.text = "Send from the other chat"
+        await first.submit()
+        let pending = try #require(first.pendingDelivery)
+        first.deliveryError = "Still offline. Your message is saved on this device."
+        let second = try OCSession(raw: ["id": "ses_other", "title": "Other", "location": ["directory": "/fixture/project"]])
+        workspace.select(second)
+        try #require(workspace.thread !== first)
+        workspace.markDisconnected()
+        OCThreadProtocol.wire.withLock { $0.failAll = false }
+        workspace.acceptEvent(["type": "server.connected"])
+        try await waitForDeliveryFixture { first.pendingDelivery == nil && !first.sending }
+        #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs } == [pending.id])
+    }
+
+    @Test(arguments: [false, true], [false, true]) @MainActor
+    func aColdLaunchResumesTheSavedOutboxWithoutOpeningItsChat(_ alreadyAdmitted: Bool, _ child: Bool) async throws {
+        let fixture = try makeFixture()
+        defer { cleanup(fixture) }
+        let first = OCOutgoing(id: "msg_cold_head", text: "Oldest waiting message", files: [], postStarted: true)
+        let second = OCOutgoing(id: "msg_cold_follower", text: "Next waiting message", files: [])
+        try OCDraftFile(pending: first, queued: [second]).store(at: fixture.draftPath)
+        let selected = try OCSession(raw: ["id": "ses_selected", "title": "Already open",
+                                           "location": ["directory": "/fixture/project"]])
+        var other = fixture.session.raw
+        if child { other["parentID"] = .string(selected.id) }
+        let rootRows = child ? [selected.raw] : [selected.raw, other]
+        let allRows = [selected.raw, other]
+        let receipt = rawMessage(first.id, first.sentText)
+        OCThreadProtocol.wire.withLock {
+            $0.rootRows = rootRows
+            $0.children = allRows
+            if alreadyAdmitted { $0.messages = [receipt] }
+        }
+        let workspace = OCWorkspace(api: fixture.client.api, profile: fixture.profile,
+                                    snapshot: .init(home: nil, sessions: try rootRows.map(OCSession.init(raw:)),
+                                                    conversationID: selected.id, messages: [], children: []))
+        defer { workspace.deactivate() }
+        #expect(workspace.openThread(fixture.session.id) == nil)
+        await workspace.synchronize()
+        let expected = alreadyAdmitted ? [second.id] : [first.id, second.id]
+        try await waitForDeliveryFixture {
+            OCThreadProtocol.wire.withLock { $0.sentPromptIDs } == expected
+                && !FileManager.default.fileExists(atPath: fixture.draftPath.path)
+        }
+        #expect(workspace.activeID == selected.id)
+        #expect(workspace.openThread(fixture.session.id) == nil)
+    }
+
+    @Test func coldOutboxDiscoveryDoesNotPickUpManualOrUnsubmittedWork() async throws {
+        let folder = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let waiting = OCOutgoing(id: "msg_waiting", text: "Waiting", files: [])
+        let drafts = [
+            OCDraftFile(pending: waiting),
+            OCDraftFile(pending: .init(id: "msg_stopped", text: "Stopped", files: [], stopped: true)),
+            OCDraftFile(pending: .init(id: "msg_refused", text: "Refused", files: [], retryBlocked: true)),
+            OCDraftFile(pending: .init(id: "msg_held", text: "Held", files: [], delivery: .queue)),
+            OCDraftFile(pending: .init(id: "msg_command", text: "/compact", files: [])),
+            OCDraftFile(text: "Not submitted", queued: [waiting]),
+        ]
+        for (offset, draft) in drafts.enumerated() {
+            let name = String(repeating: String(offset), count: 64) + ".json"
+            try draft.store(at: folder.appending(component: name))
+        }
+        let result = await OCDraftFile.savedOutboxFiles(in: folder)
+        #expect(result.complete && result.files == [String(repeating: "0", count: 64) + ".json"])
+    }
+
+    @Test func coldOutboxOnlyDiscoversRecentlySubmittedMessages() async throws {
+        let folder = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for (index, hours) in [nil, 23, 25, -1].enumerated() {
+            let filename = String(repeating: String(index), count: 64) + ".json"
+            try savedDelivery(hoursOld: hours).write(to: folder.appending(component: filename))
+        }
+        let result = await OCDraftFile.savedOutboxFiles(in: folder)
+        #expect(result.complete)
+        #expect(result.files == [String(repeating: "1", count: 64) + ".json"])
+    }
+
+    @Test(arguments: [false, true], [nil, 23, 25, -1] as [Int?]) @MainActor
+    func onlyRecentMessagesResumeInAnOpenOrRestoredChat(_ archived: Bool, _ hours: Int?) async throws {
+        let fixture = try makeFixture()
+        defer { cleanup(fixture) }
+        try FileManager.default.createDirectory(at: fixture.draftPath.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try savedDelivery(hoursOld: hours).write(to: fixture.draftPath)
+        var raw = fixture.session.raw
+        if archived { raw["time"]["archived"] = 1 }
+        let thread = OCThread(client: fixture.client, session: try OCSession(raw: raw), profile: fixture.profile)
+        defer { thread.deactivate() }
+        let pending = try #require(thread.pendingDelivery)
+        if archived {
+            // Read while archived as well as after restoring it.
+            await thread.synchronize()
+            #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs.isEmpty })
+            thread.session = fixture.session
+        }
+        await thread.synchronize()
+        if hours == 23 {
+            try await waitForDeliveryFixture { thread.pendingDelivery == nil && !thread.sending }
+        } else {
+            #expect(!thread.sending && !thread.awaitingReceipt && !thread.waitsForConnection)
+            #expect(thread.requiresManualSend && thread.deliveryStatusReason != nil)
+            #expect(thread.pendingDelivery == pending && thread.canEditUnsent)
+            #expect(try JSONDecoder().decode(OCDraftFile.self, from: Data(contentsOf: fixture.draftPath)).pending == pending)
+            #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs.isEmpty })
+            await thread.retry(messageID: pending.id)
+        }
+        #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs } == [pending.id])
+    }
+
+    @Test @MainActor func aRecentHeadReceiptDoesNotSendAnExpiredFollower() async throws {
+        let fixture = try makeFixture()
+        defer { cleanup(fixture) }
+        let head = OCOutgoing(id: "msg_recent_head", text: "Head already received", files: [], postStarted: true)
+        let saved = try JSONDecoder().decode(OCDraftFile.self, from: savedDelivery(hoursOld: 25))
+        let follower = try #require(saved.pending)
+        try OCDraftFile(pending: head, queued: [follower]).store(at: fixture.draftPath)
+        OCThreadProtocol.wire.withLock { $0.messages = [rawMessage(head.id, head.sentText)] }
+        let thread = OCThread(client: fixture.client, session: fixture.session, profile: fixture.profile)
+        defer { thread.deactivate() }
+        await thread.synchronize()
+        #expect(thread.pendingDelivery == follower && !thread.sending && thread.requiresManualSend)
+        #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs.isEmpty })
+        thread.restoreUnsent(messageID: follower.id)
+        #expect(thread.pendingDelivery == nil && thread.composer.text == follower.text)
+    }
+
+    private func savedDelivery(hoursOld: Int?) throws -> Data {
+        let item = OCOutgoing(id: "msg_saved_delivery", text: "Keep these words", files: [])
+        let encoded = try JSONEncoder().encode(OCDraftFile(pending: item))
+        var file = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        var head = try #require(file["pending"] as? [String: Any])
+        head["submittedAt"] = hoursOld.map { Date().addingTimeInterval(-Double($0) * 3600).timeIntervalSinceReferenceDate }
+        file["pending"] = head
+        return try JSONSerialization.data(withJSONObject: file)
+    }
+
+    @Test @MainActor func anEarlierHealthyReadCannotSpendTheWakeForALaterWaitingMessage() async throws {
+        let fixture = try makeFixture(retryDelays: [30])
+        defer { cleanup(fixture) }
+        let thread = fixture.thread
+        await thread.synchronize()
+        try #require(thread.connected)
+
+        OCThreadProtocol.wire.withLock { $0.failBeforeAcceptance = true }
+        thread.composer.text = "Send even though the read connection stayed open"
+        await thread.submit()
+        let pending = try #require(thread.pendingDelivery)
+        try #require(thread.deliveryError == "Reconnecting to confirm delivery…")
+
+        // The reads stayed live; the failed POST did not advance the read epoch.
+        await thread.synchronize()
+        try await waitForDeliveryFixture { thread.pendingDelivery == nil && !thread.sending }
+        #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs } == [pending.id, pending.id])
+        #expect(thread.rows.filter { $0.id == pending.id }.count == 1)
+    }
+
+    @Test @MainActor func interruptingAReceiptCheckCannotConsumeTheReconnect() async throws {
+        let fixture = try makeFixture(retryDelays: [30])
+        defer { OCThreadProtocol.releaseMessageLookup(); cleanup(fixture) }
+        let thread = fixture.thread
+        OCThreadProtocol.wire.withLock { $0.failAll = true }
+        thread.composer.text = "Send after reopening"
+        await thread.submit()
+        let pending = try #require(thread.pendingDelivery)
+        thread.deliveryError = "Still offline. Your message is saved on this device."
+        OCThreadProtocol.wire.withLock { $0.failAll = false; $0.holdNextMessageLookup = true }
+        let reading = Task { await thread.synchronize() }
+        try await waitForDeliveryFixture { OCThreadProtocol.messageLookupGate.withLock { $0 != nil } }
+        thread.cancelSnapshot()
+        OCThreadProtocol.releaseMessageLookup()
+        await reading.value
+        #expect(thread.pendingDelivery == pending && !thread.sending)
+        await thread.synchronize()
+        try await waitForDeliveryFixture { thread.pendingDelivery == nil && !thread.sending }
+        #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs } == [pending.id])
+    }
+
+    @MainActor private func makeFixture(enableHold: Bool = false, deliveryGrace: Duration = .seconds(5),
+                                       retryDelays: [Double] = [1, 2, 4, 8, 15, 30]) throws -> Fixture {
         OCThreadProtocol.wire.withLock { $0 = .init() }
         let baseURL = try #require(URL(string: "https://fixture.invalid"))
         let configuration = URLSessionConfiguration.ephemeral
@@ -5085,7 +5825,8 @@ struct OCThreadTests {
                                           "location": ["directory": "/fixture/project"]])
         let profile = "fixture-\(UUID().uuidString)"
         let draftPath = OCDraftFile.path(profile: profile, id: session.id)
-        return (OCThread(client: client, session: session, profile: profile, enableHoldForFixture: enableHold),
+        return (OCThread(client: client, session: session, profile: profile, enableHoldForFixture: enableHold,
+                         deliveryGrace: deliveryGrace, retryDelays: retryDelays),
                 client, session, profile, draftPath)
     }
 
@@ -5126,6 +5867,10 @@ struct OCThreadTests {
         #expect(thread.deliveryError == "Couldn’t confirm the selected model or effort. Your message wasn’t sent.")
         #expect(thread.composer.pending?.id == pending.id)
         #expect(thread.canRestoreUnsent && !thread.canEditUnsent)
+        let reopened = OCThread(client: fixture.client, session: fixture.session, profile: fixture.profile)
+        defer { reopened.deactivate() }
+        #expect(!reopened.waitsForConnection)
+        #expect(reopened.canRestoreUnsent && !reopened.canEditUnsent)
     }
 
     @Test @MainActor func aModelReadRefusalOnRetryKeepsTheEarlierPostMarker() async throws {
@@ -5438,7 +6183,7 @@ private final class OCThreadProtocol: URLProtocol {
         var failBeforeAcceptance = false, promptTransportFailure: URLError.Code? = nil
         var rejectOlderOnce = false, holdNextHistory = false, holdNextOlder = false
         var timeoutNextHistory = false
-        var holdNextFormList = false, failFormLists = false
+        var holdNextFormList = false, failFormLists = false, holdNextMessageLookup = false
         var stallReconnectReadsFor: TimeInterval?
         var eventOpenedAt: ContinuousClock.Instant?
         var historyHeld: AsyncStream<Void>.Continuation?
@@ -5449,6 +6194,7 @@ private final class OCThreadProtocol: URLProtocol {
         var commandFailure: CommandFailure?
         var acceptsCompaction = false, compactionReads = 0
         var directMessage: OCValue?
+        var rootRows: [OCValue]?
         var transcript: String?
         var sentPromptIDs: [String] = [], activeIDs: [String] = [], nextActivityIDs: [[String]] = []
         var children: [OCValue] = [], messages: [OCValue] = []
@@ -5516,6 +6262,12 @@ private final class OCThreadProtocol: URLProtocol {
     static let formListGate = Mutex<HeldHistory?>(nil)
     static let childrenGate = Mutex<HeldHistory?>(nil)
     static let modelReadGate = Mutex<HeldHistory?>(nil)
+    static let messageLookupGate = Mutex<HeldSteer?>(nil)
+
+    static func releaseMessageLookup() {
+        let held = messageLookupGate.withLock { gate in defer { gate = nil }; return gate }
+        held?.release()
+    }
 
     static func releaseModelRead() {
         let held = modelReadGate.withLock { gate in defer { gate = nil }; return gate }
@@ -5665,6 +6417,14 @@ private final class OCThreadProtocol: URLProtocol {
             if let row {
                 respond(url, status: 200, payload: ["data": row])
             } else {
+                let hold = Self.wire.withLock { wire in
+                    defer { wire.holdNextMessageLookup = false }
+                    return wire.holdNextMessageLookup
+                }
+                if hold {
+                    Self.messageLookupGate.withLock { $0 = HeldSteer(source: self, url: url, status: 404) }
+                    return
+                }
                 respond(url, status: 404, payload: ["_tag": "MessageNotFoundError", "sessionID": .string(Self.sessionID),
                                                    "messageID": .string(id)])
             }
@@ -5780,9 +6540,13 @@ private final class OCThreadProtocol: URLProtocol {
             if closed { respond(url, status: 204) }
             else { respond(url, status: 409, payload: ["_tag": "FormAlreadySettledError"]) }
         case ("GET", "/api/session"):
+            let rootList = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains {
+                $0.name == "parentID" && $0.value == "null"
+            } == true
             let (body, hold) = Self.wire.withLock { wire -> (OCValue, Bool) in
                 defer { wire.holdNextChildren = false }
-                return (["data": .array(wire.children)], wire.holdNextChildren)
+                let rows = rootList ? wire.rootRows ?? wire.children : wire.children
+                return (["data": .array(rows)], wire.holdNextChildren)
             }
             if hold { Self.childrenGate.withLock { $0 = HeldHistory(source: self, url: url, body: body) }; return }
             respond(url, status: 200, payload: body)

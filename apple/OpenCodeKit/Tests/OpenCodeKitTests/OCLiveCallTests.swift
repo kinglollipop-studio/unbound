@@ -810,7 +810,7 @@ struct OCLiveCallTests {
         #expect(!replacement.didEnterConnect)
     }
 
-    @Test(arguments: [401, 403, 429])
+    @Test(arguments: [400, 401, 402, 403, 404, 422, 429])
     func reconnectStopsOnProviderRefusalWrappedInABrokerError(status: Int) async throws {
         let replacement = LiveCallPeer()
         let fixture = try LiveCallFixture(replacement: replacement)
@@ -824,10 +824,21 @@ struct OCLiveCallTests {
 
         fixture.peer.onEvent?(.disconnected)
         try await eventually { fixture.call.phase == .ended }
-        let reason = status == 429 ? "GPT Live reached its usage limit." : "Check your OpenAI connection in OpenCode."
-        #expect(fixture.call.issue == "Couldn’t reconnect. " + reason)
+        let issue = try #require(fixture.call.issue)
+        switch status {
+        case 401, 403: #expect(issue == "Couldn’t reconnect. Check your OpenAI connection in OpenCode.")
+        case 429: #expect(issue == "Couldn’t reconnect. GPT Live reached its usage limit.")
+        default: #expect(issue.contains("network connection was lost") == false)
+        }
         #expect(fixture.wire.state.withLock { $0.requests.filter { $0.path == "/api/experimental/voice/session" }.count } == 2)
         #expect(!replacement.didEnterConnect)
+    }
+
+    @Test(arguments: [408, 500, 503])
+    func temporaryWrappedProviderFailuresStillRetry(_ status: Int) {
+        let failure = OCError("Temporary voice error", status: 502,
+                              providerRequest: .init(providerID: "fixture", reason: "temporary", status: status))
+        #expect(OCLiveAPI.isRetryableDuringReconnect(failure))
     }
 
     @Test func connectingStopsOnAServerErrorWithoutUsingTheReconnectWindow() async throws {
