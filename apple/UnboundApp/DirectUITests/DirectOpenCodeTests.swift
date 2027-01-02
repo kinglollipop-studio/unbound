@@ -198,7 +198,7 @@ final class DirectOpenCodeTests: XCTestCase {
                                  "Run apple/Tests/StockOpenCode/run-ui.py with the required stock fixture.")
         let address = try XCTUnwrap(URLComponents(string: link), "Invalid isolated fixture link.")
         let schemes = secureFixture ? ["http", "https"] : ["http"]
-        guard schemes.contains(address.scheme), address.host == "127.0.0.1", address.port != nil,
+        guard schemes.contains(address.scheme ?? ""), address.host == "127.0.0.1", address.port != nil,
               address.user == nil, address.password == nil,
               address.path.hasPrefix("/auth/connect/"), address.query == nil, address.fragment == nil else {
             XCTFail("Expected an isolated OpenCode loopback pairing link.")

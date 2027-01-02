@@ -43,7 +43,8 @@ struct OpenCodeBundledSkill: Identifiable {
             return [.init("OpenFilm", "Make, look at and render videos or motion graphics from web pages with OpenFilm.")]
         case ("unbound.bloodmotion", "0.1.0", "Bundled with Unbound"):
             return [.init("Bloodmotion", "Make, look at and render HTML pages as fast videos or motion graphics with Bloodmotion.")]
-        case ("unbound.help", "0.1.16", "Bundled with Unbound"):
+        // The Help package test checks that the catalog's sealed archive still contains exactly this skill.
+        case ("unbound.help", _, "Bundled with Unbound") where OCPlugin.catalog.contains(item):
             return [.init("Unbound Help", "Answer setup and feature questions from the guides that match the app and web tutorial.")]
         case ("opencode.figma", "2.6.6", figma): return figmaSkills
         case ("superpowers", "7.1.0", superpowers): return superpowersSkills

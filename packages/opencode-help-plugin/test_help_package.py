@@ -263,6 +263,20 @@ class HelpDatasetTests(unittest.TestCase):
         for internal in ("generate.py", "pack.py", "test_help_package.py", "test_stock_opencode_2_7_0.py"):
             self.assertNotIn(internal, files)
 
+    def test_catalogued_archive_contains_only_the_help_skill(self):
+        import tarfile
+
+        resources = REPO / "apple/OpenCodeKit/Sources/OpenCodeKit/Resources"
+        catalog = json.loads((resources / "stock-plugins.json").read_text(encoding="utf-8"))
+        help_plugin = next(item for item in catalog if item["id"] == "unbound.help")
+        archive_path = resources / f"unbound-opencode-help-{help_plugin['version']}.tgz"
+        self.assertEqual(hashlib.sha256(archive_path.read_bytes()).hexdigest(), help_plugin["bundleSHA256"])
+        with tarfile.open(archive_path, "r:gz") as archive:
+            self.assertEqual(
+                [member.name for member in archive.getmembers() if pathlib.PurePosixPath(member.name).name == "SKILL.md"],
+                ["package/skills/unbound-help/SKILL.md"],
+            )
+
     def test_tarball_is_deterministic_and_matches_package_files(self):
         with tempfile.TemporaryDirectory(prefix="help-pack.") as directory:
             root = pathlib.Path(directory)
