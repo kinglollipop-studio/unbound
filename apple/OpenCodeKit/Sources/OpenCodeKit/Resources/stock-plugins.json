@@ -487,6 +487,6 @@
     "pin": "0.1.17",
     "publisher": "Unbound",
     "notice": "Adds the Unbound help skill. When you ask how to set up or use Unbound, the agent reads the matching guide, checks what it can read-only, and points to the exact settings page. It has no account, tool or extra cost.",
-    "bundleSHA256": "fb62a83fd95b05cf9906604823864abb4b636f20aac3cbad441d599d40749833"
+    "bundleSHA256": "eae9f8afc0bf8129836d2b70e01130c0d7ecd3f2b41bd14ac337c1e7c76d3760"
   }
 ]

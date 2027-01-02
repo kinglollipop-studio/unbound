@@ -34,7 +34,7 @@ starter_packages=(
     "unbound.limits 0.2.6 fb840187d47c573dec0fda78b8a1d365812375d6a3bab4624f7d3c4cf8f98ca7 unbound-opencode-limits-0.2.6.tgz"
     "unbound.onscreen 0.2.31 ae6ea78a3a7be141385fda774fda71990a8ef36d74abf5cd2b123f2013c69998 unbound-opencode-onscreen-0.2.31.tgz"
     "unbound.proactive 0.7.13 c54badda10a45bb51093e904185c6c1d2909a962ab7dfd8cff3a65edfdabe39d unbound-opencode-proactive-0.7.13.tgz"
-    "unbound.help 0.1.17 fb62a83fd95b05cf9906604823864abb4b636f20aac3cbad441d599d40749833 unbound-opencode-help-0.1.17.tgz"
+    "unbound.help 0.1.17 eae9f8afc0bf8129836d2b70e01130c0d7ecd3f2b41bd14ac337c1e7c76d3760 unbound-opencode-help-0.1.17.tgz"
 )
 starter_instructions_checksum=5cd6c8eff2f90906ceedbc9aa366039b4d6efaf46a48bdabce1e27b967d949af
 starter_permissions_checksum=d608d6a1905d48757550c4491469159d39542a3c2f28c6f96afed457aed9f781
