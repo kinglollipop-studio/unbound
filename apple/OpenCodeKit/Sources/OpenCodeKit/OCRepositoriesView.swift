@@ -889,7 +889,7 @@ struct OCGitHubSignIn: View {
                     text += page.text
                     cursor = page.cursor
                     lost = 0
-                } catch let error as URLError where error.code != .cancelled && lost < 20 { lost += 1 }
+                } catch let error where OCGitHub.isTemporary(error) && lost < 20 { lost += 1 }
                 if let code = OCGitHub.code(in: text), step != .waiting(code) { step = .waiting(code) }
             }
             try Task.checkCancellation()

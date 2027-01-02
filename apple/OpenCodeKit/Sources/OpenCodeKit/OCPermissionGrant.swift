@@ -61,11 +61,13 @@ struct OCPermissionGrant: Equatable, Sendable {
         }
         let kept = exceptions.compactMap { row -> OCValue? in
             let resource = row["resource"].string ?? "*"
-            guard row["effect"] == "ask" else { return Self.rule(action, resource, row["effect"].string ?? "deny") }
+            // Keep the rule's own action, such as a wildcard that covers this action too.
+            let keptAction = row["action"].string ?? action
+            guard row["effect"] == "ask" else { return Self.rule(keptAction, resource, row["effect"].string ?? "deny") }
             // An ask rule that overlaps what was granted is overridden by the allowance appended last.
             // Keeping it after the allowance would make it ask again inside the granted range.
             if broad.contains(where: { OCWildcard.overlaps($0, resource) }) { return nil }
-            return Self.rule(action, resource, "ask")
+            return Self.rule(keptAction, resource, "ask")
         }
         let added = rules + kept
         return saved.suffix(added.count) == added[...] ? [] : added
