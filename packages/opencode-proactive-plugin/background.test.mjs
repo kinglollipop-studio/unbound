@@ -12,6 +12,7 @@ function makeWorld(sessions, { permissions = new Map(), contexts = new Map() } =
   const storage = new Map()
   const automations = []
   const locks = []
+  const subscriptions = []
   const chains = new Map()
   let nextAuto = 1
 
@@ -59,6 +60,7 @@ function makeWorld(sessions, { permissions = new Map(), contexts = new Map() } =
         getFallbacks: async () => { throw new Error("missing") },
         getOpenUpdates: async () => { throw new Error("missing") },
       }),
+      event: { async *subscribe({ signal } = {}) { subscriptions.push(signal) } },
       experimental: {
         push: { hook: async () => {}, send: async () => {} },
         automation: {
@@ -86,7 +88,7 @@ function makeWorld(sessions, { permissions = new Map(), contexts = new Map() } =
     return { ...api, tools, permissionHooks }
   }
 
-  return { storage, automations, locks, open }
+  return { storage, automations, locks, subscriptions, open }
 }
 
 const primary = (id, directory, extra = {}) => ({
@@ -296,4 +298,13 @@ test("a long reply keeps its result and its question", () => {
   const kept = bothEnds(`Two problems must be fixed.${"x".repeat(2000)}Shall I start?`)
   assert.ok(kept.startsWith("Two problems must be fixed.") && kept.endsWith("Shall I start?") && kept.length < 650)
   assert.equal(bothEnds("Done."), "Done.")
+})
+
+test("stopping a folder copy ends its event subscription", async () => {
+  const world = makeWorld([primary("home", "/work/main")])
+  const main = await world.open("/work/main")
+  assert.equal(world.subscriptions.length, 1)
+  assert.equal(world.subscriptions[0]?.aborted, false)
+  main.stop()
+  assert.equal(world.subscriptions[0]?.aborted, true)
 })
