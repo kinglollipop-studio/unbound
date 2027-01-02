@@ -1,5 +1,5 @@
 import { randomUUID, createHash } from "node:crypto";
-import { lstat, mkdir, readFile, readdir, realpath, rm, rmdir, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, realpath, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -46,6 +46,19 @@ function configMatch(config, slug) {
   return found;
 }
 
+async function existingProjectParent(directory) {
+  for (let candidate = directory; ; candidate = path.dirname(candidate)) {
+    // ENOENT for an old worktree is ordinary. An existing dangling link,
+    // non-directory or unreadable path is still uncertainty, not absence.
+    if (await present(candidate)) {
+      const resolved = await realpath(candidate);
+      if (!(await stat(resolved)).isDirectory()) throw new Error("Invalid project folder");
+      return resolved;
+    }
+    if (candidate === path.dirname(candidate)) throw new Error("Missing project parent");
+  }
+}
+
 async function inspectSettings(slug, directories) {
   const home = process.env.HOME || os.homedir();
   const global = path.resolve(process.env.XDG_CONFIG_HOME || path.join(home, ".config"), "opencode");
@@ -54,7 +67,7 @@ async function inspectSettings(slug, directories) {
   if (process.env.OPENCODE_CONFIG_DIR) pluginRoots.add(path.resolve(process.env.OPENCODE_CONFIG_DIR));
   const files = new Set();
   for (const directory of directories) {
-    for (let parent = await realpath(directory); ; parent = path.dirname(parent)) {
+    for (let parent = await existingProjectParent(directory); ; parent = path.dirname(parent)) {
       for (const name of configNames) files.add(path.join(parent, name));
       pluginRoots.add(path.join(parent, ".opencode"));
       if (parent === path.dirname(parent)) break;
