@@ -27,7 +27,8 @@ struct OCApprovalRevealIOSTests {
     func openingTheAppShowsTheApprovalAtOnce(_ look: Look) async throws {
         let stage = try Stage(look)
         defer { stage.close() }
-        try await Task.sleep(for: .seconds(1))
+        // The first chat on a simulator that just started can take a while to draw.
+        try await stage.until("the chat", within: .seconds(10)) { $0.contains { $0.contains("Step 60") } }
         stage.workspace.show([try #require(OCPendingApproval(Self.alert()))])
         // A shared Mac needs a moment for every picture, most of all of an iPad's larger screen.
         let time = try await stage.until("the card", within: .seconds(3)) { stage.cardIsOn($0) }
