@@ -472,7 +472,8 @@ struct OCPaneTests {
         #expect(workspace.taskVisit != nil)
 
         let wide = OCWindowRoom(hasSideRoom: true, hasPaneRoom: true, split: true)
-        app.updateWindowRoom(wide, for: UUID())
+        let wideScene = UUID()
+        app.updateWindowRoom(wide, for: wideScene)
         if hasCompactSibling { app.updateWindowRoom(.init(), for: UUID()) }
         app.present(.connections, in: workspace.thread)
 
@@ -482,7 +483,7 @@ struct OCPaneTests {
         #expect(workspace.taskVisit?.item.channel.id == main.id)
         #expect(app.pane == .connections)
 
-        app.openTasks(room: wide)
+        app.show(.tasks, in: wideScene)
         #expect(app.tab == .tasks && workspace.activeID == main.id && workspace.taskVisit == nil)
         #expect(app.pane == nil)
     }
