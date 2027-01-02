@@ -22,6 +22,7 @@ struct OCArtifactPluginTests {
             ("unbound.nanolize", "@unbound/opencode-nanolize", "0.1.0", "unbound-opencode-nanolize"),
             ("unbound.bloodshot", "@unbound/opencode-bloodshot", "0.1.0", "unbound-opencode-bloodshot"),
             ("unbound.openfilm", "@unbound/opencode-openfilm", "0.1.0", "unbound-opencode-openfilm"),
+            ("unbound.bloodmotion", "@unbound/opencode-bloodmotion", "0.1.0", "unbound-opencode-bloodmotion"),
             ("unbound.help", "@unbound/opencode-help", "0.1.16", "unbound-opencode-help"),
         ]
         for (id, name, version, archive) in packages {
@@ -203,7 +204,8 @@ struct OCArtifactPluginTests {
             ("unbound.proactive", "0.7.10", "23bdc51520c0c212c22016eb8b514258ecb48d252bd24cad98d23063c996692e"),
             ("unbound.bloodshot", "0.1.0", "1fd9dccd2a09a8254620499d8cf9f0279f40f3af3daadf754b98992675e43684"),
             ("unbound.openfilm", "0.1.0", "a9a8169fd0fc96495812f57d63b88cee37f5d2f1debc44ec85bb797b65910a17"),
-            ("unbound.help", "0.1.16", "7d227c3baf738e1479a3a92f2ce488f209b5c6ea0799b1a851f006e53f21e5f6"),
+            ("unbound.bloodmotion", "0.1.0", "6c040bfa9448b3976fa0d549e5b958b2d697c535e762ee77e9120dcb4f4a1335"),
+            ("unbound.help", "0.1.16", "8c68a0ac1d3f4895c0be575181252cd87be655e155ed568ac9cf6ceeede34b24"),
         ] {
             let plugin = try item(id)
             let bundle = try #require(plugin.bundle)
@@ -306,7 +308,7 @@ struct OCArtifactPluginTests {
 
     @Test(arguments: ["unbound.artifacts", "unbound.proactive", "unbound.fallback", "unbound.limits",
                       "unbound.onscreen", "unbound.chrome", "unbound.nanolize", "unbound.bloodshot", "unbound.openfilm",
-                      "unbound.help"])
+                      "unbound.bloodmotion", "unbound.help"])
     func installAndRemoveEditOnlyGlobalConfigWithoutReload(id: String) async throws {
         let plugin = try item(id)
         let bundle = try #require(plugin.bundle)
@@ -392,7 +394,7 @@ struct OCArtifactPluginTests {
 
     @Test(arguments: ["unbound.artifacts", "unbound.proactive", "unbound.fallback", "unbound.limits",
                       "unbound.onscreen", "unbound.chrome", "unbound.nanolize", "unbound.bloodshot", "unbound.openfilm",
-                      "unbound.help"])
+                      "unbound.bloodmotion", "unbound.help"])
     func reusesEqualFilesAndRefusesConflictsOrUnconfirmedUploads(id: String) async throws {
         let plugin = try item(id)
         let bundle = try #require(plugin.bundle)

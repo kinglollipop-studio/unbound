@@ -45,7 +45,7 @@ def expected_versions(root):
     return expected
 
 
-FIRST_PARTY = {"artifacts", "chrome", "coordinator", "fallback", "limits", "onscreen", "proactive", "bloodshot", "openfilm", "help"}
+FIRST_PARTY = {"artifacts", "chrome", "coordinator", "fallback", "limits", "onscreen", "proactive", "bloodshot", "openfilm", "bloodmotion", "help"}
 LICENSING = Path("packages/bundled-plugin-licensing.json")
 
 
