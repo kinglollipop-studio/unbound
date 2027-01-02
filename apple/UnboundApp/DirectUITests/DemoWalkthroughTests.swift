@@ -9,6 +9,8 @@ final class DemoWalkthroughTests: XCTestCase {
     /// `OC_DEMO_PAUSE` leaves each page up for a while, for a recording.
     private var pause: Double { Double(ProcessInfo.processInfo.environment["OC_DEMO_PAUSE"] ?? "") ?? 0.3 }
 
+    override func setUp() async throws { continueAfterFailure = false }
+
     private func look(_ name: String, _ scale: Double = 1) {
         Thread.sleep(forTimeInterval: pause * scale)
         let item = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
@@ -48,7 +50,6 @@ final class DemoWalkthroughTests: XCTestCase {
     }
 
     private func openDemo(_ arguments: [String] = []) {
-        continueAfterFailure = false
         app.launchArguments = ["-unbound.openCode.origins", "()"] + arguments
         app.launch()
         XCTAssertTrue(any("learn.sample").waitForExistence(timeout: 30), "The first screen offers the demo")
