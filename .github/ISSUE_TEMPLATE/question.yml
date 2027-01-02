@@ -1,0 +1,18 @@
+name: Question or idea
+description: Ask how something works, or say what would make Unbound more useful to you
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: This page is public. Leave out pairing links, keys, private addresses and real chats.
+  - type: textarea
+    id: question
+    attributes:
+      label: What would you like to do?
+      placeholder: I want my agents to …
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What have you tried or read?

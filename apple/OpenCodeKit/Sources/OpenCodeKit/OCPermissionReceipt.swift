@@ -119,9 +119,10 @@ extension OCWorkspace {
         let client = client
         let reply = Task { () -> Bool in
             do {
+                // A busy server can take longer than usual, and giving up would leave it unclear what came of the answer.
                 try await client.answerPermission(answer.sessionID, requestID: answer.requestID,
                                                   decision: answer.grant == nil ? answer.decision : .once,
-                                                  message: answer.feedback)
+                                                  message: answer.feedback, timeout: 90)
                 return true
             } catch let error as OCError where error.permissionMissing || error.missingSessionID == answer.sessionID {
                 return false

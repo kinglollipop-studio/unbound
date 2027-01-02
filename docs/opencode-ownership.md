@@ -16,4 +16,4 @@ Use OpenCode's own feature first, then a supported OpenCode plugin, then the app
 - A cache of the channel list and last open conversation for a remote server while it reconnects. The first live read replaces it, and forgetting or disconnecting the server deletes it.
 - The Mac updater and helper lifecycle belong to the installed Mac app.
 
-The server owns project files, sessions, instructions, schedules, plugin state and shared memory. See [What stays where](../README.md#what-stays-where) and the [Unbound Help guides](../packages/opencode-help-plugin/README.md) for what each feature does and where its settings live.
+The server owns project files, sessions, instructions, schedules, plugin state and shared memory. See [What stays where](data-and-connections.md#what-stays-where) and the [Unbound Help guides](../packages/opencode-help-plugin/README.md) for what each feature does and where its settings live.

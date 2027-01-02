@@ -212,6 +212,35 @@ struct OCWelcomeTests {
         #expect(folders.first == "/usr/bin")
     }
 
+    @Test func theIsolatedClaudeInstallerCannotFindSharedNpm() throws {
+        let home = FileManager.default.temporaryDirectory.appending(path: "installer-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let shared = home.appending(path: "shared")
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        let npm = shared.appending(path: "npm")
+        let marker = home.appending(path: "ran")
+        try Data("#!/bin/sh\nprintf shared-npm > \"$HOME/ran\"\n".utf8).write(to: npm)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: npm.path)
+
+        func probe(isolated: Bool) throws {
+            let shell = Process()
+            shell.executableURL = URL(filePath: "/bin/sh")
+            shell.arguments = ["-c", "command -v npm >/dev/null && npm uninstall -g fake"]
+            shell.environment = [
+                "HOME": home.path,
+                "PATH": OCClaudeCode.installerPath(home: home, isolated: isolated, shared: [shared.path])
+            ]
+            shell.standardError = FileHandle.nullDevice
+            try shell.run()
+            shell.waitUntilExit()
+        }
+
+        try probe(isolated: true)
+        #expect(!FileManager.default.fileExists(atPath: marker.path))
+        try probe(isolated: false)
+        #expect(try String(contentsOf: marker, encoding: .utf8) == "shared-npm")
+    }
+
     @Test func readsClaudeCodeVersions() {
         #expect(OCClaudeCode.isCurrent("2.1.248 (Claude Code)") == true)
         #expect(OCClaudeCode.isCurrent("2.1.247 (Claude Code)") == false)

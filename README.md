@@ -1,98 +1,84 @@
 # Unbound
 
-Unbound is an independent client for [OpenCode](https://opencode.ai/) on Mac, iPhone and iPad. Use it to work in project conversations, follow tasks, respond to tool approvals and review files. OpenCode runs the work on the computer you select.
+Unbound is a Mac, iPhone and iPad app for running coding agents on your own computer with [OpenCode](https://opencode.ai/). Send one line from your phone: a lead agent splits the work among several others, asks you only what matters, and waits for your approval wherever you are.
 
-This is a source-only release. You can build the Mac, iPhone or iPad app from this repository. A signed, notarized Mac download is not available yet. The project is independent of OpenCode, Apple and the listed service providers.
+<!-- Picture: replace docs/images/unbound-mac.png to change it. Use the real app with an invented project. -->
+![Unbound on a Mac: a conversation in the middle, and on the right four tasks, one of them ready for review](docs/images/unbound-mac.png)
 
-## Requirements
+*The real app, with an invented project.*
 
-| What you want to do | What you need |
+## Start here
+
+OpenCode does the work on a computer you choose. Unbound is how you talk to it.
+
+### Mac
+
+<p><b>The Mac download isn't published yet.</b> Until it is, you can <a href="docs/build-the-app.md">build the app yourself</a> and connect it to the Linux server below.</p><!-- Delete this whole line when the release is published; the steps below then appear.
+1. Download the ZIP from the [latest release](https://github.com/kinglollipop-studio/unbound/releases/latest), open it and move **Unbound for Mac** to **Applications**.
+2. Open it and send the message that is waiting there.
+3. Choose **Use this Mac**, then sign in to the AI you already use. Unbound brings OpenCode along, so you don't need a server.
+
+It keeps itself up to date: signed updates install when you quit the app.
+<!-- -->
+
+### iPhone and iPad
+
+TestFlight by invitation is coming. Until then, [build the app yourself](docs/build-the-app.md). Your phone also needs a computer that stays on, such as the server below; it can't use the Mac app as its server.
+
+### Linux server
+
+Use an empty computer or rented server with Ubuntu 24.04 or Debian 13:
+
+```sh
+git clone https://github.com/kinglollipop-studio/unbound && bash unbound/deploy/opencode/first-server/setup.sh
+```
+
+It installs OpenCode and Tailscale, a private network between your own devices. It asks you to sign in to Tailscale, then shows a QR code to scan in Unbound. The [server guide](docs/first-server-setup.md) has every step.
+
+## What you need
+
+| To | You need |
 | --- | --- |
-| Build from source | An Apple silicon Mac with Xcode providing macOS 27 and iOS 27 SDKs and Swift 6.4 tools, plus XcodeGen. The source checks use Python 3.11 or later. |
-| Pair a Mac, iPhone or iPad | macOS 27 or iOS/iPadOS 27 or later, and a private, authenticated HTTPS endpoint for stock OpenCode that the device can reach. |
-| Set up a server | A spare Linux computer you control. Start with [Set up your own Unbound server](docs/first-server-setup.md) or follow the [manual Linux steps](docs/first-server.md). |
+| Use the Mac download | An Apple silicon Mac with macOS 27 or later, and an AI account or a local model |
+| Work from your iPhone or iPad | iOS or iPadOS 27 or later, and a computer that stays on |
+| Run a server | Ubuntu 24.04 or Debian 13, and a free Tailscale account |
+| Build the app yourself | An Apple silicon Mac with Xcode 27 and XcodeGen, and a server to connect to |
 
-To send a chat, configure a model on your OpenCode server and sign in with your own provider if it requires an account. Provider use can incur charges. Live voice calls (ChatGPT Live) are included; they need an OpenAI API key connected to your OpenCode server with access to a GPT Live model, and OpenAI processes the call audio under your own API account.
+## What it costs
 
-## First run
+Unbound is free and open source. You pay for your own AI: a plan such as ChatGPT or Claude, an API key, or nothing for a model on your own computer. A rented server and live voice calls (your own OpenAI API key) cost extra. Building for your own iPhone may need Apple's developer program, US $99 a year.
 
-Choose **Connect to another computer** to pair with your OpenCode server. A source build has no bundled OpenCode helper.
+## Where your data goes
 
-To pair, paste the private pairing link from your server into **Pair with a server → Pairing link**, choose **Continue**, and check the exact HTTPS address before choosing **Pair with OpenCode**. On iPhone, you can scan the server's QR code instead. Treat a pairing link like a password: it works once, for one device, and expires quickly. After pairing, the **Setup checklist** helps you connect an AI provider, set up Dictation and check the server connection. See the [first-server guide](docs/first-server-setup.md) for the full walkthrough.
+- Chats, files and settings stay on the computer where OpenCode runs. Unbound has no account and no server of its own.
+- The AI you choose receives what it needs to answer, including files the agents read.
+- On a new setup, **Shared home memory** is on: OpenCode keeps notes for later chats, and recent chat text can go to your AI to tidy them. You can [turn it off](docs/data-and-connections.md#shared-home-memory).
+- Anyone you pair with your server can use everything on it. Pair only your own devices.
 
-A paired device can access the server's sessions and work. Give each person who needs separate access their own server, operating system account and workspace. A project folder is not a security boundary.
+More in [Your data and connections](docs/data-and-connections.md).
 
-## What stays where
+## What doesn't work yet
 
-The app sends prompts and selected attachments to the OpenCode server you use. OpenCode manages sessions, model requests, tool permissions and provider connections. A remote model or connected tool can receive the data it needs to perform your request. The app saves pairing credentials in the device Keychain and keeps unsent drafts on the device. Review the permissions and data-handling terms for the server, models and tools you choose.
+- **Alerts when the app is closed:** only in an iPhone or iPad app you build yourself, with [your own small relay](docs/push-alerts.md). The Mac app shows what is waiting inside its window.
+- **App Store:** there is no App Store version, and no app for Windows, Linux or Android.
+- **Chrome on your Mac:** agents can't use the tabs in your own Chrome yet, neither in the first Mac download nor in an app you build.
 
-**Shared home memory is on by default on a new server from the Linux guide.** OpenCode stores notes as files on the server and can use them in later conversations. Its daily maintenance can send recent chat text from across projects to the selected maintenance model. If that model is hosted, the text leaves your machine for that provider and the provider may charge for the request. Project notes are not an access boundary. To change this, go to **Settings → Server → Advanced → Experiments → Shared home memory** for that server. Turning it off stops new recall; it does not delete saved notes or remove text already in a conversation. Pairing with a remote server or upgrading does not turn it on for an existing workspace.
+## Help
 
-## Updates and alerts
+- In the app: **Settings → Help**, or ask in a chat how something works.
+- [Ask a question or report a fault](https://github.com/kinglollipop-studio/unbound/issues/new/choose). Issues are public, so leave out pairing links, keys and real chats.
+- Private questions and security problems: <support@kinglollipop.com>. See the [security policy](SECURITY.md).
 
-Source builds do not include Sparkle or automatic updates.
+## More to read
 
-Apple push alerts are an iPhone and iPad feature. They need your own Apple Developer build, an APNs key and a small relay, described in [Push alerts for your own build](docs/push-alerts.md). The Mac app shows approvals, questions and unread status inside its window. It does not use remote push or post local macOS notifications.
-
-## Connections
-
-Open **Settings → Connections** to add model providers, tools, skills and plugins. Most services sign in with your own account. Included first-party plugins and server add-ons each have a README in `packages/` that says what account the add-on needs, if any.
-
-Recap is built in as an optional connection. It always asks for your own HTTPS Recap server address and signs in to that server; Unbound does not include a Recap address. See [Use Recap with Unbound](docs/recap.md) for the server steps and what to enter.
-
-## Build the Apple app
-
-Use Xcode with Swift 6.4 and the iOS 27 and macOS 27 SDKs, plus XcodeGen. For your own device builds, set your signing team, bundle identifier, App Group and Keychain group in one place, `settings.base` in [project.yml](apple/UnboundApp/project.yml), before generation. The default values build unsigned with neutral example identifiers.
-
-Home Screen widgets and the Watch app are generated by default. Run `./generate.sh` (or `xcodegen generate`) from `apple/UnboundApp`. Regenerate after changing targets, resources or plist properties. If you have no paid Apple developer team, turn them off with one switch:
-
-```sh
-cd apple/UnboundApp
-./generate.sh --without-companions   # or: WITH_COMPANIONS=0 ./generate.sh
-open Unbound.xcodeproj
-```
-
-A normal or source build includes voice settings and the Chrome bridge; `UnboundPortableBuild` is only set by explicit test builds.
-
-For an unsigned command-line Mac build:
-
-```sh
-cd apple/UnboundApp
-./generate.sh
-BUILD_ROOT="$(mktemp -d)"
-xcodebuild -project Unbound.xcodeproj -scheme Unbound -configuration Release \
-  -destination 'platform=macOS' \
-  -derivedDataPath "$BUILD_ROOT/DerivedData" \
-  -clonedSourcePackagesDirPath "$BUILD_ROOT/SourcePackages" \
-  -packageCachePath "$BUILD_ROOT/PackageCache" \
-  GCC_GENERATE_DEBUGGING_SYMBOLS=NO CODE_SIGNING_ALLOWED=NO build
-```
-
-A source build on Mac has no bundled OpenCode helper. Mac tools use neutral defaults and can be configured for your own account. To build a signed, notarized ready-made Mac app with stock OpenCode 2.7.0, Sparkle updates and the workspace resources, follow [Public macOS release](deploy/macos/public-release.md). OpenCode 2.7.0 is fetched from its official release with pinned SHA-256 checksums by `deploy/macos/fetch-opencode.py`.
-
-`UNBOUND_PUBLIC_REPO_URL` in `settings.base` of `project.yml` is the single base for the app's repository links and a signed Mac distribution's update feed. If you publish a fork, set it to your own public repository. The release packager refuses to package while it is empty.
-
-## Verify the bundled plugins and notices
-
-Run these from the source root:
-
-```sh
-python3 -IB scripts/check_bundled_sources.py
-python3 -IB scripts/check_third_party_notices.py
-```
-
-The first checks the shipped plugin archives against their exact exported package sources and release catalog; the second checks the exact pinned notice inventory. Both work without old Git history or network access. Source builds do not include the stock OpenCode helper or Sparkle; the ready-made Mac app bundles both. Apple push alerts for iPhone and iPad need your own relay, described in [Push alerts for your own build](docs/push-alerts.md).
-
-## Logos and trademarks
-
-Connection and provider icons are openly licensed artwork from Simple Icons 16.42.0 (CC0 1.0) and LobeHub Icons 1.107.0 (MIT). A few connections use a neutral monogram where no licensed icon exists. The per-icon sources, licenses and notes are recorded in [ConnectionMarks.txt](apple/OpenCodeKit/Sources/OpenCodeKit/Resources/ConnectionMarks.txt) and [ConnectionIcons-Catalog.json](apple/OpenCodeKit/Sources/OpenCodeKit/Resources/ConnectionIcons-Catalog.json). Product names and logos are trademarks of their owners; the AGPL grants no rights to them. The app icon, watch icon and painted scenes are Unbound's own artwork.
+- [Set up your own server](docs/first-server-setup.md), or [do it by hand](docs/first-server.md)
+- [Build the app](docs/build-the-app.md)
+- [Your data and connections](docs/data-and-connections.md): memory, updates, Recap, Coordinator
+- [Dictation on your server](docs/set-up-dictation.md)
+- [What is bundled, and icon credits](docs/bundled-software.md)
+- [How Unbound and OpenCode divide the work](docs/opencode-ownership.md)
+- [Contributing](CONTRIBUTING.md)
 
 ## License
 
-The project's own code is licensed under the [GNU Affero General Public License v3.0 only](LICENSE) (`AGPL-3.0-only`). Separately licensed material retains its own terms; see [Third-party notices](THIRD_PARTY_NOTICES.md). Check the exact pinned notices with `python3 -IB scripts/check_third_party_notices.py`.
-
-## Coordinator on your server
-
-A manual Linux server starts with stock OpenCode alone; OpenCode's role picker and workers do not need a plugin. The guided installer adds the same starter add-ons as the ready-made Mac app, including Coordinator **0.1.3**. Existing managed Mac and Linux setups keep their bundled Coordinator **0.1.3**. On a paired server, Unbound can show an existing Coordinator, but its Coordinator controls are read-only: the app does not install, remove, replace or reload it. The bundled Coordinator adds instructions for coordinators and workers; it does not provide the separate project-plan and milestone view.
-
-For help or to report a vulnerability privately, see the [project contact](SECURITY.md#project-contact).
+[AGPL-3.0-only](LICENSE). Bundled material keeps its own terms; see [Third-party notices](THIRD_PARTY_NOTICES.md). Unbound is independent of OpenCode, Apple and the services named here.

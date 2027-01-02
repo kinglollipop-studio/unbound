@@ -9,10 +9,10 @@ Devices: Mac first-run; Mac/iPhone/iPad can use an existing server's supported c
 You need: Internet/browser, eligible Claude Code login, Claude Code installed/updated on the OpenCode host. Official Claude pricing checked 2026-12-31: Pro $20/mo ($200 billed yearly), Max $100/mo, Ultra $200/mo; Claude Code is included on paid plans; a free account does not include it. Team/Enterprise eligibility varies. Anthropic bills the plan or metered Console account depending on authentication; an existing `ANTHROPIC_API_KEY` can make Claude Code use API billing instead of plan usage. About 2–8 minutes, or 1–4 minutes if Claude Code is already installed.
 
 ## Steps
-- Fresh Mac: **Choose your AI** → **Claude** → **Sign in**.
-- If missing, choose **Install and sign in**; if old, **Update and sign in**.
-- Follow the browser, wait for **Signed in** / **Ready to use** → **Continue**.
-- Later, from **Settings** → **Connections** → **Models** → **Claude Agent** (also reachable from **Setup checklist** → **Connect an AI provider**), choose **Use Claude Code sign-in** (or **Replace Claude Code sign-in** when offered; this replaces the host login, not just this device's choice).
+- In the tutorial: **Choose your AI** → **Claude Agent** → **Use Claude Code sign-in**, and choose **Claude Agent** again when it says **Ready**. Claude Code must already be on the computer that does the work.
+- On a Mac where you left the tutorial with **Later**: **Claude** → **Sign in**. If Claude Code is missing, that row offers **Install and sign in**; if it is old, **Update and sign in**.
+- Follow the browser and wait for **Signed in** / **Ready to use** → **Continue**.
+- Later, from **Settings** → **Connections** → **Sign in to a model provider** → **Claude Agent** (also reachable from **Setup checklist** → **Connect an AI provider**), choose **Use Claude Code sign-in** (or **Replace Claude Code sign-in** when offered; this replaces the host login, not just this device's choice).
 - In the **Sign in to Claude Code** terminal sheet, choose **Open sign-in in browser** (or click the terminal link), approve in Claude, copy the code, close the browser sheet to return to the terminal sheet, paste the code at the prompt, and press Return.
 - Unbound closes the terminal sheet and returns to the **Claude Agent** screen; wait for **Connected**. If **Claude Code signed in** appears without **Connected**, or **Check sign-in again** appears, choose **Check sign-in again**.
 - Return to **Setup checklist** and check the **AI provider** row. Send a test with a Claude Agent model.
@@ -23,7 +23,7 @@ Claude Agent shows **Connected** (or the welcome row is ready) and a real Claude
 ## If something goes wrong
 
 - Missing/old Claude Code on a remote server → install/update on that host (or `sudo unbound-server claude` on your Linux server), not on the iPhone.
-- Setup said Claude Code couldn't install → run `sudo unbound-server claude`; if setup said nothing about Claude Code, it was installed or already available.
+- Linux server → setup doesn't install Claude Code; run `sudo unbound-server claude` on it once.
 - Local installer fails → check internet, **Try again**, or **Open Anthropic’s download page**.
 - Browser canceled/terminal timed out → retry after checking whether the host actually signed in.
 - Host uses specific Claude profiles/shared accounts → use Claude Code's host sign-in with the intended account, then **Check sign-in again**; don't replace someone else's login.

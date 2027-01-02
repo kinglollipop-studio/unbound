@@ -25,7 +25,7 @@
 			<string>OpenCode pairing</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>unbound</string>
+				<string>$(UNBOUND_PAIRING_URL_SCHEME)</string>
 			</array>
 		</dict>
 	</array>

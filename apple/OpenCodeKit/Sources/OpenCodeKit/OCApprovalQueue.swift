@@ -4,6 +4,9 @@ import Foundation
 /// Each is sent once and ends with its own result, so a later tap never replaces an earlier one.
 @MainActor
 final class OCApprovalQueue {
+    /// Ends an answer at once, with the reason it isn't sent.
+    struct Stop: Error { let reason: String }
+
     private let limit: Duration
     private let patience: Duration
     private var last: Task<OCApprovalOutcome, Never>?
@@ -41,8 +44,11 @@ final class OCApprovalQueue {
         while true {
             do {
                 guard var ready = try responder() else { return .notHere }
-                ready.limit = max(.zero, deadline - ContinuousClock.now)
+                ready.limit = deadline - ContinuousClock.now
+                guard ready.limit > .zero else { return .failed(OCApprovalResponder.tooLate) }
                 return await ready.answer(target: target, action: action)
+            } catch let stop as Stop {
+                return .failed(stop.reason)
             } catch {
                 guard ContinuousClock.now < deadline else { return .failed(error.localizedDescription) }
                 try? await Task.sleep(for: .milliseconds(100))

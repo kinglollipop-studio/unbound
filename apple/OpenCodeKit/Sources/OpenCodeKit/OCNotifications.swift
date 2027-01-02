@@ -569,10 +569,10 @@ private final class OCNotificationState {
         let id = UUID()
         newestApproval = id
         let time = OCBackgroundTime("Answer an approval")
+        let tapped = ContinuousClock.now
+        let delay = OCApprovalNotifications.longestAnswer(queued: unfinishedApprovals > 0)
         unfinishedApprovals += 1
         answering[target.requestID, default: 0] += 1
-        // Each answer before this one can take its own time first.
-        let delay = 30 * Double(unfinishedApprovals)
         let reminding = Task { await OCApprovalNotifications.postUnconfirmed(id, after: delay) }
         let answer = approvals.answer(target, action) {
             try OCApprovalConnection.saved(for: envelope).map { OCApprovalResponder(client: OCSessionClient(api: $0)) }
@@ -581,11 +581,17 @@ private final class OCNotificationState {
             self?.unfinishedApprovals -= 1
             if let count = self?.answering[target.requestID] { self?.answering[target.requestID] = count > 1 ? count - 1 : nil }
             await reminding.value
-            await OCApprovalNotifications.postOutcome(outcome, id: id)
+            switch OCApprovalNotifications.ending(outcome, afterNotice: ContinuousClock.now - tapped >= .seconds(delay)) {
+            case .show: await OCApprovalNotifications.postOutcome(outcome, id: id)
+            case .withdrawNotice: self?.remove([OCApprovalNotifications.identifier(id)])
+            case .keepNotice: break
+            }
         }
         Task {
             let outcome = await answer.value
             time.end()
+            // Later, the app was opened for something else.
+            guard ContinuousClock.now - tapped < .seconds(delay) else { return }
             await showAnswered(id, target: target, envelope: envelope, outcome: outcome)
         }
     }
