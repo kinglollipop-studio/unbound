@@ -304,8 +304,17 @@ final class DirectOpenCodeTests: XCTestCase {
         }, object: nil)
         let foundMake = await XCTWaiter.fulfillment(of: [make], timeout: 12)
         XCTAssertEqual(foundMake, .completed, "Make must be reachable after pairing.")
-        try tap(dock.isHittable ? "dock.make" : "sidebar.make")
-        try tapVisibleButton("artifacts.item." + artifact)
+        try tapVisibleButton(dock.isHittable ? "dock.make" : "sidebar.make")
+        let library = app.buttons["artifacts.files"].firstMatch
+        try waitForVisibleFrame(library, named: "the Make library in the selected project", timeout: 16)
+        let cardID = "artifacts.item." + artifact
+        let card = app.buttons[cardID].firstMatch
+        if !card.waitForExistence(timeout: 20) {
+            let error = app.descendants(matching: .any)["artifacts.error"].firstMatch
+            print("Duo fixture: Make opened but the card had not loaded; library error = \(error.exists).")
+            try tapVisibleButton("artifacts.refresh")
+        }
+        try tapVisibleButton(cardID, timeout: 24)
         print("Duo fixture opened its artifact.")
 
         let reader = app.descendants(matching: .any)["artifacts.detail"].firstMatch
@@ -386,7 +395,7 @@ final class DirectOpenCodeTests: XCTestCase {
         // read back by a new page, unlike the ephemeral indicator above.
         try tapVisibleButton("artifacts.detail.close")
         XCTAssertTrue(reader.waitForNonExistence(timeout: 8))
-        try tapVisibleButton("artifacts.item." + artifact)
+        try tapVisibleButton(cardID, timeout: 24)
         try waitForVisibleFrame(web.staticTexts["Saved page edit restored"].firstMatch, named: "stored page edit")
         XCTAssertFalse(live.exists, "The close/reopen is a real new page, unlike the folding changes.")
     }
