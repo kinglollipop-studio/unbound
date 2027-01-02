@@ -47,10 +47,13 @@ jobs:
     timeout-minutes: 2
     outputs:
       commit: ${{ steps.revision.outputs.commit }}
+      devices: ${{ steps.revision.outputs.devices }}
+      include_duo: ${{ steps.revision.outputs.include_duo }}
     steps:
       - id: revision
         env:
           PR: ${{ inputs.pr }}
+          FOCUSED_SERVER_PROOF: ${{ inputs.server_update && !inputs.question_choice && !inputs.emoji_grid }}
         run: |
           set -euo pipefail
           commit=$GITHUB_SHA
@@ -60,10 +63,18 @@ jobs:
           fi
           [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
           printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
+          devices='{"kind":"iPhone","prefix":"iPhone"},{"kind":"iPad","prefix":"iPad"}'
+          include_duo=false
+          if [[ "$FOCUSED_SERVER_PROOF" != true ]]; then
+            devices+=',{"kind":"Duo","prefix":"iPhone Duo"}'
+            include_duo=true
+          fi
+          printf 'devices=[%s]\ninclude_duo=%s\n' "$devices" "$include_duo" >> "$GITHUB_OUTPUT"
 
   unfold-duo:
     name: Prove iPhone Duo unfolds
     needs: select-revision
+    if: needs.select-revision.outputs.include_duo == 'true'
     runs-on: xcode-27
     timeout-minutes: 20
     steps:
@@ -100,13 +111,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - kind: iPhone
-            prefix: iPhone
-          - kind: iPad
-            prefix: iPad
-          - kind: Duo
-            prefix: iPhone Duo
+        include: ${{ fromJSON(needs.select-revision.outputs.devices) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

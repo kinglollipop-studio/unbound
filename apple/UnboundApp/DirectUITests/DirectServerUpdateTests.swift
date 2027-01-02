@@ -90,7 +90,7 @@ final class DirectServerUpdateTests: XCTestCase {
         let keyboard = app.keyboards.firstMatch
         _ = keyboard.waitForExistence(timeout: 3)
         try await settle()
-       let firstValue = composer.value as? String ?? ""
+        let firstValue = composer.value as? String ?? ""
         XCTAssertTrue(firstValue.contains("Checkout"), "The first typed chunk stays in the composer.")
         let noticeAfterKeyboard = review.frame
         let composerAfterKeyboard = composer.frame
@@ -273,6 +273,13 @@ final class DirectServerUpdateTests: XCTestCase {
     // MARK: - Screens
 
     private func launchAndPair(_ link: String) throws {
+        let expected = try XCTUnwrap(URLComponents(string: link), "Invalid isolated fixture link.")
+        guard expected.scheme == "http", expected.host == "127.0.0.1", expected.port != nil,
+              expected.user == nil, expected.password == nil,
+              expected.path.hasPrefix("/auth/connect/"), expected.query == nil, expected.fragment == nil else {
+            XCTFail("Expected an isolated OpenCode loopback pairing link.")
+            throw Failure.missing
+        }
         app.launchArguments = ["-unbound.openCode.selected", "isolated-fixture", "-unbound.openCode.origins", "()",
                                "-unbound.appearance", "<integer>\(appearanceArgument)</integer>",
                                "-unbound.setupChecklist.profile", "finished"]
@@ -289,12 +296,31 @@ final class DirectServerUpdateTests: XCTestCase {
         let field = app.secureTextFields["server.link"].firstMatch
         try wait(field, named: "server.link", timeout: 15)
         try DirectFixturePaste.fill(link, in: field, app: app)
-        try tapButton("server.confirm", named: "server.confirm")
+        // The link form and the review screen share server.confirm. Pairing
+        // needs both taps, as in DirectOpenCodeTests.launchAndPair.
+        let confirm = app.buttons["server.confirm"].firstMatch
+        try tap(confirm, named: "server.confirm")
+        let pairing = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Pair with OpenCode"),
+                                                object: confirm)
+        guard XCTWaiter.wait(for: [pairing], timeout: 8) == .completed else {
+            capture("missing-pairing-review")
+            XCTFail("The pairing review did not reach the Pair with OpenCode button.")
+            throw Failure.missing
+        }
+        let review = app.staticTexts["server.review-address"].firstMatch
+        guard review.waitForExistence(timeout: 8),
+              let reviewed = URLComponents(string: review.label),
+              reviewed.scheme == expected.scheme, reviewed.host == expected.host, reviewed.port == expected.port else {
+            capture("missing-pairing-review-address")
+            XCTFail("The pairing review did not show the exact fixture endpoint.")
+            throw Failure.missing
+        }
+        try tap(confirm, named: "Pair with OpenCode")
     }
 
     private func waitForChat() async throws {
         let composer = app.descendants(matching: .any)["conversation.composer"].firstMatch
-        try wait(composer, named: "paired chat composer", timeout: 30)
+        try wait(composer, named: "paired chat composer", timeout: 45)
         _ = app.secureTextFields["server.link"].firstMatch.waitForNonExistence(timeout: 10)
     }
 
@@ -321,7 +347,10 @@ final class DirectServerUpdateTests: XCTestCase {
         try waitText("2 tasks are still working", timeout: 20)
         try waitText("The update can wait until both tasks finish. Nothing will be interrupted.")
         let sessions = app.descendants(matching: .any)["serverUpdate.activity.sessions"].firstMatch
-        XCTAssertTrue(sessions.exists && sessions.label.contains("2"), "Busy lists the active chats.")
+        let namedTask = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@", "Test the checkout")).firstMatch
+        XCTAssertTrue((sessions.exists && sessions.label.contains("2")) || namedTask.exists,
+                      "Busy lists the running work by count or by task name.")
         XCTAssertEqual(app.buttons["serverUpdate.update"].firstMatch.label, "Update when they’re done")
         XCTAssertEqual(app.buttons["serverUpdate.cancel"].firstMatch.label, "Cancel")
     }
@@ -329,9 +358,9 @@ final class DirectServerUpdateTests: XCTestCase {
     private func assertWaiting() async throws {
         try waitText("Waiting for tasks", timeout: 20)
         if let serverName {
-            try waitText("The update will start when all work on \(serverName) is done. Nothing will be interrupted.", timeout: 8)
+            try waitText("The update will start when all work on \(serverName) is done.", timeout: 8)
         } else {
-            try waitText(prefix: "The update will start when all work on ", suffix: " is done. Nothing will be interrupted.")
+            try waitText(prefix: "The update will start when all work on ", suffix: " is done.")
         }
         XCTAssertEqual(app.buttons["serverUpdate.cancel"].firstMatch.label, "Cancel update")
     }

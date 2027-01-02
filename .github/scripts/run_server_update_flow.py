@@ -505,6 +505,9 @@ def wait_for_plugin(server):
 def seed_chat(server, offline):
     """Give the paired chat a real invented transcript long enough to scroll."""
     session, _ = STOCK["create_session"](server.port, server.auth, server.project, "Fix the empty cart crash")
+    # The stock fixtures make one primary sidebar root so the app selects this
+    # real chat after pairing instead of an empty or missing conversation.
+    server.request("PATCH", f"/api/session/{session}", {"metadata": {"unbound.sidebar": {"primary": True, "order": 0}}}, expect=204)
     prompts = (
         "Checkout crashes when the cart is empty. Can you fix it and check dark mode too?",
         "Also check the color contrast on the checkout button and the link back to the shop.",
@@ -651,6 +654,10 @@ def main():
     with OFFLINE["Models"]() as model:
         thread = threading.Thread(target=model.serve_forever, daemon=True)
         thread.start()
+        # Long invented replies make the seeded transcript overflow every
+        # supported simulator so the notice scroll-stability check is real.
+        model.answer = lambda body: "Fixture reply: " + (
+            "Checkout notes for the empty cart, the shop link and the contrast check stay readable on every screen. " * 3)
         config = STOCK["base_config"](OFFLINE, model, plugins=[str(plugin_dir.resolve())], codemode=False)
         config["policies"] = [{"action": "experimental.server.pair", "resource": "*", "effect": "allow"}]
         STOCK["write_commented_config"](workspace / "home/.config/opencode/opencode.jsonc", config)
