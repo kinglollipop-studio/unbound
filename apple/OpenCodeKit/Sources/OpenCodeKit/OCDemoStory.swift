@@ -330,7 +330,9 @@ struct OCDemoStory: Sendable {
 
     mutating func viewed(_ id: String, idle: Int?) -> Outcome {
         if id == Self.rootID { viewedAt = max(viewedAt ?? 0, idle ?? idleAt ?? 0) }
-        else if let work = Work.of(id), let ended = tasks[work]?.ended { tasks[work]?.viewed = max(tasks[work]?.viewed ?? 0, idle ?? ended) }
+        else if let work = Work.of(id), let task = tasks[work], let ended = task.ended {
+            tasks[work]?.viewed = max(task.viewed ?? 0, idle ?? ended)
+        }
         emit("session.updated", ["sessionID": .string(id)])
         return take()
     }

@@ -247,7 +247,11 @@ final class OCDemoServer: Sendable {
             return Reply([:])
         case ("POST", "interrupt", 2):
             guard isRoot else { return Reply(["interrupted": false]) }
-            return Reply(["interrupted": .bool(tell { $0.stop() })])
+            let interrupted: Bool = tell { story in
+                let (interrupted, outcome) = story.stop()
+                return (interrupted, outcome)
+            }
+            return Reply(["interrupted": .bool(interrupted)])
         case ("POST", "prompt", 2): return prompt(body, in: id)
         case ("POST", "permission", 4) where path[3] == "reply":
             guard isRoot, tell({ $0.answer(permission: path[2], decision: body["decision"].string ?? "reject") }) else {
@@ -290,13 +294,6 @@ final class OCDemoServer: Sendable {
         _ = tell { $0.send(id: message, text: text, metadata: body["metadata"], files: body["files"]) }
         return Reply(["data": ["id": .string(message), "sessionID": .string(id), "type": "user",
                                "payload": ["text": .string(text), "metadata": body["metadata"]]]])
-    }
-
-    private func tell(_ change: (inout OCDemoStory) -> (interrupted: Bool, OCDemoStory.Outcome)) -> Bool {
-        tell { story -> (Bool, OCDemoStory.Outcome) in
-            let (interrupted, outcome) = change(&story)
-            return (interrupted, outcome)
-        }
     }
 
     struct Weak: Sendable {
