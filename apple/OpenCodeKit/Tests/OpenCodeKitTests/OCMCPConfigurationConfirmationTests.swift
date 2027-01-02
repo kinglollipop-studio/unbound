@@ -78,6 +78,29 @@ struct OCMCPConfigurationConfirmationTests {
         }
     }
 
+    @Test func addingAndRemovingAConnectionWithAnAPIKeyKeepsItsHeader() async throws {
+        let fixture = ConfigurationWire.self
+        try fixture.state.withLock { $0 = try .init() }
+        let config = OCGlobalConfig(api: try makeAPI())
+        let headers = ["X-API-Key": "gb_sk_fixture"]
+        try await config.addServer(name: "graphban", url: "http://fixture.invalid/api/mcp",
+                                   headers: headers, allowsHTTP: true, directory: fixture.project)
+        let saved = try await config.mcpConfiguration(directory: fixture.project)
+        let definition = try #require(saved.definitions["graphban"])
+        #expect(definition.authorization == "API key header")
+        #expect(definition.removal?.url == "http://fixture.invalid/api/mcp")
+        let before = try fixture.state.withLock { state in
+            #expect(state.writes == 1)
+            return try OCJSONDocument(state.contents).value
+        }
+        #expect(before["mcp"]["servers"]["graphban"]["headers"]["X-API-Key"].string == "gb_sk_fixture")
+        let removal = try #require(definition.removal)
+        try await config.removeServer(removal, directory: fixture.project)
+        let after = try await config.mcpConfiguration(directory: fixture.project)
+        #expect(after.definitions["graphban"] == nil)
+        #expect(fixture.state.withLock { $0.writes } == 2)
+    }
+
     private func makeAPI() throws -> OCAPI {
         let session = URLSessionConfiguration.ephemeral
         session.protocolClasses = [ConfigurationWire.self]

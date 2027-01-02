@@ -27,7 +27,7 @@ struct OCMCPGuideTests {
         }
         // Presets with an openly licensed icon use it; the rest keep the monogram.
         let monogramPresets: Set<String> = ["amplitude", "amplitude-eu", "attio", "better-design", "composio",
-                                            "context7", "fellow", "fireflies", "granola", "honeycomb",
+                                            "context7", "fellow", "fireflies", "granola", "graphban", "honeycomb",
                                             "launchdarkly", "monday", "otter", "recap", "spinach", "voiceflow"]
         for preset in presets {
             if monogramPresets.contains(preset.id) {
@@ -83,6 +83,27 @@ struct OCMCPGuideTests {
                                      value: ["type": "remote", "url": "https://fixture.invalid/mcp"], removal: nil)
         #expect(remote.verifiedPreset == nil)
         #expect(OCMCPDetailTarget(configured: remote, live: nil).customOverview.symbol == "network")
+    }
+
+    @Test func graphbanUsesTheUsersOwnServerAndAPlainInitial() throws {
+        let profile = OCBuildProfile(info: [:], bundleIdentifier: "org.example.unbound")
+        let presets = OpenCodeMCPPreset.catalog(profile: profile)
+        let graphban = try #require(presets.first { $0.id == "graphban" })
+        #expect(graphban.requiresAddress && graphban.editableAddress)
+        #expect(graphban.address == "https://graphban.example.com/api/mcp")
+        #expect(graphban.addressPlaceholder == graphban.address)
+        #expect(graphban.allowsHTTP)
+        #expect(graphban.apiKeyHeader == "X-API-Key")
+        #expect(graphban.documentation?.absoluteString == "https://github.com/asc-me/graphban/blob/main/docs/mcp.md")
+        #expect(graphban.addressHint?.localizedCaseInsensitiveContains("localhost") == true)
+        #expect(graphban.addressHint?.localizedCaseInsensitiveContains("running OpenCode") == true)
+        #expect(graphban.access.localizedCaseInsensitiveContains("localhost"))
+        #expect(graphban.access.localizedCaseInsensitiveContains("machine running OpenCode"))
+        #expect(OCConnectionCategory.preset(graphban) == .productivity)
+        #expect(ConnectionLogo.asset(for: graphban.id) == nil)
+        #expect(OpenCodeMCPPreset.matching("graphban").contains { $0.id == "graphban" })
+        #expect(OpenCodeMCPPreset.matching("task board").contains { $0.id == "graphban" })
+        #expect(OpenCodeMCPPreset.verified(address: graphban.address, among: presets) == nil)
     }
 
     @Test func elevenLabsUsesItsOfficialHostedConnection() throws {

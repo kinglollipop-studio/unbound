@@ -7,7 +7,7 @@ struct OCMCPDetailTarget: Identifiable {
 
     var id: String { live?.name ?? configured?.name ?? "" }
     var displayName: String {
-        live?.displayName(verifiedPreset: configured?.verifiedPreset) ?? configured?.displayName ?? id
+        live?.displayName(verifiedPreset: configured?.displayPreset) ?? configured?.displayPreset?.title ?? configured?.displayName ?? id
     }
 
     var customOverview: (symbol: String, description: String) {
@@ -61,7 +61,7 @@ struct OCMCPDetails: View {
 
     var body: some View {
         Form {
-            if let preset = record.configured?.verifiedPreset {
+            if let preset = record.configured?.displayPreset {
                 OCMCPGuideSection(preset: preset, documentationIdentifier: "opencode-mcp.details.preset-docs")
             } else if record.live != nil || record.configured != nil {
                 Section {
@@ -75,6 +75,13 @@ struct OCMCPDetails: View {
             if record.live?.state == .connected { resourceSection }
             if let readIssue { Section { Label(readIssue, systemImage: "exclamationmark.circle") } }
             if let actionIssue { Section { Label(actionIssue, systemImage: "exclamationmark.circle") } }
+            if let server = record.live, server.state == .needsAuth,
+               record.configured?.authorization == "API key header" {
+                Section {
+                    Text("OpenCode didn’t accept the saved API key. Sign in, or remove this connection and add it again with a new key.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
         }
         .ocForm()
         .navigationTitle(record.displayName.isEmpty ? target.id : record.displayName)
@@ -183,7 +190,7 @@ struct OCMCPDetails: View {
                     Button("Sign in") {
                         perform {
                             try await inventory.checkSignIn(server)
-                            let preset = record.configured?.verifiedPreset
+                            let preset = record.configured?.displayPreset
                             signIn = .init(id: integrationID, serviceName: server.displayName(verifiedPreset: preset),
                                            verifiedLogo: preset?.id, endpointHost: record.configured?.endpointHost)
                         }

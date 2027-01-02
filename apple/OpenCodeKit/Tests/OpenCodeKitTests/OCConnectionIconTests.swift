@@ -19,7 +19,7 @@ struct OCConnectionIconTests {
         }
         let monogramMarks: Set<String> = [
             "amplitude", "attio", "better-design", "composio", "context7", "fellow", "fireflies", "google-contacts",
-            "granola", "honeycomb", "launchdarkly", "monday", "otter", "recap", "slack", "spinach",
+            "granola", "graphban", "honeycomb", "launchdarkly", "monday", "otter", "recap", "slack", "spinach",
             "voiceflow"
         ]
         for mark in monogramMarks {

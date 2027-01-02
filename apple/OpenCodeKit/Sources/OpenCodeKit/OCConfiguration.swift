@@ -45,9 +45,19 @@ extension OCGlobalConfig {
         return OCMCPConfiguration(definitions: definitions, canSaveGlobally: source != nil, configDirectory: root)
     }
 
-    func addServer(name: String, url: String, directory: String) async throws {
-        guard let remote = OCMCPRemote(name: name, address: url), remote.name == name, remote.url == url else {
+    func addServer(name: String, url: String, headers: [String: String] = [:], allowsHTTP: Bool = false,
+                   directory: String) async throws {
+        let schemes = allowsHTTP ? ["https", "http"] : ["https"]
+        guard OCMCPRemote.validName(name), let parts = URLComponents(string: url),
+              let scheme = parts.scheme?.lowercased(), schemes.contains(scheme),
+              let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil,
+              parts.fragment == nil, parts.url?.absoluteString == url else {
             throw OCError("Enter a name and a valid HTTPS address for this server.")
+        }
+        guard headers.allSatisfy({ !$0.key.isEmpty && !$0.value.isEmpty
+            && !$0.key.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+            && !$0.value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) }) else {
+            throw OCError("Enter a valid request header for this server.")
         }
         let source = try await file()
         async let global = entries()
@@ -60,9 +70,10 @@ extension OCGlobalConfig {
               !occupied.contains(where: { Self.sameName($0, name) }) else {
             throw OCError("An OpenCode configuration already uses this server name.", status: 409)
         }
-        let value: OCValue = ["type": "remote", "url": .string(url)]
+        var value: OCValue = ["type": "remote", "url": .string(url)]
+        if !headers.isEmpty { value["headers"] = .object(headers.mapValues { .string($0) }) }
         try await source.edit(["mcp", "servers", name], value: value, api: api)
-        try await confirm(source, name: name, url: url, directory: directory)
+        try await confirm(source, name: name, url: url, headers: headers, directory: directory)
     }
 
     func removeServer(_ expected: OCGlobalMCPEntry, directory: String) async throws {
@@ -78,7 +89,7 @@ extension OCGlobalConfig {
             throw OCError("The server definition or its scope changed. Refresh before removing it.", status: 409)
         }
         try await source.edit(["mcp", "servers", expected.name], value: nil, api: api)
-        try await confirm(source, name: expected.name, url: nil, directory: directory)
+        try await confirm(source, name: expected.name, url: nil, headers: [:], directory: directory)
     }
 
     private struct MCPDefinition: Equatable {
@@ -109,11 +120,17 @@ extension OCGlobalConfig {
     }
 
     private static func simpleEndpoint(_ row: OCValue) -> String? {
-        guard Set(row.object.keys) == ["type", "url"] else { return nil }
+        let keys = Set(row.object.keys)
+        guard keys == ["type", "url"] || keys == ["type", "url", "headers"] else { return nil }
+        if keys.contains("headers") {
+            let headers = row["headers"].object
+            guard !headers.isEmpty, headers.values.allSatisfy({ $0.string != nil }) else { return nil }
+        }
         return endpoint(row)
     }
 
-    private func confirm(_ source: OCFile, name: String, url: String?, directory: String) async throws {
+    private func confirm(_ source: OCFile, name: String, url: String?, headers: [String: String],
+                         directory: String) async throws {
         let path = source.directory + "/" + source.name
         for delay in [80, 200, 400, 700, 1_000] {
             try await Task.sleep(for: .milliseconds(delay))
@@ -124,8 +141,11 @@ extension OCGlobalConfig {
                 async let scoped = entries(directory: directory)
                 let (globalRows, scopedRows) = try await (Self.mcpDefinitions(in: global), Self.mcpDefinitions(in: scoped))
                 if let url {
+                    let saved = globalRows[name]?.first?.value
+                    let expectedHeaders = headers.mapValues { OCValue.string($0) }
                     guard Self.uniqueGlobal(name, path: path, scoped: scopedRows, global: globalRows),
-                          globalRows[name]?.first.flatMap({ Self.endpoint($0.value) }) == url else { continue }
+                          saved.flatMap(Self.endpoint) == url,
+                          (saved?["headers"].object ?? [:]) == expectedHeaders else { continue }
                 } else {
                     guard globalRows[name] == nil, scopedRows[name] == nil else { continue }
                 }

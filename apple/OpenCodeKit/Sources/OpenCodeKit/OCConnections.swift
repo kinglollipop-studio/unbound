@@ -84,7 +84,7 @@ enum OCConnectionCategory: String, CaseIterable, Identifiable {
             .design
         case "airtable", "amplitude", "amplitude-eu", "atlassian", "attio", "clickup", "coda", "composio", "fellow",
              "fireflies", "granola", "intercom", "intercom-eu", "linear", "mixpanel", "mixpanel-eu", "mixpanel-in", "monday",
-             "notion", "otter", "recap", "spinach", "square", "stripe", "todoist", "todoist-automations", "todoist-comms":
+             "graphban", "notion", "otter", "recap", "spinach", "square", "stripe", "todoist", "todoist-automations", "todoist-comms":
             .productivity
         case "astro", "aws-docs", "cloudflare-docs", "context7", "exa", "huggingface", "langchain-docs", "livekit-docs",
              "microsoft-learn", "mintlify-docs", "openai-docs":
@@ -652,13 +652,13 @@ private struct OCConnectionDirectory: View {
     }
 
     private func verifiedPreset(_ server: OCMCPServer) -> OpenCodeMCPPreset? {
-        saved.value?.definitions[server.name]?.verifiedPreset
+        saved.value?.definitions[server.name]?.displayPreset
     }
 
     private func savedRows(_ runtime: [OCMCPServer]) -> [OCConfiguredMCP] {
         (saved.value?.absentFromRuntime(runtime) ?? []).filter { entry in
-            matchesCategory(entry.verifiedPreset)
-                && OpenCodeMCPPreset.matches(search, preset: entry.verifiedPreset, labels: [entry.name])
+            matchesCategory(entry.displayPreset)
+                && OpenCodeMCPPreset.matches(search, preset: entry.displayPreset, labels: [entry.name])
         }
     }
 
@@ -667,9 +667,9 @@ private struct OCConnectionDirectory: View {
         if !rows.isEmpty {
             OCConnectionSection(title: "Configured in OpenCode", columns: columns) {
                 ForEach(rows) { entry in
-                    OCConnectionTile(title: entry.displayName,
+                    OCConnectionTile(title: entry.displayPreset?.title ?? entry.displayName,
                                      detail: "Not loaded in this project", icon: "point.3.connected.trianglepath.dotted",
-                                     logo: entry.verifiedPreset?.id) {
+                                     logo: entry.displayPreset?.id) {
                         Button("Details") { details = .init(configured: entry, live: nil) }
                             .buttonStyle(OCConnectionActionStyle())
                         if let removal = entry.removal {
@@ -717,7 +717,7 @@ private struct OCConnectionDirectory: View {
                         perform {
                             try await inventory.checkSignIn(server)
                             let definition = saved.value?.definitions[server.name]
-                            let preset = definition?.verifiedPreset
+                            let preset = definition?.displayPreset
                             signIn = .init(id: integrationID, serviceName: server.displayName(verifiedPreset: preset),
                                            verifiedLogo: preset?.id, endpointHost: definition?.endpointHost)
                         }
@@ -942,7 +942,10 @@ private struct OCConnectionDirectory: View {
         perform(onAddSaved: finish) {
             if addDraft.globallyEditable {
                 try await inventory.ensureNew(remote)
-                try await OCGlobalConfig(api: api).addServer(name: remote.name, url: remote.url, directory: directory)
+                try await OCGlobalConfig(api: api).addServer(name: remote.name, url: remote.url,
+                                                             headers: remote.headers,
+                                                             allowsHTTP: addDraft.preset?.allowsHTTP == true,
+                                                             directory: directory)
             } else {
                 let config = try await OCGlobalConfig(api: api).mcpConfiguration(directory: directory)
                 guard !config.canSaveGlobally,
@@ -952,22 +955,61 @@ private struct OCConnectionDirectory: View {
                 try await inventory.addForRuntime(remote)
             }
             try Task.checkCancellation()
+            if let preset = addDraft.preset, preset.requiresAddress {
+                let check = await OCConnectionAddCheck.wait(for: remote, preset: preset) {
+                    try await inventory.mcpServers()
+                }
+                try Task.checkCancellation()
+                if let message = check.message {
+                    await rollback(remote, editable: addDraft.globallyEditable)
+                    throw OCError(message)
+                }
+                if check.result == .needsSignIn {
+                    finish()
+                    requestRefresh()
+                    openSignIn(for: remote, preset: preset)
+                    return
+                }
+                if check.result == .pending {
+                    finish()
+                    requestRefresh()
+                    return
+                }
+            }
             finish()
             requestRefresh()
-            openSignIn(for: remote)
+            if remote.headers.isEmpty { openSignIn(for: remote, preset: addDraft.preset) }
+        }
+    }
+
+    /// Takes back a new offline or refused connection so the form can be corrected and nothing is left behind.
+    private func rollback(_ remote: OCMCPRemote, editable: Bool) async {
+        if editable {
+            if let definition = try? await OCGlobalConfig(api: api).mcpConfiguration(directory: directory).definitions[remote.name],
+               let removal = definition.removal {
+                try? await OCGlobalConfig(api: api).removeServer(removal, directory: directory)
+            }
+        } else if let rows = try? await inventory.mcpServers(),
+                  let server = rows.first(where: { $0.name == remote.name }) {
+            try? await inventory.change(server, action: .remove)
         }
     }
 
     /// A service that needs an account asks for it straight away, instead of waiting to be found in the list.
-    private func openSignIn(for remote: OCMCPRemote) {
+    private func openSignIn(for remote: OCMCPRemote, preset: OpenCodeMCPPreset? = nil) {
         signInLookup?.cancel()
         let source = inventory
         signInLookup = Task {
-            let request = await OCConnectionSignIn.lookup(for: remote) { try await source.mcpServers() }
+            let found = await OCConnectionSignIn.lookup(for: remote) { try await source.mcpServers() }
             guard !Task.isCancelled else { return }
             signInLookup = nil
             // The user may have opened another connection while the lookup ran.
             guard !covered, mutation == nil, signIn == nil, removing == nil, catalogs?.reloading != true else { return }
+            let request = found.map { request in
+                guard let preset else { return request }
+                return OCConnectionSignIn(id: request.id, serviceName: preset.title,
+                                          verifiedLogo: preset.id, endpointHost: request.endpointHost)
+            }
             if let request { signIn = request }
             if readID == nil { refresh = UUID() }
         }
@@ -1075,6 +1117,22 @@ extension OCConnectionInventory {
     }
 
     func remove(_ selection: OCConnectionRemoval) async throws {
+        // OpenCode keeps an MCP server's stored sign-in after its configuration is gone.
+        let live = try? await mcpServers().first(where: { $0.name == selection.name })
+        let integrationID: String?
+        if case .runtime(let server) = selection {
+            integrationID = live?.integrationID ?? server.integrationID
+        } else {
+            integrationID = live?.integrationID
+        }
+        if let integrationID {
+            let auth = OCIntegrationAuth(api: api, directory: directory)
+            if let integration = try? await auth.integration(integrationID) {
+                for connection in integration.connections where connection.canManage {
+                    try? await auth.changeCredential(connection, remove: true)
+                }
+            }
+        }
         switch selection {
         case .global(let entry):
             try await OCGlobalConfig(api: api).removeServer(entry, directory: directory)
@@ -1084,10 +1142,79 @@ extension OCConnectionInventory {
     }
 }
 
+enum OCConnectionAddResult: Equatable, Sendable {
+    case connected, needsSignIn, keyRefused, pending
+    case unreachable(String), untrustedCertificate(String), notMCP(String)
+}
+
+/// What OpenCode reports after a connection with the user’s own server address is added.
+enum OCConnectionAddCheck {
+    static func result(remote: OCMCPRemote, server: OCMCPServer?) -> OCConnectionAddResult {
+        guard let server else { return .pending }
+        let host = remote.endpointHost ?? remote.url
+        switch server.state {
+        case .connected: return .connected
+        case .pending, .unknown, .disabled: return .pending
+        case .needsAuth: return remote.headers.isEmpty ? .needsSignIn : .keyRefused
+        case .failed:
+            let reason = (server.error ?? "").lowercased()
+            if ["certificate", "self-signed", "self signed", "tls", "ssl"].contains(where: { reason.contains($0) }) {
+                return .untrustedCertificate(host)
+            }
+            if reason.isEmpty || ["econnrefused", "enotfound", "econnreset", "etimedout", "unable to connect",
+                                  "connection refused", "getaddrinfo", "network", "fetch failed", "timed out",
+                                  "ehostunreach", "enetunreach"].contains(where: { reason.contains($0) }) {
+                return .unreachable(host)
+            }
+            return .notMCP(host)
+        }
+    }
+
+    static func message(_ result: OCConnectionAddResult, preset: OpenCodeMCPPreset, remote: OCMCPRemote) -> String? {
+        let title = preset.title
+        switch result {
+        case .connected, .needsSignIn, .pending:
+            return nil
+        case .keyRefused:
+            return "\(title) didn’t accept this API key. Check that it was copied whole and is still active."
+        case .unreachable(let host):
+            return "OpenCode couldn’t reach \(title) at \(host). Check the address and that the server is running on the computer running OpenCode."
+        case .untrustedCertificate(let host):
+            return "OpenCode didn’t trust the certificate at \(host). Install your \(title) server’s certificate authority on the computer running OpenCode, then try again."
+        case .notMCP(let host):
+            return "OpenCode reached \(host), but \(title) didn’t answer as an MCP server there. Check the address, such as \(preset.addressPlaceholder ?? remote.url)."
+        }
+    }
+
+    static func wait(for remote: OCMCPRemote, preset: OpenCodeMCPPreset, within limit: Duration = .seconds(8),
+                     read: @escaping @Sendable () async throws -> [OCMCPServer]) async -> (result: OCConnectionAddResult, message: String?) {
+        await withTaskGroup(of: (OCConnectionAddResult, String?).self) { group in
+            group.addTask {
+                for _ in 0..<12 {
+                    guard !Task.isCancelled else { return (.pending, nil) }
+                    if let server = try? await read().first(where: { $0.name == remote.name }) {
+                        let result = Self.result(remote: remote, server: server)
+                        if result != .pending { return (result, Self.message(result, preset: preset, remote: remote)) }
+                    }
+                    do { try await Task.sleep(for: .milliseconds(650)) } catch { return (.pending, nil) }
+                }
+                return (.pending, nil)
+            }
+            group.addTask {
+                try? await Task.sleep(for: limit)
+                return (.pending, nil)
+            }
+            defer { group.cancelAll() }
+            return await group.next() ?? (.pending, nil)
+        }
+    }
+}
+
 /// What was typed into the add page. The pane around it can close or move without asking.
 private struct OCConnectionText: Equatable {
     var name: String
     var address: String
+    var key = ""
 
     struct Key: Hashable {
         let api: UUID
@@ -1112,14 +1239,35 @@ private struct OCConnectionAddPage: View {
     @Environment(\.duetPalette) private var palette
     @State private var name: String
     @State private var address: String
+    @State private var apiKey: String
     @State private var showsAddress = false
 
-    private var text: OCConnectionText { .init(name: name, address: address) }
+    private var text: OCConnectionText { .init(name: name, address: address, key: apiKey) }
     private var initialAddress: String { draft.preset?.requiresAddress == true ? "" : draft.preset?.address ?? "" }
-    private var changed: Bool { name != (draft.preset?.id ?? "") || address != initialAddress }
-    private var remote: OCMCPRemote? { .init(name: name, address: address, preset: draft.preset) }
+    private var changed: Bool { name != (draft.preset?.id ?? "") || address != initialAddress || !apiKey.isEmpty }
+    private var keyInput: String? { draft.preset?.apiKeyHeader == nil ? nil : apiKey }
+    private var trimmedAddress: String { address.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var signInNeedsHTTPS: Bool {
+        draft.preset?.allowsHTTP == true && trimmedAddress.lowercased().hasPrefix("http://")
+            && apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    private var keyIsInvalid: Bool {
+        guard let key = keyInput else { return false }
+        let value = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !value.isEmpty && (value.utf8.count > 4096
+            || value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains))
+    }
+    private var remote: OCMCPRemote? {
+        guard !signInNeedsHTTPS else { return nil }
+        return .init(name: name, address: address, preset: draft.preset, key: keyInput)
+    }
     private var preset: OpenCodeMCPPreset? {
         .verified(address: remote?.url)
+    }
+    /// An own-server preset keeps its guide while the user enters a different address.
+    private var guidePreset: OpenCodeMCPPreset? {
+        if let original = draft.preset, original.requiresAddress { return original }
+        return preset
     }
 
     init(draft: OCConnectionDraft, busy: Bool, issue: String?, add: @escaping (OCMCPRemote, OCConnectionText) -> Void) {
@@ -1131,12 +1279,13 @@ private struct OCConnectionAddPage: View {
         let initial = draft.preset?.requiresAddress == true ? "" : draft.preset?.address ?? ""
         _name = State(initialValue: kept?.name ?? draft.preset?.id ?? "")
         _address = State(initialValue: kept?.address ?? initial)
+        _apiKey = State(initialValue: kept?.key ?? "")
     }
 
     var body: some View {
         let heading = OCConnections.addHeading(for: remote, original: draft.preset)
         Form {
-            if let preset {
+            if let preset = guidePreset {
                 OCMCPGuideSection(preset: preset, showsTitle: true,
                                   documentationIdentifier: "opencode-mcp.preset-docs")
             }
@@ -1149,15 +1298,22 @@ private struct OCConnectionAddPage: View {
                         Text("Your \(original.title) server")
                     } footer: {
                         if address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            Text("Enter the address of your own \(original.title) server, starting with https://.")
+                            Text("Enter the address of your own \(original.title) server, starting with \(original.allowsHTTP ? "http:// or https://" : "https://").")
                         } else if OCMCPRemote.usesExampleAddress(address, preset: original) {
                             Text("That’s the example address. Enter the address of your own \(original.title) server.")
                         } else if !OCMCPRemote.validName(name) {
                             Text("Enter a name that starts with a letter or number. Use up to 64 letters, numbers, hyphens or underscores.")
+                        } else if keyIsInvalid {
+                            Text("Enter the API key on one line, without control characters.")
+                        } else if signInNeedsHTTPS {
+                            Text("Sign-in needs an https:// address. Enter an API key to connect over http://.")
                         } else if let host = remote?.endpointHost {
                             Text("OpenCode will connect to \(host). Check that this is your \(original.title) server before continuing.")
                         } else {
-                            Text("Enter a valid https:// address, such as \(original.addressPlaceholder ?? "https://example.com/mcp").")
+                            Text("Enter a valid \(original.allowsHTTP ? "http:// or https://" : "https://") address, such as \(original.addressPlaceholder ?? "https://example.com/mcp").")
+                        }
+                        if let hint = original.addressHint {
+                            Text(verbatim: hint)
                         }
                     }
                 } else {
@@ -1169,7 +1325,21 @@ private struct OCConnectionAddPage: View {
                         }
                     }
                 }
-                if original.editableAddress, preset == nil, let documentation = original.documentation {
+                if original.apiKeyHeader != nil {
+                    Section {
+                        SecureField("API key (optional)", text: $apiKey)
+                            .autocorrectionDisabled()
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            #endif
+                            .accessibilityIdentifier("opencode-mcp.key")
+                    } header: {
+                        Text("Sign in or use an API key")
+                    } footer: {
+                        Text("Leave this empty to sign in in your browser. Or paste an API key for your \(original.title) server to connect now. OpenCode saves the key on its host.")
+                    }
+                }
+                if original.editableAddress, guidePreset == nil, let documentation = original.documentation {
                     Section {
                         Link(destination: documentation) {
                             Label("Documentation", systemImage: "arrow.up.right.square")
@@ -1227,8 +1397,13 @@ private struct OCConnectionAddPage: View {
             .accessibilityIdentifier("opencode-mcp.name")
     }
 
+    private var addressLabel: String {
+        if draft.preset?.requiresAddress == true { return "Address" }
+        return draft.preset?.allowsHTTP == true ? "Address, starting with http:// or https://" : "Address, starting with https://"
+    }
+
     private var addressField: some View {
-        TextField("Address, starting with https://", text: $address, prompt: addressPrompt)
+        TextField(addressLabel, text: $address, prompt: addressPrompt)
             .autocorrectionDisabled()
             #if os(iOS)
             .textInputAutocapitalization(.never)
