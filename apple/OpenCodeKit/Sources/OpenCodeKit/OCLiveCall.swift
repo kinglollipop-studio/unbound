@@ -207,7 +207,15 @@ final class OCLiveCall {
     let workspace: OCWorkspace
     private(set) var place: Place
     var thread: OCThread { place.thread }
-    private(set) var phase: Phase = .loading
+    private(set) var phase: Phase = .loading {
+        didSet {
+            let was = oldValue == .live || oldValue == .reconnecting
+            let now = phase == .live || phase == .reconnecting
+            if was != now { onOngoingChanged?(now) }
+        }
+    }
+    /// Tells the server-update state when a call becomes active or stops being active. Never awaited.
+    @ObservationIgnored var onOngoingChanged: (@MainActor (Bool) -> Void)?
     private(set) var muted = false
     private(set) var began: Date?
     private(set) var transcript: OCLiveTranscript

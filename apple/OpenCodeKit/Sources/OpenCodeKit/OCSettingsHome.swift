@@ -727,9 +727,10 @@ struct OCSettingsHome: View {
         guard id == page.id else { return "" }
         if page == .usage, let usageRings { return usageRings.spoken() }
         if page == .server {
-            if workspace.isOnline { return String(localized: "\(app.server.name), Connected") }
-            if checkingServer { return String(localized: "\(app.server.name), Checking…") }
-            return String(localized: "\(app.server.name), Offline")
+            let update = workspace.serverUpdate.showsUpdateBadge ? String(localized: ", Update available") : ""
+            if workspace.isOnline { return String(localized: "\(app.server.name), Connected") + update }
+            if checkingServer { return String(localized: "\(app.server.name), Checking…") + update }
+            return String(localized: "\(app.server.name), Offline") + update
         }
         return value(page) ?? ""
     }
@@ -875,6 +876,16 @@ struct OCSettingsHome: View {
                     .accessibilityHidden(true)
             }
             .padding(.top, 11).padding(.bottom, 8)
+        } else if page == .server, workspace.serverUpdate.showsUpdateBadge {
+            HStack(spacing: 7) {
+                OCSettingsLine(title: title(page), icon: page.icon, value: value(page),
+                               dot: workspace.isOnline ? palette.ok : palette.warn, indicator: nil)
+                OCServerUpdateBadge().accessibilityHidden(true)
+                Image(systemName: "chevron.forward").font(.caption.weight(.semibold)).foregroundStyle(palette.faint)
+                    .accessibilityHidden(true)
+            }
+            .padding(.trailing, 16)
+            .accessibilityElement(children: .combine)
         } else {
             OCSettingsLine(title: title(page), icon: page.icon, value: value(page),
                            dot: page == .server ? (workspace.isOnline ? palette.ok : palette.warn) : nil)
@@ -1047,6 +1058,7 @@ struct OCSettingsHome: View {
                     Circle().fill(workspace.isOnline ? palette.ok : palette.warn).frame(width: 8, height: 8)
                 }
                 Text(verbatim: value).font(.callout).foregroundStyle(palette.muted)
+                if page == .server, workspace.serverUpdate.showsUpdateBadge { OCServerUpdateBadge() }
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) {

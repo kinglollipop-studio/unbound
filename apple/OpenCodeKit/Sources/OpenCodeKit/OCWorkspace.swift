@@ -16,6 +16,8 @@ final class OCWorkspace {
     let watch: OCWatch
     let replySpeech: OCReplySpeech
     let visitorChanges = OCVisitorChanges()
+    /// Managed server updates: checking, running and keeping a live call held while it runs.
+    let serverUpdate: OCServerUpdateController
     var showsFollowUps: Bool {
         didSet { UserDefaults.standard.set(showsFollowUps, forKey: "unbound.replyOffers." + profile) }
     }
@@ -708,10 +710,14 @@ final class OCWorkspace {
         case interrupted = "session.execution.interrupted", idle = "session.idle"
     }
 
-    init(api: OCAPI, profile: String, snapshot: OCLaunchSnapshot? = nil, voiceSettings: OCVoiceSettingsStore? = nil) {
+    init(api: OCAPI, profile: String, snapshot: OCLaunchSnapshot? = nil, voiceSettings: OCVoiceSettingsStore? = nil,
+         isLocalServer: Bool = false) {
         self.api = api
         self.profile = profile
         self.voiceSettings = voiceSettings
+        let updateClient = OCServerUpdateClient(api: api)
+        serverUpdate = OCServerUpdateController(api: api, serverKey: profile, isLocal: isLocalServer,
+                                                transport: updateClient, hasProductionKey: updateClient.hasKey)
         let catalogs = OCCatalogChanges()
         self.catalogs = catalogs
         taskModels = OCTaskModels(api: api, catalogs: catalogs)
@@ -734,6 +740,54 @@ final class OCWorkspace {
             guard let home = self?.home else { return [:] }
             return try await OCGitHub(command: OCServerCommand(api: api, directory: home)).pullRequests(asked)
         }
+        serverUpdate.resolveTitles = { [weak self] ids in
+            await self?.interruptedTitles(ids) ?? ids.map { _ in String(localized: "A conversation") }
+        }
+        serverUpdate.hasLiveCall = { [weak self] in self?.voice?.isOn == true }
+        serverUpdate.runningTasksFor = { [weak self] in self?.serverUpdateRunningTasks() ?? [] }
+    }
+
+    /// The chats and tasks that are working now, by name, for the update's waiting sheet.
+    private func serverUpdateRunningTasks() -> [OCServerUpdateTaskRow] {
+        var rows: [OCServerUpdateTaskRow] = []
+        var seen = Set<String>()
+        for id in active.sorted() where seen.insert(id).inserted {
+            if let task = taskDirectory?.tasks.first(where: { $0.id == id }) {
+                rows.append(OCServerUpdateTaskRow(id: id, title: task.title, detail: task.channel.sidebarTitle))
+            } else if let row = sessions.first(where: { $0.id == id }) {
+                rows.append(OCServerUpdateTaskRow(id: id, title: row.sidebarTitle, detail: sessionSubtitle(row)))
+            } else if let row = retainedThreads[id]?.session {
+                rows.append(OCServerUpdateTaskRow(id: id, title: row.sidebarTitle, detail: sessionSubtitle(row)))
+            } else {
+                rows.append(OCServerUpdateTaskRow(id: id, title: String(localized: "Running work"), detail: nil))
+            }
+        }
+        return rows
+    }
+
+    private func sessionSubtitle(_ row: OCSession) -> String? {
+        if let parent = row.parentID, let project = sessions.first(where: { $0.id == parent })?.sidebarTitle { return project }
+        if let directory = row.directory, !directory.isEmpty { return URL(fileURLWithPath: directory).lastPathComponent }
+        return nil
+    }
+
+    /// Titles for chats a finished update claimed it interrupted. Local rows first, then the native session read.
+    private func interruptedTitles(_ ids: [String]) async -> [String] {
+        var titles: [String] = []
+        for id in ids {
+            if let known = sessionTitle(for: id) { titles.append(known); continue }
+            if let row = try? await client.session(id) { titles.append(row.sidebarTitle); continue }
+            titles.append(String(localized: "A conversation"))
+        }
+        return titles
+    }
+
+    private func sessionTitle(for id: String) -> String? {
+        if let retained = retainedThreads[id]?.session.sidebarTitle { return retained }
+        if let row = sessions.first(where: { $0.id == id })?.sidebarTitle { return row }
+        if let task = taskDirectory?.tasks.first(where: { $0.id == id })?.title { return task }
+        if let channel = taskDirectory?.channels.first(where: { $0.id == id })?.sidebarTitle { return channel }
+        return nil
     }
 
     private func restore(_ snapshot: OCLaunchSnapshot) {
@@ -1046,6 +1100,7 @@ final class OCWorkspace {
             guard let self, let call, voice === call, call.issue == nil else { return }
             voice = nil
         }
+        call.onOngoingChanged = { [weak self] ongoing in self?.serverUpdate.setCallActive(ongoing) }
         voice = call
         // A dictation in any chat ends here and keeps its words, also one that hasn't reached the microphone yet.
         pruneDictations()
@@ -1568,6 +1623,7 @@ final class OCWorkspace {
                 if self.active != result { self.active = result }
                 if !self.isOnline {
                     self.isOnline = true
+                    self.serverUpdate.setOnline(true)
                 }
                 self.refreshRootUnread()
                 self.missed.remove(.activity)
@@ -1948,6 +2004,7 @@ final class OCWorkspace {
         spokenDraft = nil
         voice?.end()
         voice = nil
+        serverUpdate.deactivate()
         for thread in retainedThreads.values { thread.deactivate() }
         retainedThreads.removeAll()
         for slot in permissionSlots.values { slot.submission.invalidate() }
@@ -2004,6 +2061,7 @@ final class OCWorkspace {
         for chat in retainedThreads.values where chat.draftReadFailed { chat.retryOpeningDraft() }
         voice?.enterForeground()
         guard returning else { return }
+        serverUpdate.enterForeground()
         // A live voice stream stays open while other foreground events are discarded.
         mockupDeliveryRevision &+= 1
         for chat in [thread, shownOrigin].compactMap({ $0 }) { chat.messageDeletions.invalidate() }
@@ -2099,7 +2157,7 @@ final class OCWorkspace {
         if streamOwner != nil { streamReadReceiptEpoch = connectionEpoch }
         if isOnline { unsettledAtDisconnect = active.union(taskDecisionOwners) }
         requestOwners.removeAll()
-        if isOnline { isOnline = false }
+        if isOnline { isOnline = false; serverUpdate.setOnline(false) }
         #if os(macOS)
         chromeBridge.suspend()
         chromeRootBySession.removeAll()
