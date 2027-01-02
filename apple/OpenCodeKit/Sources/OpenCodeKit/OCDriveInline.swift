@@ -93,7 +93,7 @@ struct OCDriveOpen: Identifiable, Sendable {
     var driveURL: URL? {
         if let url { return url }
         if let url = info?.url { return url }
-        if let fileID { return URL(string: "https://drive.google.com/file/d/(fileID)/view") }
+        if let fileID { return URL(string: "https://drive.google.com/file/d/\(fileID)/view") }
         return nil
     }
 }
@@ -325,6 +325,7 @@ actor OCDriveCache {
         guard let root else { return }
         let fm = FileManager.default
         let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
+        let keySet = Set(keys)
         guard let folders = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: keys,
                                                         options: [.skipsHiddenFiles]) else { return }
         var entries: [(url: URL, size: Int64, date: Date)] = []
@@ -334,7 +335,7 @@ actor OCDriveCache {
             var size: Int64 = 0
             var newest = Date.distantPast
             for file in files {
-                guard let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true else { continue }
+                guard let values = try? file.resourceValues(forKeys: keySet), values.isRegularFile == true else { continue }
                 size += Int64(values.fileSize ?? 0)
                 if let date = values.contentModificationDate { newest = max(newest, date) }
             }

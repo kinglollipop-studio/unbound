@@ -216,7 +216,7 @@ struct OCFilePreview: View {
 
     private var folder: String? {
         switch source {
-        case .project(_, let directory, let filePath):
+        case .project(_, _, let filePath):
             let parent = (filePath as NSString).deletingLastPathComponent
             return parent.isEmpty ? nil : parent
         case .drive:
