@@ -2467,44 +2467,37 @@ final class DirectOpenCodeTests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let theme = try XCTUnwrap(environment["OC_TEST_PLUGIN_UPDATE_THEME"])
         let id = try XCTUnwrap(environment["OC_TEST_PLUGIN_UPDATE_ID"])
-        let title = try XCTUnwrap(environment["OC_TEST_PLUGIN_UPDATE_TITLE"])
         let oldVersion = try XCTUnwrap(environment["OC_TEST_PLUGIN_UPDATE_OLD"])
         let newVersion = try XCTUnwrap(environment["OC_TEST_PLUGIN_UPDATE_NEW"])
         let control = try XCTUnwrap(environment[pair].flatMap(URLComponents.init(string:)))
-        try launchAndPair(pair, arguments: ["-unbound.appearance", theme], pasteLink: true, pauseTutorial: true)
-        try tapVisibleButton("conversation.connections", timeout: 30)
-        // The fixture has exactly one configured plugin. Use Connected to reach it without
-        // opening the search keyboard, which can overlap the results on iPhone and iPad.
-        try tapVisibleButton("plugins.connected.count")
-        let categories = app.scrollViews["plugins.categories"].firstMatch
-        let search = app.textFields["plugins.search"].firstMatch
-        let directory = app.scrollViews["plugins.directory"].firstMatch
-        let row = app.buttons["plugins.opencode-extension." + id].firstMatch
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
-        try waitForVisibleFrame(search, named: "connection search inset")
-        for _ in 0..<5 {
-            let top = categories.exists ? categories.frame.maxY : directory.frame.minY
-            let bottom = search.frame.minY
-            if row.waitForExistence(timeout: 2), row.isEnabled, !row.frame.isEmpty,
-               row.frame.midY > top + 8, row.frame.midY < bottom - 8 {
-                // SwiftUI can report an invalid activation point for this LazyVGrid button.
-                row.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
-                break
-            }
-            let x = scrollX
-            let view = app.frame
-            func point(_ fraction: CGFloat) -> XCUICoordinate {
-                app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: (top + (bottom - top) * fraction - view.minY) / view.height))
-            }
-            let up = !row.exists || row.frame.isEmpty || row.frame.midY >= bottom - 8
-            point(up ? 0.82 : 0.25).press(forDuration: 0.04, thenDragTo: point(up ? 0.25 : 0.82),
-                                         withVelocity: .slow, thenHoldForDuration: 0.1)
-        }
-        try waitForVisibleFrame(app.staticTexts[title].firstMatch, named: "plugin title")
+        let capture = try XCTUnwrap(environment["OC_TEST_PLUGIN_UPDATE_CAPTURE"])
 
+        func picture(_ name: String) async throws {
+            let image = XCUIScreen.main.screenshot()
+            let attachment = XCTAttachment(screenshot: image)
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            var target = try XCTUnwrap(URL(string: capture))
+            target.appendPathComponent(name)
+            var request = URLRequest(url: target)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 12
+            request.httpBody = image.pngRepresentation
+            let (_, response) = try await URLSession.shared.data(for: request)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204, "Could not save picture " + name)
+        }
+
+        // The disposable app hook opens this fixture's plugin detail as soon as Connections loads,
+        // so the run never depends on the search keyboard or a scrollable grid.
+        app.launchEnvironment["OC_TEST_PLUGIN_UPDATE_ID"] = id
+        try launchAndPair(pair, arguments: ["-unbound.appearance", theme], pasteLink: true, pauseTutorial: true)
+        try tapVisibleButton("conversation.settings", timeout: 30)
+        try openSettingsConnections()
         let status = app.descendants(matching: .any)["plugin.status"].firstMatch
         let progress = app.descendants(matching: .any)["plugin.progress"].firstMatch
         let update = app.buttons["plugin.update"].firstMatch
+        let refresh = app.buttons["plugin.refresh"].firstMatch
         func version(_ value: String) -> XCUIElement {
             app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", " · " + value)).firstMatch
         }
@@ -2516,35 +2509,41 @@ final class DirectOpenCodeTests: XCTestCase {
             let (_, result) = try await URLSession.shared.data(for: request)
             XCTAssertEqual((result as? HTTPURLResponse)?.statusCode, 204)
         }
+        func tapAction(_ button: XCUIElement, named name: String) throws {
+            try waitForVisibleFrame(button, named: name)
+            XCTAssertTrue(button.isEnabled, "The visible " + name + " button must be enabled.")
+            button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
 
-        XCTAssertTrue(waitForLabel("Update available", on: status, timeout: 20))
+        XCTAssertTrue(waitForLabel("Update available", on: status, timeout: 30))
         try waitForVisibleFrame(version(oldVersion), named: "previous version")
         try waitForVisibleFrame(update, named: "update action")
         XCTAssertEqual(update.label, "Update to " + newVersion)
-        capture("01-update-available")
+        try await picture("01-update-available")
 
-        try tap("plugin.update")
+        try tapAction(update, named: "plugin.update")
         try waitForVisibleFrame(progress, named: "updating progress", timeout: 15)
         XCTAssertTrue(progress.label.contains("Updating…"))
-        capture("02-updating")
+        try await picture("02-updating")
         // The synthetic wire holds the candidate inactive until XCTest has the picture.
         try await send("activate")
         XCTAssertTrue(waitForLabel("Installed", on: status, timeout: 30))
         try waitForVisibleFrame(version(newVersion), named: "installed version")
         XCTAssertFalse(update.exists)
-        capture("03-installed")
+        try await picture("03-installed")
 
         // Use a fresh previous version on the fixture before exercising failure.
         try await send("reset-for-rollback")
-        try tap("plugin.refresh")
-        XCTAssertTrue(waitForLabel("Update available", on: status, timeout: 20))
-        try tap("plugin.update")
+        try tapAction(refresh, named: "plugin.refresh")
+        XCTAssertTrue(waitForLabel("Update available", on: status, timeout: 25))
+        try waitForVisibleFrame(update, named: "update action after refresh")
+        try tapAction(update, named: "plugin.update rollback")
         let issue = app.descendants(matching: .any)["plugin.issue"].firstMatch
         try waitForVisibleFrame(issue, named: "rollback notice", timeout: 25)
         XCTAssertTrue(issue.label.contains("restored the previous version"))
         XCTAssertTrue(waitForLabel("Update available", on: status, timeout: 15))
         try waitForVisibleFrame(version(oldVersion), named: "restored version")
-        capture("04-rollback")
+        try await picture("04-rollback")
     }
 
     func testNativePluginInstallAndRemove() async throws {

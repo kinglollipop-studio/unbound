@@ -7,6 +7,7 @@ on:
       - .github/workflows/connections-update-pictures.yml
       - .github/scripts/run_plugin_update_pictures.py
       - apple/UnboundApp/DirectUITests/DirectOpenCodeTests.swift
+      - apple/OpenCodeKit/Sources/OpenCodeKit/OCConnections.swift
 
 permissions:
   contents: read
@@ -26,19 +27,9 @@ env:
 
 jobs:
   pictures:
-    name: Connections Update (${{ matrix.kind }})
+    name: Connections Update pictures
     runs-on: xcode-27
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - kind: iPhone
-            prefix: iPhone
-            variants: iphone-light iphone-dark
-          - kind: iPad
-            prefix: iPad
-            variants: ipad-light
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -75,19 +66,7 @@ jobs:
           if resolved != expected:
               sys.exit("Resolved packages do not match the committed pins.")
           ' Package.resolved Unbound.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-      - name: Choose and boot an available simulator
-        env:
-          PREFIX: ${{ matrix.prefix }}
-        run: |
-          set -euo pipefail
-          UDID=$(python3 -I "$GITHUB_WORKSPACE/.github/scripts/select_simulator.py" "$PREFIX")
-          echo "$UDID" > "$RUNNER_TEMP/device-id"
-          xcrun simctl list runtimes
-          echo "Selected $PREFIX simulator: $UDID"
-          xcrun simctl boot "$UDID" || true
-          xcrun simctl bootstatus "$UDID" -b
       - name: Build simulator test products
-        id: build
         working-directory: apple/UnboundApp
         run: |
           set -euo pipefail
@@ -109,22 +88,34 @@ jobs:
             --output "$archive"
           printf '%s  %s\n' d9e33dc8611784f98bfdf290a43fa3cd08c6c3da81e241bea583fe09c728ce51 "$archive" | shasum -a 256 --check
           unzip -q "$archive" -d "$RUNNER_TEMP/stock-opencode"
-      - name: Capture native plugin update screenshots with a synthetic Unbound Quiet Alerts fixture
-        env:
-          VARIANTS: ${{ matrix.variants }}
+      - name: Capture native plugin update screenshots with a synthetic Quiet Alerts fixture
         run: |
-          set -euo pipefail
-          UDID=$(cat "$RUNNER_TEMP/device-id")
-          for variant in $VARIANTS; do
-            python3 -IB .github/scripts/run_plugin_update_pictures.py \
-              "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$UDID" \
-              "$RUNNER_TEMP/fixture-$variant" "$RUNNER_TEMP/plugin-update-pictures" "$variant" --plugin unbound.onscreen
+          set -uo pipefail
+          status=0
+          for selection in "iPhone:iphone-light iphone-dark" "iPad:ipad-light ipad-dark"; do
+            prefix="${selection%%:*}"
+            variants="${selection#*:}"
+            UDID=$(python3 -I "$GITHUB_WORKSPACE/.github/scripts/select_simulator.py" "$prefix")
+            echo "Selected $prefix simulator: $UDID"
+            xcrun simctl boot "$UDID" || true
+            xcrun simctl bootstatus "$UDID" -b
+            for variant in $variants; do
+              echo "::group::$variant"
+              python3 -IB .github/scripts/run_plugin_update_pictures.py \
+                "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$UDID" \
+                "$RUNNER_TEMP/fixture-$variant" "$RUNNER_TEMP/plugin-update-pictures" "$variant" \
+                --plugin unbound.onscreen || status=1
+              echo "::endgroup::"
+            done
           done
-      - name: Upload verified simulator pictures
+          exit "$status"
+      - name: Upload captured simulator pictures and logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: connections-update-fixture-${{ matrix.kind }}
-          path: ${{ runner.temp }}/plugin-update-pictures/*.png
-          retention-days: 7
-          if-no-files-found: error
+          name: connections-update-pictures
+          path: |
+            ${{ runner.temp }}/plugin-update-pictures/*.png
+            ${{ runner.temp }}/fixture-*/xctest.log
+          retention-days: 14
+          if-no-files-found: warn

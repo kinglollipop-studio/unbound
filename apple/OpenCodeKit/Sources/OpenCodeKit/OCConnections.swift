@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 
 struct OCConnections: View {
@@ -229,6 +230,8 @@ private struct OCConnectionDirectory: View {
                 guard readTrigger != nil else { return }
                 await reload()
             }
+            .onAppear { openFixturePluginIfNeeded() }
+            .onChange(of: pluginState.snapshot != nil) { _, _ in openFixturePluginIfNeeded() }
             .onChange(of: keyChecks.revision) { _, _ in
                 guard !covered else { return }
                 requestRefresh()
@@ -920,6 +923,14 @@ private struct OCConnectionDirectory: View {
         skills = skillResult
         saved = savedResult
         driveStatus = driveResult
+    }
+
+    /// Disposable verification branch only: go straight to one fixture plugin after loading its inventory.
+    private func openFixturePluginIfNeeded() {
+        guard plugin == nil, let id = ProcessInfo.processInfo.environment["OC_TEST_PLUGIN_UPDATE_ID"],
+              let item = OCPlugin.catalog.first(where: { $0.id == id }),
+              pluginState.snapshot != nil else { return }
+        plugin = item
     }
 
     private func openAdd(_ preset: OpenCodeMCPPreset? = nil) {

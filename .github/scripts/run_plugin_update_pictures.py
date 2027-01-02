@@ -217,6 +217,30 @@ def run_xctest(manifest, device, workspace, environment, invite):
     return result
 
 
+@contextmanager
+def capture_mailbox(output, variant):
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.0"
+        def log_message(self, *_):
+            pass
+        def do_POST(self):
+            name = self.path.rsplit("/", 1)[-1]
+            size = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(size)
+            if not name or any(c not in "abcdefghijklmnopqrstuvwxyz0123456789-" for c in name) or not body.startswith(b"\x89PNG\r\n\x1a\n"):
+                self.send_response(400); self.send_header("Content-Length", "0"); self.end_headers(); return
+            (output / f"{variant}-{name}.png").write_bytes(body)
+            self.send_response(204); self.send_header("Content-Length", "0"); self.end_headers()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server.server_port
+    finally:
+        server.shutdown()
+        thread.join()
+
+
 def export_screenshots(result, output, variant):
     raw = result.parent / "attachments"
     subprocess.run(["xcrun", "xcresulttool", "export", "attachments", "--path", str(result),
@@ -247,7 +271,7 @@ def main():
     parser.add_argument("device")
     parser.add_argument("workspace", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("variant", choices=("iphone-light", "iphone-dark", "ipad-light"))
+    parser.add_argument("variant", choices=("iphone-light", "iphone-dark", "ipad-light", "ipad-dark"))
     parser.add_argument("--plugin", default="cc-safety-net")
     args = parser.parse_args()
     os.umask(0o077)
@@ -257,22 +281,34 @@ def main():
                     "--time", "9:41"], check=True)
     binary = HARNESS["STOCK"]["checked_binary"](args.binary)
     item = next(item for item in json.loads(Path(CATALOG).read_text()) if item["id"] == args.plugin)
-    with HARNESS["stock_fixture"](binary, args.workspace.resolve()) as stock:
-        stock.session("Everything", primary=True, order=0)
-        with plugin_wire(stock, item) as (port, wire):
-            invite = stock.request("POST", "/api/pair")["code"]
-            environment = {
-                "OC_TEST_PLUGIN_UPDATE_PAIR": f"http://127.0.0.1:{port}/auth/connect/{invite}",
-                "OC_TEST_PLUGIN_UPDATE_THEME": "2" if theme == "dark" else "1",
-                "OC_TEST_PLUGIN_UPDATE_ID": item["id"],
-                "OC_TEST_PLUGIN_UPDATE_TITLE": item["title"],
-                "OC_TEST_PLUGIN_UPDATE_OLD": wire.previous["version"],
-                "OC_TEST_PLUGIN_UPDATE_NEW": item["version"],
-            }
-            result = run_xctest(args.manifest, args.device, args.workspace, environment, invite)
-            with wire.lock:
-                wire.verify()
-            export_screenshots(result, args.output, args.variant)
+    args.output.mkdir(parents=True, exist_ok=True)
+    with capture_mailbox(args.output, args.variant) as capture_port:
+        with HARNESS["stock_fixture"](binary, args.workspace.resolve()) as stock:
+            stock.session("Everything", primary=True, order=0)
+            with plugin_wire(stock, item) as (port, wire):
+                invite = stock.request("POST", "/api/pair")["code"]
+                environment = {
+                    "OC_TEST_PLUGIN_UPDATE_PAIR": f"http://127.0.0.1:{port}/auth/connect/{invite}",
+                    "OC_TEST_PLUGIN_UPDATE_CAPTURE": f"http://127.0.0.1:{capture_port}/capture",
+                    "OC_TEST_PLUGIN_UPDATE_THEME": "2" if theme == "dark" else "1",
+                    "OC_TEST_PLUGIN_UPDATE_ID": item["id"],
+                    "OC_TEST_PLUGIN_UPDATE_TITLE": item["title"],
+                    "OC_TEST_PLUGIN_UPDATE_OLD": wire.previous["version"],
+                    "OC_TEST_PLUGIN_UPDATE_NEW": item["version"],
+                }
+                try:
+                    run_xctest(args.manifest, args.device, args.workspace, environment, invite)
+                    with wire.lock:
+                        wire.verify()
+                except Exception:
+                    found = sorted(p.name for p in args.output.glob(args.variant + "-*.png"))
+                    print(f"Pictures saved before failure for {args.variant}: {found}", flush=True)
+                    raise
+    saved = [args.output / f"{args.variant}-{name}.png" for name in PICTURES]
+    missing = [p.name for p in saved if not p.is_file()]
+    if missing:
+        raise RuntimeError(f"Missing captured pictures for {args.variant}: {missing}")
+    print(f"Saved all four native simulator screenshots for {args.variant}.", flush=True)
 
 
 if __name__ == "__main__":
