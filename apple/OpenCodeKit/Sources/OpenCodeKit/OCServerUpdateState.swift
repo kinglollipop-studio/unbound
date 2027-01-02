@@ -325,6 +325,8 @@ final class OCServerUpdateController {
             markManual()
             return
         }
+        // Hold a live call as soon as the server can take updates, before the release check can wait on the network.
+        syncCallHold()
         switch read.phase ?? "idle" {
         case "checking", "waiting", "staging", "restarting":
             adoptBusy(read)
@@ -454,6 +456,7 @@ final class OCServerUpdateController {
         if updateTask == nil {
             updateTask = Task { [weak self] in
                 guard let self else { return }
+                let baseline = self.status
                 if self.release == nil {
                     let minimum = max(1, self.status?.keyGeneration ?? 1)
                     if let fetched = await self.loadRelease(minimumKeyGeneration: minimum), !Task.isCancelled {
@@ -461,7 +464,7 @@ final class OCServerUpdateController {
                         self.targetSequence = fetched.sequence
                     }
                 }
-                await self.followUpdate(startedByUs: false)
+                await self.followUpdate(startedByUs: false, baseline: baseline)
                 self.updateTask = nil
             }
         }
@@ -579,20 +582,22 @@ final class OCServerUpdateController {
         }
         activity = [:]
         runningTasks = []
+        // The last outcome from before this request. An unchanged copy of it is not this update's result.
+        let baseline = status
         phase = .requesting
-        let accepted = await requestAccepted()
+        let accepted = await requestAccepted(baseline: baseline)
         if Task.isCancelled || deactivated { return }
         guard accepted else {
             phase = .failed
             message = String(localized: "Unbound couldn’t confirm the server received the update request. Check Settings before trying again.")
             return
         }
-        await followUpdate(startedByUs: true)
+        await followUpdate(startedByUs: true, baseline: baseline)
     }
 
     /// Sends the fixed request with no version or command. If the connection drops before the
     /// answer, checks the server status before repeating; the server coalesces a repeated marker.
-    private func requestAccepted() async -> Bool {
+    private func requestAccepted(baseline: OCServerUpdateStatus?) async -> Bool {
         for _ in 0..<2 {
             if Task.isCancelled || deactivated { return false }
             do {
@@ -600,42 +605,66 @@ final class OCServerUpdateController {
                 if deactivated { return false }
                 if requested { return true }
                 // The server answered that it did not take the request. Look before deciding.
-                if let read = try? await transport.status(api: api), read.managed,
-                   let serverPhase = read.phase,
-                   ["checking", "waiting", "staging", "restarting", "installed", "rolled_back", "failed"].contains(serverPhase) {
+                if let read = try? await transport.status(api: api), read.managed, moved(read, from: baseline) {
                     status = read
                     return true
                 }
                 return false
             } catch {
                 if deactivated { return false }
-                if await statusMovedAfterLostRequest() { return true }
+                if await statusMovedAfterLostRequest(baseline: baseline) { return true }
             }
         }
         return false
     }
 
-    private func statusMovedAfterLostRequest() async -> Bool {
+    /// Whether a status shows a change since the baseline. A copied old outcome is not a change.
+    private func moved(_ read: OCServerUpdateStatus, from baseline: OCServerUpdateStatus?) -> Bool {
+        guard read.managed else { return false }
+        switch read.phase ?? "idle" {
+        case "checking", "waiting", "staging", "restarting":
+            return true
+        case "installed":
+            return reachedTarget(read)
+        case "rolled_back", "failed":
+            return !sameOutcome(read, as: baseline)
+        default:
+            return false
+        }
+    }
+
+    /// An installed status counts only once it carries the release sequence being installed.
+    private func reachedTarget(_ read: OCServerUpdateStatus) -> Bool {
+        guard let target = release?.sequence ?? targetSequence else { return true }
+        return (read.sequence ?? 0) >= target
+    }
+
+    /// Whether the read is the same old terminal status captured before this request.
+    private func sameOutcome(_ read: OCServerUpdateStatus, as baseline: OCServerUpdateStatus?) -> Bool {
+        guard let baseline, let phase = baseline.phase, ["installed", "rolled_back", "failed"].contains(phase) else { return false }
+        return read.phase == baseline.phase && read.message == baseline.message && read.sequence == baseline.sequence
+    }
+
+    private func statusMovedAfterLostRequest(baseline: OCServerUpdateStatus?) async -> Bool {
         let deadline = ContinuousClock.now + timing.ambiguousWait
         while ContinuousClock.now < deadline, !Task.isCancelled, !deactivated {
-            if let read = try? await transport.status(api: api), read.managed, let serverPhase = read.phase {
+            if let read = try? await transport.status(api: api), moved(read, from: baseline) {
                 status = read
-                if ["checking", "waiting", "staging", "restarting", "installed", "rolled_back", "failed"].contains(serverPhase) {
-                    if serverPhase == "checking" { phase = .requesting }
-                    return true
-                }
+                if read.phase == "checking" { phase = .requesting }
+                return true
             }
             do { try await Task.sleep(for: timing.poll) } catch { return false }
         }
         return false
     }
 
-    private func followUpdate(startedByUs: Bool) async {
+    private func followUpdate(startedByUs: Bool, baseline: OCServerUpdateStatus?) async {
         let began = ContinuousClock.now
         var droppedAt: ContinuousClock.Instant?
         var failures = 0
         var sawStarted = false
         var idleSince: ContinuousClock.Instant?
+        let baselineIsOutcome = baseline.map { ["installed", "rolled_back", "failed"].contains($0.phase ?? "") } ?? false
         while !Task.isCancelled, !deactivated {
             do {
                 let read = try await transport.status(api: api)
@@ -673,23 +702,23 @@ final class OCServerUpdateController {
                         sawStarted = true
                         idleSince = nil
                         phase = .restarting
-                    case "installed":
+                    case "installed" where reachedTarget(read):
                         await finishInstalled(read)
                         return
-                    case "rolled_back":
+                    case "rolled_back" where sawStarted || !sameOutcome(read, as: baseline):
                         phase = .rolledBack
                         message = Self.outcomeMessage(read)
                         activity = [:]
                         runningTasks = []
                         return
-                    case "failed":
+                    case "failed" where sawStarted || !sameOutcome(read, as: baseline):
                         phase = .failed
                         message = Self.outcomeMessage(read)
                         activity = [:]
                         runningTasks = []
                         return
                     default:
-                        // idle (or something unknown after an update): only a finished/canceled update.
+                        // Idle, or an installed/failed/rolled-back status left over from before this request.
                         if sawStarted || !startedByUs {
                             resolveIdleAfterUpdate(read)
                             return
@@ -697,7 +726,15 @@ final class OCServerUpdateController {
                         // The server may not have picked up the request yet.
                         if idleSince == nil { idleSince = .now }
                         if let idleSince, ContinuousClock.now - idleSince >= timing.idleGrace {
-                            resolveIdleAfterUpdate(read)
+                            if baselineIsOutcome {
+                                // Still showing the old outcome: say it could not be confirmed, never that it succeeded.
+                                phase = .failed
+                                message = String(localized: "Unbound couldn’t confirm the server started the update. Check Settings before trying again.")
+                                activity = [:]
+                                runningTasks = []
+                            } else {
+                                resolveIdleAfterUpdate(read)
+                            }
                             return
                         }
                     }

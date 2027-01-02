@@ -1100,7 +1100,8 @@ final class OCWorkspace {
             guard let self, let call, voice === call, call.issue == nil else { return }
             voice = nil
         }
-        call.onOngoingChanged = { [weak self] ongoing in self?.serverUpdate.setCallActive(ongoing) }
+        call.onHoldChanged = { [weak self] active in self?.serverUpdate.setCallActive(active) }
+        serverUpdate.setCallActive(call.hasMicrophone)
         voice = call
         // A dictation in any chat ends here and keeps its words, also one that hasn't reached the microphone yet.
         pruneDictations()

@@ -169,7 +169,6 @@ struct OCServerView: View {
                                                       icon: row.icon, action: row.opensUpdate ? { update.review(from: .servers) }
                                                         : row.retriesCheck ? { update.refreshSoon() } : nil)
                                 .duetCard(cornerRadius: 18)
-                                .accessibilityIdentifier("servers.update")
                         }
                     }
                 }

@@ -83,18 +83,15 @@ private struct OCServerForm: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("settings.server.list")
+                if let row = update.settingsRow {
+                    OCServerUpdateSettingsRow(title: row.title, detail: row.detail, version: row.version, icon: row.icon,
+                                              action: row.opensUpdate ? { update.review(from: .server) }
+                                                : row.retriesCheck ? { update.refreshSoon() } : nil)
+                }
                 if !server.local {
                     Button { pairing = true } label: { OCSettingsLine(title: String(localized: "Pair another device")) }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("settings.server.pair")
-                }
-            }
-            if let row = update.settingsRow {
-                OCSettingsGroup(String(localized: "Server updates")) {
-                    OCServerUpdateSettingsRow(title: row.title, detail: row.detail, version: row.version, icon: row.icon,
-                                              action: row.opensUpdate ? { update.review(from: .server) }
-                                                : row.retriesCheck ? { update.refreshSoon() } : nil)
-                        .accessibilityIdentifier("settings.server.update")
                 }
             }
             OCSettingsGroup {
