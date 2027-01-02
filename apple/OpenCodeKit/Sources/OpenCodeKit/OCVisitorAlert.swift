@@ -236,13 +236,14 @@ extension OpenCodeApplication {
         uncoverChat(in: room)
         widgetChatRequest = .init(focus: nil)
         tab = .chat
+        // The notification tap was counted on receipt, not when its artifact arrives.
         switch found.content {
         case .notice(let notice):
             showVisitorNotice(notice, in: room)
         case .artifact(let artifact):
-            open(.artifact(keptVisitorArtifact(artifact, in: workspace)), publication: found.publication, room: room)
+            open(.artifact(keptVisitorArtifact(artifact, in: workspace)), publication: found.publication, room: room, choosing: false)
         case .comment(let artifact, let focus):
-            open(.artifact(keptVisitorArtifact(artifact, in: workspace)), publication: found.publication, room: room)
+            open(.artifact(keptVisitorArtifact(artifact, in: workspace)), publication: found.publication, room: room, choosing: false)
             visitorFocus = focus
             visitorScope = focus.scope
         }

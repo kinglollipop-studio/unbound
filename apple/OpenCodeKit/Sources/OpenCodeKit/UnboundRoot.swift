@@ -576,8 +576,8 @@ public final class OpenCodeApplication {
     }
 
     /// Every artifact opens here: from a chat, a link, a task or the Artifacts page.
-    func open(_ item: OCOpened, publication: OCValue? = nil, room: OCWindowRoom? = nil) {
-        voiceShortcutLaunch.userNavigated()
+    func open(_ item: OCOpened, publication: OCValue? = nil, room: OCWindowRoom? = nil, choosing: Bool = true) {
+        if choosing { voiceShortcutLaunch.userNavigated() }
         cancelArtifactReturn()
         visitorFocus = nil
         visitorScope = nil

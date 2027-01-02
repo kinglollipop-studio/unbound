@@ -30,7 +30,7 @@ private func message(_ namespace: OCVisitorScope.Namespace?, push: String = "1",
 
 /// An app on one chat, paired with a fixture server that answers for one alert.
 @MainActor private struct Tap {
-    let app = OpenCodeApplication()
+    let app = OpenCodeApplication(server: OCServerSelection(), voiceShortcutLaunch: .init())
     let workspace: OCWorkspace
     let host: String
 
@@ -109,6 +109,25 @@ func aTappedAlertOpensItsExactCommentInsideTheVerifiedMainChat(namespace: OCVisi
 
     tap.app.closeArtifact()
     #expect(tap.workspace.activeID == "ses_main" && tap.app.tab == .chat && tap.app.artifact == nil)
+}
+
+@Test(arguments: ["verified", "deleted-no-comment"]) @MainActor
+func anOlderVisitorAlertDoesNotCancelANewerVoiceTap(mode: String) async throws {
+    let tap = try Tap(mode)
+    defer { tap.finish() }
+
+    // A notification tap is counted when received. Its lookup can wait for the server.
+    tap.app.voiceShortcutLaunch.userNavigated()
+    tap.app.voiceShortcutLaunch.submit(profile: tap.workspace.profile)
+    let voiceTap = try #require(tap.app.voiceShortcutLaunch.pending)
+
+    #expect(try await tap.open())
+
+    #expect(tap.artifact?.source == .published("art_local"))
+    #expect(tap.app.voiceShortcutLaunch.pending == voiceTap)
+
+    tap.showArtifact()
+    #expect(tap.app.voiceShortcutLaunch.pending == nil)
 }
 
 @Test(arguments: [publicKind, namedKind]) @MainActor
