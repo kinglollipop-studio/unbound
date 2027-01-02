@@ -144,6 +144,38 @@ extension View {
     }
 }
 
+extension View {
+    @ViewBuilder func ocArtifactGrowSource(_ id: String, visible: Bool = true) -> some View {
+        #if os(iOS)
+        modifier(OCArtifactGrowSource(id: id, visible: visible))
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(iOS)
+extension EnvironmentValues {
+    @Entry var ocArtifactGrowFrames: OCRowFrames?
+}
+
+private struct OCArtifactGrowSource: ViewModifier {
+    let id: String
+    let visible: Bool
+    @Environment(\.ocArtifactGrowFrames) private var frames
+
+    func body(content: Content) -> some View {
+        content.background {
+            // Take a frame only at presentation, not on every scroll tick.
+            if visible, let frames {
+                Color.clear.ocGrows(id, in: frames).id(id)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+    }
+}
+#endif
+
 private struct OCFrameNote: View {
     let keep: (UUID, @escaping () -> CGRect, @escaping (((CGRect) -> Void)?) -> Void) -> Void
     let forget: (UUID) -> Void
@@ -232,8 +264,7 @@ struct OCGrowTransition: Transition {
 extension OCGrowTransition.Place {
     /// Nil when the row isn't fully inside the page's area.
     init?(row: CGRect, page: CGRect) {
-        guard page.width > 0, page.height > 0, row.width > 0, row.height > 0,
-              row.minY >= page.minY, row.maxY <= page.maxY else { return nil }
+        guard !page.isEmpty, !row.isEmpty, page.contains(row) else { return nil }
         let scale = row.width / page.width
         self.init(scale: scale, offset: .init(width: row.minX - page.minX, height: row.minY - page.minY),
                   height: min(page.height, row.height / scale), page: page.size)

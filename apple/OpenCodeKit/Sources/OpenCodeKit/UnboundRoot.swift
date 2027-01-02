@@ -1433,6 +1433,19 @@ private struct OCDrawerShift: ViewModifier {
 }
 
 #if os(iOS)
+@Observable @MainActor private final class OCArtifactPull {
+    var distance: CGFloat = 0
+}
+
+private struct OCArtifactPullOffset: ViewModifier {
+    let pull: OCArtifactPull
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        content.offset(x: active ? pull.distance : 0)
+    }
+}
+
 /// Pulls the sidebar out from the leading edge, and pushes it back from anywhere. A SwiftUI drag leaves the button
 /// under the finger pressed, so lifting the finger would also open that row or picture. This one takes the touch away
 /// from it once the swipe begins.
@@ -1560,6 +1573,9 @@ struct OCWorkbench: View {
     @Environment(\.dynamicTypeSize) private var size
     #if os(iOS)
     @Environment(\.verticalSizeClass) private var verticalSize
+    @State private var artifactFrames = OCRowFrames()
+    @State private var artifactPull = OCArtifactPull()
+    @State private var swipingArtifact = false
     private var compactHeight: Bool { verticalSize == .compact }
     #else
     private let compactHeight = false
@@ -1714,6 +1730,9 @@ struct OCWorkbench: View {
                 }
                 .environment(\.ocCovered, artifactFills || (drawer || pulling) && !fitsSidebar)
                 .environment(\.ocUnderArtifact, artifactFills)
+                #if os(iOS)
+                .ocGrowArea(artifactFrames)
+                #endif
                 .ocCoversQuestionEditors(app.sheet != nil || (openPane != nil && app.paneExpanded && app.paneThread != nil))
                 .accessibilityHidden(artifactFills)
                 .allowsHitTesting(!artifactFills)
@@ -1742,13 +1761,16 @@ struct OCWorkbench: View {
                             .accessibilityAddTraits(artifactFills ? .isModal : [])
                             .accessibilityAction(.escape) { if artifactFills { app.leaveArtifact() } }
                             #if os(iOS)
+                            .modifier(OCArtifactPullOffset(pull: artifactPull, active: compactArtifact && !reduceMotion))
                             .onAppear {
                                 if compactArtifact, UIAccessibility.isVoiceOverRunning {
                                     UIAccessibility.post(notification: .screenChanged, argument: nil)
                                 }
                             }
-                            #endif
+                            .transition(artifactTransition(artifact, compact: compactArtifact))
+                            #else
                             .transition(.move(edge: .trailing))
+                            #endif
                     }
                 }
                 .animation(animation, value: app.pane)
@@ -1757,7 +1779,14 @@ struct OCWorkbench: View {
                 .animation(animation, value: app.artifactExpanded)
                 .animation(animation, value: taskBeside)
                 #if os(iOS)
-                .onChange(of: compactArtifact, initial: true) { _, compact in app.artifactCoversPhone = compact }
+                .onChange(of: compactArtifact, initial: true) { _, compact in
+                    app.artifactCoversPhone = compact
+                    if !compact {
+                        artifactPull.distance = 0
+                        swipingArtifact = false
+                    }
+                }
+                .environment(\.ocArtifactGrowFrames, artifactFrames)
                 #endif
                 .onChange(of: paneRoom, initial: true) { _, room in app.hasPaneRoom = room }
                 .onChange(of: sideRoom, initial: true) { _, room in app.hasSideRoom = room }
@@ -1821,7 +1850,13 @@ struct OCWorkbench: View {
             .gesture(OCDrawerSwipe(isOpen: drawer && !compactArtifact) {
                 compactArtifact || !canShowSidebarBeside && (drawer || opensSidebar)
             } moved: { distance in
-                guard !compactArtifact else { return }
+                if compactArtifact {
+                    if !reduceMotion {
+                        swipingArtifact = true
+                        artifactPull.distance = max(0, min(geo.size.width, distance))
+                    }
+                    return
+                }
                 if !pulling {
                     editorFocused = false
                     typesBeside = false
@@ -1833,7 +1868,12 @@ struct OCWorkbench: View {
                 signalDrawerOpen(when: progress > OCDrawerPull.commitProgress)
             } ended: { going in
                 if compactArtifact {
-                    if let going, going > drawerWidth * OCDrawerPull.commitProgress { app.leaveArtifact() }
+                    if let going, going > drawerWidth * OCDrawerPull.commitProgress {
+                        app.leaveArtifact()
+                    } else if swipingArtifact {
+                        withAnimation(animation) { artifactPull.distance = 0 }
+                        swipingArtifact = false
+                    }
                     return
                 }
                 guard pulling else { return }
@@ -1947,6 +1987,18 @@ struct OCWorkbench: View {
     }
 
     /// Only the panel beside the chat is remembered as hidden, not the page in its place.
+    #if os(iOS)
+    private func artifactTransition(_ item: OCOpened, compact: Bool) -> AnyTransition {
+        guard compact else { return .move(edge: .trailing) }
+        guard !reduceMotion else { return .identity }
+        // A back swipe follows the finger; a button can return to the card.
+        // Links and other entries without a visible source keep the normal slide.
+        guard !swipingArtifact, case .artifact = item else { return .move(edge: .trailing) }
+        let place = artifactFrames.place(of: item.id)
+        return place.fades ? AnyTransition(OCGrowTransition(place: place)) : .move(edge: .trailing)
+    }
+    #endif
+
     private func closeTasks(split: Bool) {
         if tablet && split && app.widgetActivityVisit == nil { showsTasks = false }
         // Beside the chat, a task's own chat stays. The list in its place takes the task with it.
