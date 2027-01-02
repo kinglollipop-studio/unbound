@@ -2055,11 +2055,11 @@ struct OCWorkbench: View {
             }
             .onChange(of:workspace.activeID) { previous, current in
                 app.forgetTaskReturn(ifNot: current)
+                app.paneFollowsChat()
                 // Restoring a task selects its conversation and opens the artifact together.
                 if app.artifactBelongs(to: workspace.activeID) { return }
                 if app.artifact != nil { app.closeArtifact() }
                 else if previous != nil { app.cancelArtifactReturn() }
-                app.paneFollowsChat()
                 workspace.proposals.close()
                 drawer = false
                 editorFocused = false

@@ -775,7 +775,8 @@ struct OCWorkspaceIncomingTests {
     #endif
 
     #if os(macOS)
-    @Test func sharedChatSelectionKeepsThePaneAndFollowsTheNewChat() async throws {
+    @Test(arguments: [false, true])
+    func sharedChatSelectionKeepsThePaneAndFollowsTheNewChat(opensDrawing: Bool) async throws {
         let (workspace, original, profile) = try await readyWorkspace(.init())
         let app = OpenCodeApplication()
         app.workspace = workspace
@@ -815,10 +816,13 @@ struct OCWorkspaceIncomingTests {
 
         let next = try OCSession(raw: ["id": "ses_next", "title": "Next", "location": ["directory": "/fixture/next"]])
         workspace.select(next)
+        let drawing = OCOpened.drawing(.init(source: "<svg viewBox='0 0 40 40'></svg>", runs: false))
+        if opensDrawing { app.open(drawing) }
 
         try await eventually("the open pane follows the new chat without closing") {
             app.pane == .connections && app.paneThread?.id == next.id
         }
+        if opensDrawing { #expect(app.artifact == drawing && app.shownPane == nil) }
     }
 
     @Test func closingTheSecondWindowDoesNotInterruptTheFirstWindowsStream() async throws {
