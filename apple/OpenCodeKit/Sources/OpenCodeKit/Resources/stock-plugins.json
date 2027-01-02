@@ -380,14 +380,14 @@
   },
   {
     "id": "opencode-mem",
-    "pin": "3.2.0",
+    "pin": "3.3.2",
     "title": "OpenCode Mem",
     "summary": "Save and retrieve context across sessions on the server.",
     "notice": "Stores memory on the host. Local embeddings download a model on first use.",
     "logo": null,
-    "target": "opencode-mem@3.2.0",
-    "source": "https://www.npmjs.com/package/opencode-mem/v/3.2.0",
-    "version": "3.2.0",
+    "target": "opencode-mem@3.3.2",
+    "source": "https://www.npmjs.com/package/opencode-mem/v/3.3.2",
+    "version": "3.3.2",
     "publisher": "Community"
   },
   {
