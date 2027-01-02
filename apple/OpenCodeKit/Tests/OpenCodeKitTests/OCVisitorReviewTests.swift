@@ -112,6 +112,27 @@ struct OCVisitorReviewTests {
         #expect(review.selectionNote == "Keep this on the selection")
     }
 
+    @Test @MainActor func reopeningAnArtifactDoesNotReuseTheClosedVisitorInbox() throws {
+        let app = OpenCodeApplication()
+        let workspace = try OCWorkspace(api: OCAPI(baseURL: URL(string: "http://127.0.0.1:1")!, token: "fixture"),
+                                        profile: "visitor-reopen-\(UUID())")
+        defer { workspace.deactivate() }
+        let item = try #require(OCArtifactItem(published: ["id": "art_local", "entry": "index.html", "title": "Page"],
+                                              workspace: nil))
+        app.workspace = workspace
+        app.open(.artifact(item))
+        let previous = app.visitorReviewSession(for: workspace, item: item)
+        previous.showing = true
+        previous.review.open("old", done: false)
+        app.closeArtifact()
+
+        app.open(.artifact(item))
+        let reopened = app.visitorReviewSession(for: workspace, item: item)
+        #expect(!reopened.showing)
+        #expect(reopened.review.detail == nil)
+        #expect(reopened.inbox !== previous.inbox && reopened.namedInbox !== previous.namedInbox)
+    }
+
     @Test @MainActor func visitorDraftSelectionAndPlaceSurvivePresentationSwap() throws {
         let app = OpenCodeApplication()
         let workspace = try OCWorkspace(api: OCAPI(baseURL: URL(string: "http://127.0.0.1:1")!, token: "fixture"),
