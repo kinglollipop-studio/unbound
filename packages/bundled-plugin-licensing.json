@@ -78,8 +78,8 @@
       "license": "AGPL-3.0-only",
       "approval": "approved",
       "imports": "settled",
-      "reviewedArchiveSHA256": "02f358a6c52bee3736a495b89a8800742cf65ddb264ed11604badbe5a94c5375",
-      "bundleSHA256": "02f358a6c52bee3736a495b89a8800742cf65ddb264ed11604badbe5a94c5375"
+      "reviewedArchiveSHA256": "b1caa68ed283624bf45a1a25cf1cb584a15e4fe6266091055727e93f56abc77c",
+      "bundleSHA256": "b1caa68ed283624bf45a1a25cf1cb584a15e4fe6266091055727e93f56abc77c"
     }
   }
 }
