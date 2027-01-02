@@ -9,7 +9,14 @@
     "pin": "0.3.11",
     "publisher": "Unbound",
     "notice": "Installs the included package on your server. It adds the Make Artifacts skill, records local revisions, and supports version-specific mockup reviews on OpenCode 2.6.7. Models can also draw in replies and animate videos.",
-    "bundleSHA256": "f5b88b0f07b4f17f82c651a35c51185934ccf45aaf9960541c31097d670f97ce"
+    "bundleSHA256": "f5b88b0f07b4f17f82c651a35c51185934ccf45aaf9960541c31097d670f97ce",
+    "previousVersions": [
+      {
+        "target": "private-packages/0.3.10-32abcdf105cb1906a3b4ecca0373b326e2d7b79635aaa574fa4a3b61bb7f09ed/unbound-opencode-artifacts-0.3.10.tgz",
+        "pin": "0.3.10",
+        "version": "0.3.10"
+      }
+    ]
   },
   {
     "id": "unbound.coordinator",
@@ -33,7 +40,14 @@
     "pin": "0.7.15",
     "publisher": "Unbound",
     "notice": "Adds project check-ins to Tasks. Automatic checks use OpenCode schedules you create. Summaries and tasks can use paid models. A dedicated text inbox is off until you set it up.",
-    "bundleSHA256": "f9e316dff7487eedce7d2172f493e90b658d7d91dc30f26971e1a1ec54d2a75c"
+    "bundleSHA256": "f9e316dff7487eedce7d2172f493e90b658d7d91dc30f26971e1a1ec54d2a75c",
+    "previousVersions": [
+      {
+        "target": "private-packages/0.7.10-23bdc51520c0c212c22016eb8b514258ecb48d252bd24cad98d23063c996692e/unbound-opencode-proactive-0.7.10.tgz",
+        "pin": "0.7.10",
+        "version": "0.7.10"
+      }
+    ]
   },
   {
     "id": "unbound.fallback",
@@ -45,7 +59,19 @@
     "pin": "0.2.22",
     "publisher": "Unbound",
     "notice": "Changes models only after you choose a fallback. The fallback model can cost money or run at another provider.",
-    "bundleSHA256": "73546e3987517ca1b1fea398fc14e7b6d6a70f6842eb70c8367b8b20a7a8dd17"
+    "bundleSHA256": "73546e3987517ca1b1fea398fc14e7b6d6a70f6842eb70c8367b8b20a7a8dd17",
+    "previousVersions": [
+      {
+        "target": "private-packages/0.2.16-6c2f88f5125831ad36d33ebcf9ceb1a0def1769307748cc0cee1fed8ffa54eb2/unbound-opencode-fallback-0.2.16.tgz",
+        "pin": "0.2.16",
+        "version": "0.2.16"
+      },
+      {
+        "target": "private-packages/0.2.15-326f5b28c2f081c0e4a34c03c1033bc3c95b44fb42f8b5313eb912d1b6966b66/unbound-opencode-fallback-0.2.15.tgz",
+        "pin": "0.2.15",
+        "version": "0.2.15"
+      }
+    ]
   },
   {
     "id": "unbound.limits",
@@ -57,7 +83,19 @@
     "pin": "0.2.7",
     "publisher": "Unbound",
     "notice": "Reads plan usage from services you signed in to. It never changes a model, a request or a reply.",
-    "bundleSHA256": "4924794a1803c33007a88896f58f9b9991ca7c74caf40787ff27e0302afeba79"
+    "bundleSHA256": "4924794a1803c33007a88896f58f9b9991ca7c74caf40787ff27e0302afeba79",
+    "previousVersions": [
+      {
+        "target": "private-packages/0.2.4-3bd06b1d3b3aa8d6fb3248a68e682ced5c8e016e25751c103b3338b58454ff33/unbound-opencode-limits-0.2.4.tgz",
+        "pin": "0.2.4",
+        "version": "0.2.4"
+      },
+      {
+        "target": "private-packages/0.2.3-6dcc33859b600362defef8c0f16183351f10e76829bc922f1c1673b72ad15d88/unbound-opencode-limits-0.2.3.tgz",
+        "pin": "0.2.3",
+        "version": "0.2.3"
+      }
+    ]
   },
   {
     "id": "unbound.onscreen",
@@ -69,7 +107,19 @@
     "pin": "0.2.31",
     "publisher": "Unbound",
     "notice": "Holds back only alerts for a conversation that is open on one of your devices. Other conversations alert as usual.",
-    "bundleSHA256": "ae6ea78a3a7be141385fda774fda71990a8ef36d74abf5cd2b123f2013c69998"
+    "bundleSHA256": "ae6ea78a3a7be141385fda774fda71990a8ef36d74abf5cd2b123f2013c69998",
+    "previousVersions": [
+      {
+        "target": "private-packages/0.2.30-009629f66626e2b9724b697033c593da44036407849ddc31f13479513563d89c/unbound-opencode-onscreen-0.2.30.tgz",
+        "pin": "0.2.30",
+        "version": "0.2.30"
+      },
+      {
+        "target": "private-packages/0.2.29-c284e407c7f625cae03ebdad207e2d797e92a022fdf43ce2d5c2407b43dc0d17/unbound-opencode-onscreen-0.2.29.tgz",
+        "pin": "0.2.29",
+        "version": "0.2.29"
+      }
+    ]
   },
   {
     "id": "unbound.nanolize",
@@ -149,7 +199,14 @@
     "pin": "40607c9cdda25818ade4380d7cc0dd057e950265",
     "whatsNew": "New: quality skills now point to the official AI, Xcode and Expo skills and explain Expo Router layouts more clearly.",
     "publisher": "Community",
-    "target": "github:tartinerlabs/skills#40607c9cdda25818ade4380d7cc0dd057e950265::path:plugins/quality"
+    "target": "github:tartinerlabs/skills#40607c9cdda25818ade4380d7cc0dd057e950265::path:plugins/quality",
+    "previousVersions": [
+      {
+        "target": "github:tartinerlabs/skills#727b66921bd6653304dcaf3d3e0d3b84cb6bdc52::path:plugins/quality",
+        "pin": "727b66921bd6653304dcaf3d3e0d3b84cb6bdc52",
+        "version": "2.30.0"
+      }
+    ]
   },
   {
     "id": "tartinerlabs.tooling",
@@ -172,7 +229,14 @@
     "pin": "40607c9cdda25818ade4380d7cc0dd057e950265",
     "whatsNew": "New: updated to the Tartiner Labs 2.34.0 release; the Business skills are unchanged.",
     "publisher": "Community",
-    "target": "github:tartinerlabs/skills#40607c9cdda25818ade4380d7cc0dd057e950265::path:plugins/business"
+    "target": "github:tartinerlabs/skills#40607c9cdda25818ade4380d7cc0dd057e950265::path:plugins/business",
+    "previousVersions": [
+      {
+        "target": "github:tartinerlabs/skills#727b66921bd6653304dcaf3d3e0d3b84cb6bdc52::path:plugins/business",
+        "pin": "727b66921bd6653304dcaf3d3e0d3b84cb6bdc52",
+        "version": "2.30.0"
+      }
+    ]
   },
   {
     "id": "nax-spec-kit",
@@ -184,7 +248,14 @@
     "pin": "e4636770fd3371945b0bb39114f2c3fc4fa3d510",
     "whatsNew": "New: a local spec-to-PRD compiler turns a reviewed spec into a plan and carries each design section to the stories it applies to.",
     "publisher": "Community",
-    "target": "nax-spec-kit@git+https://github.com/nathapp-io/nax-spec-kit-skills.git#e4636770fd3371945b0bb39114f2c3fc4fa3d510"
+    "target": "nax-spec-kit@git+https://github.com/nathapp-io/nax-spec-kit-skills.git#e4636770fd3371945b0bb39114f2c3fc4fa3d510",
+    "previousVersions": [
+      {
+        "target": "nax-spec-kit@git+https://github.com/nathapp-io/nax-spec-kit-skills.git#a61788fd2c693a15509b8076c298a848033889d3",
+        "pin": "a61788fd2c693a15509b8076c298a848033889d3",
+        "version": "0.4.17"
+      }
+    ]
   },
   {
     "id": "monkey-skills-deconstruct-toolkit",
@@ -332,7 +403,14 @@
     "target": "github:anomalyco/opencode#0bca64a044e2313bc4120aabb9b7eef995dcee1c::path:packages/plugins/figma",
     "source": "https://github.com/anomalyco/opencode/tree/0bca64a044e2313bc4120aabb9b7eef995dcee1c/packages/plugins/figma",
     "version": "2.7.0",
-    "publisher": "OpenCode"
+    "publisher": "OpenCode",
+    "previousVersions": [
+      {
+        "target": "github:anomalyco/opencode#bd15a6c20e7fc1af357e209f5627f184e644c40c::path:packages/plugins/figma",
+        "pin": "bd15a6c20e7fc1af357e209f5627f184e644c40c",
+        "version": "2.6.6"
+      }
+    ]
   },
   {
     "id": "ponytail",
@@ -417,7 +495,14 @@
     "target": "github:anomalyco/opencode#0bca64a044e2313bc4120aabb9b7eef995dcee1c::path:packages/plugins/s3-artifacts",
     "source": "https://github.com/anomalyco/opencode/tree/0bca64a044e2313bc4120aabb9b7eef995dcee1c/packages/plugins/s3-artifacts",
     "version": "2.7.0",
-    "publisher": "OpenCode"
+    "publisher": "OpenCode",
+    "previousVersions": [
+      {
+        "target": "github:anomalyco/opencode#bd15a6c20e7fc1af357e209f5627f184e644c40c::path:packages/plugins/s3-artifacts",
+        "pin": "bd15a6c20e7fc1af357e209f5627f184e644c40c",
+        "version": "2.6.6"
+      }
+    ]
   },
   {
     "id": "opencode.cloudflare-artifacts",
@@ -430,7 +515,14 @@
     "target": "github:anomalyco/opencode#0bca64a044e2313bc4120aabb9b7eef995dcee1c::path:packages/plugins/cloudflare-artifacts",
     "source": "https://github.com/anomalyco/opencode/tree/0bca64a044e2313bc4120aabb9b7eef995dcee1c/packages/plugins/cloudflare-artifacts",
     "version": "2.7.0",
-    "publisher": "OpenCode"
+    "publisher": "OpenCode",
+    "previousVersions": [
+      {
+        "target": "github:anomalyco/opencode#bd15a6c20e7fc1af357e209f5627f184e644c40c::path:packages/plugins/cloudflare-artifacts",
+        "pin": "bd15a6c20e7fc1af357e209f5627f184e644c40c",
+        "version": "2.6.6"
+      }
+    ]
   },
   {
     "id": "opencode.vercel-artifacts",
@@ -443,7 +535,14 @@
     "target": "github:anomalyco/opencode#0bca64a044e2313bc4120aabb9b7eef995dcee1c::path:packages/plugins/vercel-artifacts",
     "source": "https://github.com/anomalyco/opencode/tree/0bca64a044e2313bc4120aabb9b7eef995dcee1c/packages/plugins/vercel-artifacts",
     "version": "2.7.0",
-    "publisher": "OpenCode"
+    "publisher": "OpenCode",
+    "previousVersions": [
+      {
+        "target": "github:anomalyco/opencode#bd15a6c20e7fc1af357e209f5627f184e644c40c::path:packages/plugins/vercel-artifacts",
+        "pin": "bd15a6c20e7fc1af357e209f5627f184e644c40c",
+        "version": "2.6.6"
+      }
+    ]
   },
   {
     "id": "unbound.bloodshot",
@@ -456,7 +555,14 @@
     "publisher": "Unbound",
     "notice": "Adds a Bloodshot skill and tool that writes, checks and renders your own films. The first film takes longer because the app downloads the tool and the compiler it needs first: about 1.1 GB, usually a few minutes. No account is needed. Short previews render here; full-size 3D renders are best on a Mac with Apple Silicon.",
     "bundleSHA256": "3d5c7c1f242c9065249d258afb0c094ec16c238d48a4e10f743a25715f4c62b9",
-    "category": "Design & media"
+    "category": "Design & media",
+    "previousVersions": [
+      {
+        "target": "private-packages/0.1.0-50f9b9f5ba9adcc839ab73cf3cac45b9a86d03bda95a535a9c8479cae3430674/unbound-opencode-bloodshot-0.1.0.tgz",
+        "pin": "0.1.0",
+        "version": "0.1.0"
+      }
+    ]
   },
   {
     "id": "unbound.openfilm",
@@ -469,7 +575,14 @@
     "publisher": "Unbound",
     "notice": "Adds an OpenFilm skill and tool that writes, checks and renders your own films and motion graphics. The first film takes longer because the app downloads the tool and the files it needs first: about 600 MB, usually a few minutes. No account is needed. Short previews render here; full-length or high-resolution films are best on a Mac with room.",
     "bundleSHA256": "a9a8169fd0fc96495812f57d63b88cee37f5d2f1debc44ec85bb797b65910a17",
-    "category": "Design & media"
+    "category": "Design & media",
+    "previousVersions": [
+      {
+        "target": "private-packages/0.1.0-8a551f15e4f37c30772a26e0e2c4919f5869e343c58e58a83f96cb3d7b314fa6/unbound-opencode-openfilm-0.1.0.tgz",
+        "pin": "0.1.0",
+        "version": "0.1.0"
+      }
+    ]
   },
   {
     "id": "unbound.help",
@@ -481,6 +594,18 @@
     "pin": "0.1.16",
     "publisher": "Unbound",
     "notice": "Adds the Unbound help skill. When you ask how to set up or use Unbound, the agent reads the matching guide, checks what it can read-only, and points to the exact settings page. It has no account, tool or extra cost.",
-    "bundleSHA256": "74a420f4e7d0c3a909b156795104875621f4e3595c86e34e7efd298696e8432a"
+    "bundleSHA256": "74a420f4e7d0c3a909b156795104875621f4e3595c86e34e7efd298696e8432a",
+    "previousVersions": [
+      {
+        "target": "private-packages/0.1.15-afd558e0ef02f0dcf7ece1f16267f316ab7893e43d27dfa9b7d9b220a7779f03/unbound-opencode-help-0.1.15.tgz",
+        "pin": "0.1.15",
+        "version": "0.1.15"
+      },
+      {
+        "target": "private-packages/0.1.14-b7555aa4eccb6abb23e88312cd290837d9b3bffa1ee2a5aeb5529df224a2b54f/unbound-opencode-help-0.1.14.tgz",
+        "pin": "0.1.14",
+        "version": "0.1.14"
+      }
+    ]
   }
 ]

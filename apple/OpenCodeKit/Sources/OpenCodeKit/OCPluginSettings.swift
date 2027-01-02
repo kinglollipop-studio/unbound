@@ -30,10 +30,10 @@ struct OCPluginRow: View {
         if snapshot.runs(plugin) { return String(localized: "On") }
         return switch snapshot.status(plugin) {
         case .available: String(localized: "Off")
-        case .waiting, .installed: String(localized: "Starting")
+        case .waiting, .installed, .updateAvailable: String(localized: "Starting")
         case .removing: String(localized: "Stopping")
         case .failed: String(localized: "Didn’t start")
-        case .other: String(localized: "Set up elsewhere")
+        case .other, .differentVersion: String(localized: "Set up elsewhere")
         }
     }
 

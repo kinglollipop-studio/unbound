@@ -162,8 +162,6 @@ struct OCPluginTests {
         let npm = try catalogPlugin("opencode-dcp")
         for entry in [
             "@tarquinen/opencode-dcp",
-            "@tarquinen/opencode-dcp@3.2.1",
-            "@tarquinen/opencode-dcp@latest",
             "opencode-dcp",
             "-\(npm.target)",
         ] {
@@ -177,7 +175,6 @@ struct OCPluginTests {
         for entry in [
             "superpowers",
             "superpowers@7.1.0",
-            "superpowers@git+https://github.com/obra/superpowers.git#main",
             "github:obra/superpowers#522986dabe61efd8bee711a6ffe30df679cf6195",
             "custom-alias@git+https://github.com/OBRA/Superpowers.git#v7",
             "-\(git.target)",
@@ -189,7 +186,6 @@ struct OCPluginTests {
         let figma = try catalogPlugin("opencode.figma")
         for entry in [
             "opencode.figma",
-            "github:anomalyco/opencode#main::path:packages/plugins/figma",
             "-\(figma.target)",
         ] {
             #expect(figma.related(.string(entry)))
@@ -203,16 +199,18 @@ struct OCPluginTests {
         #expect(try catalogPlugin("ensemble").target == "@hueyexe/opencode-ensemble@0.23.0")
     }
 
-    @Test("Object declarations with options and duplicate claims cannot be removed")
+    @Test("A single plugin with options can be removed; duplicate claims cannot")
     func preservesExistingOptionsAndRefusesDuplicates() throws {
         let plugin = try catalogPlugin("cc-safety-net")
         let withOptions: OCValue = ["package": .string(plugin.target), "options": ["strict": true]]
         let bareObject: OCValue = ["package": .string(plugin.target)]
         let active = [runtimeRow(for: plugin)]
 
+        for entry in [withOptions, bareObject] {
+            #expect(plugin.status(declared: [entry], runtime: active) == .installed)
+        }
+
         for declared: [OCValue] in [
-            [withOptions],
-            [bareObject],
             [.string(plugin.target), withOptions],
             [.string(plugin.target), .string(plugin.target)],
             [.string(plugin.target), .string(plugin.id)],
@@ -226,6 +224,90 @@ struct OCPluginTests {
             #expect(!plugin.related(unrelated))
         }
         #expect(plugin.status(declared: [.null, ["name": .string(plugin.target)]], runtime: []) == .available)
+    }
+
+    @Test func knownPriorPinsOfferUpdatesAndExplicitAlternatePinsOnlyOfferRemoval() throws {
+        let examples = [
+            ("cc-safety-net", "cc-safety-net@2.10.2", "2.10.2", "cc-safety-net@1.0.0"),
+            ("chrisbanes-skills",
+             "chrisbanes-skills@git+https://github.com/chrisbanes/skills.git#336d64c170d5edbe8e09f1dd1b063828c229c5d6",
+             "336d64c170d5edbe8e09f1dd1b063828c229c5d6",
+             "chrisbanes-skills@git+https://github.com/chrisbanes/skills.git#example"),
+            ("opencode.figma",
+             "github:anomalyco/opencode#bd15a6c20e7fc1af357e209f5627f184e644c40c::path:packages/plugins/figma",
+             "bd15a6c20e7fc1af357e209f5627f184e644c40c",
+             "github:anomalyco/opencode#example::path:packages/plugins/figma"),
+        ]
+        let file = OCFile(directory: "/fixture", name: "opencode.jsonc", original: nil)
+        for (id, prior, pin, alternate) in examples {
+            let item = try catalogPlugin(id)
+            let hasNewPin = item.target != prior
+            #expect((item.previousVersions?.contains(where: { $0.target == prior && $0.pin == pin }) == true) == hasNewPin)
+            let entry: OCValue = ["package": .string(prior), "options": ["behavior": true]]
+            let row = runtimeRow(for: item, target: prior, version: pin)
+            var snapshot = OCPluginSnapshot(file: file, rows: [row], declared: [entry], otherDeclarations: [],
+                                            serverVersion: "2.7.0", loadedGlobal: [.string(prior)])
+            #expect(snapshot.status(item) == (hasNewPin ? .updateAvailable : .installed))
+            #expect(snapshot.canUpdate(item) == hasNewPin)
+            #expect(snapshot.canRemove(item))
+            #expect(snapshot.runs(item))
+            snapshot.serverVersion = "2.7.1"
+            #expect(!snapshot.canUpdate(item))
+            #expect(snapshot.canRemove(item))
+
+            let custom: OCValue = ["package": .string(alternate), "options": ["behavior": true]]
+            let alternateSnapshot = OCPluginSnapshot(file: file, rows: [], declared: [custom], otherDeclarations: [],
+                                                     serverVersion: "2.7.0")
+            #expect(alternateSnapshot.status(item) == .differentVersion)
+            #expect(alternateSnapshot.canRemove(item))
+            #expect(!alternateSnapshot.canUpdate(item))
+
+            let shadowed = OCPluginSnapshot(file: file, rows: [row], declared: [entry], otherDeclarations: [entry],
+                                            serverVersion: "2.7.0")
+            #expect(!shadowed.canUpdate(item))
+            #expect(!shadowed.canRemove(item))
+        }
+    }
+
+    @Test func updateAvailableShowsOnlyAPlainNewLineWhenOneIsKnown() throws {
+        let figma = try catalogPlugin("opencode.figma")
+        let note = try #require(figma.whatsNew)
+        #expect(note.hasPrefix("New: "))
+        #expect(!note.contains("\n"))
+        #expect(OCPluginDetail.updateNote(for: figma, status: .updateAvailable, canUpdate: true) == note)
+        #expect(OCPluginDetail.updateNote(for: figma, status: .installed, canUpdate: false) == nil)
+        #expect(OCPluginDetail.updateNote(for: figma, status: .available, canUpdate: false) == nil)
+        #expect(OCPluginDetail.updateNote(for: figma, status: .updateAvailable, canUpdate: false) == nil)
+
+        var withoutNote = try catalogPlugin("unbound.onscreen")
+        withoutNote.whatsNew = nil
+        #expect(OCPluginDetail.updateNote(for: withoutNote, status: .updateAvailable, canUpdate: true) == nil)
+        withoutNote.whatsNew = "  \n"
+        #expect(OCPluginDetail.updateNote(for: withoutNote, status: .updateAvailable, canUpdate: true) == nil)
+
+        for id in ["nax-spec-kit", "tartinerlabs.quality", "tartinerlabs.business",
+                   "opencode.figma", "opencode.s3-artifacts", "opencode.cloudflare-artifacts",
+                   "opencode.vercel-artifacts"] {
+            let item = try catalogPlugin(id)
+            #expect(OCPluginDetail.updateNote(for: item, status: .updateAvailable, canUpdate: true) != nil)
+        }
+    }
+
+    @Test func bundledHistoryOnlyMatchesTheExactDigestBoundArchive() throws {
+        var item = try catalogPlugin("unbound.bloodshot")
+        let digest = String(repeating: "a", count: 64)
+        let archive = "private-packages/0.0.9-\(digest)/unbound-opencode-bloodshot-0.0.9.tgz"
+        item.previousVersions = [.init(target: archive, pin: "0.0.9", version: "0.0.9")]
+        let dir = "/fixture/.config/opencode"
+        let old = "file:\(dir)/\(archive)"
+        let row = runtimeRow(for: item, target: old, version: "0.0.9")
+        let entry: OCValue = ["package": .string(old), "options": ["example": true]]
+        #expect(item.status(declared: [entry], runtime: [row], directory: dir) == .updateAvailable)
+        let external = "file:/elsewhere/\(archive)"
+        #expect(item.status(declared: [.string(external)], runtime: [], directory: dir) == .other)
+        let different = old.replacingOccurrences(of: digest, with: String(repeating: "b", count: 64))
+        #expect(item.status(declared: [.string(different)], runtime: [], directory: dir) == .differentVersion)
+        #expect(item.status(declared: [entry], runtime: [row], directory: "/elsewhere") == .differentVersion)
     }
 
     @Test("Ambiguous runtime rows are treated as managed elsewhere")

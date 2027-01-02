@@ -37,8 +37,10 @@ final class OCPluginCatalogState {
         let id: String
         let install: Bool
         var verifying = false
+        var updating = false
         var title: String {
             if verifying { return "Checking status…" }
+            if updating { return "Updating…" }
             return install ? "Installing…" : "Removing…"
         }
     }
@@ -72,6 +74,26 @@ final class OCPluginCatalogState {
             await finishChange(item, install: install,
                                write: { try await initial.change(item, api: api, directory: directory, install: install) },
                                read: { try await OCPluginSnapshot.read(api, directory: directory) })
+        }
+    }
+
+    func startUpdate(_ item: OCPlugin, api: OCAPI, directory: String) {
+        guard change == nil, readIssue == nil, let initial = snapshot, initial.canUpdate(item) else { return }
+        beginChange(item, install: false)
+        change?.updating = true
+        Task {
+            do {
+                let result = try await OCPluginUpdater.shared.update(item, from: initial, api: api, directory: directory)
+                switch result {
+                case .updated: break
+                case .restored: actionIssue = "The update didn’t load, so Unbound restored the previous version."
+                case .savedPrevious: actionIssue = "The update didn’t load. Unbound restored the previous setting, but couldn’t confirm the plugin started."
+                }
+            } catch {
+                actionIssue = error.localizedDescription
+            }
+            change = nil
+            await refresh(api, directory: directory, force: true)
         }
     }
 

@@ -73,7 +73,7 @@ struct OCArtifactPluginTests {
         #expect(mismatched.archive == nil)
     }
 
-    @Test func installDoesNotReplaceAnExistingArtifacts036Declaration() throws {
+    @Test func anOlderArtifactsDeclarationNeverOffersInstallOverIt() throws {
         let plugin = try item()
         let file = OCFile(directory: BundleWire.configDirectory, name: "opencode.jsonc", original: nil)
         let older: OCValue = [
@@ -83,8 +83,9 @@ struct OCArtifactPluginTests {
         let existing = OCPluginSnapshot(file: file, rows: [], declared: [older], otherDeclarations: [],
                                         serverVersion: "2.6.7", loadedGlobal: [older])
         #expect(plugin.related(older))
-        #expect(existing.status(plugin) == .other)
-        #expect(!existing.status(plugin).canRemove)
+        #expect(existing.status(plugin) == .differentVersion)
+        #expect(existing.canRemove(plugin))
+        #expect(!existing.canUpdate(plugin))
     }
 
     @Test func coordinatorRecognizesBothGenerationsWithoutOfferingASecondInstall() throws {
@@ -231,8 +232,9 @@ struct OCArtifactPluginTests {
         let existing: [OCValue] = ["other@1", prior, unrelated]
         let old = OCPluginSnapshot(file: file, rows: [], declared: existing, otherDeclarations: [],
                                    serverVersion: "2.6.7", loadedGlobal: existing)
-        #expect(old.status(proactive) == .other)
-        #expect(!old.status(proactive).canRemove)
+        #expect(old.status(proactive) == .differentVersion)
+        #expect(old.canRemove(proactive))
+        #expect(!old.canUpdate(proactive))
         let legacyDocument = try OCJSONDocument(Data(OCValue.object(["plugins": .array(existing)]).json().utf8))
         let inserted = try old.insertingPlugin(onscreen, target: screen, in: legacyDocument)
         #expect(try OCJSONDocument(inserted).value["plugins"].array == [existing[0], screen, prior, unrelated])
@@ -272,14 +274,18 @@ struct OCArtifactPluginTests {
         #expect(clean.status(plugin) == .available)
         for declared: [OCValue] in [
             [.string(plugin.target)], [.string("-" + BundleWire.target)], [exact, exact],
-            [["package": exact]], [["package": exact, "options": ["keep": true]]],
-            [.string("file:" + root + "/private-packages/0.1.5-d016f2a95671e98191a9ae57c76e7e85dd203d3478c0cf57cb760bb16f0f750e/unbound-opencode-artifacts-0.1.5.tgz")],
+            [.string("file:/elsewhere/unbound-opencode-artifacts-0.1.5.tgz")],
         ] {
             #expect(plugin.status(declared: declared, runtime: [], directory: root) == .other)
             let previouslyLoaded = OCPluginSnapshot(file: file, rows: [], declared: [],
                                                      otherDeclarations: [], loadedGlobal: declared)
             #expect(previouslyLoaded.status(plugin) == .other)
         }
+        let withOptions: OCValue = ["package": exact, "options": ["keep": true]]
+        #expect(plugin.status(declared: [withOptions], runtime: [], directory: root) == .waiting)
+        let removed = OCPluginSnapshot(file: file, rows: [BundleWire.row], declared: [],
+                                       otherDeclarations: [], loadedGlobal: [withOptions])
+        #expect(removed.status(plugin) == .removing)
         for rows: [OCValue] in [
             [BundleWire.row, BundleWire.row],
             [["id": "unbound.artifacts", "source": ["type": "file", "path": "/existing/plugin.mjs"]]],
@@ -304,7 +310,8 @@ struct OCArtifactPluginTests {
             return OCPluginSnapshot(file: file, rows: [row], declared: [target], otherDeclarations: [], serverVersion: "2.6.6")
         }
         let newer = snapshot("active", version: "9.0.0")
-        #expect(newer.status(plugin) == .other && !newer.status(plugin).canRemove)
+        #expect(newer.status(plugin) == .differentVersion && newer.canRemove(plugin))
+        #expect(!newer.canUpdate(plugin))
         #expect(newer.otherVersion(plugin) == "9.0.0" && newer.runs(plugin))
         #expect(!snapshot("failed", version: "9.0.0").runs(plugin))
         #expect(snapshot("active", version: .string(plugin.version)).otherVersion(plugin) == nil)
