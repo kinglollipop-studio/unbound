@@ -385,10 +385,26 @@ struct OCVisitorFeedback: ViewModifier {
         activeReleases.flatMap { $0.read == releaseRead ? $0.values : nil } ?? [:]
     }
 
+    private struct CommentKey: Hashable {
+        let id: String
+        let publicationID: String
+        let release: String?
+
+        init(_ comment: OCVisitorComment) {
+            id = comment.id
+            publicationID = comment.publicationID
+            release = comment.release
+        }
+    }
+
     private var displayedRows: [OCVisitorReviewRow] {
         guard let client = currentClient else { return [] }
         let current = releases
         let resolvedPublications = activeReleases?.read == releaseRead
+        let publicClient = client.scoped(to: .publicLinks)
+        let namedClient = client.scoped(to: .namedLinks)
+        let publicLoaded = Set(inbox.comments.map(CommentKey.init))
+        let namedLoaded = Set(namedInbox.comments.map(CommentKey.init))
         let combined = inbox.listed.map { (key($0, in: .publicLinks), OCVisitorScope.Namespace.publicLinks, $0, $0.date) }
             + namedInbox.listed.map { (key($0, in: .namedLinks), OCVisitorScope.Namespace.namedLinks, $0, $0.date) }
         let ordered = combined.sorted {
@@ -399,7 +415,9 @@ struct OCVisitorFeedback: ViewModifier {
         return ordered.enumerated().map { index, record in
             let (key, namespace, comment, _) = record
             let list = namespace == .namedLinks ? namedInbox : inbox
-            let unavailable = list.isUnavailable(client.scoped(to: namespace).scope.identity(for: comment))
+            let scoped = namespace == .namedLinks ? namedClient : publicClient
+            let loaded = namespace == .namedLinks ? namedLoaded : publicLoaded
+            let unavailable = list.isUnavailable(scoped.scope.identity(for: comment))
             let status = pinState.locations[key]
             let release = current[.init(namespace: namespace, id: comment.publicationID)]
             let earlier = comment.isFromEarlierRelease(than: release?.release)
@@ -413,9 +431,7 @@ struct OCVisitorFeedback: ViewModifier {
                          earlier: earlier,
                          // An alert's comment from a later page can't change status until that page loads.
                          canSetState: !unavailable && comment.releaseID != nil && (namespace == .namedLinks || publicSupportsState)
-                             && list.comments.contains {
-                                 $0.id == comment.id && $0.publicationID == comment.publicationID && $0.release == comment.release
-                             }, unavailable: unavailable,
+                             && loaded.contains(CommentKey(comment)), unavailable: unavailable,
                          pinMissing: canLocate && (cannotLocate || status == false),
                          pinLocated: canLocate && !cannotLocate && release != nil && status == true)
         }
