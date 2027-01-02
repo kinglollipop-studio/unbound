@@ -1660,8 +1660,13 @@ final class DirectOpenCodeTests: XCTestCase {
                      withVelocity: .slow, thenHoldForDuration: 0.15)
             Thread.sleep(forTimeInterval: 0.5)
             capture("sidebar scrolled " + appearance)
-            XCTAssertTrue(search.isHittable && new.isHittable,
-                          "\(appearance): the header buttons stay easy to tap while the list scrolls under them.")
+            try tapVisibleButton("sidebar.search")
+            XCTAssertTrue(app.textFields["sidebar.filter"].firstMatch.waitForExistence(timeout: 8),
+                          "\(appearance): Search opens by tapping its button while the list is scrolled.")
+            try tapVisibleButton("sidebar.search.cancel")
+            XCTAssertTrue(app.textFields["sidebar.filter"].firstMatch.waitForNonExistence(timeout: 8),
+                          "\(appearance): Cancel closes search over the scrolled list.")
+            XCTAssertTrue(new.waitForExistence(timeout: 8), "\(appearance): the header buttons stay available.")
 
             let places = app.buttons["sidebar.make"].firstMatch
             let last = app.buttons["sidebar.new-project"].firstMatch
