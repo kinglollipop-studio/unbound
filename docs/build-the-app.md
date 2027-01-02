@@ -1,6 +1,6 @@
 # Build the app
 
-Build Unbound from source for a Mac, iPhone or iPad. If you only want to use it on a Mac, check first whether the [Mac download](../README.md#mac) is out.
+Build Unbound from source for a Mac, iPhone or iPad. If you only want to use it on a Mac, the [Mac download](../README.md#mac) is easier.
 
 An app you build yourself differs from the Mac download in two ways: it has no OpenCode of its own, so it connects to [a server](first-server-setup.md), and it doesn't update itself.
 
