@@ -1388,12 +1388,19 @@ final class OCWorkspace {
         _ = await open(id, containingChannel: false, while: { true })
     }
 
+    /// A tap on an alert waits for a slow server instead of giving up, until the owner goes somewhere else.
+    func openForDecision(_ id: String) async {
+        if !sessions.contains(where: { $0.id == id }), let row = knownRow(id) { return openVerified(row) }
+        _ = await open(id, containingChannel: false, limits: [reconnectTimeout, 30, 90], while: { true })
+    }
+
     /// Cold task links can point to a child of another task, not directly to the channel.
     func openTaskChannel(_ parentID: String, while stillOpening: () -> Bool) async -> String? {
         await open(parentID, containingChannel: true, while: stillOpening)
     }
 
-    private func open(_ id: String, containingChannel: Bool, while stillOpening: () -> Bool) async -> String? {
+    private func open(_ id: String, containingChannel: Bool, limits: [TimeInterval] = [],
+                      while stillOpening: () -> Bool) async -> String? {
         guard !deactivated, !Task.isCancelled, stillOpening() else { return nil }
         if let found = sessions.first(where: { $0.id == id }), !containingChannel || found.parentID == nil {
             select(found, clearingUnread: !containingChannel)
@@ -1413,7 +1420,7 @@ final class OCWorkspace {
             while visited.insert(next).inserted, current() {
                 let found: OCSession
                 if let cached = sessions.first(where: { $0.id == next }) { found = cached }
-                else { found = try await client.session(next) }
+                else { found = try await session(next, limits: limits, while: current) }
                 guard current() else { return nil }
                 if containingChannel, let parent = found.parentID {
                     next = parent
@@ -1427,6 +1434,21 @@ final class OCWorkspace {
             if current() { self.error = OCServerSelection.explain(error) }
         }
         return nil
+    }
+
+    private func session(_ id: String, limits: [TimeInterval], while current: () -> Bool) async throws -> OCSession {
+        for limit in limits.dropLast() {
+            do {
+                return try await OCAPI.$readTimeout.withValue(limit) { try await client.session(id) }
+            } catch let error as OCError where error.missingSessionID == id {
+                throw error
+            } catch {
+                guard current() else { throw error }
+                try await Task.sleep(for: .seconds(1))
+            }
+        }
+        guard let last = limits.last else { return try await client.session(id) }
+        return try await OCAPI.$readTimeout.withValue(last) { try await client.session(id) }
     }
 
     func refresh() async {

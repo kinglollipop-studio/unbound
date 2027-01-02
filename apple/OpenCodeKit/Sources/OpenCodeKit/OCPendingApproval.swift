@@ -43,8 +43,12 @@ struct OCPendingApproval: Equatable, Sendable {
             raw[key] = message.data[key]
         }
         func words(_ key: String) -> [String] { message.data[key].array.compactMap(\.string).filter { !$0.isEmpty } }
+        // The server says how many there are when it left some out.
+        let listed = message.data["resources"].array.count
         let whole = message.data["truncated"].bool != true && Self.plainActions.contains(action)
-            && !words("resources").isEmpty && !words("save").isEmpty
+            && !words("resources").isEmpty && words("resources").count == listed
+            && (message.data["resourceCount"].int ?? listed) == listed
+            && !words("save").isEmpty && words("save").count == message.data["save"].array.count
         self.init(request: request, raw: .object(raw), state: whole ? .readable : .partial)
         self.tapped = tapped
     }
@@ -110,7 +114,7 @@ extension OCWorkspace {
         pendingApprovals[approval.id] = approval
     }
 
-    private func isSettled(_ session: String, _ request: String) -> Bool {
+    func isSettled(_ session: String, _ request: String) -> Bool {
         settledApprovals.contains(OCPendingApproval.id(session, request)) || hasAnswered(session, requestID: request)
     }
 
@@ -151,16 +155,23 @@ extension OCWorkspace {
         guard let row = rows.first(where: {
             $0["sessionID"].string == approval.request.sessionID && $0["id"].string == approval.request.requestID
         }) else {
-            // An answer that is still on its way says for itself what came of it.
-            if approval.tapped, !isAnswering(approval.request.sessionID, requestID: approval.request.requestID) {
-                addSettledReceipt(subject: OCPermissionCard.subject(of: approval.raw), place: approval.request.conversationID,
-                                  after: openThread(approval.request.conversationID)?.timelineRows.last?.id)
-            }
-            return settleApproval(approval.request.sessionID, requestID: approval.request.requestID)
+            return close(approval)
         }
         approval.raw = row
         approval.state = .confirmed
         if pendingApprovals[id] != approval { pendingApprovals[id] = approval }
+    }
+
+    /// Somebody else settled it. Who tapped its alert reads that, instead of finding nothing.
+    private func close(_ approval: OCPendingApproval) {
+        let request = approval.request
+        // An answer that is still on its way says for itself what came of it.
+        if approval.tapped, !isAnswering(request.sessionID, requestID: request.requestID),
+           !hasAnswered(request.sessionID, requestID: request.requestID) {
+            addSettledReceipt(subject: OCPermissionCard.subject(of: approval.raw), place: request.conversationID,
+                              after: openThread(request.conversationID)?.timelineRows.last?.id)
+        }
+        settleApproval(request.sessionID, requestID: request.requestID)
     }
 
     /// The request is over. Its alert, or a read from before, must not bring it back.
@@ -168,6 +179,9 @@ extension OCWorkspace {
         let id = OCPendingApproval.id(session, requestID)
         settledApprovals.insert(id)
         pendingApprovals[id] = nil
+        forgetEarlyTaskDecisions { waiting in
+            waiting.task.id == session && waiting.decisions.contains { $0.requestID == requestID && $0.kind == .permission }
+        }
         #if os(iOS)
         OCNotificationDelegate.forgetApproval(requestID, api: api)
         #endif
@@ -177,7 +191,7 @@ extension OCWorkspace {
     func settleApprovals(request: String?, owner: String?) {
         for approval in pendingApprovals.values where owner == nil || owner == approval.request.sessionID {
             if request == approval.request.requestID {
-                settleApproval(approval.request.sessionID, requestID: approval.request.requestID)
+                close(approval)
             } else if request == nil {
                 checkPendingApprovals(again: true)
                 return

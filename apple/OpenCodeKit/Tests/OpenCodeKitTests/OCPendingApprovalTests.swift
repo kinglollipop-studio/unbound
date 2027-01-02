@@ -206,6 +206,8 @@ struct OCPendingApprovalTests {
     @Test func onlyAnAlertThatSaysEverythingCanBeAllowedAtOnce() throws {
         #expect(OCPendingApproval(shellAlert())?.state == .readable)
         #expect(OCPendingApproval(shellAlert { $0["truncated"] = true })?.state == .partial)
+        #expect(OCPendingApproval(shellAlert { $0["resourceCount"] = 3 })?.state == .partial)
+        #expect(OCPendingApproval(shellAlert { $0["resourceCount"] = 1 })?.state == .readable)
         // The server adds why it can't save this command, or which change an edit makes.
         #expect(OCPendingApproval(shellAlert { $0["save"] = .null })?.state == .partial)
         #expect(OCPendingApproval(shellAlert { $0["action"] = "edit" })?.state == .partial)
@@ -301,17 +303,74 @@ struct OCPendingApprovalTests {
         #expect(!server.requests.contains { $0 == "GET /api/session/ses_helper" || $0 == "GET /api/session/ses_helper/permission" })
     }
 
+    @Test func aTappedRequestAnsweredElsewhereSaysSoOnce() async throws {
+        let server = try await SlowServer { _, _ in .init(body: ["data": []], delay: 0.3) }
+        let (workspace, transport) = try open(server)
+        defer { close(workspace, transport) }
+        workspace.show([try #require(OCPendingApproval(shellAlert(), tapped: true))])
+        workspace.acceptEvent(["type": "permission.replied", "data": ["sessionID": "ses_helper", "requestID": "per_ask"]])
+        #expect(workspace.pendingApprovals(in: "ses_channel").isEmpty)
+        try await Task.sleep(for: .milliseconds(800))
+        #expect(workspace.permissionReceipts.map(\.outcome) == [.settled])
+    }
+
+    /// A folder's list that was read before the answer can arrive after it.
+    @Test func anOldListCannotBringBackASettledRequest() async throws {
+        let server = try await SlowServer { request, folder in
+            switch request {
+            case "GET /api/debug/location": .init(body: [["directory": "/channel"], ["directory": "/worktree"]])
+            case "GET /api/permission/request":
+                .init(body: ["location": ["directory": .string(folder ?? "")], "data": folder == "/worktree" ? [Self.ask] : []], delay: 1)
+            case "GET /api/form": .init(body: ["location": ["directory": .string(folder ?? "")], "data": []])
+            default: .init(body: ["data": []])
+            }
+        }
+        let (workspace, transport) = try open(server)
+        defer { close(workspace, transport) }
+        workspace.cancelVisibleDecisionScan()
+        let channel = try session("ses_channel"), helper = try session("ses_helper", parent: "ses_channel", folder: "/worktree")
+        workspace.thread?.childSessions = [helper]
+        workspace.taskDirectory = .init(sessions: [channel, helper], active: [])
+        workspace.show([try #require(OCPendingApproval(shellAlert()))])
+        workspace.refreshVisibleWorkerDecisions()
+        #expect(try await wait(.seconds(5)) { workspace.pendingApprovals(in: "ses_channel").isEmpty } != nil)
+        #expect(try await wait(.seconds(6)) { workspace.visibleDecisionScan == nil } != nil)
+        #expect(server.requests.contains("GET /api/permission/request"))
+        #expect(workspace.answerableTaskDecisions(under: channel).isEmpty)
+    }
+
+    /// The tap comes from a chat this device hasn't listed yet, and the first read takes longer than the usual limit.
+    @Test func aTapWaitsForAChatThatTheServerNeedsLongFor() async throws {
+        let other = try session("ses_elsewhere").raw
+        let server = try await SlowServer { request, _ in
+            request == "GET /api/session/ses_elsewhere" ? .init(body: ["data": other], delay: 3) : .init(body: ["data": []])
+        }
+        let (workspace, transport) = try open(server)
+        defer { close(workspace, transport) }
+        workspace.reconnectTimeout = 1
+        await workspace.openForDecision("ses_elsewhere")
+        #expect(workspace.activeID == "ses_elsewhere")
+    }
+
+    @Test func aTapForAChatThatIsGoneStopsAtOnce() async throws {
+        let server = try await SlowServer { _, _ in
+            .init(status: 404, body: ["_tag": "SessionNotFoundError", "sessionID": "ses_elsewhere", "message": "Gone"])
+        }
+        let (workspace, transport) = try open(server)
+        defer { close(workspace, transport) }
+        let start = ContinuousClock.now
+        await workspace.openForDecision("ses_elsewhere")
+        #expect(workspace.activeID == "ses_channel" && ContinuousClock.now - start < .seconds(1))
+    }
+
     // MARK: Afterwards
 
-    @Test func alwaysAllowDoesNotWaitForTheSavedListAndCanStillBeUndone() async throws {
-        let asked = Date(timeIntervalSinceNow: -60)
-        let id = "per_" + String(format: "%012llx", (UInt64(asked.timeIntervalSince1970 * 1000) << 12) & 0xffff_ffff_ffff) + "abcdef"
-        let now = Int(Date.now.timeIntervalSince1970 * 1000)
-        func saved(_ id: String, created: Int) -> OCValue {
-            ["id": .string(id), "projectID": "prj", "action": "shell", "resource": "npm test *",
-             "time": ["created": .number(Decimal(created)), "updated": .number(Decimal(created))]]
+    @Test(arguments: [nil, Set(["psv_old"])])
+    func undoTakesBackOnlyWhatThisAnswerSurelyAdded(known: Set<String>?) async throws {
+        func saved(_ id: String) -> OCValue {
+            ["id": .string(id), "projectID": "prj", "action": "shell", "resource": "npm test *", "time": ["created": 1, "updated": 1]]
         }
-        let rows: OCValue = ["data": [saved("psv_old", created: now - 3_600_000), saved("psv_new", created: now)]]
+        let rows: OCValue = ["data": [saved("psv_old"), saved("psv_new")]]
         let helper = try session("ses_helper", parent: "ses_channel").raw
         let server = try await SlowServer { request, _ in
             switch request {
@@ -322,11 +381,18 @@ struct OCPendingApprovalTests {
         }
         let (workspace, transport) = try open(server)
         defer { close(workspace, transport) }
-        #expect(try await workspace.answer(allow(id, .always)))
+        var answer = allow("per_ask", .always)
+        answer.known = known
+        #expect(try await workspace.answer(answer))
         await workspace.permissionGrantTask?.value
-        guard case .saved(_, let added)? = workspace.permissionReceipts.last?.outcome else {
-            Issue.record("Always allow can't be undone"); return
+        let outcome = try #require(workspace.permissionReceipts.last?.outcome)
+        if known == nil {
+            // Somebody else can have saved either of them.
+            #expect(outcome == .alreadySaved)
+        } else if case .saved(_, let added) = outcome {
+            #expect(added.map(\.id) == ["psv_new"])
+        } else {
+            Issue.record("Always allow can't be undone")
         }
-        #expect(added.map(\.id) == ["psv_new"])
     }
 }

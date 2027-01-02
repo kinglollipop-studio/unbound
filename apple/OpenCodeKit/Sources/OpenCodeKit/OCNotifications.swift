@@ -202,6 +202,8 @@ struct OCRevealNotificationDecision: ViewModifier {
     let refresh: UInt64
     let timeout: TimeInterval
     let stillHere: @MainActor () -> Bool
+    /// The last time the reader moved the conversation themselves.
+    let moved: @MainActor () -> ContinuousClock.Instant?
     let decisionRevision: @MainActor () -> UInt64
     let decisionChanged: @MainActor (String, UInt64) -> Bool
     /// False when the card couldn't be made, although the request can still wait.
@@ -224,8 +226,9 @@ struct OCRevealNotificationDecision: ViewModifier {
                          connection: here ? 0 : connection, refresh: here ? 0 : refresh)
         }
         content.task(id: check) { @MainActor in
-            guard let hint, let check, isCurrent(hint) else { return }
-            if check.stage == .reveal { await bringIntoView(hint, shown: check.shown) } else { await locate(hint, check) }
+            guard let hint, let check, isTapped(hint) else { return }
+            if check.stage == .reveal { await bringIntoView(hint, shown: check.shown) }
+            else if isCurrent(hint) { await locate(hint, check) }
         }
     }
 
@@ -237,8 +240,14 @@ struct OCRevealNotificationDecision: ViewModifier {
             return
         }
         // History that arrives or a rotation can move the conversation while it is on its way.
+        let started = ContinuousClock.now
         for _ in 0..<5 {
-            guard isCurrent(hint), reveal(hint.request.anchor) else { return }
+            if let moved = moved(), moved > started {
+                // The reader went somewhere else, so the card doesn't pull them back.
+                _ = OCNotificationDelegate.consumeDecisionHint(hint)
+                return
+            }
+            guard isTapped(hint), reveal(hint.request.anchor) else { return }
             revealed = hint.id
             guard (try? await Task.sleep(for: .milliseconds(700))) != nil else { return }
         }
@@ -279,8 +288,11 @@ struct OCRevealNotificationDecision: ViewModifier {
     }
 
     @MainActor private func isCurrent(_ hint: OCNotificationDecisionHint) -> Bool {
-        !Task.isCancelled && stillHere() &&
-            OCNotificationDelegate.decisionHint(api: client.api, conversationID: hint.request.conversationID) == hint
+        stillHere() && isTapped(hint)
+    }
+
+    @MainActor private func isTapped(_ hint: OCNotificationDecisionHint) -> Bool {
+        !Task.isCancelled && OCNotificationDelegate.decisionHint(api: client.api, conversationID: hint.request.conversationID) == hint
     }
 }
 

@@ -227,7 +227,7 @@ extension OCWorkspace {
                 result.append((waiting.task, decision))
             }
         }
-        return result
+        return result.filter { $0.decision.kind != .permission || !isSettled($0.decision.sessionID, $0.decision.requestID) }
     }
 
     func forgetEarlyTaskDecisions(where remove: (OCWaitingTask) -> Bool) {
@@ -320,7 +320,9 @@ extension OCWorkspace {
         let api = api
         let endpoints: [(OCPushRequest.Kind, String)] = [(.permission, "/api/permission/request"), (.form, "/api/form")]
         // A newer pass can finish first. What it found counts.
-        @MainActor func counts() -> Bool { stillOpening() && visibleDecisionFolders[folder, default: 0] <= round }
+        @MainActor func counts(_ kind: OCPushRequest.Kind) -> Bool {
+            stillOpening() && visibleDecisionFolders[kind.rawValue + folder, default: 0] <= round
+        }
         await withTaskGroup(of: (OCPushRequest.Kind, [OCValue]?).self) { group in
             for (kind, path) in endpoints {
                 group.addTask {
@@ -333,8 +335,9 @@ extension OCWorkspace {
             }
             for await (kind, rows) in group {
                 guard let rows else { continue }
-                guard counts(), taskLocationRevision == locationRevision else { return }
-                visibleDecisionFolders[folder] = round
+                guard stillOpening(), taskLocationRevision == locationRevision else { return }
+                guard counts(kind) else { continue }
+                visibleDecisionFolders[kind.rawValue + folder] = round
                 let listed = Set(rows.compactMap { $0["id"].string })
                 for (id, waiting) in shownBefore where earlyTaskDecisions[id] == waiting
                     && waiting.task.session.directory == folder && !decisionEvent(for: waiting.task.id, since: revision)
@@ -342,7 +345,8 @@ extension OCWorkspace {
                     earlyTaskDecisions[id] = nil
                 }
                 for row in rows {
-                    guard counts(), taskLocationRevision == locationRevision else { return }
+                    guard stillOpening(), taskLocationRevision == locationRevision else { return }
+                    guard counts(kind) else { break }
                     guard let owner = row["sessionID"].string, owner != thread.id, owner != OCServiceQuestion.owner,
                           let id = row["id"].string else { continue }
                     let request = OCPushRequest(conversationID: thread.id, sessionID: owner, requestID: id, kind: kind)
@@ -351,7 +355,7 @@ extension OCWorkspace {
                         showEarly(row, kind: kind, owner: known.session, parents: known.parents, in: thread)
                         continue
                     }
-                    await showVerifiedDecision(request, rows: [row], in: thread, revision: revision, directory: folder, stillOpening: counts)
+                    await showVerifiedDecision(request, rows: [row], in: thread, revision: revision, directory: folder) { counts(kind) }
                 }
             }
         }
@@ -373,7 +377,9 @@ extension OCWorkspace {
     @discardableResult
     private func showEarly(_ row: OCValue, kind: OCPushRequest.Kind, owner: OCSession, parents: Set<String>, in thread: OCThread) -> Bool {
         guard kind == .permission || OCFormData(raw: row).status == "pending",
-              let decision = OCTaskDecision(sessionID: owner.id, kind: kind == .permission ? .permission : .form, raw: row) else { return false }
+              let decision = OCTaskDecision(sessionID: owner.id, kind: kind == .permission ? .permission : .form, raw: row),
+              // A list from before the answer can arrive after it.
+              kind != .permission || !isSettled(owner.id, decision.requestID) else { return false }
         let task = OCTaskRecord(session: owner, channel: thread.session, status: .needsYou, decision: decision)
         let waiting = OCWaitingTask(task: task, decisions: [decision], parents: parents)
         if earlyTaskDecisions[decision.id] != waiting { earlyTaskDecisions[decision.id] = waiting }

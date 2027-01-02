@@ -180,14 +180,11 @@ extension OCWorkspace {
 
     /// Only what this answer added may be taken back.
     private func savedOutcome(_ answer: OCPermissionAnswer) async -> OCPermissionReceipt.Outcome {
-        guard let session = try? await client.session(answer.sessionID),
+        // Without the list from before, a rule that another answer saved looks the same. It isn't this one's to take back.
+        guard let known = answer.known, let session = try? await client.session(answer.sessionID),
               let rows = try? await OCSavedPermissionClient(api: api, session: session).list() else { return .alreadySaved }
-        // An answer doesn't wait for the earlier list. OpenCode wouldn't have asked if the same choice had been saved
-        // before, so one that is newer than the request came with this answer.
-        let asked = OCNeed.asked(answer.requestID)
         let added = rows.filter { row in
-            row.action == answer.action && answer.patterns.contains(row.resource)
-                && (answer.known.map { !$0.contains(row.id) } ?? asked.map { row.created >= $0 } ?? false)
+            row.action == answer.action && answer.patterns.contains(row.resource) && !known.contains(row.id)
         }
         return added.isEmpty ? .alreadySaved : .saved(session: session, added)
     }

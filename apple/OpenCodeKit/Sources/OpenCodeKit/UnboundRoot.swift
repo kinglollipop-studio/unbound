@@ -1011,7 +1011,7 @@ private struct OCNotificationHost: ViewModifier {
                         }
                         app.cancelArtifactReturn()
                         if decision != nil {
-                            await OCAPI.$readTimeout.withValue(workspace.reconnectTimeout) { await workspace.open(sessionID) }
+                            await workspace.openForDecision(sessionID)
                         } else {
                             await workspace.open(sessionID)
                         }

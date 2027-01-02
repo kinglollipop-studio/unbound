@@ -6,7 +6,6 @@ struct OCSavedPermission: Equatable, Identifiable, Sendable {
     let action: String
     let resource: String
     private let recordedTime: OCValue
-    var created: Date { Date(timeIntervalSince1970: Double(recordedTime["created"].int ?? 0) / 1000) }
 
     init(_ row: OCValue) throws {
         guard let id = row["id"].string, id.hasPrefix("psv_"), id.count > 4,

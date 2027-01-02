@@ -260,6 +260,8 @@ final class OCTranscriptLayout {
     var arrivalMotionUntil: ContinuousClock.Instant?
     var followingSwipe: (reply: String?, offset: CGFloat)?
     var draggedTranscript = false
+    /// When the reader last moved the conversation themselves.
+    var dragged: ContinuousClock.Instant?
     var readPastLead = false
     /// The leading reply while it is shown from its first line to its last, and since when.
     private var wholeReply: (id: String, since: ContinuousClock.Instant)?
@@ -678,6 +680,8 @@ struct OCChat: View {
             rows.compactMap { row in
                 let owner = row["sessionID"].string == OCServiceQuestion.owner ? OCServiceQuestion.owner : thread.id
                 guard permission || workspace.showsMockupQuestion(row, in: owner) else { return nil }
+                // A list from before the answer can arrive after it.
+                if permission, let id = row["id"].string, workspace.isSettled(owner, id) { return nil }
                 return row["id"].string.map { OCDecision(id: $0, row: row, permission: permission, sessionID: owner) }
             }
         }
@@ -1898,6 +1902,7 @@ struct OCChat: View {
                     hint: notificationDecision, cards: decisions.map(\.anchor), shown: cardsInView, client: thread.client,
                     connection: connection, refresh: OCNotificationDelegate.decisionRefresh, timeout: workspace.reconnectTimeout,
                     stillHere: { connection == workspace.decisionConnection && canRevealNotificationDecision },
+                    moved: { layout.dragged },
                     decisionRevision: { workspace.decisionEventRevision },
                     decisionChanged: { workspace.decisionChanged(for: $0, since: $1) },
                     refreshCards: { request, rows, revision in
@@ -2803,6 +2808,7 @@ struct OCChat: View {
             if current == .interacting {
                 clearReturnAnchor()
                 layout.draggedTranscript = true
+                layout.dragged = .now
             }
             #if os(macOS)
             if current != .idle, macLasso?.chat == thread.id { macLasso?.stop() }
