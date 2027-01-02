@@ -25,6 +25,7 @@ PICTURES = ("01-update-available", "02-updating", "03-installed", "04-rollback")
 class UpdateWire:
     def __init__(self, stock, item):
         self.stock, self.item = stock, item.copy()
+        self.item["whatsNew"] = "New: alerts stay quiet on your iPad too."
         self.previous = item["previousVersions"][0].copy()
         self.directory = next(row["path"] for row in stock.request("GET", "/api/config")
                               if row["type"] == "directory")

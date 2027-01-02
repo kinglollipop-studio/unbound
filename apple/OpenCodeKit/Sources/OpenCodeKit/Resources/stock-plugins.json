@@ -105,6 +105,7 @@
     "version": "0.2.31",
     "target": "@unbound/opencode-onscreen@0.2.31",
     "pin": "0.2.31",
+    "whatsNew": "New: alerts stay quiet on your iPad too.",
     "publisher": "Unbound",
     "notice": "Holds back only alerts for a conversation that is open on one of your devices. Other conversations alert as usual.",
     "bundleSHA256": "ae6ea78a3a7be141385fda774fda71990a8ef36d74abf5cd2b123f2013c69998",

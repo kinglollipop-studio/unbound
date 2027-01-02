@@ -2581,6 +2581,7 @@ final class DirectOpenCodeTests: XCTestCase {
         try revealSettingsControl(addButton, named: "connections-add")
         addButton.tap()
         let status = app.descendants(matching: .any)["plugin.status"].firstMatch
+        let note = app.descendants(matching: .any)["plugin.whats-new"].firstMatch
         let update = app.buttons["plugin.update"].firstMatch
         let refresh = app.buttons["plugin.refresh"].firstMatch
         func version(_ value: String) -> XCUIElement {
@@ -2600,7 +2601,7 @@ final class DirectOpenCodeTests: XCTestCase {
             button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         }
 
-        XCTAssertTrue(waitForLabel("Update available", on: status, timeout: 30))
+        XCTAssertTrue(waitForLabel("New: alerts stay quiet on your iPad too.", on: note, timeout: 30))
         try waitForVisibleFrame(version(oldVersion), named: "previous version")
         try waitForVisibleFrame(update, named: "update action")
         XCTAssertEqual(update.label, "Update to " + newVersion)
@@ -2615,6 +2616,7 @@ final class DirectOpenCodeTests: XCTestCase {
         // The synthetic wire holds the candidate inactive until XCTest has the picture.
         try await send("activate")
         XCTAssertTrue(waitForLabel("Installed", on: status, timeout: 30))
+        XCTAssertFalse(note.exists, "The what-is-new line should disappear after updating.")
         try waitForVisibleFrame(version(newVersion), named: "installed version")
         XCTAssertFalse(update.exists)
         try await picture("03-installed")
@@ -2622,12 +2624,12 @@ final class DirectOpenCodeTests: XCTestCase {
         // Use a fresh previous version on the fixture before exercising failure.
         try await send("reset-for-rollback")
         try tapAction(refresh, named: "plugin.refresh")
-        XCTAssertTrue(waitForLabel("Update available", on: status, timeout: 25))
+        XCTAssertTrue(waitForLabel("New: alerts stay quiet on your iPad too.", on: note, timeout: 25))
         try waitForVisibleFrame(update, named: "update action after refresh")
         try tapAction(update, named: "plugin.update rollback")
         let issue = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "restored the previous version")).firstMatch
         XCTAssertTrue(issue.waitForExistence(timeout: 25), "The rollback notice should show.")
-        XCTAssertTrue(waitForLabel("Update available", on: status, timeout: 15))
+        XCTAssertTrue(waitForLabel("New: alerts stay quiet on your iPad too.", on: note, timeout: 15))
         try waitForVisibleFrame(version(oldVersion), named: "restored version")
         try await picture("04-rollback")
     }
