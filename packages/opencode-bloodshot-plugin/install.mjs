@@ -5,6 +5,8 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 
+import { filmEnvironment } from "./film-policy.mjs";
+
 export const VERSION = "0.1.2";
 export const SOURCE_ROOT = "bloodshot-" + VERSION;
 export const SOURCE_SHA256 = "3350e29dd86c7c7e4d391fabbb42e72ea6ca8f00aa669e46ac9803235e03cd3a";
@@ -78,7 +80,7 @@ const LOCK_WAIT_MS = Number(process.env.UNBOUND_FILM_LOCK_WAIT_MS) > 0
   ? Number(process.env.UNBOUND_FILM_LOCK_WAIT_MS)
   : 1800000;
 
-function command(cmd, args, { cwd, env, timeoutMs = 600000 } = {}) {
+function command(cmd, args, { cwd, env = filmEnvironment(), timeoutMs = 600000 } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "", stderr = "";
@@ -126,7 +128,7 @@ async function fetchToFile(url, dest) {
 async function download(url, dest, expected) {
   await fs.rm(dest, { force: true });
   try {
-    const result = await command("curl", ["-fsSL", "--retry", "3", "--connect-timeout", "30", "-o", dest, url], { timeoutMs: 1800000 });
+    const result = await command("curl", ["-q", "-fsSL", "--retry", "3", "--connect-timeout", "30", "-o", dest, url], { timeoutMs: 1800000 });
     if (result.code !== 0) throw Object.assign(new Error("curl exited " + result.code + ": " + result.stderr.trim()), { code: "CURL_FAILED" });
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
@@ -529,7 +531,7 @@ export async function environment(dir) {
   }
   await fs.chmod(path.join(state, "xdg-runtime"), 0o700).catch(() => {});
   const env = {
-    ...process.env,
+    ...filmEnvironment(),
     HOME: path.join(state, "home"),
     XDG_CACHE_HOME: path.join(state, "cache"),
     XDG_RUNTIME_DIR: path.join(state, "xdg-runtime"),
@@ -549,8 +551,8 @@ export async function environment(dir) {
       path.join(dir, "debs", "usr", "lib", "x86_64-linux-gnu"),
       path.join(dir, "mesa", "usr", "lib", "x86_64-linux-gnu"),
     ];
-    env.LD_LIBRARY_PATH = [...libs, env.LD_LIBRARY_PATH].filter(Boolean).join(":");
-    env.LIBRARY_PATH = [path.join(wgpu, "lib"), path.join(ffmpeg, "lib"), path.join(sysroot, "usr", "lib", "x86_64-linux-gnu"), env.LIBRARY_PATH].filter(Boolean).join(":");
+    env.LD_LIBRARY_PATH = libs.join(":");
+    env.LIBRARY_PATH = [path.join(wgpu, "lib"), path.join(ffmpeg, "lib"), path.join(sysroot, "usr", "lib", "x86_64-linux-gnu")].join(":");
     env.PATH = [
       path.join(source, "unbound-bin"),
       path.join(sysroot, "usr", "lib", "llvm-19", "bin"),
