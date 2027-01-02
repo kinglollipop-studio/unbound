@@ -49,7 +49,7 @@ import Testing
     }
 
     @Observable @MainActor
-    private final class PickerStage {
+    fileprivate final class PickerStage {
         let window: NSWindow
         let press = OCPress()
         let parts = OCOpenedParts()
