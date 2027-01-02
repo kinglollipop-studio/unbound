@@ -49,7 +49,7 @@ It installs OpenCode and Tailscale, a private network between your own devices. 
 
 **Your data.** Chats, files and settings stay on the computer where OpenCode runs. Unbound has no account and no server of its own. The AI you choose receives what it needs to answer, and on a new setup OpenCode keeps notes for later chats, which you can [turn off](docs/data-and-connections.md#shared-home-memory). Anyone you pair with your server can use everything on it. [More about your data](docs/data-and-connections.md)
 
-**Not there yet.** There is no App Store version and no app for Windows, Linux or Android. The Mac app doesn't send alerts while it's closed, and agents can't use the tabs in your own Chrome. Following a changed model in existing conversations doesn't work yet with **Use this Mac**: OpenCode starts there with `serve --stdio`, so the plugin finds no local endpoint. **Make model changes apply everywhere** is the planned fix; don't wait for it. [All limits](docs/costs-and-limits.md#what-doesnt-work-yet)
+**Not there yet.** There is no App Store version and no app for Windows, Linux or Android. [Want to build one?](docs/other-platforms.md) The Mac app doesn't send alerts while it's closed, and agents can't use the tabs in your own Chrome. [All limits](docs/costs-and-limits.md#what-doesnt-work-yet)
 
 ## Help
 
@@ -61,7 +61,7 @@ It installs OpenCode and Tailscale, a private network between your own devices. 
 
 - **Set up:** [your own server](docs/first-server-setup.md), or [the same by hand](docs/first-server.md); [dictation on your server](docs/set-up-dictation.md)
 - **Use:** [your data and connections](docs/data-and-connections.md), with memory, updates, Recap and Coordinator; [costs and limits](docs/costs-and-limits.md)
-- **Build:** [the app from source](docs/build-the-app.md); [how Unbound and OpenCode divide the work](docs/opencode-ownership.md); [what is bundled, and icon credits](docs/bundled-software.md); [contributing](CONTRIBUTING.md)
+- **Build:** [the app from source](docs/build-the-app.md); [how Unbound and OpenCode divide the work](docs/opencode-ownership.md); [what is bundled, and icon credits](docs/bundled-software.md); [a version for Windows, Linux or Android](docs/other-platforms.md); [contributing](CONTRIBUTING.md)
 
 ## License
 
