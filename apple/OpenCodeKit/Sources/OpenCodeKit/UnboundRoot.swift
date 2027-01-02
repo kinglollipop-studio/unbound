@@ -1779,6 +1779,11 @@ public struct UnboundRoot: View {
             if offer && !learnActive && app.server.learn.progress.finished { app.present(.setupChecklist, choosing: false) }
         }
         .task { await app.restoreServer() }
+        .task {
+            // A demo that the system ended goes once the app has opened, so it never slows the start.
+            guard (try? await Task.sleep(for: .seconds(4))) != nil, app.demo == nil else { return }
+            OCDemoStorage.clearLeftovers()
+        }
         .task(id: app.learnSetupScreen) {
             if !previewRequested { app.settleLearnSetup() }
         }

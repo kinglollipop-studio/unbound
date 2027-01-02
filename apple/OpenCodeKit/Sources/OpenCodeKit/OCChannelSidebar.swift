@@ -681,7 +681,7 @@ struct OCChannelSidebar: View {
         let markable = canMarkUnread(item, main: main, unread: unread)
         if movable { pinButton(item, didPin: didPin) }
         #if os(iOS)
-        if OCCompanionFeatures.included, project, workspace.isOnline, OCHomeWidgets.shared.enabled, OCHomeWidgets.mayOpen(item) {
+        if OCCompanionFeatures.included, !workspace.api.isDemo, project, workspace.isOnline, OCHomeWidgets.shared.enabled, OCHomeWidgets.mayOpen(item) {
             let chosen = OCHomeWidgets.shared.favoriteID(in: workspace.profile) == item.id
             Button(chosen ? "Remove from Launcher widget" : "Choose for Launcher widget", systemImage: "widget.small") {
                 OCHomeWidgets.shared.choose(item, in: workspace)

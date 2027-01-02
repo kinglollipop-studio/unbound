@@ -336,7 +336,7 @@ struct OCDemoStory: Sendable {
     }
 
     mutating func rename(_ id: String, title: String?, metadata: OCValue) -> Outcome? {
-        guard id == Self.rootID else { return nil }
+        guard id == Self.rootID, title != nil || metadata != .null else { return nil }
         if let title { self.title = title }
         if case .object(let fields) = metadata {
             for (key, value) in fields { self.metadata[key] = value == .null ? nil : value }
