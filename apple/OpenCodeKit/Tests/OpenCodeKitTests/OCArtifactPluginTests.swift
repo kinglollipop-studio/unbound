@@ -202,7 +202,7 @@ struct OCArtifactPluginTests {
         for (id, version, digest) in [
             ("unbound.onscreen", "0.2.30", "009629f66626e2b9724b697033c593da44036407849ddc31f13479513563d89c"),
             ("unbound.proactive", "0.7.10", "23bdc51520c0c212c22016eb8b514258ecb48d252bd24cad98d23063c996692e"),
-            ("unbound.bloodshot", "0.1.0", "1fd9dccd2a09a8254620499d8cf9f0279f40f3af3daadf754b98992675e43684"),
+            ("unbound.bloodshot", "0.1.0", "64e36d8dca4ee2035497f2e0a98d5dd96c133e88d4442947efed99a1fb7602a2"),
             ("unbound.openfilm", "0.1.0", "a9a8169fd0fc96495812f57d63b88cee37f5d2f1debc44ec85bb797b65910a17"),
             ("unbound.bloodmotion", "0.1.0", "6c040bfa9448b3976fa0d549e5b958b2d697c535e762ee77e9120dcb4f4a1335"),
             ("unbound.help", "0.1.16", "8c68a0ac1d3f4895c0be575181252cd87be655e155ed568ac9cf6ceeede34b24"),

@@ -14,6 +14,9 @@
     "linux-sysroot.json",
     "skills/bloodshot/SKILL.md",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "film-policy.mjs",
+    "film-lifecycle.mjs",
+    "bloodshot-arguments.mjs"
   ]
 }
