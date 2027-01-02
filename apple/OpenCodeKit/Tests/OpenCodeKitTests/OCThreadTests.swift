@@ -4969,7 +4969,7 @@ struct OCThreadTests {
         #expect(shown["fields"].array[0]["description"].string?.hasSuffix("Pick one") == true)
     }
 
-    @Test @MainActor func sendingAManuallyCompletedMessageDropsTheKeptDictationRecording() async throws {
+    @Test @MainActor func aManuallyCompletedDraftDoesNotSilentlyDiscardTheKeptDictationRecording() async throws {
         let fixture = try makeFixture()
         defer {
             cleanup(fixture)
@@ -4996,9 +4996,13 @@ struct OCThreadTests {
         let kept = try #require(recorder.kept)
         #expect(kept.read() != nil)
 
-        // The owner chose Later, finished the message by hand and sent it.
+        // "Later" only dismisses the alert. Typing something else is not consent to delete audio.
         thread.dictation.dismissIssue()
         thread.composer.text = "Note: finished by hand"
+        #expect(!thread.submitDraft().saved)
+        #expect(thread.composer.text == "Note: finished by hand")
+        #expect(thread.dictation.control.canRetry && kept.read() != nil)
+        thread.dictation.discardRecording()
         #expect(thread.submitDraft().saved)
         #expect(!thread.dictation.control.canRetry)
         #expect(kept.read() == nil)
