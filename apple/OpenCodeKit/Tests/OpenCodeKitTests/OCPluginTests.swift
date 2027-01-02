@@ -283,7 +283,7 @@ struct OCPluginTests {
         #expect(item.status(declared: [.string(external)], runtime: [], directory: dir) == .other)
         let different = old.replacingOccurrences(of: digest, with: String(repeating: "b", count: 64))
         #expect(item.status(declared: [.string(different)], runtime: [], directory: dir) == .differentVersion)
-        #expect(item.status(declared: [entry], runtime: [row], directory: "/elsewhere") == .other)
+        #expect(item.status(declared: [entry], runtime: [row], directory: "/elsewhere") == .differentVersion)
     }
 
     @Test("Ambiguous runtime rows are treated as managed elsewhere")
