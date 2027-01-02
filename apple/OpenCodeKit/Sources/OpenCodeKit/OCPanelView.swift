@@ -42,7 +42,7 @@ struct OCPanelView: View {
                                         #endif
                                         .accessibilityIdentifier("channel.settings.back")
                                 }
-                            } else {
+                            } else if panel != .schedules {
                                 OCFinishToolbarItem {
                                     if panel == .terminal {
                                         // Closing the screen leaves the shell running.
@@ -61,7 +61,7 @@ struct OCPanelView: View {
                             }
                         }
                 }
-                .environment(\.ocProjectSettingsPanel, panel == .channel ? app : nil)
+                .environment(\.ocProjectSettingsPanel, panel == .channel || panel == .schedules ? app : nil)
             }
         }
         .environment(\.ocDecisionApp, app)
