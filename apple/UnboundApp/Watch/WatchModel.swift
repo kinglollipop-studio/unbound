@@ -95,7 +95,7 @@ final class WatchModel {
     @ObservationIgnored private var activeSessions = Set<String>()
     @ObservationIgnored private var foreground: UUID?
     @ObservationIgnored private var followingDecisions: Task<Void, Never>?
-    @ObservationIgnored private var settingsRead: Task<Void, Never>?
+    @ObservationIgnored private var settingsRead: Task<Bool, Never>?
     @ObservationIgnored private var resolvingAsks = Set<String>()
     @ObservationIgnored private var checkingInterrupted = [String: Task<Void, Never>]()
     @ObservationIgnored private var interruptedDuringRead = Set<String>()

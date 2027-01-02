@@ -10,7 +10,7 @@ final class OCVoiceSettingsStore {
 
     private let defaults: UserDefaults
     private var documents: [String: Fields] = [:]
-    @ObservationIgnored private var reading: [String: (id: UUID, task: Task<Void, Never>, legacy: String?)] = [:]
+    @ObservationIgnored private var reading: [String: (id: UUID, task: Task<Bool, Never>, legacy: String?)] = [:]
     @ObservationIgnored private var saving: Set<String> = []
 
     init(defaults: UserDefaults) { self.defaults = defaults }
@@ -57,7 +57,7 @@ final class OCVoiceSettingsStore {
             let (snapshots, result) = AsyncStream.makeStream(of: OCVoiceSettings.self)
             // Waiting on Task.value doesn't respond to cancellation. Don't put the shared read in a task group.
             let read = Task { [weak self] in
-                await refresh.value
+                _ = await refresh.value
                 if !Task.isCancelled, ContinuousClock.now < deadline, let self {
                     result.yield(snapshot(api: api))
                 }
@@ -73,8 +73,9 @@ final class OCVoiceSettingsStore {
         }
     }
 
+    /// True when the server's settings were actually read (or the missing file means defaults).
     @discardableResult
-    func refresh(api: OCAPI, migratingStartIn legacy: String? = nil) -> Task<Void, Never>? {
+    func refresh(api: OCAPI, migratingStartIn legacy: String? = nil) -> Task<Bool, Never>? {
         let key = api.pendingTaskScope
         guard !saving.contains(key) else { return nil }
         if let current = reading[key] {
@@ -83,14 +84,16 @@ final class OCVoiceSettingsStore {
         }
         let id = UUID()
         let task = Task { [weak self] in
-            guard let self else { return }
+            guard let self else { return false }
             defer { if reading[key]?.id == id { reading[key] = nil } }
+            var loaded = false
             do {
                 let file = try await Self.read(api: api)
                 try Task.checkCancellation()
                 let existing = Self.validFields(file.original)
                 if let existing { remember(existing, key: key) }
                 else if file.original == nil, cached(key) == nil { remember([:], key: key) }
+                loaded = existing != nil || file.original == nil
                 // Migrate only an actual saved widget choice, and never overwrite a damaged file.
                 if let destination = reading[key]?.legacy, existing?["startIn"] == nil,
                    file.original == nil || existing != nil {
@@ -106,6 +109,7 @@ final class OCVoiceSettingsStore {
             } catch {
                 // A failed, missing or partial read leaves the last known local choice in place.
             }
+            return loaded
         }
         reading[key] = (id, task, Self.destination(legacy))
         return task

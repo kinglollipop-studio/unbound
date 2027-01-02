@@ -38,6 +38,7 @@ final class OCVoiceSettingsEdits {
     private(set) var failed = false
     var invalidStyle: String?
     var loaded = false
+    var loadFailed = false
     var hasUnsavedChanges: Bool { draft != nil || invalidStyle != nil }
 
     @discardableResult func submit(_ draft: Draft, using save: @escaping Save) -> Task<Void, Never>? {
@@ -75,6 +76,7 @@ final class OCVoiceSettingsEdits {
 struct OCVoiceSettingsPage: View {
     let workspace: OCWorkspace
     let edits: OCVoiceSettingsEdits
+    var reload: () -> Void = {}
     @Environment(\.duetPalette) private var palette
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -153,7 +155,12 @@ struct OCVoiceSettingsPage: View {
                 if !workspace.isOnline {
                     OCSettingsProblem(text: String(localized: "Reconnect to OpenCode to change voice settings."))
                 } else if !edits.loaded {
-                    ProgressView("Loading…").padding(.horizontal, 16)
+                    if edits.loadFailed {
+                        OCSettingsProblem(text: String(localized: "Couldn’t load voice settings."),
+                                          retry: { reload() })
+                    } else {
+                        ProgressView("Loading…").padding(.horizontal, 16)
+                    }
                 }
                 if edits.failed {
                     OCSettingsProblem(text: String(localized: "Couldn’t save voice settings."),
