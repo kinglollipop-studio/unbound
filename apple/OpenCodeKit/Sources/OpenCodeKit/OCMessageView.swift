@@ -131,7 +131,6 @@ struct OCMessageView: View {
     var receivesLiveWords = false
     @Environment(\.duetPalette) private var palette
     @Environment(\.ocReplyPlace) private var place
-    @Environment(\.ocOpenedParts) private var openedParts
     @Environment(\.ocTranscriptRests) private var transcriptRests
     @Environment(\.ocCompactChatEditing) private var compactTail
     /// The reply whose full list of emoji is open.
@@ -152,14 +151,26 @@ struct OCMessageView: View {
         text.contains { !$0.isWhitespace }
     }
 
+    /// The plain text a long-press preview shows for this bubble.
+    nonisolated static func menuPreviewText(_ text: String, updated: OCUpdatedText?, quote: OCReplyTo? = nil) -> String {
+        let shown: String
+        if let updated {
+            if updated.folds { shown = updated.now?.now ?? text }
+            else if let now = updated.now { shown = now.now + "\n\n" + updated.text }
+            else { shown = updated.text }
+        } else {
+            shown = text
+        }
+        if shown.isEmpty, let quote { return quote.name + ": " + quote.quote }
+        return shown
+    }
+
     var body: some View {
         // Only the currently writable row observes its words. The equality
         // check and historical rows still use the structural message.
         var shown = self
         if receivesLiveWords, !transcriptRests { shown.message = thread.displayingLiveWords(in: message) }
         return shown.rendered
-            .onChange(of: choosingEmoji != nil) { _, choosing in openedParts?.choosing = choosing }
-            .onDisappear { if choosingEmoji != nil { openedParts?.choosing = false } }
     }
 
     private var rendered: some View {
@@ -468,6 +479,7 @@ struct OCMessageView: View {
         let choosing = selecting == key
         let canReact = !mine && !choosing && finished && isVisible && !archived
         let canReply = allowsReply && isVisible && !choosing && !archived && Self.hasActionText(text)
+        let updated = mine || updates.isEmpty || writing ? nil : updatedText(text, key: key)
         let agent = mine ? reactions.agent : nil, owner = reactions.owner[key]
         return VStack(alignment: mine ? .trailing : .leading, spacing: -9) {
             words(text, key: key, mine: mine, quote: quote, comments: comments, writing: writing,
@@ -479,17 +491,17 @@ struct OCMessageView: View {
                 .background(alignment: .topLeading) {
                     if choosing, finding == key { finder(text, key: key, mine: mine, quote: quote) }
                 }
-                .ocMessageMenu(text: text, press: press, key: key, ink: mine ? palette.userBubbleInk : palette.ink,
+                .ocMessageMenu(text: Self.menuPreviewText(text, updated: updated, quote: quote), press: press, key: key,
+                               ink: mine ? palette.userBubbleInk : palette.ink,
                                fill: mine ? palette.userBubble : palette.assistantBubble, active: !choosing) {
                     // While words are being selected, a long press belongs to the text.
                     menu(text, key: key, mine: mine, canReact: canReact)
                 }
-                .popover(isPresented: Binding(get: { choosingEmoji == key }, set: { if !$0 { choosingEmoji = nil } })) {
-                    OCReactionGrid(current: owner) { emoji in
-                        choosingEmoji = nil
-                        react(emoji, text, key: key)
-                    }
-                    .presentationCompactAdaptation(.popover)
+                .ocReactionPopover(
+                    isPresented: Binding(get: { choosingEmoji == key }, set: { if !$0, choosingEmoji == key { choosingEmoji = nil } }),
+                    current: owner, press: press, key: key, canReact: canReact
+                ) {
+                    react($0, text, key: key)
                 }
                 #if os(iOS)
                 .modifier(OCReplySwipeBubble(reply: swipeReply(text, key: key, mine: mine)))

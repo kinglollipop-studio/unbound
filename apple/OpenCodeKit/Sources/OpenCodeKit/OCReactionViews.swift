@@ -77,6 +77,92 @@ struct OCReactionMenuRow: View {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var ocReactionTranscriptExposed = true
+}
+
+extension View {
+    func ocReactionPopover(isPresented: Binding<Bool>, current: String?, press: OCPress, key: String,
+                           canReact: Bool, react: @escaping (String) -> Void) -> some View {
+        modifier(OCReactionPopover(isPresented: isPresented, current: current, press: press, key: key,
+                                   canReact: canReact, react: react))
+    }
+}
+
+private struct OCReactionPopover: ViewModifier {
+    @Binding var isPresented: Bool
+    let current: String?
+    let press: OCPress
+    let key: String
+    let canReact: Bool
+    let react: (String) -> Void
+    @Environment(\.ocOpenedParts) private var openedParts
+    @Environment(\.ocOutOfSight) private var outOfSight
+    @Environment(\.ocReactionTranscriptExposed) private var transcriptExposed
+    @State private var anchor: UnitPoint?
+    @State private var hold: UUID?
+
+    private var allowed: Bool { canReact && transcriptExposed && !outOfSight }
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                // Only ask for geometry on the way into the picker. In particular,
+                // idle transcript rows must not record frames during layout or scrolling.
+                if allowed, isPresented, anchor == nil {
+                    GeometryReader { proxy in
+                        Color.clear.onAppear {
+                            let bubble = CGRect(origin: .zero, size: proxy.size)
+                            let viewport = proxy.bounds(of: .scrollView(axis: .vertical))
+                            let visible = OCPress.visibleAnchor(of: bubble, in: viewport) ?? .center
+                            #if os(iOS)
+                            if !UIAccessibility.isVoiceOverRunning,
+                               let touch = press.anchor(in: key), let viewport,
+                               viewport.contains(CGPoint(x: touch.x * bubble.width, y: touch.y * bubble.height)) {
+                                anchor = touch
+                                return
+                            }
+                            #endif
+                            anchor = visible
+                        }
+                    }
+                    .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+            .popover(isPresented: Binding(get: { allowed && isPresented && anchor != nil },
+                                          set: { if !$0 { dismiss() } }),
+                     attachmentAnchor: .point(anchor ?? .center)) {
+                OCReactionGrid(current: current) { emoji in
+                    guard allowed, isPresented else { return }
+                    dismiss()
+                    react(emoji)
+                }
+                .presentationCompactAdaptation(.popover)
+            }
+            .onChange(of: isPresented, initial: true) { _, showing in
+                if showing, allowed {
+                    guard hold == nil else { return }
+                    let id = UUID()
+                    hold = id
+                    openedParts?.setReactionPicker(id, open: true)
+                } else {
+                    dismiss()
+                }
+            }
+            .onChange(of: allowed) { _, allowed in if !allowed { dismiss() } }
+            .onDisappear { dismiss() }
+    }
+
+    private func dismiss() {
+        if isPresented { isPresented = false }
+        if anchor != nil { anchor = nil }
+        if let hold {
+            openedParts?.setReactionPicker(hold, open: false)
+            self.hold = nil
+        }
+    }
+}
+
 /// Everything behind the plus.
 struct OCReactionGrid: View {
     let current: String?
@@ -88,24 +174,36 @@ struct OCReactionGrid: View {
     private static let size: CGFloat = 46
     #endif
 
-    private static let columns = 6, spacing: CGFloat = 2, margin: CGFloat = 10
+    private static let spacing: CGFloat = 2, margin: CGFloat = 10
 
     private static func length(_ count: Int) -> CGFloat {
         CGFloat(count) * size + CGFloat(count - 1) * spacing + 2 * margin
     }
 
-    /// The popover is lower than the grid when a long message, the keyboard or a short screen leaves it little room.
+    /// The popover is lower than the grid when a long message, the keyboard or a short screen leaves it little room,
+    /// and narrower when it sits beside the message. Fewer columns keep every emoji whole at any width.
     var body: some View {
-        let height = Self.length((OCReactions.choices.count + Self.columns - 1) / Self.columns)
-        ScrollView { grid }
+        ViewThatFits(in: .horizontal) {
+            columns(6)
+            columns(5)
+            columns(4)
+            columns(3)
+            columns(2)
+            columns(1)
+        }
+    }
+
+    private func columns(_ count: Int) -> some View {
+        let height = Self.length((OCReactions.choices.count + count - 1) / count)
+        return ScrollView { grid(count) }
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicatorsFlash(onAppear: true)
-            .frame(width: Self.length(Self.columns))
+            .frame(width: Self.length(count))
             .frame(idealHeight: height, maxHeight: height)
     }
 
-    private var grid: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(Self.size), spacing: Self.spacing), count: Self.columns), spacing: Self.spacing) {
+    private func grid(_ count: Int) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(Self.size), spacing: Self.spacing), count: count), spacing: Self.spacing) {
             ForEach(OCReactions.choices, id: \.self) { emoji in
                 Button { react(emoji) } label: {
                     Text(verbatim: emoji).font(.system(size: Self.size * 0.56))

@@ -35,25 +35,37 @@
     "title": "Unbound Proactive",
     "summary": "Get a morning brief, catch up on changes and decide which suggestions to start.",
     "source": "Bundled with Unbound",
-    "version": "0.7.10",
-    "target": "@unbound/opencode-proactive@0.7.10",
-    "pin": "0.7.10",
+    "version": "0.7.15",
+    "target": "@unbound/opencode-proactive@0.7.15",
+    "pin": "0.7.15",
     "publisher": "Unbound",
     "notice": "Adds project check-ins to Tasks. Automatic checks use OpenCode schedules you create. Summaries and tasks can use paid models. A dedicated text inbox is off until you set it up.",
-    "bundleSHA256": "23bdc51520c0c212c22016eb8b514258ecb48d252bd24cad98d23063c996692e"
+    "bundleSHA256": "f9e316dff7487eedce7d2172f493e90b658d7d91dc30f26971e1a1ec54d2a75c",
+    "previousVersions": [
+      {
+        "target": "private-packages/0.7.10-23bdc51520c0c212c22016eb8b514258ecb48d252bd24cad98d23063c996692e/unbound-opencode-proactive-0.7.10.tgz",
+        "pin": "0.7.10",
+        "version": "0.7.10"
+      }
+    ]
   },
   {
     "id": "unbound.fallback",
     "title": "Unbound Fallback",
     "summary": "Move to another model when one fails, and ask before using credits when a plan runs out.",
     "source": "Bundled with Unbound",
-    "version": "0.2.16",
-    "target": "@unbound/opencode-fallback@0.2.16",
-    "pin": "0.2.16",
+    "version": "0.2.22",
+    "target": "@unbound/opencode-fallback@0.2.22",
+    "pin": "0.2.22",
     "publisher": "Unbound",
     "notice": "Changes models only after you choose a fallback. The fallback model can cost money or run at another provider.",
-    "bundleSHA256": "6c2f88f5125831ad36d33ebcf9ceb1a0def1769307748cc0cee1fed8ffa54eb2",
+    "bundleSHA256": "73546e3987517ca1b1fea398fc14e7b6d6a70f6842eb70c8367b8b20a7a8dd17",
     "previousVersions": [
+      {
+        "target": "private-packages/0.2.16-6c2f88f5125831ad36d33ebcf9ceb1a0def1769307748cc0cee1fed8ffa54eb2/unbound-opencode-fallback-0.2.16.tgz",
+        "pin": "0.2.16",
+        "version": "0.2.16"
+      },
       {
         "target": "private-packages/0.2.15-326f5b28c2f081c0e4a34c03c1033bc3c95b44fb42f8b5313eb912d1b6966b66/unbound-opencode-fallback-0.2.15.tgz",
         "pin": "0.2.15",
@@ -66,13 +78,18 @@
     "title": "Unbound Limits",
     "summary": "See how much of each subscription is used, and hear before a plan runs out.",
     "source": "Bundled with Unbound",
-    "version": "0.2.4",
-    "target": "@unbound/opencode-limits@0.2.4",
-    "pin": "0.2.4",
+    "version": "0.2.7",
+    "target": "@unbound/opencode-limits@0.2.7",
+    "pin": "0.2.7",
     "publisher": "Unbound",
     "notice": "Reads plan usage from services you signed in to. It never changes a model, a request or a reply.",
-    "bundleSHA256": "3bd06b1d3b3aa8d6fb3248a68e682ced5c8e016e25751c103b3338b58454ff33",
+    "bundleSHA256": "4924794a1803c33007a88896f58f9b9991ca7c74caf40787ff27e0302afeba79",
     "previousVersions": [
+      {
+        "target": "private-packages/0.2.4-3bd06b1d3b3aa8d6fb3248a68e682ced5c8e016e25751c103b3338b58454ff33/unbound-opencode-limits-0.2.4.tgz",
+        "pin": "0.2.4",
+        "version": "0.2.4"
+      },
       {
         "target": "private-packages/0.2.3-6dcc33859b600362defef8c0f16183351f10e76829bc922f1c1673b72ad15d88/unbound-opencode-limits-0.2.3.tgz",
         "pin": "0.2.3",
@@ -85,13 +102,18 @@
     "title": "Unbound Quiet Alerts",
     "summary": "Skip alerts for the conversation you already have open.",
     "source": "Bundled with Unbound",
-    "version": "0.2.30",
-    "target": "@unbound/opencode-onscreen@0.2.30",
-    "pin": "0.2.30",
+    "version": "0.2.31",
+    "target": "@unbound/opencode-onscreen@0.2.31",
+    "pin": "0.2.31",
     "publisher": "Unbound",
     "notice": "Holds back only alerts for a conversation that is open on one of your devices. Other conversations alert as usual.",
-    "bundleSHA256": "009629f66626e2b9724b697033c593da44036407849ddc31f13479513563d89c",
+    "bundleSHA256": "ae6ea78a3a7be141385fda774fda71990a8ef36d74abf5cd2b123f2013c69998",
     "previousVersions": [
+      {
+        "target": "private-packages/0.2.30-009629f66626e2b9724b697033c593da44036407849ddc31f13479513563d89c/unbound-opencode-onscreen-0.2.30.tgz",
+        "pin": "0.2.30",
+        "version": "0.2.30"
+      },
       {
         "target": "private-packages/0.2.29-c284e407c7f625cae03ebdad207e2d797e92a022fdf43ce2d5c2407b43dc0d17/unbound-opencode-onscreen-0.2.29.tgz",
         "pin": "0.2.29",
@@ -175,6 +197,7 @@
     "source": "https://github.com/tartinerlabs/skills/tree/40607c9cdda25818ade4380d7cc0dd057e950265/plugins/quality",
     "notice": "Registers a collection of skills. Some workflows need additional tools or account access.",
     "pin": "40607c9cdda25818ade4380d7cc0dd057e950265",
+    "whatsNew": "New: quality skills now point to the official AI, Xcode and Expo skills and explain Expo Router layouts more clearly.",
     "publisher": "Community",
     "target": "github:tartinerlabs/skills#40607c9cdda25818ade4380d7cc0dd057e950265::path:plugins/quality",
     "previousVersions": [
@@ -204,6 +227,7 @@
     "source": "https://github.com/tartinerlabs/skills/tree/40607c9cdda25818ade4380d7cc0dd057e950265/plugins/business",
     "notice": "Registers a collection of skills. Some workflows need additional tools or account access.",
     "pin": "40607c9cdda25818ade4380d7cc0dd057e950265",
+    "whatsNew": "New: updated to the Tartiner Labs 2.34.0 release; the Business skills are unchanged.",
     "publisher": "Community",
     "target": "github:tartinerlabs/skills#40607c9cdda25818ade4380d7cc0dd057e950265::path:plugins/business",
     "previousVersions": [
@@ -222,6 +246,7 @@
     "source": "https://github.com/nathapp-io/nax-spec-kit-skills/tree/e4636770fd3371945b0bb39114f2c3fc4fa3d510",
     "notice": "Registers three skills, including a local spec-to-prd compiler that needs Node 20 or newer. The nax CLI is optional for drafting and review, and required for nax linting and plan generation.",
     "pin": "e4636770fd3371945b0bb39114f2c3fc4fa3d510",
+    "whatsNew": "New: a local spec-to-PRD compiler turns a reviewed spec into a plan and carries each design section to the stories it applies to.",
     "publisher": "Community",
     "target": "nax-spec-kit@git+https://github.com/nathapp-io/nax-spec-kit-skills.git#e4636770fd3371945b0bb39114f2c3fc4fa3d510",
     "previousVersions": [
@@ -370,6 +395,7 @@
   {
     "id": "opencode.figma",
     "pin": "0bca64a044e2313bc4120aabb9b7eef995dcee1c",
+    "whatsNew": "New: updated to the OpenCode 2.7.0 release.",
     "title": "Figma for OpenCode",
     "summary": "Connect Figma tools, design files and design-to-code skills.",
     "notice": "Adds the Figma MCP server and 14 skills. Figma sign-in is separate.",
@@ -461,6 +487,7 @@
   {
     "id": "opencode.s3-artifacts",
     "pin": "0bca64a044e2313bc4120aabb9b7eef995dcee1c",
+    "whatsNew": "New: updated to the OpenCode 2.7.0 release.",
     "title": "S3 Artifacts",
     "summary": "Publish and share OpenCode artifacts in an S3 bucket.",
     "notice": "Requires a configured bucket and credentials. Publishing transfers files to your storage provider.",
@@ -480,6 +507,7 @@
   {
     "id": "opencode.cloudflare-artifacts",
     "pin": "0bca64a044e2313bc4120aabb9b7eef995dcee1c",
+    "whatsNew": "New: updated to the OpenCode 2.7.0 release.",
     "title": "Cloudflare Artifacts",
     "summary": "Deploy projects from OpenCode to Cloudflare.",
     "notice": "Deployment requires a configured Cloudflare account and can create billable resources.",
@@ -499,6 +527,7 @@
   {
     "id": "opencode.vercel-artifacts",
     "pin": "0bca64a044e2313bc4120aabb9b7eef995dcee1c",
+    "whatsNew": "New: updated to the OpenCode 2.7.0 release.",
     "title": "Vercel Artifacts",
     "summary": "Publish project artifacts through Vercel.",
     "notice": "Requires Vercel access. Deployed content can be public and may incur charges.",
@@ -565,7 +594,7 @@
     "pin": "0.1.16",
     "publisher": "Unbound",
     "notice": "Adds the Unbound help skill. When you ask how to set up or use Unbound, the agent reads the matching guide, checks what it can read-only, and points to the exact settings page. It has no account, tool or extra cost.",
-    "bundleSHA256": "720c823c71a13d12db00a5fa4407c8fe48e1b0df44d75a3dff0af139ce3b74b9",
+    "bundleSHA256": "74a420f4e7d0c3a909b156795104875621f4e3595c86e34e7efd298696e8432a",
     "previousVersions": [
       {
         "target": "private-packages/0.1.15-afd558e0ef02f0dcf7ece1f16267f316ab7893e43d27dfa9b7d9b220a7779f03/unbound-opencode-help-0.1.15.tgz",

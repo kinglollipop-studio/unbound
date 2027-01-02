@@ -116,10 +116,14 @@ private struct OCConnectionsOverview: View {
     @State private var githubAttempt = 0
     @State private var readID: UUID?
     @State private var accountReadID: UUID?
+    @State private var keyChecks = OCProviderKeyChecks.shared
     @Environment(\.duetPalette) private var palette
     @Environment(\.scenePhase) private var phase
 
     private var api: OCAPI { workspace.api }
+    private var listedProviders: [OCProviderEntry] {
+        (providers.value ?? []).map { $0.applyingKeyCheck(keyChecks, server: api.pendingTaskScope) }
+    }
     private var inventory: OCConnectionInventory { .init(api: api, directory: directory) }
     private var github: OCGitHub { .init(command: OCServerCommand(api: api, directory: directory)) }
     private var drive: OCGoogleDrive { .init(api: api, directory: directory) }
@@ -216,7 +220,7 @@ private struct OCConnectionsOverview: View {
 
     @ViewBuilder private var models: some View {
         OCSettingsGroup(String(localized: "Model accounts")) {
-            ForEach((providers.value ?? []).filter { $0.installed && $0.isModelAccount }) { entry in
+            ForEach(listedProviders.filter { $0.installed && $0.isModelAccount }) { entry in
                 Button { provider = entry } label: {
                     OCSettingsLine(title: entry.name, value: entry.overviewStatus(claudeAccountCount: claudeAccountCount))
                 }
@@ -276,7 +280,7 @@ private struct OCConnectionsOverview: View {
         return VStack(alignment: .leading, spacing: 8) {
             OCSettingsGroup(String(localized: "Apps")) {
                 gitHub
-                ForEach((providers.value ?? []).filter { !$0.isModelAccount && ($0.integration?.methods.isEmpty == false || $0.integration?.connections.isEmpty == false || $0.integration?.needsSignIn == true) }) { entry in
+                ForEach(listedProviders.filter { !$0.isModelAccount && ($0.integration?.methods.isEmpty == false || $0.integration?.connections.isEmpty == false || $0.integration?.needsSignIn == true) }) { entry in
                     Button { service = entry } label: {
                         OCSettingsLine(title: entry.name, value: serviceStatus(entry),
                                        dot: statusNeedsSignIn(entry) ? palette.warn : nil)
@@ -538,7 +542,13 @@ extension OCProviderEntry {
         guard let integration else { return String(localized: "Ready") }
         return switch integration.connections.first?.kind {
         case nil: String(localized: "Ready")
-        case "key": String(localized: "Key saved")
+        case "key":
+            switch keyCheck {
+            case .accepted: String(localized: "Connected")
+            case .checking: String(localized: "Checking API key…")
+            case .refused: String(localized: "API key not accepted")
+            case .inconclusive, .unchecked: String(localized: "Key saved")
+            }
         case "external", "env": String(localized: "Set up on the server")
         default: String(localized: "Signed in")
         }

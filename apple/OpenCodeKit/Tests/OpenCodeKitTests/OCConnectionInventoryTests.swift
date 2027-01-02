@@ -112,6 +112,30 @@ struct OCConnectionInventoryTests {
         #expect(local.overviewStatus(claudeAccountCount: 2) == "Ready")
     }
 
+    @Test @MainActor func overviewShowsARefusedKeyAndFollowsTheSavedCheck() throws {
+        let integration = try #require(OCIntegration([
+            "id": "openai",
+            "connections": [["type": "credential", "id": "cred_key", "method": "key"]],
+        ]))
+        let raw = OCProviderEntry(id: "openai", name: "OpenAI", integration: integration, available: true)
+        #expect(raw.overviewStatus(claudeAccountCount: nil) == "Key saved")
+
+        var shown = raw
+        shown.keyCheck = .refused
+        #expect(shown.overviewStatus(claudeAccountCount: nil) == "API key not accepted")
+        shown.keyCheck = .checking
+        #expect(shown.overviewStatus(claudeAccountCount: nil) == "Checking API key…")
+        shown.keyCheck = .accepted
+        #expect(shown.overviewStatus(claudeAccountCount: nil) == "Connected")
+
+        let checks = OCProviderKeyChecks(defaults: nil)
+        let attempt = try #require(checks.begin(server: "fixture", integrationID: "openai", credentialID: "cred_key"))
+        checks.finish(.refused, server: "fixture", integrationID: "openai", credentialID: "cred_key", attempt: attempt)
+        let applied = raw.applyingKeyCheck(checks, server: "fixture")
+        #expect(applied.keyCheck == .refused)
+        #expect(applied.overviewStatus(claudeAccountCount: nil) == "API key not accepted")
+    }
+
     @Test @MainActor func webSearchCanRetryItsFailedSettingsFileRead() async throws {
         let source = try fixture()
         let files = OCSettingFiles(api: source.api, project: nil)

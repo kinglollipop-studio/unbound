@@ -418,7 +418,7 @@ import SwiftUI
         case .placements(let values):
             visiblePath = path
             locations = values
-        case .scroll, .openVisitor, .visitorPlacements: break
+        case .scroll, .showSlide, .openVisitor, .visitorPlacements: break
         }
     }
 

@@ -494,9 +494,9 @@ struct OCLearnTests {
         #expect(OCLearnAlertEvidence.countsAsAlertProof(identifier: "push-1", pushTrigger: true))
         #expect(!OCLearnAlertEvidence.countsAsAlertProof(identifier: "local-1", pushTrigger: false))
         #expect(!OCLearnAlertEvidence.countsAsAlertProof(
-            identifier: OCLearnAlertEvidence.approvalOutcomePrefix + "1", pushTrigger: true))
+            identifier: OCApprovalNotifications.outcomeIdentifierPrefix + "1", pushTrigger: true))
         #expect(!OCLearnAlertEvidence.countsAsAlertProof(
-            identifier: OCLearnAlertEvidence.approvalOutcomePrefix + "1", pushTrigger: false))
+            identifier: OCApprovalNotifications.outcomeIdentifierPrefix + "1", pushTrigger: false))
         #expect(OCLearnAlerts.isReady(.ready))
         for status in [OCSetupChecklistStatus.Notifications.checking, .notEnabled, .notOnMac,
                        .needsSecureConnection, .denied, .paused, .unavailable, .relayUnavailable] {
@@ -639,6 +639,12 @@ struct OCLearnTests {
             replaying: false, isLocal: false) == .ignore)
         #expect(OCLearnFlowDecision.connectionReady(
             currentStep: "newServer", handled: false, hasChats: false,
+            replaying: false, isLocal: false) == .goToProvider)
+        #expect(OCLearnFlowDecision.connectionReady(
+            currentStep: "newServer", handled: false, hasChats: true,
+            replaying: false, isLocal: false) == .finishTutorial)
+        #expect(OCLearnFlowDecision.connectionReady(
+            currentStep: "newServer", handled: true, hasChats: false,
             replaying: false, isLocal: false) == .ignore)
         #expect(OCLearnFlowDecision.connectionReady(
             currentStep: "pair", handled: false, hasChats: true,

@@ -1,16 +1,33 @@
 #if os(iOS)
 import Foundation
+import Synchronization
 import WatchConnectivity
 
 /// Links the owner's Watch when it asks. After that the Watch reaches the server without the iPhone.
 final class OCWatchHost: NSObject, WCSessionDelegate, Sendable {
     static let shared = OCWatchHost()
+    /// The server connection whose origin the Watch already has.
+    private let published = Mutex<UUID?>(nil)
 
     /// The system starts the app in the background for a Watch that asks, so this runs at launch.
     func start() {
         guard WCSession.isSupported() else { return }
         WCSession.default.delegate = self
         WCSession.default.activate()
+    }
+
+    /// Hands the Watch the paired origin of the server in use, over the connection they already share.
+    /// The system keeps the latest one for the Watch, so neither app has to be open at the same time.
+    func publishOrigin(using api: OCAPI) async {
+        let session = WCSession.default
+        guard WCSession.isSupported(), session.activationState == .activated, session.isWatchAppInstalled,
+              published.withLock({ $0 }) != api.scopeID,
+              let origin = try? OCApprovalTarget.serverOrigin(of: api.baseURL),
+              let info = try? await api.get("/api/info"),
+              let address = try? await Self.address(using: api, info: info),
+              let data = try? JSONEncoder().encode(OCWatchOriginHandoff(address: address.absoluteString, origin: origin)),
+              (try? session.updateApplicationContext([OCWatchOriginHandoff.contextKey: data])) != nil else { return }
+        published.withLock { $0 = api.scopeID }
     }
 
     /// The Watch can't join Tailscale, so the server has an address on the internet for it. OpenCode's own remote
@@ -31,7 +48,9 @@ final class OCWatchHost: NSObject, WCSessionDelegate, Sendable {
         // The Watch gets a sign-in of its own, made here on the private network.
         let invitation = try await OCPairing(link: OCPairing.invitation(api).link)
         let token = try await OCAPI.redeem(invitation.code, at: api.baseURL)
-        return OCWatchLink(address: address, token: token, name: info["hostname"].string ?? "OpenCode")
+        let origin = try? OCApprovalTarget.serverOrigin(of: api.baseURL)
+        return OCWatchLink(address: address, token: token, name: info["hostname"].string ?? "OpenCode",
+                           origin: origin)
     }
 
     private static func answer() async -> OCWatchReply {

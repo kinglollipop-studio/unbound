@@ -14,10 +14,10 @@ struct OCArtifactPluginTests {
         let packages = [
             ("unbound.artifacts", "@unbound/opencode-artifacts", "0.3.11", "unbound-opencode-artifacts"),
             ("unbound.coordinator", "@unbound/opencode-coordinator", "0.1.3", "unbound-opencode-coordinator"),
-            ("unbound.proactive", "@unbound/opencode-proactive", "0.7.10", "unbound-opencode-proactive"),
-            ("unbound.fallback", "@unbound/opencode-fallback", "0.2.16", "unbound-opencode-fallback"),
-            ("unbound.limits", "@unbound/opencode-limits", "0.2.4", "unbound-opencode-limits"),
-            ("unbound.onscreen", "@unbound/opencode-onscreen", "0.2.30", "unbound-opencode-onscreen"),
+            ("unbound.proactive", "@unbound/opencode-proactive", "0.7.15", "unbound-opencode-proactive"),
+            ("unbound.fallback", "@unbound/opencode-fallback", "0.2.22", "unbound-opencode-fallback"),
+            ("unbound.limits", "@unbound/opencode-limits", "0.2.7", "unbound-opencode-limits"),
+            ("unbound.onscreen", "@unbound/opencode-onscreen", "0.2.31", "unbound-opencode-onscreen"),
             ("unbound.chrome", "@unbound/opencode-chrome", "0.1.0", "unbound-opencode-chrome"),
             ("unbound.nanolize", "@unbound/opencode-nanolize", "0.1.0", "unbound-opencode-nanolize"),
             ("unbound.bloodshot", "@unbound/opencode-bloodshot", "0.1.0", "unbound-opencode-bloodshot"),
@@ -200,11 +200,11 @@ struct OCArtifactPluginTests {
 
     @Test func freshQuietPluginCatalogNamesTheSealedArchives() throws {
         for (id, version, digest) in [
-            ("unbound.onscreen", "0.2.30", "009629f66626e2b9724b697033c593da44036407849ddc31f13479513563d89c"),
-            ("unbound.proactive", "0.7.10", "23bdc51520c0c212c22016eb8b514258ecb48d252bd24cad98d23063c996692e"),
+            ("unbound.onscreen", "0.2.31", "ae6ea78a3a7be141385fda774fda71990a8ef36d74abf5cd2b123f2013c69998"),
+            ("unbound.proactive", "0.7.15", "f9e316dff7487eedce7d2172f493e90b658d7d91dc30f26971e1a1ec54d2a75c"),
             ("unbound.bloodshot", "0.1.0", "3d5c7c1f242c9065249d258afb0c094ec16c238d48a4e10f743a25715f4c62b9"),
             ("unbound.openfilm", "0.1.0", "a9a8169fd0fc96495812f57d63b88cee37f5d2f1debc44ec85bb797b65910a17"),
-            ("unbound.help", "0.1.16", "720c823c71a13d12db00a5fa4407c8fe48e1b0df44d75a3dff0af139ce3b74b9"),
+            ("unbound.help", "0.1.16", "74a420f4e7d0c3a909b156795104875621f4e3595c86e34e7efd298696e8432a"),
         ] {
             let plugin = try item(id)
             let bundle = try #require(plugin.bundle)
@@ -243,6 +243,12 @@ struct OCArtifactPluginTests {
     private func fixture(id: String, target: String, version: String, pin: String, digest: String?) -> OCPlugin {
         OCPlugin(id: id, title: id, summary: "", source: "Bundled with Unbound",
                  version: version, target: target, pin: pin, publisher: "Unbound", notice: "", bundleSHA256: digest)
+    }
+
+    @Test func bundledArchivesCanBePreparedAwayFromTheList() async throws {
+        await OCPluginBundle.prepare()
+        let bundle = try #require(try item().bundle)
+        #expect(bundle.archive != nil)
     }
 
     @Test func bundledBytesAndExactPackageSource() throws {

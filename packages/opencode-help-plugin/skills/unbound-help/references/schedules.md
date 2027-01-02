@@ -9,7 +9,7 @@ Devices: Mac, iPhone, iPad can create/manage; runs on the server.
 You need: Online compatible server, target conversation, and usable model; no scheduler fee shown. About 2–5 minutes.
 
 ## Steps
-- Open the project/channel name or icon → **Schedules** (Settings search also matches “Scheduled tasks”) → **New schedule** → **Name**, **Prompt** (“What should Unbound do?”), then choose **Once**, **Every day**, **Weekdays**, **Weekly**, **At intervals**, or **Custom** (cron expression).
+- Open the project/channel name or icon → **Schedules** (Settings search also matches “Scheduled tasks”) → **New schedule** → **Name**, **Prompt** (“What should Unbound do?”), then choose **Once**, **Every day**, **Weekdays**, **Weekly** or **At intervals**. For any other timing, open **Advanced** and enter a **Cron expression**.
 - Set **Time zone** where shown and **Save**.
 - Open an existing item for **Run now**, **Pause**/**Resume**, or **Delete schedule**.
 - Test with a benign near-future run and confirm one message appears in the originating conversation.
@@ -19,7 +19,7 @@ The schedule row shows the intended time/zone, **Run now** or a near-future run 
 
 ## If something goes wrong
 
-- Invalid timing/time zone → fix **When** / **Custom** and save again.
+- Invalid timing/time zone → fix **When**, or the **Cron expression** under **Advanced**, and save again.
 - No capability/403 → enable native automation on the server.
 - Save unconfirmed → inspect the schedule list instead of creating a duplicate.
 - Not every existing Code Mode/shell/event schedule type can be created in this editor; MCP events need provider event support.

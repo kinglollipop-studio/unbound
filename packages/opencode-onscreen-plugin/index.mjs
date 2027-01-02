@@ -471,9 +471,10 @@ export default {
       }
     })
 
+    const events = new AbortController()
     ;(async () => {
       const types = ["permission.replied", "form.replied", "form.cancelled", "session.viewed"]
-      for await (const { type, data, created = Date.now() } of ctx.event.subscribe({ types })) {
+      for await (const { type, data, created = Date.now() } of ctx.event.subscribe({ types, signal: events.signal })) {
         if (type === "session.viewed") {
           if (created - data.idle < GLANCE_MS) glanced.set(data.sessionID, data.idle)
           else rememberSeen(data.sessionID, data.idle)
@@ -481,5 +482,6 @@ export default {
         else holding.get(data.requestID ?? data.id)?.()
       }
     })().catch(() => {})
+    return () => events.abort()
   },
 }

@@ -7,6 +7,7 @@ struct OCPlugin: Decodable, Equatable, Identifiable, Sendable {
     var bundleSHA256: String?
     var category: String? = nil
     var previousVersions: [PreviousVersion]? = nil
+    var whatsNew: String? = nil
 
     struct PreviousVersion: Decodable, Equatable, Sendable {
         let target, pin, version: String
@@ -250,6 +251,7 @@ struct OCPluginSnapshot: Sendable {
     }
 
     static func read(_ api: OCAPI, directory: String) async throws -> Self {
+        await OCPluginBundle.prepare()
         let configuration = OCGlobalConfig(api: api)
         async let info = api.get("/api/info")
         async let source = configuration.file()
@@ -600,6 +602,13 @@ struct OCPluginDetail: View {
             : String(localized: "Requirements")
     }
 
+    static func updateNote(for item: OCPlugin, status: OCPlugin.Status?, canUpdate: Bool) -> String? {
+        guard canUpdate, status == .updateAvailable,
+              let note = item.whatsNew?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !note.isEmpty, !note.contains(where: { $0.isNewline }) else { return nil }
+        return note
+    }
+
     let api: OCAPI
     let directory: String
     let item: OCPlugin
@@ -759,13 +768,23 @@ struct OCPluginDetail: View {
                 Button("Check status", systemImage: "arrow.clockwise", action: refresh)
                     .frame(maxWidth: .infinity, minHeight: 44)
             } else if let status, status != .available {
-                HStack(spacing: 10) {
+                let canUpdate = state.snapshot?.canUpdate(item) == true
+                let note = Self.updateNote(for: item, status: status, canUpdate: canUpdate)
+                HStack(alignment: note == nil ? .center : .firstTextBaseline, spacing: 10) {
                     if pending && state.checking { ProgressView().controlSize(.small) }
-                    Label(status.rawValue, systemImage: status == .installed ? "checkmark.circle.fill" : "info.circle")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(status == .installed ? palette.ok : status == .failed ? palette.warn : palette.muted)
-                        .accessibilityLabel(status.rawValue)
-                        .accessibilityIdentifier("plugin.status")
+                    if let note {
+                        Text(verbatim: note)
+                            .font(.subheadline)
+                            .foregroundStyle(palette.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("plugin.whats-new")
+                    } else {
+                        Label(status.rawValue, systemImage: status == .installed ? "checkmark.circle.fill" : "info.circle")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(status == .installed ? palette.ok : status == .failed ? palette.warn : palette.muted)
+                            .accessibilityLabel(status.rawValue)
+                            .accessibilityIdentifier("plugin.status")
+                    }
                     Spacer(minLength: 0)
                     if state.snapshot?.canRemove(item) == true {
                         Button(featureTitle == nil ? "Remove" : "Uninstall", role: .destructive) { confirmingRemoval = true }
@@ -773,7 +792,7 @@ struct OCPluginDetail: View {
                     }
                 }
                 .frame(minHeight: 44)
-                if state.snapshot?.canUpdate(item) == true {
+                if canUpdate {
                     primaryAction(version == item.version ? "Update" : "Update to \(item.version)", id: "plugin.update") {
                         state.startUpdate(item, api: api, directory: directory)
                     }

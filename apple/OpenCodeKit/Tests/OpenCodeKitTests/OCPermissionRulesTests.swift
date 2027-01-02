@@ -125,6 +125,61 @@ func permissionsReadInPlainWords(action: String, resource: String, title: String
     #expect(OCPermissionRule.inForce(withAllShell.value["permissions"].array).filter { $0.rule.action == "shell" }.map(\.rule.resource) == ["*", "rm *"])
 }
 
+@Test func wildcardRulesReplaceOnlyWhatTheyCover() throws {
+    let rows = try document("""
+    { "permissions": [
+      { "action": "shell", "resource": "git push --force *", "effect": "deny" },
+      { "action": "shell", "resource": "git *", "effect": "allow" },
+      { "action": "notion_search", "resource": "*", "effect": "deny" },
+      { "action": "notion_*", "resource": "*", "effect": "allow" },
+      { "action": "read", "resource": "*.env", "effect": "deny" },
+      { "action": "read", "resource": "*", "effect": "ask" },
+      { "action": "shell", "resource": "git log *", "effect": "deny" }
+    ] }
+    """).value["permissions"].array
+    let kept = OCPermissionRule.inForce(rows)
+    #expect(kept.map(\.offset) == [1, 3, 5, 6])
+    #expect(kept.map(\.rule.effect) == [.allow, .allow, .ask, .deny])
+}
+
+@Test func addingBroaderWildcardRulesKeepsEarlierNeverAllowsWinning() throws {
+    let source = try document("""
+    {
+      // Kept by the owner.
+      "permissions": [
+        { "action": "shell", "resource": "rm *", "effect": "deny" },
+        { "action": "shell", "resource": "git push --force *", "effect": "deny" },
+        { "action": "shell", "resource": "git log *", "effect": "ask" },
+        { "action": "notion_search", "resource": "*", "effect": "deny" }
+      ]
+    }
+    """)
+    let added = try OCJSONDocument(OCPermissionRule.adding(.init(action: "shell", resource: "git *", effect: .allow), to: source))
+    let rows = added.value["permissions"].array
+    #expect(rows.map { $0["resource"] } == ["rm *", "git *", "git push --force *", "git log *", "*"])
+    #expect(rows.map { $0["effect"] } == ["deny", "allow", "deny", "ask", "deny"])
+    #expect(String(decoding: added.bytes, as: UTF8.self).contains("// Kept by the owner."))
+
+    let wider = try OCJSONDocument(OCPermissionRule.adding(.init(action: "notion_*", resource: "*", effect: .allow),
+                                                           to: added))
+    #expect(wider.value["permissions"].array.compactMap { $0["action"].string } ==
+            ["shell", "shell", "shell", "shell", "notion_*", "notion_search"])
+    #expect(wider.value["permissions"].array.map { $0["effect"] } == ["deny", "allow", "deny", "ask", "allow", "deny"])
+}
+
+@Test func wildcardGrantKeepsAWildcardDenialOnItsOwnAction() throws {
+    func rule(_ action: String, _ resource: String, _ effect: String) -> OCValue {
+        ["action": .string(action), "resource": .string(resource), "effect": .string(effect)]
+    }
+    let file = OCFile(directory: "/work", name: "opencode.jsonc", original: nil)
+    let configured: OCValue = ["info": ["permissions": .array([
+        rule("*", "rm build/*", "deny")
+    ])]]
+    let grant = OCPermissionGrant(sessionID: "ses_a", requestID: "per_a", action: "shell", resources: ["rm *"])
+    #expect(try grant.additions(to: file, entries: [configured])
+        == [rule("shell", "rm *", "allow"), rule("*", "rm build/*", "deny")])
+}
+
 @Test func aWideProjectRuleKeepsWhatIsNeverAllowed() throws {
     let shared = try document(#"{"permissions":[{"action":"shell","resource":"rm *","effect":"deny"},{"action":"read","resource":"*.env","effect":"deny"},{"action":"shell","resource":"sudo *","effect":"ask"}]}"#)
     func add(_ rule: OCPermissionRule, to text: String = "{}") throws -> [String] {
@@ -664,6 +719,33 @@ struct OCPermissionBookTests {
         let own = try #require(after["/work/a"])
         #expect(String(decoding: own, as: UTF8.self).contains("// Kept by the owner."))
         #expect(try OCJSONDocument(own).value["permissions"].array.map { $0["effect"] } == ["allow", "deny"])
+    }
+
+    @Test func changingASavedProjectPermissionToAskKeepsSharedDenials() async throws {
+        let globalDir = "/home/.config/opencode"
+        let files = [
+            globalDir: Data(#"{"permissions":[{"action":"shell","resource":"rm *","effect":"deny"}]}"#.utf8),
+            "/work/a": Data(#"{"permissions":[]}"#.utf8)
+        ]
+        let saved: OCValue = ["id": "psv_a", "projectID": "proj_a", "action": "shell", "resource": "*",
+                              "time": ["created": 1, "updated": 1]]
+        PermissionBookWire.state.withLock { $0 = .init(files: files, saved: ["proj_a": [saved]]) }
+        let (workspace, session) = try makeWorkspace()
+        defer { PermissionBookWire.release(); session.retire() }
+        let chat = try OCSession(raw: ["id": "ses_a", "title": "Alpha", "projectID": "proj_a",
+                                       "location": ["directory": "/work/a"]])
+        workspace.sessions = [chat]
+
+        let book = OCPermissionBook()
+        await book.load(workspace, project: chat)
+        let entry = try #require(book.entries?.first { $0.id == "psv_a" })
+        await book.choose(.ask, for: entry, in: workspace, project: chat)
+        #expect(book.issue == nil)
+        let own = try #require(PermissionBookWire.state.withLock { $0.files["/work/a"] })
+        #expect(try OCJSONDocument(own).value["permissions"].array.map {
+            [$0["action"], $0["resource"], $0["effect"]].compactMap(\.string).joined(separator: " ")
+        } == ["shell * ask", "shell rm * deny"])
+        #expect(PermissionBookWire.state.withLock { $0.revoked } == ["psv_a"])
     }
 
     @Test func changingTheSecretFileDefaultKeepsAnExplicitDenial() async throws {

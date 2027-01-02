@@ -124,6 +124,41 @@ private func visitorQuote(_ id: String, text: String = "More shade, please.", au
 }
 
 
+@Test func aPinnedCommentKeepsItsSavedPlaceWhenItsPinIsNotChecked() throws {
+    func reviewComment(_ label: String?) -> OCVisitorComment {
+        .init(id: "1", publicationID: "art_walk", version: 2, release: "release",
+              entry: "walk.html", author: "Rae", text: "More shade, please.",
+              createdAt: "2026-12-28T12:00:00Z",
+              anchor: .init(x: 0.1, y: 0.5, width: 600, height: 400, label: label))
+    }
+    func row(_ comment: OCVisitorComment, done: Bool = false, earlier: Bool = false,
+             pinMissing: Bool = false) -> OCVisitorReviewRow {
+        .init(id: comment.id, number: 1, namespace: .publicLinks, comment: comment,
+              verifiedEmail: nil, done: done, earlier: earlier, canSetState: true,
+              unavailable: false, pinMissing: pinMissing, pinLocated: false)
+    }
+
+    func batch(_ row: OCVisitorReviewRow) -> OCVisitorFeedbackBatch {
+        .init(artifactID: "art_walk", artifactTitle: "A coastal walk", quotes: [row.quote(note: "")])
+    }
+
+    let comment = reviewComment("West Beach")
+    let done = row(comment, done: true)
+    let earlier = row(comment, earlier: true)
+    let checking = row(comment)
+    for state in [done, earlier, checking] {
+        #expect(state.quote(note: "").place == "West Beach")
+        #expect(batch(state).prompt.contains("reported place \"West Beach\""))
+        #expect(!batch(state).prompt.contains("Shared page"))
+    }
+    let missing = row(comment, pinMissing: true)
+    #expect(missing.quote(note: "").place == "Shared page")
+    #expect(batch(missing).prompt.contains("reported place \"Shared page\""))
+    let unlabeled = row(reviewComment(nil), done: true)
+    #expect(unlabeled.quote(note: "").place == "Spot on the page")
+    #expect(!batch(unlabeled).prompt.contains("Shared page"))
+}
+
 @Test func visitorQuoteUsesSharedPageWhenAPinnedLocationIsUnavailable() throws {
     let comment = OCVisitorComment(id: "1", publicationID: "art_walk", version: 2, release: "release",
                                    entry: "walk.html", author: "Guest", text: "Test.",

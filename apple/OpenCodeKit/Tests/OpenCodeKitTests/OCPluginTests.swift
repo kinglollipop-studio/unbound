@@ -37,10 +37,10 @@ struct OCPluginTests {
         #expect(bundledPins == [
             "unbound.artifacts": "@unbound/opencode-artifacts@0.3.11",
             "unbound.coordinator": "@unbound/opencode-coordinator@0.1.3",
-            "unbound.proactive": "@unbound/opencode-proactive@0.7.10",
-            "unbound.fallback": "@unbound/opencode-fallback@0.2.16",
-            "unbound.limits": "@unbound/opencode-limits@0.2.4",
-            "unbound.onscreen": "@unbound/opencode-onscreen@0.2.30",
+            "unbound.proactive": "@unbound/opencode-proactive@0.7.15",
+            "unbound.fallback": "@unbound/opencode-fallback@0.2.22",
+            "unbound.limits": "@unbound/opencode-limits@0.2.7",
+            "unbound.onscreen": "@unbound/opencode-onscreen@0.2.31",
             "unbound.chrome": "@unbound/opencode-chrome@0.1.0",
             "unbound.nanolize": "@unbound/opencode-nanolize@0.1.0",
             "unbound.bloodshot": "@unbound/opencode-bloodshot@0.1.0",
@@ -266,6 +266,31 @@ struct OCPluginTests {
                                             serverVersion: "2.7.0")
             #expect(!shadowed.canUpdate(item))
             #expect(!shadowed.canRemove(item))
+        }
+    }
+
+    @MainActor
+    @Test func updateAvailableShowsOnlyAPlainNewLineWhenOneIsKnown() throws {
+        let figma = try catalogPlugin("opencode.figma")
+        let note = try #require(figma.whatsNew)
+        #expect(note.hasPrefix("New: "))
+        #expect(!note.contains("\n"))
+        #expect(OCPluginDetail.updateNote(for: figma, status: .updateAvailable, canUpdate: true) == note)
+        #expect(OCPluginDetail.updateNote(for: figma, status: .installed, canUpdate: false) == nil)
+        #expect(OCPluginDetail.updateNote(for: figma, status: .available, canUpdate: false) == nil)
+        #expect(OCPluginDetail.updateNote(for: figma, status: .updateAvailable, canUpdate: false) == nil)
+
+        var withoutNote = try catalogPlugin("unbound.onscreen")
+        withoutNote.whatsNew = nil
+        #expect(OCPluginDetail.updateNote(for: withoutNote, status: .updateAvailable, canUpdate: true) == nil)
+        withoutNote.whatsNew = "  \n"
+        #expect(OCPluginDetail.updateNote(for: withoutNote, status: .updateAvailable, canUpdate: true) == nil)
+
+        for id in ["nax-spec-kit", "tartinerlabs.quality", "tartinerlabs.business",
+                   "opencode.figma", "opencode.s3-artifacts", "opencode.cloudflare-artifacts",
+                   "opencode.vercel-artifacts"] {
+            let item = try catalogPlugin(id)
+            #expect(OCPluginDetail.updateNote(for: item, status: .updateAvailable, canUpdate: true) != nil)
         }
     }
 
