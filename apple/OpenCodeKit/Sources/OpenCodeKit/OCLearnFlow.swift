@@ -100,7 +100,7 @@ struct OCLearnFlow: View {
             .background(palette.background.ignoresSafeArea())
             .task(id: app.workspace?.api.scopeID) {
                 guard let workspace else { return }
-                await workspace.follow()
+                workspace.startEventReader()
             }
             .task(id: connectionKey) {
                 await connectionBecameReady()

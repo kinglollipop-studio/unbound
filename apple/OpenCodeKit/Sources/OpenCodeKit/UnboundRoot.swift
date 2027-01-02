@@ -93,35 +93,62 @@ public final class OpenCodeApplication {
     /// The window has room for an artifact or a task beside the conversation.
     var hasSideRoom = false
     @ObservationIgnored private var tasksBehindPane = false
-    @ObservationIgnored private var foregroundScenes: Set<UUID> = []
+    @ObservationIgnored private var foregroundScenes: [UUID: ScenePhase] = [:]
     @ObservationIgnored private var appInBackground = false
 
-    /// Keeps the shared workspace live while any window is outside the background.
+    private var sharedScenePhase: ScenePhase {
+        if foregroundScenes.values.contains(.active) { return .active }
+        return foregroundScenes.isEmpty ? .background : .inactive
+    }
+
+    /// A window going inactive or away does not put the whole app there.
     func scenePhase(_ id: UUID, _ phase: ScenePhase) {
-        let wasForeground = !foregroundScenes.isEmpty
-        if phase == .background { foregroundScenes.remove(id) } else { foregroundScenes.insert(id) }
-        let isForeground = !foregroundScenes.isEmpty
-        if isForeground {
-            appInBackground = false
-            // Returning to .active must run the light foreground work even after a short
-            // inactive spell (unlocking a phone, a call banner) with no background phase.
-            if !wasForeground || phase == .active { workspace?.enterForeground() }
-        } else {
-            appInBackground = true
-            if let workspace, !workspace.sceneInBackground { enterBackground(workspace) }
-        }
+        let previous = sharedScenePhase
+        foregroundScenes[id] = phase == .background ? nil : phase
+        updateSharedScene(from: previous)
     }
 
     /// A window can close without reporting .background first, especially on macOS.
     func sceneClosed(_ id: UUID) {
-        let wasForeground = !foregroundScenes.isEmpty
-        foregroundScenes.remove(id)
-        guard wasForeground, foregroundScenes.isEmpty else { return }
-        appInBackground = true
-        if let workspace, !workspace.sceneInBackground { enterBackground(workspace) }
+        let previous = sharedScenePhase
+        guard foregroundScenes.removeValue(forKey: id) != nil else { return }
+        updateSharedScene(from: previous)
+    }
+
+    private func updateSharedScene(from previous: ScenePhase) {
+        let current = sharedScenePhase
+        appInBackground = current == .background
+        guard let workspace else { return }
+        if current != previous {
+            if current != .active {
+                checkpointArtifact()
+                workspace.finishArtifactCheckpoint()
+            }
+            if current != .background {
+                workspace.replySpeech.sceneChanged(active: current == .active, background: false)
+                if previous == .background || current == .active {
+                    enterForeground(workspace, active: current == .active)
+                }
+            }
+        }
+        // Also handle the first window if it mounts already in the background.
+        if current == .background, !workspace.sceneInBackground { enterBackground(workspace) }
+    }
+
+    private func enterForeground(_ workspace: OCWorkspace, active: Bool) {
+        workspace.enterForeground()
+        guard active else { return }
+        #if os(iOS)
+        let legacy = OCCompanionFeatures.included
+            ? UserDefaults.standard.string(forKey: OCVoiceShortcutChoice.key) : nil
+        workspace.voiceSettings?.refresh(api: workspace.api, migratingStartIn: legacy)
+        #else
+        workspace.voiceSettings?.refresh(api: workspace.api)
+        #endif
     }
 
     private func enterBackground(_ workspace: OCWorkspace) {
+        workspace.replySpeech.sceneChanged(active: false, background: true)
         #if os(iOS)
         workspace.enterBackground(requiresVoiceStopControl: true)
         #else
@@ -794,6 +821,11 @@ public final class OpenCodeApplication {
             let next = OCWorkspace(api:api, profile:profile, snapshot:snapshot, voiceSettings: .shared)
             workspace = next
             if appInBackground { enterBackground(next) }
+            else if !foregroundScenes.isEmpty {
+                let active = sharedScenePhase == .active
+                next.replySpeech.sceneChanged(active: active, background: false)
+                enterForeground(next, active: active)
+            }
             pendingArtifact = artifactToRestore
             if artifactToRestore == nil { workspace?.saveArtifact(nil) }
         }
@@ -1242,34 +1274,12 @@ public struct UnboundRoot: View {
                         await workspace.suggestions.finishSnoozes(at: snooze, in: workspace)
                     }
                     .onChange(of: phase, initial: true) { _, phase in
-                        workspace.replySpeech.sceneChanged(active: phase == .active, background: phase == .background)
-                        if phase == .active {
-                            #if os(iOS)
-                            let legacy = OCCompanionFeatures.included
-                                ? UserDefaults.standard.string(forKey: OCVoiceShortcutChoice.key) : nil
-                            workspace.voiceSettings?.refresh(api: workspace.api, migratingStartIn: legacy)
-                            #else
-                            workspace.voiceSettings?.refresh(api: workspace.api)
-                            #endif
-                        }
-                    }
-                    .onChange(of: phase, initial: true) { _, phase in
-                        if phase != .active {
-                            app.checkpointArtifact()
-                            workspace.finishArtifactCheckpoint()
-                        }
-                        if phase == .background {
-                            workspace.leaveAppDictations()
-                            app.scenePhase(sceneID, phase)
-                        } else {
-                            app.scenePhase(sceneID, phase)
-                            workspace.returnToAppDictations()
-                        }
+                        app.scenePhase(sceneID, phase)
                     }
                     .task(id: eventReaderID) {
                         // Control Center, the screenshot editor and a system
                         // permission sheet can all briefly make us inactive.
-                        if eventReaderID != nil { await workspace.follow() }
+                        if eventReaderID != nil { workspace.startEventReader() }
                     }
                     .task(id: phase == .active && workspace.hasDirectorySnapshot) {
                         if phase == .active { await app.restoreArtifact(in: workspace) }
@@ -1615,6 +1625,9 @@ struct OCWorkbench: View {
     @State private var editorFocused = false
     /// The keyboard belongs to a task's chat on the right, beside the list of tasks or the main conversation.
     @State private var typesBeside = false
+    #if os(iOS)
+    @State private var artifactHasSideRoom = false
+    #endif
     /// How wide the owner made an open artifact, or zero.
     @AppStorage("unbound.artifacts.width") private var artifactWidth = 0.0
     @Namespace private var zooms
@@ -1786,7 +1799,7 @@ struct OCWorkbench: View {
                     guard $0 == nil, phase == .active, let opening else { return }
                     // UIKit can finish the old compact cover after the panel has moved beside chat.
                     Task { @MainActor in
-                        if phase == .active, !app.hasSideRoom, app.artifactOpening == opening { app.closeArtifact() }
+                        if phase == .active, !artifactHasSideRoom, app.artifactOpening == opening { app.closeArtifact() }
                     }
                 }, onDismiss: { app.artifactCoverClosed() }) { item in
                     OCOpenedItem(app: app, workspace: workspace, item: item, beside: false)
@@ -1798,7 +1811,12 @@ struct OCWorkbench: View {
                 }
                 #endif
                 .onChange(of: paneRoom, initial: true) { _, room in app.hasPaneRoom = room }
-                .onChange(of: sideRoom, initial: true) { _, room in app.hasSideRoom = room }
+                .onChange(of: sideRoom, initial: true) { _, room in
+                    #if os(iOS)
+                    artifactHasSideRoom = room
+                    #endif
+                    app.hasSideRoom = room
+                }
                 .onChange(of: taskBeside, initial: true) { _, beside in workspace.showsOrigin = beside }
                 .onChange(of: app.taskRequests) { _, _ in if tablet && split { showsTasks = true } }
                 .onChange(of: cover) { _, cover in

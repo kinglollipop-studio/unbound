@@ -142,7 +142,7 @@ struct OCWelcomeSignIn: View {
             accounts = model
             await model.load()
         }
-        .task { await workspace.follow() }
+        .task { workspace.startEventReader() }
         .onChange(of: keyChecks.revision) { _, _ in reload() }
         .onChange(of: accounts?.isReady) { _, ready in
             if ready == true {

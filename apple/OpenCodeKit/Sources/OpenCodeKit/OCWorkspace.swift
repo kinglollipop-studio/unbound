@@ -668,6 +668,7 @@ final class OCWorkspace {
     @ObservationIgnored private var pendingOpen: UUID?
     /// A shortcut must not replace a newer navigation, even before its chat has opened.
     var navigationGeneration: UUID? { pendingOpen == nil ? openGeneration : nil }
+    @ObservationIgnored private var eventReader: Task<Void, Never>?
     @ObservationIgnored private var streamOwner: UUID?
     @ObservationIgnored private var streamSentInitialSnapshot = false
     @ObservationIgnored private var backgroundStreamGreeting: OCValue?
@@ -1046,8 +1047,9 @@ final class OCWorkspace {
         replySpeech.stop()
         let call = OCLiveCall(workspace: self, thread: thread, visit: visit(to: thread), makePeer: makePeer)
         call.onEnded = { [weak self, weak call] in
-            guard let self, let call, voice === call, call.issue == nil else { return }
-            voice = nil
+            guard let self, let call, voice === call else { return }
+            if sceneInBackground { stopEventReader() }
+            if call.issue == nil { voice = nil }
         }
         voice = call
         // A dictation in any chat ends here and keeps its words, also one that hasn't reached the microphone yet.
@@ -1932,7 +1934,7 @@ final class OCWorkspace {
         proposals.close()
         pullRequests.stop()
         watch.close()
-        streamOwner = nil
+        stopEventReader()
         pendingOpen = nil
         openGeneration = UUID()
         markDisconnected()
@@ -2032,7 +2034,7 @@ final class OCWorkspace {
     // snapshot intact until the next read succeeds or actually fails.
     func suspend() {
         saveSnapshot()
-        streamOwner = nil
+        stopEventReader()
         pauseReads()
     }
 
@@ -2622,8 +2624,25 @@ final class OCWorkspace {
         "session.revert.committed"
     ]
 
+    /// A scene can request a reader, but the workspace owns it. Another scene
+    /// mounting or disappearing must not replace or cancel this connection.
+    func startEventReader() {
+        guard eventReader == nil, !deactivated, !sceneInBackground || voice?.isOngoing == true else { return }
+        eventReader = Task { [weak self] in
+            guard let self else { return }
+            await follow()
+        }
+    }
+
+    private func stopEventReader() {
+        eventReader?.cancel()
+        eventReader = nil
+        streamOwner = nil
+    }
+
     func follow() async {
-        guard !deactivated, !Task.isCancelled, !sceneInBackground || voice?.isOngoing == true else { return }
+        guard streamOwner == nil, !deactivated, !Task.isCancelled,
+              !sceneInBackground || voice?.isOngoing == true else { return }
         let owner = UUID()
         streamOwner = owner
         streamSentInitialSnapshot = false

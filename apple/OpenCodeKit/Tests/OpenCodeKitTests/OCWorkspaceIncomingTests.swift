@@ -774,6 +774,59 @@ struct OCWorkspaceIncomingTests {
     }
     #endif
 
+    #if os(macOS)
+    @Test func closingTheSecondWindowDoesNotInterruptTheFirstWindowsStream() async throws {
+        let (workspace, thread, profile) = try await readyWorkspace(.init(keepEventStreamOpen: true))
+        let selection = OCServerSelection(loadToken: { _ in nil }, transport: nil, defaults: nil)
+        let app = OpenCodeApplication(server: selection)
+        selection.resume(workspace.api, snapshot: nil)
+        selection.learn.finish()
+        app.workspace = workspace
+
+        var mounted = Set<Int>()
+        var unmounted = Set<Int>()
+        func mount(_ id: Int) -> NSWindow {
+            let bounds = CGRect(x: -6_000, y: 0, width: 820, height: 560)
+            let window = NSWindow(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(rootView: UnboundRoot(app: app).environment(\.scenePhase, .active)
+                .onAppear { _ = mounted.insert(id) }
+                .onDisappear { _ = unmounted.insert(id) })
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            window.orderFrontRegardless()
+            return window
+        }
+        let first = mount(1)
+        defer {
+            first.contentView = nil
+            first.close()
+            workspace.deactivate()
+            workspace.api.transport.retire()
+            cleanUp(profile)
+        }
+        try await eventually("first window starts the event stream", within: .seconds(8)) {
+            FixtureProtocol.eventStream.withLock { $0 != nil }
+        }
+        let firstStream = try #require(FixtureProtocol.eventStream.withLock { $0 })
+        let second = mount(2)
+        defer { second.contentView = nil; second.close() }
+        try await eventually { mounted.contains(2) }
+        // A frame driven from the original connection should still be delivered,
+        // regardless of which window triggers a reconciliation read.
+        let frame: OCValue = ["type": "form.created",
+                              "data": ["form": ["id": "frm_window", "sessionID": thread.id]]]
+        second.contentView = nil
+        second.close()
+        try await eventually { unmounted.contains(2) }
+        firstStream.send("data: " + (try frame.json()) + "\n\n")
+        try await eventually("the original stream delivers the form", within: .seconds(8)) {
+            thread.forms.contains { $0["id"] == "frm_window" }
+        }
+        #expect(FixtureProtocol.state.withLock { $0.streamReads } == 1)
+    }
+    #endif
+
     @Test func closingOneWindowLeavesAnotherWindowKeepingTheWorkspaceLive() throws {
         FixtureProtocol.state.withLock { $0 = .init() }
         let profile = "fixture-" + UUID().uuidString
