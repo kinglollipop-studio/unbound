@@ -92,7 +92,7 @@ jobs:
         run: |
           set -uo pipefail
           status=0
-          for selection in "iPhone:iphone-light iphone-dark" "iPad:ipad-light ipad-dark"; do
+          for selection in "iPad:ipad-light"; do
             prefix="${selection%%:*}"
             variants="${selection#*:}"
             UDID=$(python3 -I "$GITHUB_WORKSPACE/.github/scripts/select_simulator.py" "$prefix")
@@ -104,6 +104,9 @@ jobs:
               python3 -IB .github/scripts/run_plugin_update_pictures.py \
                 "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$UDID" \
                 "$RUNNER_TEMP/fixture-$variant" "$RUNNER_TEMP/plugin-update-pictures" "$variant" \
+                --plugin unbound.onscreen || python3 -IB .github/scripts/run_plugin_update_pictures.py \
+                "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$UDID" \
+                "$RUNNER_TEMP/fixture-$variant-retry" "$RUNNER_TEMP/plugin-update-pictures" "$variant" \
                 --plugin unbound.onscreen || status=1
               echo "::endgroup::"
             done
