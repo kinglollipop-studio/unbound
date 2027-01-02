@@ -157,8 +157,19 @@ struct OCPlugin: Decodable, Equatable, Identifiable, Sendable {
         let claims = declared.filter(related)
         let active = runtime.filter(matchesRuntime)
         guard !claims.isEmpty || !active.isEmpty else { return .available }
-        guard claims.count == 1, let claim = claims.first, active.count < 2,
-              let configured = configuredVersion(of: claim, directory: directory) else { return .other }
+        guard claims.count == 1, let claim = claims.first, active.count < 2 else { return .other }
+        let configured: ConfiguredVersion
+        if let known = configuredVersion(of: claim, directory: directory) {
+            configured = known
+        } else if !isCoordinator, let target = Self.packageTarget(claim), !target.hasPrefix("-"),
+                  let row = active.first, row["id"].string == id, row["source"]["type"] == "package",
+                  row["source"]["target"].string == target, row["state"]["status"] == "active" {
+            // Stock confirms this single global declaration is the running
+            // package, even when its author chose a different spelling or path.
+            configured = .different
+        } else {
+            return .other
+        }
         let knownPin: String?
         switch configured {
         case .current: knownPin = pin
@@ -267,12 +278,10 @@ struct OCPluginSnapshot: Sendable {
         guard !otherDeclarations.contains(where: item.related) else { return .other }
         let loaded = loadedGlobal.filter(item.related)
         if !loaded.isEmpty {
-            guard loaded.count == 1, let entry = loaded.first,
-                  item.configuredVersion(of: entry, directory: file.directory) != nil else { return .other }
-            if !declared.contains(where: item.related),
-               item.status(declared: [entry], runtime: rows, directory: file.directory).canRemove {
-                return .removing
-            }
+            guard loaded.count == 1, let entry = loaded.first else { return .other }
+            let loadedStatus = item.status(declared: [entry], runtime: rows, directory: file.directory)
+            guard item.configuredVersion(of: entry, directory: file.directory) != nil || loadedStatus.canRemove else { return .other }
+            if !declared.contains(where: item.related), loadedStatus.canRemove { return .removing }
         }
         return item.status(declared: declared, runtime: rows, directory: file.directory)
     }

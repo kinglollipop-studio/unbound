@@ -304,7 +304,8 @@ struct OCArtifactPluginTests {
             return OCPluginSnapshot(file: file, rows: [row], declared: [target], otherDeclarations: [], serverVersion: "2.6.6")
         }
         let newer = snapshot("active", version: "9.0.0")
-        #expect(newer.status(plugin) == .other && !newer.status(plugin).canRemove)
+        #expect(newer.status(plugin) == .differentVersion && newer.canRemove(plugin))
+        #expect(!newer.canUpdate(plugin))
         #expect(newer.otherVersion(plugin) == "9.0.0" && newer.runs(plugin))
         #expect(!snapshot("failed", version: "9.0.0").runs(plugin))
         #expect(snapshot("active", version: .string(plugin.version)).otherVersion(plugin) == nil)
