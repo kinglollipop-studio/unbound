@@ -341,6 +341,17 @@ class UpdateCheckTests(unittest.TestCase):
 
 
 class RetryTests(unittest.TestCase):
+    def test_older_path_commit_does_not_make_a_current_pin_newer(self):
+        # The pinned commit is the repository HEAD; its plugin path was last touched earlier.
+        self.assertFalse(check._commit_is_newer(
+            "bbbbbbbb", "2026-12-01T00:00:00Z", "aaaaaaaa", "2026-10-04T00:00:00Z"))
+        self.assertFalse(check._commit_is_newer(
+            "bbbbbbbb", "2026-12-01T00:00:00Z", "bbbbbbbb", "2026-10-04T00:00:00Z"))
+        self.assertTrue(check._commit_is_newer(
+            "aaaaaaaa", "2026-10-04T00:00:00Z", "bbbbbbbb", "2026-12-01T00:00:00Z"))
+        self.assertTrue(check._commit_is_newer(
+            "aaaaaaaa", None, "bbbbbbbb", "2026-12-01T00:00:00Z"))
+
     def test_429_waits_and_retries_once(self):
         hits = []
 

@@ -1102,6 +1102,20 @@ def _days_since(timestamp: str | None, now: dt.datetime) -> int | None:
     return max(0, (now - when).days)
 
 
+def _commit_is_newer(pinned_sha: str, pinned_date: str | None, latest_sha: str | None, latest_date: str | None) -> bool:
+    """Whether the latest commit touching a path is newer than the pinned commit."""
+    if not latest_sha or latest_sha == pinned_sha:
+        return False
+    if not pinned_date or not latest_date:
+        return True
+    try:
+        pinned_when = dt.datetime.fromisoformat(pinned_date.replace("Z", "+00:00"))
+        latest_when = dt.datetime.fromisoformat(latest_date.replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    return latest_when > pinned_when
+
+
 def _reach(item: dict[str, Any], dep: dict[str, Any] | None = None) -> dict[str, str]:
     subkind = item.get("subkind")
     if dep is not None:
@@ -1226,9 +1240,21 @@ def _check_git_item(item: dict[str, Any], ctx: CheckContext, now: dt.datetime) -
         if not latest_sha:
             raise LookupError("latest commit has no SHA")
         result["newest_commit"] = latest_sha
+        result["newest_commit_date"] = ((commits[0].get("commit") or {}).get("committer") or {}).get("date")
     except LookupError as error:
         result["errors"].append(f"latest lookup: {error}")
         latest_sha = None
+    # Resolve the pinned commit before judging whether a later path commit exists.
+    pinned_date = None
+    try:
+        pinned_info = ctx.github.get_json(f"/repos/{repo}/commits/{pin}")
+        pinned_date = ((pinned_info.get("commit") or {}).get("committer") or {}).get("date")
+        result["age_days"] = _days_since(pinned_date, now)
+    except LookupError as error:
+        if "No commit found" in str(error) or "HTTP 422" in str(error):
+            result["errors"].append("pinned commit not found in the repository; the pinned target may not install")
+        else:
+            result["errors"].append(f"pinned commit date: {error}")
     manifest_version = str(manifest.get("version")) if isinstance(manifest, dict) and manifest.get("version") else None
     manifest_name = str(manifest.get("name")) if isinstance(manifest, dict) and manifest.get("name") else None
     if manifest_version:
@@ -1239,28 +1265,14 @@ def _check_git_item(item: dict[str, Any], ctx: CheckContext, now: dt.datetime) -
         elif comparison > 0:
             result["newer"] = True
             result["reason"] = "newer version at the default branch"
-        elif comparison == 0 and latest_sha and latest_sha != pin:
+        elif comparison == 0 and _commit_is_newer(pin, pinned_date, latest_sha, result.get("newest_commit_date")):
             result["newer"] = True
             result["reason"] = "newer commit for the pinned version"
     elif latest_sha:
         result["newest"] = latest_sha[:12]
-        if latest_sha != pin:
+        if _commit_is_newer(pin, pinned_date, latest_sha, result.get("newest_commit_date")):
             result["newer"] = True
             result["reason"] = "newer commit"
-    if latest_sha:
-        try:
-            commit_info = ctx.github.get_json(f"/repos/{repo}/commits/{latest_sha}")
-            result["newest_commit_date"] = ((commit_info.get("commit") or {}).get("committer") or {}).get("date")
-        except LookupError:
-            pass
-    try:
-        pinned_info = ctx.github.get_json(f"/repos/{repo}/commits/{pin}")
-        result["age_days"] = _days_since(((pinned_info.get("commit") or {}).get("committer") or {}).get("date"), now)
-    except LookupError as error:
-        if "No commit found" in str(error) or "HTTP 422" in str(error):
-            result["errors"].append("pinned commit not found in the repository; the pinned target may not install")
-        else:
-            result["errors"].append(f"pinned commit date: {error}")
 
     # Security: OSV commit query plus this repository's published GitHub advisories.
     records: list[dict[str, Any]] = []
