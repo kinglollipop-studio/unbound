@@ -456,6 +456,21 @@ func optionsNeedAFreshSnapshotAfterAReadFails(project: Bool) async throws {
 }
 
 @MainActor
+@Test func settingsStayInTheirLayoutUntilBothPresentedSubpagesAreRemoved() {
+    let edit = OCOpenEdit()
+    let pages = OCPageStack()
+    var first: OCPageStack.Scope? = OCPageStack.Scope()
+    var second: OCPageStack.Scope? = OCPageStack.Scope()
+    first?.update(in: pages, pushed: true)
+    second?.update(in: pages, pushed: true)
+    #expect(OCSettingsHome.showsIPadSplit(preferred: false, current: true, edit: edit, subpage: pages.isPushed))
+    first = nil
+    #expect(pages.isPushed)
+    second = nil
+    #expect(!OCSettingsHome.showsIPadSplit(preferred: false, current: true, edit: edit, subpage: pages.isPushed))
+}
+
+@MainActor
 @Test func aScheduleDraftAndSaveRegisterSeparatelyInSettings() {
     let edit = OCOpenEdit()
     let schedule = OCOpenEdit.Scope()
