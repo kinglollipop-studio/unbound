@@ -1874,6 +1874,33 @@ private struct OCArtifactPullOffset: ViewModifier {
     }
 }
 
+private enum OCBackLayerRoute: Hashable { case page }
+
+/// A page over content that stays mounted beneath it. The navigation stack's root is clear,
+/// so the system back gesture moves the page and shows that content under the finger;
+/// letting go early leaves everything where it was.
+private struct OCSystemBackLayer<Content: View>: View {
+    let back: () -> Void
+    @ViewBuilder let content: Content
+    @State private var path: [OCBackLayerRoute] = [.page]
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            Color.clear
+                .ignoresSafeArea()
+                .navigationDestination(for: OCBackLayerRoute.self) { _ in
+                    content
+                        .toolbar(.hidden, for: .navigationBar)
+                        .ocSystemBackGesture()
+                }
+        }
+        .background(Color.clear)
+        .onChange(of: path) { _, path in
+            if path.isEmpty { back() }
+        }
+    }
+}
+
 /// Pulls the sidebar out from the leading edge, and pushes it back from anywhere. A SwiftUI drag leaves the button
 /// under the finger pressed, so lifting the finger would also open that row or picture. This one takes the touch away
 /// from it once the swipe begins.
@@ -2370,7 +2397,8 @@ struct OCWorkbench: View {
             .simultaneousGesture(edgePan(drawerWidth), including: fitsSidebar ? .subviews : .all)
             #else
             .gesture(OCDrawerSwipe(isOpen: drawer && !compactArtifact, yieldsToHorizontalContent: compactArtifact) {
-                compactArtifact || (!canShowSidebarBeside && (drawer || opensSidebar))
+                // A full-window pane closes like the page it came from; its edge swipe belongs to that page.
+                compactArtifact || (!canShowSidebarBeside && (drawer || (opensSidebar && cover == nil)))
             } moved: { distance in
                 if compactArtifact, let reader {
                     if artifactPull.reader == nil {
@@ -2545,6 +2573,8 @@ struct OCWorkbench: View {
     private var opensSidebar: Bool {
         guard let windowRoom else { return false }
         if let reader = presentation.artifact, reader.expanded || !windowRoom.hasSideRoom { return false }
+        // A task's chat has a back arrow of its own; its edge swipe goes back instead.
+        if visibleTab == .chat, visit != nil { return false }
         return switch visibleTab {
         case .chat, .make: true
         case .tasks: windowRoom.hasSideRoom && windowRoom.split && visit?.isOwnChat == false
@@ -2707,7 +2737,7 @@ struct OCWorkbench: View {
                     place(visibleTab, thread: thread, menu: menu)
                 }
                 if visiting {
-                    HStack(spacing:1) {
+                    let chat = HStack(spacing:1) {
                         if beside || taskBeside { leftHalf }
                         OCChat(app:app, workspace:workspace, thread:thread, showMenu:showMenu && !taskBeside,
                                toggleSidebar:{ menu?() }, editorFocused:beside || taskBeside ? $typesBeside : $editorFocused, isVisible:taskVisible,
@@ -2721,10 +2751,25 @@ struct OCWorkbench: View {
                             .disabled(!taskVisible)
                             .ignoresSafeArea(taskBeside && editorFocused ? .keyboard : [], edges:.bottom)
                     }
-                    .transition(taskBeside ? .move(edge:.trailing) : .identity)
+                    #if os(iOS)
+                    if !beside && !taskBeside {
+                        OCSystemBackLayer(back: {
+                            if app.visibleTaskVisit(in: windowRoom) != nil {
+                                app.backFromTask(in: windowRoom, split: split)
+                            } else if thread.session.parentID != nil {
+                                Task { await app.returnToParent(of: thread, in: windowRoom) }
+                            }
+                        }) { chat }
+                        .transition(.identity)
+                    } else {
+                        chat.transition(taskBeside ? .move(edge:.trailing) : .identity)
+                    }
+                    #else
+                    chat.transition(taskBeside ? .move(edge:.trailing) : .identity)
+                    #endif
                 }
                 if let cover, let thread = presentation.paneThread(in: workspace) {
-                    HStack(spacing:1) {
+                    let pane = HStack(spacing:1) {
                         if beside || taskBeside { leftHalf }
                         VStack(spacing:0) {
                             OCChatHeader(app:app, thread:thread, showMenu:showMenu, toggleSidebar:{ menu?() })
@@ -2736,8 +2781,17 @@ struct OCWorkbench: View {
                         .accessibilityElement(children:.contain)
                         .accessibilityIdentifier("pane.cover")
                     }
-                    .id(thread.id)
-                    .transition(.opacity)
+                    #if os(iOS)
+                    if !beside && !taskBeside {
+                        OCSystemBackLayer(back: { app.hidePane(in: windowRoom) }) { pane }
+                            .id(thread.id)
+                            .transition(.opacity)
+                    } else {
+                        pane.id(thread.id).transition(.opacity)
+                    }
+                    #else
+                    pane.id(thread.id).transition(.opacity)
+                    #endif
                 }
             }
         } else if visibleTab.isSidebarPlace {

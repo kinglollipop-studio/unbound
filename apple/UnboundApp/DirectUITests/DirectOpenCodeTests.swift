@@ -1238,6 +1238,109 @@ final class DirectOpenCodeTests: XCTestCase {
         print("CHAT-SWIPES end \(Date().timeIntervalSince1970)")
     }
 
+
+    /// A back arrow and a swipe from the leading edge do the same thing on a task page and on
+    /// the page pushed from it. The previous screen stays under the finger until the swipe commits.
+    func testTaskPageAndChangesSwipeBack() async throws {
+        continueAfterFailure = false
+        let fixture = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(fixture["OC_TEST_SWIPE_BACK_PAIR"] != nil, "Use the isolated --swipe-back fixture.")
+        let task = try XCTUnwrap(fixture["OC_TEST_SWIPE_BACK_TASK"])
+        let taskTitle = try XCTUnwrap(fixture["OC_TEST_SWIPE_BACK_TASK_TITLE"])
+        XCUIDevice.shared.orientation = .portrait
+        try launchAndPair("OC_TEST_SWIPE_BACK_PAIR", pauseTutorial: true)
+        try waitForVisibleFrame(app.buttons["conversation.project"].firstMatch, named: "paired conversation", timeout: 24)
+
+        func windowPoint(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+            let window = layoutWindow.frame
+            return layoutWindow.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: x - window.minX, dy: y - window.minY))
+        }
+        func edgeSwipe(from x: CGFloat, at y: CGFloat, to distance: CGFloat,
+                       velocity: XCUIGestureVelocity, hold: TimeInterval) {
+            let start = windowPoint(x, y)
+            let end = windowPoint(x + distance, y)
+            start.press(forDuration: 0.06, thenDragTo: end, withVelocity: velocity, thenHoldForDuration: hold)
+        }
+        func record(_ path: String) async {
+            guard let base = fixture["OC_TEST_SWIPE_RECORD"], let url = URL(string: base + path) else { return }
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            _ = try? await URLSession.shared.data(for: request)
+        }
+
+        try openTasks()
+        let row = app.buttons["tasks.row." + task].firstMatch
+        try waitForVisibleFrame(row, named: "task-row", timeout: 12)
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let title = app.staticTexts["tasks.progress.title"].firstMatch
+        try waitForVisibleFrame(title, named: "task-page-heading", timeout: 12)
+        XCTAssertEqual(title.label, taskTitle)
+        try waitForVisibleFrame(app.descendants(matching: .any)["tasks.progress.replyField"].firstMatch,
+                                named: "task-reply-field")
+        capture("swipe-back-00-task-page")
+
+        let window = layoutWindow.frame
+        let edgeY = window.midY
+        // A docked sidebar starts the page farther in; its own leading edge is what the gesture uses.
+        func pageEdge(_ anchor: XCUIElement) -> CGFloat {
+            let frame = anchor.frame
+            guard !frame.isEmpty else { return window.minX + 4 }
+            return max(window.minX + 4, frame.minX - 10)
+        }
+        await record("/record-start")
+        // Letting go early returns to the same page with its content still in place.
+        edgeSwipe(from: pageEdge(title), at: edgeY, to: window.width * 0.22, velocity: .slow, hold: 0.3)
+        XCTAssertTrue(title.exists, "Releasing an edge swipe early must leave the task page open.")
+        XCTAssertEqual(title.label, taskTitle)
+        capture("swipe-back-01-cancelled")
+
+        // A full swipe from the leading edge goes back to the task list.
+        edgeSwipe(from: pageEdge(title), at: edgeY, to: window.width * 0.78, velocity: .fast, hold: 0.05)
+        XCTAssertTrue(title.waitForNonExistence(timeout: 8), "The leading-edge swipe must return to the task list.")
+        try waitForVisibleFrame(row, named: "task-row-after-swipe")
+        await record("/record-stop")
+        capture("swipe-back-02-task-list")
+
+        // A page pushed from the task page uses the same system back gesture.
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        try waitForVisibleFrame(title, named: "task-page-reopened", timeout: 12)
+        try tapVisibleButton("tasks.progress.options")
+        let links = app.buttons["Links and files"].firstMatch
+        try waitForVisibleFrame(links, named: "task-links-menu", timeout: 8)
+        links.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let changesItem = app.buttons["Changes"].firstMatch
+        try waitForVisibleFrame(changesItem, named: "task-changes-menu", timeout: 8)
+        changesItem.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let changesBar = app.navigationBars["Changes"].firstMatch
+        try waitForVisibleFrame(changesBar, named: "task-changes-page", timeout: 12)
+        capture("swipe-back-03-changes")
+
+        edgeSwipe(from: max(window.minX + 4, changesBar.frame.minX + 4), at: edgeY + 40,
+                  to: window.width * 0.78, velocity: .fast, hold: 0.05)
+        XCTAssertTrue(changesBar.waitForNonExistence(timeout: 8), "The leading-edge swipe must leave Changes.")
+        try waitForVisibleFrame(title, named: "task-page-after-changes", timeout: 8)
+        XCTAssertEqual(title.label, taskTitle)
+        capture("swipe-back-04-task-page-again")
+
+        // The task's own chat has a back arrow to the task page. Its edge swipe does the same.
+        try tapVisibleButton("tasks.progress.chat")
+        let chatBack = app.buttons["chat.parent"].firstMatch
+        try waitForVisibleFrame(chatBack, named: "task-chat-back", timeout: 12)
+        capture("swipe-back-05-task-chat")
+        edgeSwipe(from: pageEdge(chatBack), at: edgeY + 40, to: window.width * 0.78, velocity: .fast, hold: 0.05)
+        XCTAssertTrue(chatBack.waitForNonExistence(timeout: 8), "The edge swipe must leave the task's chat.")
+        try waitForVisibleFrame(title, named: "task-page-after-chat", timeout: 8)
+        XCTAssertEqual(title.label, taskTitle)
+        capture("swipe-back-06-task-page-after-chat")
+
+        // The task page's own edge swipe still returns to the list, and the list keeps its place.
+        edgeSwipe(from: pageEdge(title), at: edgeY, to: window.width * 0.78, velocity: .fast, hold: 0.05)
+        XCTAssertTrue(title.waitForNonExistence(timeout: 8), "The task page must still close by its edge swipe.")
+        try waitForVisibleFrame(row, named: "task-row-restored")
+        print("SWIPE-BACK task page, Changes and the task chat passed.")
+    }
+
     func testOnePreviewDoesNotReplaceTheChoices() throws {
         let fixture = ProcessInfo.processInfo.environment
         try XCTSkipUnless(fixture["OC_TEST_PREVIEW_MODE"] != nil, "Use the isolated --choice-previews fixture.")

@@ -32,9 +32,16 @@ struct OCConnections: View {
     }
 
     var body: some View {
-        OCConnectionDirectory(api: api, directory: directory, place: place, close: close, category: category, setup: setup)
-            .ocStack(unless: place != .cover)
-            .id(Scope(api: api.scopeID, directory: directory))
+        Group {
+            if place == .pushed {
+                OCConnectionDirectory(api: api, directory: directory, place: place, close: close, category: category, setup: setup)
+                    .ocSystemBackGesture()
+            } else {
+                OCConnectionDirectory(api: api, directory: directory, place: place, close: close, category: category, setup: setup)
+            }
+        }
+        .ocStack(unless: place != .cover)
+        .id(Scope(api: api.scopeID, directory: directory))
     }
 
     nonisolated static func serviceRows(_ runtime: [OCMCPServer], saved: [OCConfiguredMCP],

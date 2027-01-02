@@ -326,14 +326,14 @@ struct OCProjectWork: View {
             .onAppear { if panel { macLasso?.board = frames } }
             #endif
             .overlay {
-                // A page of its own would answer the system's back swipe, which gets in the way
-                // of swiping between tasks.
+                #if os(macOS)
                 if !split, let task {
                     taskPages(task)
                         .background(palette.background)
                         .transition(reduceMotion ? .opacity : AnyTransition(OCGrowTransition(place: grown)))
                         .ocOnEscape(!panel && workspace.taskVisit == nil, perform: closeProgress)
                 }
+                #endif
             }
         }
         .ignoresSafeArea(typesBeside || ignoresPanelKeyboard ? .keyboard : [], edges: .bottom)
@@ -344,6 +344,24 @@ struct OCProjectWork: View {
             OCFiles(api: workspace.api, directory: session.directory ?? "", sessionID: session.id,
                     projectTitle: session.sidebarTitle)
         }
+        #if os(iOS)
+        // A task page on a phone or a full-width iPad is a real navigation page, so the
+        // system's back gesture slides the list back under the finger. In the split
+        // layout the page stays beside the list it belongs to.
+        .navigationDestination(isPresented: Binding(
+            get: { page != nil && selectedProgressTask != nil && !progressSplit },
+            set: { shown in
+                if !shown, page != nil { closeProgress() }
+            }
+        )) {
+            if let task = selectedProgressTask {
+                taskPages(task)
+                    .background(palette.background.ignoresSafeArea())
+                    .ocSystemBackGesture()
+                    .ocOnEscape(!panel && workspace.taskVisit == nil, perform: closeProgress)
+            }
+        }
+        #endif
         .navigationDestination(isPresented: Binding(
             get: { changesSession != nil },
             set: { if !$0 { changesSession = nil } }
@@ -512,6 +530,7 @@ struct OCProjectWork: View {
     }
 
     private func closeProgress() {
+        #if os(macOS)
         guard let closing = page else { return }
         let home = place(of: closing)
         if home == grown || reduceMotion {
@@ -521,6 +540,11 @@ struct OCProjectWork: View {
             grown = home
             Task { if page == closing { withAnimation(slide) { page = nil } } }
         }
+        #else
+        guard page != nil else { return }
+        // A pushed page leaves with the navigation stack's own animation.
+        withAnimation(slide) { page = nil }
+        #endif
         progressScrollTarget = nil
     }
 
