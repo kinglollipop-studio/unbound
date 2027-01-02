@@ -714,6 +714,7 @@ final class OCThread: Identifiable {
     static let unaskedPages = 3
     static let openingFillPages = 12
     private static let reconnecting = "Reconnecting to confirm delivery…"
+    private static let savedWaiting = "Waiting for a connection. Your message is saved on this device."
     private static let stillOffline = "Still offline. Your message is saved on this device."
     nonisolated static let unavailableQuote = OCError("The original message isn’t available.")
     private static let stopped = "Stopped trying."
@@ -787,9 +788,9 @@ final class OCThread: Identifiable {
         } else if composer.pending?.stopped == true {
             deliveryError = Self.stopped
         } else if composer.pending?.retryBlocked == true {
-            deliveryError = "The request was refused. Check it before sending again."
+            deliveryError = "Check this message before sending it again."
         } else if composer.pending?.resumesOnConnection == true {
-            deliveryError = Self.reconnecting
+            deliveryError = Self.savedWaiting
         }
     }
 
@@ -3031,9 +3032,9 @@ final class OCThread: Identifiable {
                 scheduleRetry()
             } else {
                 cancelRetry()
-                if promptRefusal || providerRefusal {
-                    // A provider refusal can arrive after native admission. It
-                    // ends retries without making an uncertain prompt editable.
+                if !item.isCommand {
+                    // A terminal failure stays manual after relaunch. A provider
+                    // refusal may follow admission, so keep any uncertain marker.
                     var rejected = composer
                     rejected.pending?.retryBlocked = true
                     if settledWithoutAdmission {
@@ -3211,7 +3212,7 @@ final class OCThread: Identifiable {
         if let wake = deliverySnapshotWake, wake.epoch == epoch, wake.messageID == item.id { return }
         guard startTransmit(item) != nil else { return }
         deliverySnapshotWake = (epoch, item.id)
-        if deliveryError == Self.stillOffline {
+        if deliveryError == Self.stillOffline || deliveryError == Self.savedWaiting {
             // The card is already visible. Keep its controls while this receipt is pending.
             deliveryError = Self.reconnecting
             deliveryRetrying = true
@@ -3221,7 +3222,7 @@ final class OCThread: Identifiable {
 
     var waitsForConnection: Bool {
         guard session.archivedAt == nil, pendingDelivery?.resumesOnConnection == true else { return false }
-        return deliveryError == Self.stillOffline || deliveryError == Self.reconnecting
+        return deliveryError == Self.stillOffline || deliveryError == Self.reconnecting || deliveryError == Self.savedWaiting
     }
 
     private func canAutomaticallyRetry(_ item: OCOutgoing) -> Bool {

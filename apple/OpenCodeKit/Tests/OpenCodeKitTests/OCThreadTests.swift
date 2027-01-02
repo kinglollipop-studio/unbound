@@ -5694,6 +5694,10 @@ struct OCThreadTests {
         #expect(thread.deliveryError == "Couldn’t confirm the selected model or effort. Your message wasn’t sent.")
         #expect(thread.composer.pending?.id == pending.id)
         #expect(thread.canRestoreUnsent && !thread.canEditUnsent)
+        let reopened = OCThread(client: fixture.client, session: fixture.session, profile: fixture.profile)
+        defer { reopened.deactivate() }
+        #expect(!reopened.waitsForConnection)
+        #expect(reopened.canRestoreUnsent && !reopened.canEditUnsent)
     }
 
     @Test @MainActor func aModelReadRefusalOnRetryKeepsTheEarlierPostMarker() async throws {
