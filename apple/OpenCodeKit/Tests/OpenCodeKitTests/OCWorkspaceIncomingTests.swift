@@ -776,7 +776,9 @@ struct OCWorkspaceIncomingTests {
 
     #if os(macOS)
     @Test func closingTheSecondWindowDoesNotInterruptTheFirstWindowsStream() async throws {
-        let (workspace, thread, profile) = try await readyWorkspace(.init(keepEventStreamOpen: true))
+        let (workspace, thread, profile) = try await readyWorkspace(.init(
+            active: ["ses_1": ["status": "running"]],
+            recent: [assistant("msg_2", ""), user("msg_1", "Start")], keepEventStreamOpen: true))
         let selection = OCServerSelection(loadToken: { _ in nil }, transport: nil, defaults: nil)
         let app = OpenCodeApplication(server: selection)
         selection.resume(workspace.api, snapshot: nil)
@@ -812,16 +814,20 @@ struct OCWorkspaceIncomingTests {
         let second = mount(2)
         defer { second.contentView = nil; second.close() }
         try await eventually { mounted.contains(2) }
-        // A frame driven from the original connection should still be delivered,
-        // regardless of which window triggers a reconciliation read.
-        let frame: OCValue = ["type": "form.created",
-                              "data": ["form": ["id": "frm_window", "sessionID": .string(thread.id)]]]
         second.contentView = nil
         second.close()
         try await eventually { unmounted.contains(2) }
-        firstStream.send("data: " + (try frame.json()) + "\n\n")
-        try await eventually("the original stream delivers the form", within: .seconds(8)) {
-            thread.forms.contains { $0["id"] == "frm_window" }
+
+        let start: OCValue = ["sessionID": "ses_1", "assistantMessageID": "msg_2", "ordinal": 0]
+        var delta = start
+        delta["delta"] = "Still live"
+        let frames: [OCValue] = [
+            ["type": "session.text.started", "data": start],
+            ["type": "session.text.delta", "data": delta],
+        ]
+        for frame in frames { firstStream.send("data: " + (try frame.json()) + "\n\n") }
+        try await eventually("the original stream still delivers text", within: .seconds(8)) {
+            thread.transcriptRows.last?.parts.first?.text == "Still live"
         }
         #expect(FixtureProtocol.state.withLock { $0.streamReads } == 1)
     }
