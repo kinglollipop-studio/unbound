@@ -639,6 +639,12 @@ struct OCLearnTests {
             replaying: false, isLocal: false) == .ignore)
         #expect(OCLearnFlowDecision.connectionReady(
             currentStep: "newServer", handled: false, hasChats: false,
+            replaying: false, isLocal: false) == .goToProvider)
+        #expect(OCLearnFlowDecision.connectionReady(
+            currentStep: "newServer", handled: false, hasChats: true,
+            replaying: false, isLocal: false) == .finishTutorial)
+        #expect(OCLearnFlowDecision.connectionReady(
+            currentStep: "newServer", handled: true, hasChats: false,
             replaying: false, isLocal: false) == .ignore)
         #expect(OCLearnFlowDecision.connectionReady(
             currentStep: "pair", handled: false, hasChats: true,
