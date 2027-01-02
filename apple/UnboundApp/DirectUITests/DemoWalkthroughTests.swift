@@ -128,6 +128,7 @@ final class DemoWalkthroughTests: XCTestCase {
         waitForReport()
         look("30 Tests left out")
         press(button("View code"), "View code")
+        XCTAssertTrue(app.staticTexts["Checkout.tsx"].firstMatch.waitForExistence(timeout: 20))
         look("31 Code change", 2)
     }
 
@@ -145,9 +146,9 @@ final class DemoWalkthroughTests: XCTestCase {
         }
         waitForReport()
         press(button("View code"), "View code")
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'One line added'"))
-            .firstMatch.waitForExistence(timeout: 30))
-        look("41 Code", 3)
+        XCTAssertTrue(app.staticTexts["Checkout.tsx"].firstMatch.waitForExistence(timeout: 20))
+        look("41 Code", 2)
+        finish()
         press(button("Run tests"), "Run tests")
         look("42 Running again", 6)
         if phone { tap("dock.tasks") } else { tap("sidebar.tasks") }
@@ -158,7 +159,7 @@ final class DemoWalkthroughTests: XCTestCase {
         look("45 Artifacts", 2)
         if phone { tap("dock.computer"); look("46 Computer", 2); tap("dock.chat") }
         tap("conversation.add"); look("47 Add", 2)
-        app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.15)).tap()
+        app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.3)).tap()
         tap("conversation.connections"); look("48 Connections", 2)
         finish()
         tap("conversation.project"); look("49 Project", 2)

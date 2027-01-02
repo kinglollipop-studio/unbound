@@ -114,7 +114,7 @@ struct OCArtifactMicrophone: View {
 }
 
 extension OCWorkspace {
-    var offersArtifactDictation: Bool { isOnline && voice?.hasMicrophone != true }
+    var offersArtifactDictation: Bool { !api.isDemo && isOnline && voice?.hasMicrophone != true }
 
     func artifactDictationDirectory(_ item: OCArtifactItem) -> String? {
         if case let .file(directory, _) = item.source { return directory }
