@@ -93,6 +93,8 @@ This installs only a tested, signed Unbound release. It waits for OpenCode work 
 
 If the OpenCode version changes, the updater needs enough free disk space for a temporary local database backup. It checks before restarting, and restores the backup if the new OpenCode doesn't become ready. The backup is removed after a successful update. If you moved the OpenCode database outside the setup's default location, back it up and use the manual Git update instead.
 
+If a database restore can't finish, for example because the disk is full, OpenCode stays off until the restore can finish. A crash in the seconds before the update is recorded as complete can lose messages sent during those seconds.
+
 ### Enable updates on a server installed earlier
 
 When no work is running, go to the `unbound` folder on the server and run this once:

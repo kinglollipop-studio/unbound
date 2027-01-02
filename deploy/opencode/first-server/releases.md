@@ -10,7 +10,15 @@ The Linux feed is separate from the Mac appcast. The Mac download's latest relea
 
 1. Build from the reviewed public revision. Stage the exact upstream OpenCode Linux x86-64 and arm64 archives. The packager checks those files and all the in-tree starter add-ons and templates against `setup.sh`. Test actual installation, rollback to the previously published set with its existing database, cancellation and startup recovery on both supported Linux distributions. Don't promote an engine whose on-disk migrations prevent rollback.
 2. On the signing machine, run `package_server_release.py --help` for the pinned inputs. Sign there with the **Linux server release key**, never the Mac Sparkle key. Keep the private key off CI and out of Git. The only canonical copy of the public trust root in Git is [`unbound-server-release-key.pem`](../../../apple/OpenCodeKit/Sources/OpenCodeKit/Resources/unbound-server-release-key.pem), bundled by the app and copied by the Git installer. A build without that file cannot offer a server update.
-3. Review the notes, target versions, assets and signature. Publish the tested set first with `gh release create "server-v<N>" --prerelease --latest=false ...`. Check that each asset opens at `releases/download/server-v<N>/...`. Upload just the two index assets to `server-stable`; create it with `--prerelease --latest=false` on first use. Verify both tags report prerelease, `server-stable` verifies with the shipped public key, and `releases/latest` still reaches the Mac download. The test manifest and test public key must never go to either tag.
+3. Review the notes, target versions, assets and signature, then run the checked-in publisher:
+
+   ```sh
+   python3 -IB deploy/opencode/first-server/publish-server-release.py <staging-directory>
+   ```
+
+   It verifies the staged signature and checksums against the shipped public key, and publishes the full set to `server-v<N>` with `--prerelease --latest=false`. It then puts only the signed index pair on `server-stable`, also as a non-latest prerelease. It checks that GitHub's latest release and its assets did not change. Never publish with a test key or test manifest.
+
+   If publication fails after creating `server-v<N>`, don't move or overwrite it. Fix the cause, prepare and sign the reviewed set with sequence `N+1`, and run the publisher again. It can repair a partially uploaded `server-stable` by replacing the index pair; it refuses extra assets or incorrect release flags.
 
 ## Change or recover the signing key
 
