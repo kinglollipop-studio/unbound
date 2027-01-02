@@ -48,7 +48,7 @@ const downloads = {
 /** An abandoned preview copy is removed even while the same server keeps running. */
 export const inlineStaleMs = 30 * 60_000
 
-async function pruneInline(folder) {
+export async function pruneInlineFolder(folder, now = Date.now()) {
   for (const entry of await fs.readdir(folder, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue
     const file = path.join(folder, entry.name)
@@ -59,9 +59,13 @@ async function pruneInline(folder) {
     }
     const info = await fs.lstat(file, { bigint: true }).catch(() => undefined)
     if (!info) continue
-    if (alive && Date.now() - Number(info.mtimeMs) < inlineStaleMs) continue
+    if (alive && now - Number(info.mtimeMs) < inlineStaleMs) continue
     try { await fs.rm(file, { recursive: true, force: true }) } catch {}
   }
+}
+
+export async function pruneInlineDownloads(now = Date.now()) {
+  try { await pruneInlineFolder(downloads.inline, now) } catch {}
 }
 
 /** These private directories hold only downloaded copies, never the owner's originals. */
@@ -69,7 +73,7 @@ export function prepareDownloads() {
   return shared.preparingDownloads ??= Promise.all(Object.entries(downloads).map(async ([kind, folder]) => {
     await fs.mkdir(folder, { recursive: true, mode: 0o700 })
     if (!(await fs.lstat(folder)).isDirectory()) throw new Error("Google Drive's temporary folder isn't a directory.")
-    if (kind === "inline") { await pruneInline(folder); return }
+    if (kind === "inline") { await pruneInlineFolder(folder); return }
     for (const entry of await fs.readdir(folder, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue
       const pid = new RegExp(`^${kind}-(\\d+)-[a-zA-Z0-9]{6}$`).exec(entry.name)?.[1]

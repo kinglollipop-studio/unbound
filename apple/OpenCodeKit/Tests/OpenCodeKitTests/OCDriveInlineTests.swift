@@ -69,6 +69,9 @@ struct OCDriveInlineTests {
         #expect(document.size == 2048)
         #expect(document.url?.host() == "docs.google.com")
         #expect(document.modifiedTime == "2026-01-01T00:00:00Z")
+        let scoped = try #require(OCDriveInfo(["id": "d1", "name": "Plan", "filename": "Plan.pdf",
+                                               "mimeType": "application/pdf", "account": "abc"]))
+        #expect(scoped.account == "abc")
         #expect(!document.isImagePreview && !document.isVideoPreview)
 
         let picture = try makeInfo("p1", filename: "Photo.jpg", mime: "image/jpeg")
@@ -182,6 +185,98 @@ struct OCDriveInlineTests {
         let damaged = await cache.cachedURL(for: c)
         #expect(damaged == nil)
     }
+    @Test func anUnavailablePluginFallsBackToTheBrowser() async throws {
+        DriveWire.reset(unavailable: true)
+        let api = try makeAPI()
+        let drive = OCGoogleDrive(api: api, directory: "/fixture")
+        do {
+            _ = try await drive.fileInfo("f1")
+            Issue.record("Expected the unavailable plugin to be recognized")
+        } catch let error as OCError {
+            #expect(error.rpcUnavailable)
+            #expect(error.driveInlineUnavailable)
+        }
+        #expect(OCError("older", rpcMethodMissing: true).driveInlineUnavailable)
+        #expect(!OCError("other").driveInlineUnavailable)
+    }
+
+    @Test func cardsOnlyAskForPreviewsWhenTheyAreOnScreen() throws {
+        let media = try #require(OCDriveMediaKind(filename: "Photo.png"))
+        #expect(OCDriveFileCard.previewKey(isVisible: true, onScreen: true, isWaiting: false, id: "f1", name: "Photo.png",
+                                           mediaKind: media, supportsPreview: nil) == "f1 Photo.png")
+        #expect(OCDriveFileCard.previewKey(isVisible: false, onScreen: true, isWaiting: false, id: "f1", name: "Photo.png",
+                                           mediaKind: media, supportsPreview: true) == nil)
+        #expect(OCDriveFileCard.previewKey(isVisible: true, onScreen: false, isWaiting: false, id: "f1", name: "Photo.png",
+                                           mediaKind: media, supportsPreview: true) == nil)
+        #expect(OCDriveFileCard.previewKey(isVisible: true, onScreen: true, isWaiting: false, id: "f1", name: "Photo.png",
+                                           mediaKind: media, supportsPreview: false) == nil)
+        #expect(OCDriveFileCard.previewKey(isVisible: true, onScreen: true, isWaiting: false, id: "f1", name: "Plan.pdf",
+                                           mediaKind: nil, supportsPreview: true) == nil)
+        #expect(OCDriveFileCard.previewKey(isVisible: true, onScreen: true, isWaiting: true, id: "w1", name: "Photo.png",
+                                           mediaKind: media, supportsPreview: true) == nil)
+    }
+
+    @Test func cacheIsSeparatedByServerAndAccountAndClearedOnDisconnect() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "drive-cache-" + UUID().uuidString,
+                                                                    directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = OCDriveCache(root: root, limit: 100)
+        let info = try makeInfo("same", filename: "same.txt", size: 4, modified: "1")
+        let stored = await cache.store(try temporary(4), for: info, filename: info.filename, scope: "server-a|account-1")
+        let serverA = try #require(stored)
+        #expect(await cache.cachedURL(for: info, scope: "server-a|account-1") != nil)
+        #expect(await cache.cachedURL(for: info, scope: "server-b|account-1") == nil)
+        #expect(await cache.cachedURL(for: info, scope: "server-a|account-2") == nil)
+        let active = OCMediaFile(cachedURL: serverA)
+        let otherStored = await cache.store(try temporary(4), for: try makeInfo("other", filename: "other.txt", size: 4, modified: "1"),
+                                            filename: "other.txt", scope: "server-a|account-1")
+        let other = try #require(otherStored)
+        await cache.clear()
+        #expect(FileManager.default.fileExists(atPath: serverA.path))
+        #expect(!FileManager.default.fileExists(atPath: other.path))
+        withExtendedLifetime(active) {}
+    }
+
+    @Test func anActiveCachedCopyIsNotEvicted() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "drive-cache-" + UUID().uuidString,
+                                                                    directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = OCDriveCache(root: root, limit: 10)
+        let a = try makeInfo("a", filename: "a.txt", size: 4, modified: "1")
+        let b = try makeInfo("b", filename: "b.txt", size: 4, modified: "1")
+        let c = try makeInfo("c", filename: "c.txt", size: 4, modified: "1")
+        let aValue = await cache.store(try temporary(4), for: a, filename: a.filename)
+        let aStored = try #require(aValue)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)], ofItemAtPath: aStored.path)
+        let active = OCMediaFile(cachedURL: aStored)
+        let bValue = await cache.store(try temporary(4), for: b, filename: b.filename)
+        let bStored = try #require(bValue)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -1800)], ofItemAtPath: bStored.path)
+        let cValue = await cache.store(try temporary(4), for: c, filename: c.filename)
+        _ = try #require(cValue)
+        #expect(FileManager.default.fileExists(atPath: aStored.path))
+        #expect(!FileManager.default.fileExists(atPath: bStored.path))
+        withExtendedLifetime(active) {}
+    }
+
+    @Test func concurrentLoadsShareOneServerDownload() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "drive-cache-" + UUID().uuidString,
+                                                                    directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let payload = Data(repeating: 5, count: 700_000)
+        DriveWire.reset(payload: payload)
+        let api = try makeAPI()
+        let drive = OCGoogleDrive(api: api, directory: "/fixture")
+        let cache = OCDriveCache(root: root, limit: 2_000_000)
+        let info = try makeInfo("f1", filename: "Fixture.bin", size: payload.count)
+        async let one = OCDriveFiles.load(info, from: drive, cache: cache)
+        async let two = OCDriveFiles.load(info, from: drive, cache: cache)
+        let (first, second) = try await (one, two)
+        #expect(try Data(contentsOf: first.url) == payload)
+        #expect(try Data(contentsOf: second.url) == payload)
+        #expect(DriveWire.calls().filter { $0 == "fileStart:f1" }.count == 1)
+    }
+
 }
 
 private final class DriveWire: URLProtocol {
@@ -194,14 +289,15 @@ private final class DriveWire: URLProtocol {
         var items: [String: Item] = [:]
         var active: Data?
         var methodMissing = false
+        var unavailable = false
         var failAt: Int?
         var calls: [String] = []
     }
 
     static let state = Mutex<State>(State())
 
-    static func reset(payload: Data = Data(), methodMissing: Bool = false, failAt: Int? = nil) {
-        state.withLock { $0 = State(payload: payload, methodMissing: methodMissing, failAt: failAt, calls: []) }
+    static func reset(payload: Data = Data(), methodMissing: Bool = false, unavailable: Bool = false, failAt: Int? = nil) {
+        state.withLock { $0 = State(payload: payload, methodMissing: methodMissing, unavailable: unavailable, failAt: failAt, calls: []) }
     }
 
     static func reset(items: [String: Item]) {
@@ -223,9 +319,13 @@ private final class DriveWire: URLProtocol {
             return
         }
         let input = body()?["input"] ?? .null
-        let missing = Self.state.withLock { $0.methodMissing }
-        if missing {
+        let missing = Self.state.withLock { ($0.methodMissing, $0.unavailable) }
+        if missing.0 {
             send(400, ["_tag": "RpcError", "type": "rpc.method_not_found"])
+            return
+        }
+        if missing.1 {
+            send(400, ["_tag": "RpcError", "type": "rpc.unavailable"])
             return
         }
         switch method {

@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto"
 import fs from "node:fs/promises"
 import path from "node:path"
-import { downloadHome, downloadSeconds, exportAs, folderType, hasSpace, placeFile, prepareDownloads, previewExport, previewName, readableSize, realPath, safeName, shared, stageInline, stageOpen, typeOf } from "./files.mjs"
+import { downloadHome, downloadSeconds, exportAs, folderType, hasSpace, placeFile, prepareDownloads, previewExport, previewName, pruneInlineDownloads, readableSize, realPath, safeName, shared, stageInline, stageOpen, typeOf } from "./files.mjs"
 import { children as listChildren, folders as keepFolders, LostFolder, quote, searchAll } from "./folders.mjs"
 import { access, drive, DriveError, readClient, withinDailyQuota } from "./google.mjs"
 import { fingerprint, mustStay, removeSaved } from "./removal.mjs"
@@ -538,7 +538,9 @@ A Google document is copied as a Word, Excel or PowerPoint file unless you choos
       const { file, copyAs, mimeType } = await inlineFile(id, signal)
       const size = inlineKnownSize(file, copyAs)
       const title = file.title ?? "File"
-      return { id: file.id, name: title, filename: previewName(title, mimeType, copyAs?.extension), mimeType,
+      const signedIn = await account(signal).catch(() => undefined)
+      const owner = digest("preview-account", signedIn?.drive ?? signedIn?.signIn ?? "")
+      return { id: file.id, name: title, filename: previewName(title, mimeType, copyAs?.extension), mimeType, account: owner,
         ...(size === undefined ? {} : { size }), ...(file.viewUrl ? { url: file.viewUrl } : {}),
         ...(typeof file.modifiedTime === "string" ? { modifiedTime: file.modifiedTime } : {}) }
     }
@@ -554,6 +556,7 @@ A Google document is copied as a Word, Excel or PowerPoint file unless you choos
         const started = performance.now()
         await google("download_file_content", { fileId: file.id, destinationPath: staged.file,
           ...(copyAs ? { exportMimeType: copyAs.mimeType } : {}) }, signal)
+        if (signal?.aborted) throw new DriveError("Stopped before Google Drive finished.", "stopped")
         const info = await fs.stat(staged.file).catch(() => undefined)
         if (!info?.isFile()) throw new DriveError("Google Drive didn't send the file.")
         if (knownSize && info.size !== expected) {
@@ -715,7 +718,10 @@ A Google document is copied as a Word, Excel or PowerPoint file unless you choos
         quietly(() => waiting.send(true))
       }
     })
-    const timer = setInterval(() => quietly(async () => { if (client && (await waiting.list()).length) await waiting.tick() }), options.retryEvery ?? 60_000)
+    const timer = setInterval(() => quietly(async () => {
+      await pruneInlineDownloads()
+      if (client && (await waiting.list()).length) await waiting.tick()
+    }), options.retryEvery ?? 60_000)
     timer.unref?.()
 
     const copy = {
@@ -731,6 +737,7 @@ A Google document is copied as a Word, Excel or PowerPoint file unless you choos
       shared.copies.delete(copy)
       clearInterval(timer)
       stop.abort()
+      quietly(pruneInlineDownloads)
     }
   },
 }

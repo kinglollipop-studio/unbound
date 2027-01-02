@@ -109,6 +109,7 @@ final class OCMediaFile: Equatable, Sendable {
         directory = cachedURL.deletingLastPathComponent()
         url = cachedURL
         removesDirectory = false
+        OCDriveActiveFiles.retain(cachedURL)
     }
 
     init(filename: String, bytes: Data? = nil, downloaded: URL? = nil) throws {
@@ -129,7 +130,10 @@ final class OCMediaFile: Equatable, Sendable {
         }
     }
 
-    deinit { if removesDirectory { try? FileManager.default.removeItem(at: directory) } }
+    deinit {
+        if removesDirectory { try? FileManager.default.removeItem(at: directory) }
+        else { OCDriveActiveFiles.release(url) }
+    }
 
     static func == (lhs: OCMediaFile, rhs: OCMediaFile) -> Bool { lhs === rhs }
 }

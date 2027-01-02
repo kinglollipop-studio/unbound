@@ -126,7 +126,10 @@ struct OCGoogleDrive: Sendable {
     func setKey(id: String, secret: String) async throws {
         try await ask("setKey", ["client_id": .string(id), "client_secret": .string(secret)])
     }
-    func removeKey() async throws { try await ask("removeKey") }
+    func removeKey() async throws {
+        try await ask("removeKey")
+        await OCDriveCache.shared.clear()
+    }
     func setSavesFinished(_ on: Bool) async throws { try await ask("setSaveFinished", ["on": .bool(on)]) }
 
     /// `owner` is `main`, or the conversation at the top of a project or channel.
@@ -227,6 +230,7 @@ struct OCGoogleDrive: Sendable {
         guard let id = status.integrationID else { return }
         let auth = OCIntegrationAuth(api: api, directory: directory)
         for connection in try await auth.integration(id).connections { try await auth.changeCredential(connection, remove: true) }
+        await OCDriveCache.shared.clear()
     }
 
     /// The plugin explains what went wrong in words for the owner.

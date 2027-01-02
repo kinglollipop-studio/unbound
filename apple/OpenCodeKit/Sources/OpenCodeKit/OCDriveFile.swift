@@ -129,8 +129,14 @@ struct OCDriveFileCard: View {
     }
 
     private var previewKey: String? {
-        guard isVisible, onScreen, !now.isWaiting, mediaKind != nil, supportsPreview != false else { return nil }
-        return now.id + " " + now.name
+        Self.previewKey(isVisible: isVisible, onScreen: onScreen, isWaiting: now.isWaiting,
+                        id: now.id, name: now.name, mediaKind: mediaKind, supportsPreview: supportsPreview)
+    }
+
+    static func previewKey(isVisible: Bool, onScreen: Bool, isWaiting: Bool, id: String, name: String,
+                           mediaKind: OCDriveMediaKind?, supportsPreview: Bool?) -> String? {
+        guard isVisible, onScreen, !isWaiting, mediaKind != nil, supportsPreview != false else { return nil }
+        return id + " " + name
     }
 
     var body: some View {
@@ -233,11 +239,13 @@ struct OCDriveFileCard: View {
     }
 
     private func loadPreview() async {
+        guard previewKey != nil, let kind = mediaKind, !now.isWaiting else { return }
         if case .ready = preview { return }
-        guard let kind = mediaKind, !now.isWaiting else { return }
+        if case .tooLarge = preview { return }
+        if case .unavailable = preview { return }
         preview = .loading
         do {
-            let info = try await drive.fileInfo(file.id)
+            let info = try await drive.fileInfo(now.id)
             try Task.checkCancellation()
             supportsPreview = true
             if let size = info.size, size > OCDrivePreviewLimits.automaticBytes {
@@ -252,7 +260,7 @@ struct OCDriveFileCard: View {
             try Task.checkCancellation()
             preview = .ready(image)
         } catch is CancellationError {
-        } catch let error as OCError where error.rpcMethodMissing {
+        } catch let error as OCError where error.driveInlineUnavailable {
             supportsPreview = false
             preview = .none
         } catch {
@@ -266,12 +274,12 @@ struct OCDriveFileCard: View {
         Task {
             defer { opening = false }
             do {
-                let info = try await drive.fileInfo(file.id)
-                onOpen(OCDriveOpen(url: driveURL, name: now.name, fileID: file.id, info: info, failure: nil))
-            } catch let error as OCError where error.rpcMethodMissing {
+                let info = try await drive.fileInfo(now.id)
+                onOpen(OCDriveOpen(url: driveURL, name: now.name, fileID: now.id, info: info, failure: nil))
+            } catch let error as OCError where error.driveInlineUnavailable {
                 if let url = driveURL { openURL(url) }
             } catch {
-                onOpen(OCDriveOpen(url: driveURL, name: now.name, fileID: file.id, info: nil,
+                onOpen(OCDriveOpen(url: driveURL, name: now.name, fileID: now.id, info: nil,
                                    failure: OCServerSelection.explain(error)))
             }
         }

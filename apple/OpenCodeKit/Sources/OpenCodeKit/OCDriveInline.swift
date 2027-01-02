@@ -3,6 +3,7 @@ import CoreGraphics
 import CryptoKit
 import Foundation
 import ImageIO
+import Synchronization
 import UniformTypeIdentifiers
 
 /// Limits for Google Drive files opened inside Unbound.
@@ -56,6 +57,7 @@ struct OCDriveInfo: Equatable, Sendable {
     let size: Int64?
     let url: URL?
     let modifiedTime: String?
+    let account: String?
 
     init?(_ value: OCValue) {
         guard let id = value["id"].string, !id.isEmpty,
@@ -71,6 +73,7 @@ struct OCDriveInfo: Equatable, Sendable {
             ["drive.google.com", "docs.google.com", "sheets.google.com", "slides.google.com"].contains($0.host()?.lowercased() ?? "") ? $0 : nil
         }
         modifiedTime = OCIntegrationAuth.display(value["modifiedTime"].string, limit: 200)
+        account = OCIntegrationAuth.display(value["account"].string, limit: 200)
     }
 
     var contentType: UTType {
@@ -78,6 +81,11 @@ struct OCDriveInfo: Equatable, Sendable {
     }
     var isImagePreview: Bool { contentType.conforms(to: .image) && mimeType.lowercased() != "image/svg+xml" }
     var isVideoPreview: Bool { contentType.conforms(to: .movie) || contentType.conforms(to: .video) }
+}
+
+extension OCError {
+    /// A missing or unavailable Drive plugin leaves links to the browser, as before.
+    var driveInlineUnavailable: Bool { rpcMethodMissing || rpcUnavailable }
 }
 
 /// A Google Drive file to open in the reader, or the reason it can't be shown there.
@@ -132,6 +140,39 @@ enum OCDriveMediaKind: Sendable {
     }
 }
 
+/// Keeps a cached copy alive while a view, player or share holds it.
+enum OCDriveActiveFiles {
+    private static let counts = Mutex<[String: Int]>([:])
+
+    static func retain(_ url: URL) { counts.withLock { $0[url.path, default: 0] += 1 } }
+
+    static func release(_ url: URL) {
+        counts.withLock { counts in
+            let next = (counts[url.path] ?? 0) - 1
+            counts[url.path] = next > 0 ? next : nil
+        }
+    }
+
+    static func hasActiveItem(in directory: URL) -> Bool {
+        let prefix = directory.path.hasSuffix("/") ? directory.path : directory.path + "/"
+        return counts.withLock { $0.keys.contains { $0.hasPrefix(prefix) } }
+    }
+}
+
+/// Two views asking for the same file share one download.
+actor OCDriveLoads {
+    static let shared = OCDriveLoads()
+    private var running: [String: Task<OCMediaFile, Error>] = [:]
+
+    func load(key: String, _ work: @escaping @Sendable () async throws -> OCMediaFile) async throws -> OCMediaFile {
+        if let task = running[key] { return try await task.value }
+        let task = Task { try await work() }
+        running[key] = task
+        defer { running[key] = nil }
+        return try await task.value
+    }
+}
+
 /// Reads a Drive file in chunks into a file on this device, and keeps a bounded cache of them.
 enum OCDriveFiles {
     static func safeFilename(_ raw: String) -> String {
@@ -154,16 +195,36 @@ enum OCDriveFiles {
         return name.isEmpty || name == "." || name == ".." ? "File" : name
     }
 
+    static func scope(for info: OCDriveInfo, from drive: OCGoogleDrive) -> String {
+        drive.api.pendingTaskScope + "\u{0}" + (info.account ?? "")
+    }
+
     static func load(_ info: OCDriveInfo, from drive: OCGoogleDrive, cache: OCDriveCache = .shared) async throws -> OCMediaFile {
-        if let cached = await cache.cachedURL(for: info) {
+        let scope = scope(for: info, from: drive)
+        let key = [scope, info.id, info.modifiedTime ?? "", info.size.map { String($0) } ?? "", info.mimeType, info.filename]
+            .joined(separator: "\u{0}")
+        return try await OCDriveLoads.shared.load(key: key) {
+            try await loadUnshared(info, from: drive, cache: cache, scope: scope)
+        }
+    }
+
+    private static func loadUnshared(_ info: OCDriveInfo, from drive: OCGoogleDrive,
+                                     cache: OCDriveCache, scope: String) async throws -> OCMediaFile {
+        if let cached = await cache.cachedURL(for: info, scope: scope) {
             return OCMediaFile(cachedURL: cached)
         }
         let started = try await drive.startFile(info.id)
         let filename = safeFilename(started.filename ?? info.filename)
+        clearOldTemporaryCopies()
         let folder = FileManager.default.temporaryDirectory
             .appending(path: "unbound-drive-" + UUID().uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
-                                                attributes: [.posixPermissions: 0o700])
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+        } catch {
+            await drive.finishFile(started.token)
+            throw error
+        }
         let temporary = folder.appending(component: filename)
         guard FileManager.default.createFile(atPath: temporary.path, contents: nil) else {
             try? FileManager.default.removeItem(at: folder)
@@ -197,7 +258,7 @@ enum OCDriveFiles {
         }
         await drive.finishFile(started.token)
         if started.size <= OCDrivePreviewLimits.cacheBytes,
-           let cached = await cache.store(temporary, for: info, filename: filename) {
+           let cached = await cache.store(temporary, for: info, filename: filename, scope: scope) {
             try? FileManager.default.removeItem(at: folder)
             return OCMediaFile(cachedURL: cached)
         }
@@ -208,6 +269,19 @@ enum OCDriveFiles {
         } catch {
             try? FileManager.default.removeItem(at: folder)
             throw error
+        }
+    }
+
+    private static func clearOldTemporaryCopies() {
+        let fm = FileManager.default
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .contentModificationDateKey]
+        guard let items = try? fm.contentsOfDirectory(at: fm.temporaryDirectory, includingPropertiesForKeys: Array(keys),
+                                                      options: [.skipsHiddenFiles]) else { return }
+        let cutoff = Date().addingTimeInterval(-86_400)
+        for item in items where item.lastPathComponent.hasPrefix("unbound-drive-") {
+            guard let values = try? item.resourceValues(forKeys: keys), values.isDirectory == true,
+                  let date = values.contentModificationDate, date < cutoff else { continue }
+            try? fm.removeItem(at: item)
         }
     }
 }
@@ -222,12 +296,12 @@ enum OCDriveThumbnails {
         return cache
     }()
 
-    private static func key(_ info: OCDriveInfo) -> NSString {
-        "\(info.id) \(info.modifiedTime ?? "") \(info.size ?? -1) \(info.mimeType) \(info.filename)" as NSString
+    private static func key(_ info: OCDriveInfo, from drive: OCGoogleDrive) -> NSString {
+        "\(OCDriveFiles.scope(for: info, from: drive)) \(info.id) \(info.modifiedTime ?? "") \(info.size ?? -1) \(info.mimeType) \(info.filename)" as NSString
     }
 
     static func load(_ info: OCDriveInfo, from drive: OCGoogleDrive) async throws -> CGImage {
-        let key = key(info)
+        let key = key(info, from: drive)
         if let found = kept.object(forKey: key) { return found.image }
         let file = try await OCDriveFiles.load(info, from: drive)
         if info.isVideoPreview {
@@ -275,26 +349,27 @@ actor OCDriveCache {
         }
     }
 
-    private func key(for info: OCDriveInfo) -> String {
-        let raw = [info.id, info.modifiedTime ?? "", info.size.map { String($0) } ?? "", info.mimeType]
+    private func key(for info: OCDriveInfo, scope: String) -> String {
+        let raw = [scope, info.id, info.modifiedTime ?? "", info.size.map { String($0) } ?? "", info.mimeType]
             .joined(separator: "\u{0}")
         return SHA256.hash(data: Data(raw.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    private func entry(for info: OCDriveInfo, filename: String) -> URL? {
-        root?.appending(path: key(for: info), directoryHint: .isDirectory)
+    private func entry(for info: OCDriveInfo, filename: String, scope: String) -> URL? {
+        root?.appending(path: key(for: info, scope: scope), directoryHint: .isDirectory)
             .appending(component: OCDriveFiles.safeFilename(filename))
     }
 
-    func cachedURL(for info: OCDriveInfo) -> URL? {
-        guard let path = entry(for: info, filename: info.filename) else { return nil }
+    func cachedURL(for info: OCDriveInfo, scope: String = "") -> URL? {
+        guard let path = entry(for: info, filename: info.filename, scope: scope) else { return nil }
         let fm = FileManager.default
         var directory: ObjCBool = false
         guard fm.fileExists(atPath: path.path, isDirectory: &directory), !directory.boolValue else { return nil }
         if let size = info.size {
             let attributes = try? fm.attributesOfItem(atPath: path.path)
             guard (attributes?[.size] as? NSNumber)?.int64Value == size else {
-                try? fm.removeItem(at: path.deletingLastPathComponent())
+                let folder = path.deletingLastPathComponent()
+                if !OCDriveActiveFiles.hasActiveItem(in: folder) { try? fm.removeItem(at: folder) }
                 return nil
             }
         }
@@ -302,8 +377,8 @@ actor OCDriveCache {
         return path
     }
 
-    func store(_ temporary: URL, for info: OCDriveInfo, filename: String) async -> URL? {
-        guard let root, let target = entry(for: info, filename: filename) else { return nil }
+    func store(_ temporary: URL, for info: OCDriveInfo, filename: String, scope: String = "") async -> URL? {
+        guard let root, let target = entry(for: info, filename: filename, scope: scope) else { return nil }
         let fm = FileManager.default
         do {
             let attributes = try? fm.attributesOfItem(atPath: temporary.path)
@@ -311,6 +386,7 @@ actor OCDriveCache {
             guard size <= limit else { return nil }
             try fm.createDirectory(at: root, withIntermediateDirectories: true)
             let folder = target.deletingLastPathComponent()
+            if OCDriveActiveFiles.hasActiveItem(in: folder) { return nil }
             try? fm.removeItem(at: folder)
             try fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             try fm.moveItem(at: temporary, to: target)
@@ -318,6 +394,17 @@ actor OCDriveCache {
             return target
         } catch {
             return nil
+        }
+    }
+
+    func clear() {
+        guard let root else { return }
+        let fm = FileManager.default
+        let keys: [URLResourceKey] = [.isDirectoryKey]
+        guard let folders = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: keys,
+                                                        options: [.skipsHiddenFiles]) else { return }
+        for folder in folders where !OCDriveActiveFiles.hasActiveItem(in: folder) {
+            try? fm.removeItem(at: folder)
         }
     }
 
@@ -343,6 +430,7 @@ actor OCDriveCache {
         }
         var used = entries.reduce(Int64(0)) { $0 + $1.size }
         for entry in entries.sorted(by: { $0.date < $1.date }) where used > limit {
+            guard !OCDriveActiveFiles.hasActiveItem(in: entry.url) else { continue }
             try? fm.removeItem(at: entry.url)
             used -= entry.size
         }

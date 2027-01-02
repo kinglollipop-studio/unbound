@@ -357,7 +357,7 @@ def scenario(opencode, root):
         (root / "drive/index.json").write_text(json.dumps([*drive(), *extra]))
         doc = rpc("fileInfo", {"id": "gdoc1"})
         check("a Google document is offered as a PDF named for it",
-              doc.get("ok") and doc.get("mimeType") == "application/pdf" and doc.get("name") == "Plan notes" and doc.get("filename") == "Plan notes.pdf" and doc.get("url"), doc)
+              doc.get("ok") and doc.get("mimeType") == "application/pdf" and doc.get("name") == "Plan notes" and doc.get("filename") == "Plan notes.pdf" and doc.get("url") and doc.get("account"), doc)
         calls_before = len(cli_calls())
         started = rpc("fileStart", {"id": "gdoc1"})
         export_calls = [call["flags"] for call in cli_calls()[calls_before:] if call["command"] == "download_file_content"]

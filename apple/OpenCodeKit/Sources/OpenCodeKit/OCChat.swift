@@ -608,9 +608,7 @@ struct OCChat: View {
         let drive = OCGoogleDrive(api: workspace.api, directory: thread.directory)
         keepReading()
         guard let id = link.fileID else {
-            messagePanel = .drive(directory: thread.directory, open: .init(
-                url: url, name: nil, fileID: nil, info: nil,
-                failure: String(localized: "This Google Drive link can’t be shown here. Open it in Google Drive.")))
+            openURL(url)
             return true
         }
         Task {
@@ -618,7 +616,7 @@ struct OCChat: View {
                 let info = try await drive.fileInfo(id)
                 messagePanel = .drive(directory: thread.directory, open: .init(
                     url: url, name: info.name, fileID: id, info: info, failure: nil))
-            } catch let error as OCError where error.rpcMethodMissing {
+            } catch let error as OCError where error.driveInlineUnavailable {
                 openURL(url)
             } catch {
                 messagePanel = .drive(directory: thread.directory, open: .init(
