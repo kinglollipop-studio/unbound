@@ -1,15 +1,21 @@
 ---
 name: openfilm
-description: Make, edit, look at and render videos or motion graphics with OpenFilm 0.6.1. Use when asked for a short film, launch video, explainer, animation, captions or to inspect or fix a video in OpenFilm (film.html and window.film).
+description: Make, edit, look at and render videos or motion graphics with OpenFilm 1.0.0. Use when asked for a short film, launch video, explainer, animation, captions or to inspect or fix a video in OpenFilm (film.html and window.film).
 ---
 
 # OpenFilm
 
-OpenFilm makes a film from a web page: a project folder holds `film.html` and its assets, and OpenFilm draws each moment at a time you ask for. Use the `openfilm_run` tool for every OpenFilm step; it prepares the pinned 0.6.1 runtime once, keeps the project headless and isolates caches. Paths are relative to the film's project folder.
+**Only run films you made or read first.** A film is a program and runs with the same rights as OpenCode.
 
-## Read OpenFilm's own instructions first
+OpenFilm makes a film from a web page: a project folder holds `film.html` and its assets, and OpenFilm draws each moment at a time you ask for. Use the `openfilm_run` tool for every OpenFilm step; it prepares the pinned 1.0.0 runtime once, keeps the project headless and isolates caches. Paths are relative to the film's project folder.
 
-Before making or changing a film, run `openfilm_run` with `["skills"]` to see OpenFilm's skills, then read the one you need with `["skill", "openfilm/film"]` (also `openfilm/media`, `openfilm/cut`, `openfilm/canvas`, `openfilm/sound` when the job uses them). Follow what they say about `film.html`, `window.film` and the project files.
+## What the connection supports
+
+- `["skills"]`, `["skill", "openfilm/film"]` and `["actions"]` for local guidance.
+- `film look` and `film render` to check, inspect and render films without opening Studio.
+- `cut add` and `sound analyze` for local project files.
+
+The upstream guides describe other commands too. This connection does not run `media` or `canvas` commands, download skills, or publish films.
 
 ## A short film, start to finish
 
@@ -23,17 +29,10 @@ A project is a folder with `film.html` inside it; the tool registers a new folde
 
 ## This server, a Mac, and cost
 
+- Supported: macOS 14 or newer and Ubuntu 22.04, 24.04 or 26.04 or Debian 12 or 13 on x64 and arm64. The browser and FFmpeg downloads need direct access; this connection does not pass custom proxy or certificate settings to those downloads.
+
 - On a server without a graphics chip, keep previews to a few seconds, modest size and `--workers 1`; use `film look` stills for checking. OpenFilm may warn that WebGL is running in software there; that is expected and rendering still works. Stopping the conversation cancels a running look or render and stops OpenFilm's child process.
-- For full-length or high-resolution renders, use a Mac with room when the conversation can run commands there (Node.js 22.2 or newer, npm and ffmpeg installed; if Homebrew tools are not on PATH, prepend `/opt/homebrew/bin:/usr/local/bin` to PATH). Copy the film folder to the Mac. If Unbound runs on that Mac, connect OpenFilm there and use the same `openfilm_run` (same pinned 0.6.1). From a plain shell on the Mac:
-  ```sh
-  mkdir -p "$HOME/openfilm-run" && cd "$HOME/openfilm-run"
-  npm install --ignore-scripts --no-audit --no-fund openfilm@0.6.1 playwright-core@1.64.1
-  PLAYWRIGHT_BROWSERS_PATH="$PWD/browsers" npx playwright-core install chromium-headless-shell
-  cd /path/to/your/film/folder
-  PLAYWRIGHT_BROWSERS_PATH="$HOME/openfilm-run/browsers" OPENFILM_NO_BROWSER=1 \
-    node "$HOME/openfilm-run/node_modules/openfilm/bin/openfilm.mjs" film render 0-5 --workers 4 --fps 30 --out out/full.mp4
-  ```
-  Copy the finished file back and inspect it here. If the conversation cannot reach a Mac, say so plainly instead of attempting a long render on this server. Keep the OpenFilm files and its headless browser on the Mac's internal disk (under the home folder, as above), not on an external or network volume; macOS asks for permission whenever a browser starts from one.
+- For full-length or high-resolution work, connect OpenFilm on a Mac's OpenCode server, copy the project files there, and run the same `openfilm_run` commands with a full render range. Use Node.js 22.2 or newer, npm and ffmpeg on the Mac. Keep the OpenFilm runtime and its browser on the Mac's internal disk. The connection checks the browser and FFmpeg downloads before using them. Copy the finished file back. If the conversation cannot reach that Mac, say so instead of starting a long render here.
 
 ## Footage and recordings
 
@@ -45,6 +44,6 @@ ffmpeg -i in.mov -an -vf fps=30 -c:v libx264 -crf 12 out.mp4
 
 ## Rules
 
-- Everything here works without an account. Do not use paid voices, footage, video models or `cloud`/`get` commands unless the person turns them on.
-- Never run `open` (it starts Studio and a browser), `update` (the version is pinned to 0.6.1), `mcp`, `get` or `cloud`. The tool keeps the project headless: it gives a new film folder its OpenFilm project id and creates `.openfilm/opened` so Studio does not start.
+- Everything here works without an account. The connection only handles local films and media; it does not download footage or skills, use paid services, or publish films.
+- Never run `open` (it starts Studio and a browser), `update` (the version is pinned to 1.0.0), `mcp`, `get` or `cloud`. The tool keeps the project headless: it gives a new film folder its OpenFilm project id, creates `.openfilm/opened`, and passes `--no-studio` to `film look` and `film render` so Studio does not start. OpenFilm verifies the SHA-256 of the headless browser and its FFmpeg helper before unpacking either.
 - Keep generated files inside the project folder. Do not touch other projects' `.openfilm` folders.
