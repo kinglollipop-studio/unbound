@@ -75,6 +75,23 @@ struct OCWindowArtifactIsolationTests {
         #expect(readerB.visitorFocus == nil && readerB.visitorScope == nil)
     }
 
+    @Test func aDockedEditorDoesNotFollowAnotherWindowToAnotherChatOrPage() throws {
+        let fixture = try TwoWindowFixture()
+        defer { fixture.finish() }
+        let roomA = try #require(fixture.roomA)
+        let roomB = try #require(fixture.roomB)
+        let first = try #require(fixture.workspace.thread)
+        fixture.app.present(.connections, in: first, room: roomA)
+        fixture.workspace.select(fixture.secondSession)
+        fixture.app.tab = .make
+
+        #expect(fixture.app.visibleTab(in: roomA) == .chat)
+        #expect(fixture.app.visibleTab(in: roomB) == .make)
+        #expect(fixture.app.shownPane(in: roomA) == .connections)
+        #expect(fixture.app.paneThread(in: roomA) === first)
+        #expect(fixture.app.shownPane(in: roomB) == nil)
+    }
+
     @Test func closingOneWindowKeepsTheOtherReaderReviewAndDraft() throws {
         let fixture = try TwoWindowFixture()
         defer { fixture.finish() }
@@ -211,7 +228,7 @@ struct OCWindowArtifactIsolationTests {
 /// No SwiftUI scene is mounted here; only geometry is registered with the app.
 @MainActor
 private struct TwoWindowFixture {
-    let app = OpenCodeApplication()
+    let app: OpenCodeApplication
     let workspace: OCWorkspace
     let firstSession: OCSession
     let secondSession: OCSession
@@ -225,6 +242,8 @@ private struct TwoWindowFixture {
         let api = try OCAPI(baseURL: URL(string: "https://fixture.invalid")!, token: "fixture-only",
                             transport: URLSession(configuration: .ephemeral))
         let workspace = OCWorkspace(api: api, profile: "fixture-" + UUID().uuidString)
+        let selection = OCServerSelection(loadToken: { _ in nil }, transport: nil, defaults: nil)
+        selection.learn.finish()
         let firstSession = try OCSession(raw: ["id": "ses_main", "title": "Main",
                                                "location": ["directory": "/fixture/alpha"]])
         let secondSession = try OCSession(raw: ["id": "ses_second", "title": "Second",
@@ -235,6 +254,7 @@ private struct TwoWindowFixture {
         let other = OCOpened.artifact(OCArtifactItem(publication: "art_other", linkTitle: "Other page"))
         let publication: OCValue = ["id": "art_shared", "revision": "one"]
 
+        self.app = OpenCodeApplication(server: selection)
         self.workspace = workspace
         self.firstSession = firstSession
         self.secondSession = secondSession
@@ -251,7 +271,10 @@ private struct TwoWindowFixture {
     var roomB: OCWindowRoom? { app.windowRoom(in: sceneB) }
 
     func finish() {
+        app.sceneClosed(sceneA)
+        app.sceneClosed(sceneB)
         workspace.deactivate()
+        workspace.api.transport.retire()
         UserDefaults.standard.removeObject(forKey: "unbound.selected." + workspace.profile)
         for id in [firstSession.id, secondSession.id] {
             try? FileManager.default.removeItem(at: OCDraftFile.path(profile: workspace.profile, id: id))
