@@ -9,7 +9,7 @@ Devices: Mac only for the local server.
 You need: The Mac download from the Releases page at https://github.com/kinglollipop-studio/unbound/releases, macOS 27 or later, and an AI account or a local model. An app you built from source has no server of its own, so it must connect to another computer. Unbound is free; your AI provider may charge. About 2–5 minutes, not counting the download and sign-in.
 
 ## Steps
-- Download the Mac app from the Releases page, open the ZIP, move Unbound to Applications, and open it.
+- Download the Mac app from the Releases page, open the ZIP, move **Unbound for Mac** to Applications, and open it.
 - Unbound opens with a short tutorial and a message that is ready to send. Change it if you like, then send it.
 - On **Where should I work?**, choose **Use this Mac**. Unbound starts the server that comes with it.
 - On **Choose your AI**, choose **OpenAI**, **Claude Agent** or **Other providers** and sign in. Claude Agent needs Claude Code on this Mac. If you already run Ollama, LM Studio or oMLX, choose **Use a local model** instead.
