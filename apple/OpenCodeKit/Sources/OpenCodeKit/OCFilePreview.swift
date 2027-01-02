@@ -238,7 +238,7 @@ struct OCFilePreview: View {
                             exporting = true
                         }
                         .accessibilityIdentifier("files.preview.save")
-                        ShareLink(item: original.file.url,
+                        ShareLink(item: OCFileShare(api: api, directory: directory, path: filePath),
                                   preview: SharePreview(original.filename, image: Image(systemName: "doc"))) {
                             Label("Share original", systemImage: "square.and.arrow.up")
                         }
