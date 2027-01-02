@@ -31,15 +31,21 @@ struct OCAlertBuild: Equatable, Sendable {
             return false
         }
         defer { dlclose(handle) }
-        typealias MakeTask = @convention(c) (UnsafeRawPointer?) -> Unmanaged<CFTypeRef>?
-        typealias CopyEntitlement = @convention(c) (CFTypeRef, CFString, UnsafeMutableRawPointer?) -> Unmanaged<CFTypeRef>?
+        typealias CreateFn = @convention(c) (UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
+        typealias CopyFn = @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?,
+                                           UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
         guard let createPointer = dlsym(handle, "SecTaskCreateFromSelf"),
               let copyPointer = dlsym(handle, "SecTaskCopyValueForEntitlement") else { return false }
-        let makeTask = unsafeBitCast(createPointer, to: MakeTask.self)
-        let copyEntitlement = unsafeBitCast(copyPointer, to: CopyEntitlement.self)
-        guard let task = makeTask(nil)?.takeRetainedValue(),
-              let value = copyEntitlement(task, "aps-environment" as CFString, nil)?.takeRetainedValue(),
-              let environment = value as? String else { return false }
+        let makeTask = unsafeBitCast(createPointer, to: CreateFn.self)
+        let copyEntitlement = unsafeBitCast(copyPointer, to: CopyFn.self)
+        guard let taskRaw = makeTask(nil) else { return false }
+        let task = Unmanaged<AnyObject>.fromOpaque(taskRaw)
+        defer { task.release() }
+        let key = "aps-environment" as CFString
+        let keyPointer = Unmanaged.passUnretained(key).toOpaque()
+        guard let valueRaw = copyEntitlement(taskRaw, keyPointer, nil) else { return false }
+        let value = Unmanaged<AnyObject>.fromOpaque(valueRaw).takeRetainedValue()
+        guard let environment = value as? String else { return false }
         return !environment.isEmpty
         #else
         return true
