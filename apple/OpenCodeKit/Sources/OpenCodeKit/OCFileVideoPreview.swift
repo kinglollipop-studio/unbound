@@ -18,9 +18,15 @@ struct OCFileVideoPreview: View {
                     .accessibilityIdentifier("files.video.failed")
             } else if let player, player.currentItem != nil {
                 OCVideoPlayerView(player: player, onFailure: playbackFailed) { playing = $0 }
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("files.video")
-                    .accessibilityValue(Text(playing ? "Playing" : "Paused"))
+                    .overlay(alignment: .topLeading) {
+                        Text("Video player")
+                            .font(.system(size: 1))
+                            .foregroundStyle(.clear)
+                            .frame(width: 1, height: 1)
+                            .accessibilityIdentifier("files.video")
+                            .accessibilityValue(Text(playing ? "Playing" : "Paused"))
+                            .allowsHitTesting(false)
+                    }
             } else {
                 ProgressView("Preparing video…")
                     .accessibilityIdentifier("files.video.loading")

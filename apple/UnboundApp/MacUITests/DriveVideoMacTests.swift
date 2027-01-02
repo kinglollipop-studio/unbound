@@ -56,21 +56,26 @@ final class DriveVideoMacTests: XCTestCase {
             return
         }
 
+        let sheet = app.sheets.firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5), "The preview sheet is missing.")
+        sheet.hover()
         let play = app.buttons.matching(NSPredicate(format: "label IN %@",
             ["Play", "Play Video", "Play Movie", "Play movie"])).firstMatch
+        func playingNow(_ seconds: TimeInterval) -> Bool {
+            let playing = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS[c] %@", "Playing"),
+                                                    object: video)
+            return XCTWaiter().wait(for: [playing], timeout: seconds) == .completed
+        }
         if play.waitForExistence(timeout: 2) {
             play.click()
+            _ = playingNow(5)
         } else {
-            video.click()
-            if play.waitForExistence(timeout: 2) {
-                play.click()
-            } else {
+            sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).click()
+            if !playingNow(3) {
                 app.typeKey(" ", modifierFlags: [])
             }
         }
-        let playing = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS[c] %@", "Playing"),
-                                                object: video)
-        XCTAssertEqual(XCTWaiter().wait(for: [playing], timeout: 10), .completed, "The video did not play.")
+        XCTAssertTrue(playingNow(10), "The video did not play.")
 
         let done = app.buttons["Done"].firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 10), "The preview has no Done button.")
