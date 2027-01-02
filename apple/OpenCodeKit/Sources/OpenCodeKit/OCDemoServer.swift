@@ -167,7 +167,7 @@ final class OCDemoServer: Sendable {
                                     "name": .string(OCDemoContent.project)]]])
         case (_, "session"): return session(method, Array(path.dropFirst()), query: query, body: body, story: story)
         case ("GET", "permission") where path.last == "request": return scoped(story.permission.map { [$0] } ?? [])
-        case ("GET", "permission") where path.last == "saved": return scoped(story.saved)
+        case ("GET", "permission") where path.last == "saved": return scoped(.array(story.saved))
         case ("DELETE", "permission") where path.count == 3 && path[1] == "saved":
             return tell { $0.forget(saved: path[2]) } ? Reply([:]) : .missing
         case ("GET", "form"): return scoped(story.form.map { [$0] } ?? [])

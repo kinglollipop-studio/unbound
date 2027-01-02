@@ -338,8 +338,8 @@ struct OCDemoStory: Sendable {
     mutating func rename(_ id: String, title: String?, metadata: OCValue) -> Outcome? {
         guard id == Self.rootID, title != nil || metadata != .null else { return nil }
         if let title { self.title = title }
-        if case .object(let fields) = metadata {
-            for (key, value) in fields { self.metadata[key] = value == .null ? nil : value }
+        if case .object(let fields) = metadata, case .object(let kept) = self.metadata {
+            self.metadata = .object(kept.merging(fields) { $1 }.filter { $0.value != .null })
         }
         emit("session.updated", ["sessionID": .string(id)])
         return take()
