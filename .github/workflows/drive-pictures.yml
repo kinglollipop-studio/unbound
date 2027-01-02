@@ -152,12 +152,37 @@ jobs:
           UDID=$(cat "$RUNNER_TEMP/device-id")
           bash .github/scripts/duo_unfold.sh "$UDID" \
             "$RUNNER_TEMP/duo-unfolded-app.png" "$RUNNER_TEMP/duo-displays-app.json" "$RUNNER_TEMP/duo-shot-check.txt"
+      - name: Restart the isolated Drive fixture for the unfolded Duo
+        if: matrix.kind == 'Duo'
+        run: |
+          set -euo pipefail
+          if [ -f "$RUNNER_TEMP/drive-fixture.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/drive-fixture.pid")" 2>/dev/null || true
+          fi
+          python3 apple/Tests/StockOpenCode/run-drive-screens.py \
+            --opencode "$OPENCODE_BINARY" \
+            --root "$RUNNER_TEMP/drive-fixture-unfolded" \
+            --output "$RUNNER_TEMP/drive-shots" \
+            --env "$RUNNER_TEMP/drive-env-unfolded.sh" > "$RUNNER_TEMP/drive-fixture-unfolded.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/drive-fixture.pid"
+          for _ in $(seq 1 120); do
+            [ -f "$RUNNER_TEMP/drive-env-unfolded.sh" ] && break
+            if ! kill -0 "$(cat "$RUNNER_TEMP/drive-fixture.pid")" 2>/dev/null; then
+              cat "$RUNNER_TEMP/drive-fixture-unfolded.log"
+              exit 1
+            fi
+            sleep 1
+          done
+          test -f "$RUNNER_TEMP/drive-env-unfolded.sh"
       - name: Run the Drive picture test on the unfolded Duo
         if: matrix.kind == 'Duo'
         run: |
           set -euo pipefail
+          set -a
+          . "$RUNNER_TEMP/drive-env-unfolded.sh"
+          set +a
           manifest="$(dirname "$SIM_TEST_MANIFEST")/DriveUnfolded.xctestrun"
-          PAIR_LINK="$OC_TEST_DRIVE_PAIR_2" python3 - "$SIM_TEST_MANIFEST" "$manifest" <<'PY'
+          PAIR_LINK="$OC_TEST_DRIVE_PAIR" CAPTURE_LINK="$OC_TEST_DRIVE_CAPTURE" python3 - "$SIM_TEST_MANIFEST" "$manifest" <<'PY'
           import os, plistlib, sys
           payload = plistlib.load(open(sys.argv[1], "rb"))
           for key, target in payload.items():
@@ -165,7 +190,7 @@ jobs:
                   continue
               target.setdefault("EnvironmentVariables", {}).update({
                   "OC_TEST_DRIVE_PAIR": os.environ["PAIR_LINK"],
-                  "OC_TEST_DRIVE_CAPTURE": os.environ["OC_TEST_DRIVE_CAPTURE"],
+                  "OC_TEST_DRIVE_CAPTURE": os.environ["CAPTURE_LINK"],
                   "OC_TEST_SHOT_SUFFIX": "unfolded",
                   "OC_TEST_DUO_UNFOLDED": "1",
               })
@@ -190,6 +215,7 @@ jobs:
             kill "$(cat "$RUNNER_TEMP/drive-fixture.pid")" 2>/dev/null || true
           fi
           if [ -f "$RUNNER_TEMP/drive-fixture.log" ]; then tail -40 "$RUNNER_TEMP/drive-fixture.log" || true; fi
+          if [ -f "$RUNNER_TEMP/drive-fixture-unfolded.log" ]; then tail -40 "$RUNNER_TEMP/drive-fixture-unfolded.log" || true; fi
 
   mac-pictures:
     if: github.event_name == 'workflow_dispatch'
