@@ -463,6 +463,8 @@ final class OCDictationControl {
     @ObservationIgnored private var passageFailures = 0
     @ObservationIgnored private var passageRest: ContinuousClock.Instant?
     @ObservationIgnored private var passage: (clip: OCLiveDictation.Clip, words: String)?
+    /// A bounded lookup or probe used the whole connection wait without an answer.
+    @ObservationIgnored private var connectionWaitTimedOut = false
     @ObservationIgnored private var pace = Pace(patience: .zero)
     @ObservationIgnored private var possibleSpeech = false
     private(set) var phase = Phase.idle {
@@ -966,6 +968,7 @@ final class OCDictationControl {
     private func words(in wav: Data, with transcriber: Transcriber) async throws -> String {
         if transcriber.usesServer, transcriber.needsModel {
             guard try await Self.answer(within: connectionWait, { try await transcriber.findModel() }) != nil else {
+                connectionWaitTimedOut = true
                 throw OCTranscriptionError.connection
             }
         }
@@ -976,6 +979,7 @@ final class OCDictationControl {
             requests.addTask {
                 try await Task.sleep(for: budget / 4)
                 guard try await Self.answer(within: budget * 3 / 4, { try await probe(); return true }) != nil else {
+                    await MainActor.run { self.connectionWaitTimedOut = true }
                     throw OCTranscriptionError.connection
                 }
                 return nil
@@ -991,8 +995,9 @@ final class OCDictationControl {
     /// Rides out a brief connection problem, and a server that reloads, before asking the owner to retry.
     private func words(in wav: Data, for work: Unfinished) async throws -> String {
         var attempt = 1
-        var began = ContinuousClock.now
+        var failedAt: ContinuousClock.Instant?
         while true {
+            connectionWaitTimedOut = false
             do {
                 return try await words(in: wav, with: work.transcriber)
             } catch let error as OCTranscriptionError {
@@ -1003,11 +1008,15 @@ final class OCDictationControl {
                     try await Task.sleep(for: liveInterval * 2)
                     // The reload is not a network failure. If the server does disappear next,
                     // it gets the short connection window, not the rest of the reload window.
-                    began = .now
+                    failedAt = nil
                     attempt = 1
                 case .connection, .timedOut, .server(500...):
+                    // A bounded lookup or probe already waited the full window for an answer.
+                    guard !connectionWaitTimedOut else { throw error }
+                    let since = failedAt ?? .now
+                    failedAt = since
                     let pause = liveInterval * attempt
-                    guard attempt < 3, began.duration(to: .now) + pause < connectionWait else { throw error }
+                    guard attempt < 3, since.duration(to: .now) + pause < connectionWait else { throw error }
                     try await Task.sleep(for: pause)
                     attempt += 1
                 default: throw error

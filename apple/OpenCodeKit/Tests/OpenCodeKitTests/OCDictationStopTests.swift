@@ -129,6 +129,30 @@ struct OCDictationStopTests {
         #expect(control.outcome?.result == .transcript("Yes."))
     }
 
+    @Test func aConnectionErrorAfterALongTranscriptionIsRetried() async throws {
+        let recorder = StopRecorder()
+        let control = OCDictationControl(recorder: recorder, liveInterval: .milliseconds(100),
+                                         connectionWait: .milliseconds(300))
+        let word = OCDictationTestAudio.speech(seconds: 0.25)
+        var attempts = 0
+        control.start(scope: scope, resolve: { model }, transcribe: { _, _ in
+            attempts += 1
+            if attempts == 1 {
+                try await Task.sleep(for: .milliseconds(250))
+                throw OCTranscriptionError.connection
+            }
+            return "Yes."
+        })
+        defer { control.cancel() }
+        await control.operation?.value
+        try #require(control.phase == .recording)
+        control.stop()
+        recorder.completion?(.success(.init(pcm: word)))
+        try await wait(within: .seconds(2)) { control.phase == .idle }
+        #expect(control.outcome?.result == .transcript("Yes."))
+        #expect(attempts == 2)
+    }
+
     @Test func aReloadingServerIsWaitedFor() async throws {
         let recorder = StopRecorder()
         let control = OCDictationControl(recorder: recorder, liveInterval: .milliseconds(50))

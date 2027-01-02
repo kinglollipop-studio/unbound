@@ -19,9 +19,11 @@ enum WatchKeychain {
     }
 
     static func save(_ link: OCWatchLink) throws {
-        remove()
+        let data = try JSONEncoder().encode(link)
+        // Change a saved link in place. Removing it first could leave this Watch without one.
+        if SecItemUpdate(item as CFDictionary, [kSecValueData as String: data] as CFDictionary) == errSecSuccess { return }
         var values = item
-        values[kSecValueData as String] = try JSONEncoder().encode(link)
+        values[kSecValueData as String] = data
         // A call goes on with the wrist down, when the Watch can lock.
         values[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         guard SecItemAdd(values as CFDictionary, nil) == errSecSuccess else {
@@ -36,14 +38,21 @@ enum WatchKeychain {
 @MainActor
 final class WatchPhone: NSObject, WCSessionDelegate {
     static let shared = WatchPhone()
-    private var activation: CheckedContinuation<Void, Never>?
+    private var activating: [CheckedContinuation<Void, Never>] = []
+    private var onHandoff: (@MainActor (OCWatchOriginHandoff) -> Void)?
+
+    /// Connects to the iPhone at launch, so an older link receives the origin it was saved without.
+    func start(onHandoff: @escaping @MainActor (OCWatchOriginHandoff) -> Void) {
+        self.onHandoff = onHandoff
+        WCSession.default.delegate = self
+        WCSession.default.activate()
+    }
 
     func askForLink() async throws -> OCWatchLink {
         let session = WCSession.default
         if session.activationState != .activated {
-            session.delegate = self
             await withCheckedContinuation { continuation in
-                activation = continuation
+                activating.append(continuation)
                 session.activate()
             }
         }
@@ -62,10 +71,23 @@ final class WatchPhone: NSObject, WCSessionDelegate {
         }
     }
 
-    nonisolated func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: (any Error)?) {
+    private nonisolated func receive(_ context: [String: Any], activated: Bool = false) {
+        let handoff = (context[OCWatchOriginHandoff.contextKey] as? Data)
+            .flatMap { try? JSONDecoder().decode(OCWatchOriginHandoff.self, from: $0) }
         Task { @MainActor in
-            activation?.resume()
-            activation = nil
+            if activated {
+                for waiting in activating { waiting.resume() }
+                activating = []
+            }
+            if let handoff { onHandoff?(handoff) }
         }
+    }
+
+    nonisolated func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: (any Error)?) {
+        receive(session.receivedApplicationContext, activated: true)
+    }
+
+    nonisolated func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
+        receive(applicationContext)
     }
 }

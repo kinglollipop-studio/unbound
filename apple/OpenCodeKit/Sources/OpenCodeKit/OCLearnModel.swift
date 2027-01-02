@@ -229,7 +229,7 @@ enum OCLearnFlowDecision {
         let connectSteps: Set<String> = ["pair", "review", "newServer", "whereToWork"]
         if resumedFromProvider, connectSteps.contains(currentStep) { return .goToProvider }
         guard !handled else { return .ignore }
-        guard ["pair", "review", "whereToWork", "provider"].contains(currentStep) else { return .ignore }
+        guard ["pair", "review", "newServer", "whereToWork", "provider"].contains(currentStep) else { return .ignore }
         if currentStep != "provider", !replaying, !isLocal, hasChats { return .finishTutorial }
         return .goToProvider
     }

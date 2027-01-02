@@ -2,11 +2,11 @@
 
 Lets a conversation read a Chrome tab you share from a Mac, or open tabs on sites you allow, using your existing browser sign-ins.
 
-Status: A few taps, Advanced — A few taps once the prerequisite below is met; Advanced for the first setup for first setup (about 5–12 minutes).
+Status: A few taps, Advanced — A few taps once the prerequisite below is met; Advanced for the first setup (about 5–12 minutes).
 
 Devices: Mac only for setup/browser host; a paired iPhone/iPad or Mac can chat with the same server.
 
-You need: Mac build with the bundled extension, a compatible OpenCode Client MCP on the same server, Chrome profile connected, and per-site permission. Optional **Unbound Chrome** plugin adds discovery/skill; it doesn't connect a Mac itself. No bridge fee shown; Chrome profile sites, selected model, and hosting have their own costs. The bridge needs a normal Mac build with the bundled extension.
+You need: Mac build with the bundled extension, a compatible OpenCode Client MCP on the same server, Chrome profile connected, and per-site permission. Optional **Unbound Chrome** plugin adds discovery/skill; it doesn't connect a Mac itself. No bridge fee shown; Chrome profile sites, selected model, and hosting have their own costs. The first Mac download and an app built from the public source don't include the extension yet, so Chrome Bridge isn't available there.
 
 ## Steps
 - On the Mac: **Settings** → **Connections** → **Apps** → **Chrome** → **Chrome Bridge** (also **Computer** → **Chrome Bridge** where supported).
@@ -25,7 +25,7 @@ The tab shows **Tab linked** and the chat can read a benign page element or open
 - Missing extension/profile/wrong Mac → verify the correct build, Chrome profile, and same server; use **Forget Chrome Profile…** → **Forget profile** and reconnect.
 - Foreground tab pauses agent access → switch to another Chrome tab.
 - Inactive/incorrect chat or offline → reopen the target chat and bridge, use a fresh share code, and never put the code in chat.
-- No bridge entry → server/client MCP isn't available on this server/build.
+- “Chrome sharing isn’t in this build of Unbound”, or no **Chrome Bridge** at all → this build doesn't include the extension, or client MCP isn't available on this server.
 
 ## Links
 

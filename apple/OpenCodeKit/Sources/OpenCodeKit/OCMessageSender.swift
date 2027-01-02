@@ -263,6 +263,14 @@ struct OCAgentMessageRow: View {
     }
 }
 
+extension OCAgentMessageRow.Entry {
+    /// The quote an answer to this entry carries. Another agent's message names its sender.
+    func replyQuote(date: Date?) -> OCReplyTo? {
+        guard let target else { return nil }
+        return OCReplyTo(messageID: target.messageID, partID: target.partID, mine: false, sender: sender, text: text, date: date)
+    }
+}
+
 /// The chat that owns the opened message, not the chat the message came from.
 struct OCAgentMessageActions {
     let thread: OCThread
@@ -278,7 +286,6 @@ private struct OCAgentMessageText: View {
     let actions: OCAgentMessageActions
     let openTask: ((OCSession) -> Void)?
     @Environment(\.duetPalette) private var palette
-    @Environment(\.ocOpenedParts) private var openedParts
     @State private var choosingEmoji = false
     @State private var finding = false
     @State private var press = OCPress()
@@ -313,12 +320,9 @@ private struct OCAgentMessageText: View {
                                active: !selecting) {
                     menu
                 }
-                .popover(isPresented: $choosingEmoji) {
-                    OCReactionGrid(current: entry.ownerReaction) { emoji in
-                        choosingEmoji = false
-                        react(emoji)
-                    }
-                    .presentationCompactAdaptation(.popover)
+                .ocReactionPopover(isPresented: $choosingEmoji, current: entry.ownerReaction, press: press,
+                                   key: entry.id, canReact: canReact) {
+                    react($0)
                 }
             if entry.reaction != nil || entry.ownerReaction != nil {
                 OCReactionPills(agent: entry.reaction, owner: entry.ownerReaction,
@@ -330,11 +334,7 @@ private struct OCAgentMessageText: View {
         .padding(.trailing, entry.target == nil ? 0 : 76)
         .modifier(OCMessageHover(enabled: canReply, canReact: canReact, mine: false, reply: { reply() }) { menu })
         #endif
-        .onChange(of: choosingEmoji) { _, choosing in openedParts?.choosing = choosing }
-        .onDisappear {
-            if choosingEmoji { openedParts?.choosing = false }
-            doneSelecting()
-        }
+        .onDisappear { doneSelecting() }
     }
 
     private func bubble(selecting: Bool, finding: Bool = false) -> some View {
@@ -389,7 +389,8 @@ private struct OCAgentMessageText: View {
     private func reply() {
         guard let target = entry.target else { return }
         let date = entry.date ?? actions.thread.timelineRows.first { $0.id == target.messageID }?.createdAt
-        actions.thread.reply(to: .init(messageID: target.messageID, partID: target.partID, mine: false, text: entry.text, date: date))
+        guard let quote = entry.replyQuote(date: date) else { return }
+        actions.thread.reply(to: quote)
     }
 
     private func react(_ emoji: String) {

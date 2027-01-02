@@ -72,8 +72,8 @@ test("only a clear FINE drops a finding, and a weak one needs a clear PROBLEM", 
 })
 
 test("only the owner's own computers may judge", () => {
-  for (const url of ["http://100.64.0.1:8002/v1", "http://127.0.0.1:1/v1", "http://192.168.0.1/v1", "http://fixture-box." + "local:8002", "https://fixture-box.example.ts.net/v1", "http://[::1]:80"]) assert.ok(isOwnAddress(url), url)
-  for (const url of ["https://api.openai.com/v1", "http://100.128.0.1/v1", "http://172.32.0.1", "https://fixture-box.ts.net.example", "https://fixture-box.local.example", "", undefined]) assert.ok(!isOwnAddress(url), String(url))
+  for (const url of ["http://100.104.1.2:8002/v1", "http://127.0.0.1:1/v1", "http://192.168.1.4/v1", "http://studio.local:8002", "https://studio.tail1.ts.net/v1", "http://[::1]:80"]) assert.ok(isOwnAddress(url), url)
+  for (const url of ["https://api.openai.com/v1", "http://100.200.1.1/v1", "http://172.32.0.1", "https://10.evil.com", "https://ts.net.evil.com", "", undefined]) assert.ok(!isOwnAddress(url), String(url))
 })
 
 test("a model that is not loaded is never asked", async () => {
@@ -91,6 +91,47 @@ test("a model that is not loaded is never asked", async () => {
   assert.equal(await ask({}, 404), true)
   assert.equal(await ask({}, 500), false)
   assert.equal(await ask(null), false)
+})
+
+test("a watch tick leaves a sleeping folder asleep when checking requests and schedules", async () => {
+  const key = Symbol.for("unbound.proactive.watch")
+  delete globalThis[key]
+  const start = Date.now()
+  const sleeping = { id: "sleeping", title: "Elsewhere", location: { directory: "/b" }, time: { created: start - 2000, updated: start - 100, busy: start - 200, idle: start - 100 }, outcome: "succeeded" }
+  let ticks = 0
+  const forms = [], automations = []
+  const stored = {}
+  const ctx = {
+    location: { directory: "/a" },
+    session: {
+      hook: async () => {},
+      list: async () => { ticks += 1; return [sleeping] },
+      get: async () => sleeping,
+      context: async () => [],
+      form: { list: async (input) => { forms.push(input.sessionID); return [] } },
+    },
+    permission: { list: async () => [] },
+    experimental: {
+      automation: { list: async (input) => { automations.push(input); return [] } },
+      push: { send: async () => {} },
+    },
+    storage: { get: async (name) => stored[name], set: async (name, value) => { stored[name] = value } },
+  }
+  const limits = { ...LIMITS, quiet: 10, tool: 10, certain: 10, promised: 10, failed: 10, old: 600_000 }
+  const watch = await startWatch(ctx, {
+    active: async () => ({}),
+    models: { ask: async () => "FINE", blockedFor: async () => null },
+    coordinator: { getLookAhead: async () => null, getOpenUpdates: async () => ({ items: [] }), markLookAhead: async () => {} },
+  }, limits, 20)
+  try {
+    for (let i = 0; i < 100 && !(automations.length && !globalThis[key]?.busy); i++) await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.ok(ticks > 0)
+    assert.deepEqual(forms, [], "reading forms in another folder boots it")
+    assert.deepEqual(automations.filter((input) => input?.sessionID || input?.directory !== "/a"), [], "reading sessions or schedules in another folder boots it")
+  } finally {
+    watch.stop()
+    delete globalThis[key]
+  }
 })
 
 test("a settled mid-turn question does not stop watching the rest of the turn, while idle chats stay skipped", async () => {
@@ -572,4 +613,104 @@ test("a cached question keeps its reminder count but is not announced when a lat
   history = [{ type: "user", text: "First", time: { created: now - 20 } }]
   assert.deepEqual((await watch.open(now)).ids, [])
   assert.deepEqual(data.get("unbound.proactive.open").items, [])
+})
+
+test("a watch tick keeps remembered failed schedules in folders it did not read", async () => {
+  const key = Symbol.for("unbound.proactive.watch")
+  delete globalThis[key]
+  const start = Date.now()
+  const ledger = { done: {}, wakes: [], counts: {}, failing: {
+    aut_sleeping: { since: start - 120_000, last: start - 120_000, times: 1, directory: "/b" },
+  } }
+  const stored = { "unbound.proactive.watch": ledger }
+  const automations = []
+  let ticks = 0
+  const ctx = {
+    location: { directory: "/a" },
+    session: {
+      hook: async () => {},
+      list: async () => { ticks += 1; return [] },
+      get: async () => null,
+      context: async () => [],
+      form: { list: async () => [] },
+    },
+    permission: { list: async () => [] },
+    experimental: {
+      automation: { list: async (input) => { automations.push(input); return [] } },
+      push: { send: async () => {} },
+    },
+    storage: { get: async (name) => stored[name], set: async (name, value) => { stored[name] = value } },
+  }
+  const watch = await startWatch(ctx, {
+    active: async () => ({}),
+    models: { ask: async () => "FINE", blockedFor: async () => null },
+    coordinator: { getLookAhead: async () => null, getOpenUpdates: async () => ({ items: [] }), markLookAhead: async () => {} },
+  }, { ...LIMITS, old: 600_000 }, 20)
+  try {
+    for (let i = 0; i < 100 && !(automations.length && !globalThis[key]?.busy); i++) await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.ok(ticks > 0)
+    assert.ok(automations.every((input) => input?.directory === "/a" && !input?.sessionID), "only loaded folder A was read")
+    assert.deepEqual(stored["unbound.proactive.watch"].failing.aut_sleeping,
+      { since: start - 120_000, last: start - 120_000, times: 1, directory: "/b" }, "sleeping folder B kept its failure memory")
+  } finally {
+    watch.stop()
+    delete globalThis[key]
+  }
+})
+
+
+test("a legacy failed schedule without a folder leaves when seen succeeding or after a day, and adopts its folder when failing", async () => {
+  const key = Symbol.for("unbound.proactive.watch")
+  const runTick = async (row, failing, nowStart = Date.now()) => {
+    delete globalThis[key]
+    const stored = { "unbound.proactive.watch": { done: {}, wakes: [], counts: {}, failing } }
+    const automations = []
+    let ticks = 0
+    const ctx = {
+      location: { directory: "/a" },
+      session: {
+        hook: async () => {},
+        list: async () => { ticks += 1; return [] },
+        get: async () => null,
+        context: async () => [],
+        form: { list: async () => [] },
+      },
+      permission: { list: async () => [] },
+      experimental: {
+        automation: { list: async (input) => { automations.push(input); return row ? [row] : [] } },
+        push: { send: async () => {} },
+      },
+      storage: { get: async (name) => stored[name], set: async (name, value) => { stored[name] = value } },
+    }
+    const watch = await startWatch(ctx, {
+      active: async () => ({}),
+      models: { ask: async () => "FINE", blockedFor: async () => null },
+      coordinator: { getLookAhead: async () => null, getOpenUpdates: async () => ({ items: [] }), markLookAhead: async () => {} },
+    }, { ...LIMITS, old: 600_000, schedule: 1, scheduleOnce: 1 }, 20)
+    try {
+      for (let i = 0; i < 100 && !(automations.length && !globalThis[key]?.busy); i++) await new Promise((resolve) => setTimeout(resolve, 10))
+      assert.ok(ticks > 0)
+      return stored["unbound.proactive.watch"].failing
+    } finally {
+      watch.stop()
+      delete globalThis[key]
+    }
+  }
+  const now = Date.now()
+  const legacy = { since: now - 2 * 60_000, last: now - 2 * 60_000, times: 1 }
+  // Seen succeeding in a read folder: goes at once.
+  let out = await runTick({ id: "aut_legacy", status: "active", lastOutcome: "succeeded", directory: "/a", time: { updated: now - 60_000 } }, { aut_legacy: legacy })
+  assert.equal(out.aut_legacy, undefined, "seen succeeding removes a folderless failure")
+  // Never seen: kept briefly, then dropped silently after a day.
+  out = await runTick(null, { aut_legacy: { ...legacy, since: now - 2 * 60_000 } }, now)
+  assert.ok(out.aut_legacy, "a recent folderless record is kept until its folder can be read")
+  out = await runTick(null, { aut_legacy: { ...legacy, since: now - 25 * 60 * 60_000, last: now - 25 * 60 * 60_000 } }, now)
+  assert.equal(out.aut_legacy, undefined, "an unseen folderless record drops after a day")
+  // Seen failing again with a newer failure time: adopts the row folder and starts a fresh failure, not suppressing it.
+  const newer = now - 10_000
+  out = await runTick({ id: "aut_legacy", status: "active", lastOutcome: "failed", directory: "/a", time: { updated: newer } }, { aut_legacy: legacy })
+  assert.deepEqual(out.aut_legacy, { since: newer, last: newer, times: 1, directory: "/a" })
+  // Same failure timestamp still being seen adopts the folder and keeps its history.
+  out = await runTick({ id: "aut_legacy", status: "active", lastOutcome: "failed", directory: "/a", time: { updated: legacy.last } }, { aut_legacy: legacy })
+  assert.deepEqual(out.aut_legacy, { ...legacy, directory: "/a" })
 })

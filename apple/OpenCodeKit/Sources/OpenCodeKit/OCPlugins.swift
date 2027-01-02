@@ -250,6 +250,7 @@ struct OCPluginSnapshot: Sendable {
     }
 
     static func read(_ api: OCAPI, directory: String) async throws -> Self {
+        await OCPluginBundle.prepare()
         let configuration = OCGlobalConfig(api: api)
         async let info = api.get("/api/info")
         async let source = configuration.file()

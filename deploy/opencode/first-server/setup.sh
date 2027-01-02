@@ -30,11 +30,11 @@ engine_restarted=no
 starter_packages=(
     "unbound.coordinator 0.1.3 0c6070631d8039e4d8194763412c7b62f49478a268e46e648e916fc4f51aeb24 unbound-opencode-coordinator-0.1.3.tgz"
     "unbound.artifacts 0.3.11 f5b88b0f07b4f17f82c651a35c51185934ccf45aaf9960541c31097d670f97ce unbound-opencode-artifacts-0.3.11.tgz"
-    "unbound.fallback 0.2.16 6c2f88f5125831ad36d33ebcf9ceb1a0def1769307748cc0cee1fed8ffa54eb2 unbound-opencode-fallback-0.2.16.tgz"
-    "unbound.limits 0.2.4 3bd06b1d3b3aa8d6fb3248a68e682ced5c8e016e25751c103b3338b58454ff33 unbound-opencode-limits-0.2.4.tgz"
-    "unbound.onscreen 0.2.30 009629f66626e2b9724b697033c593da44036407849ddc31f13479513563d89c unbound-opencode-onscreen-0.2.30.tgz"
-    "unbound.proactive 0.7.10 23bdc51520c0c212c22016eb8b514258ecb48d252bd24cad98d23063c996692e unbound-opencode-proactive-0.7.10.tgz"
-    "unbound.help 0.1.16 720c823c71a13d12db00a5fa4407c8fe48e1b0df44d75a3dff0af139ce3b74b9 unbound-opencode-help-0.1.16.tgz"
+    "unbound.fallback 0.2.22 73546e3987517ca1b1fea398fc14e7b6d6a70f6842eb70c8367b8b20a7a8dd17 unbound-opencode-fallback-0.2.22.tgz"
+    "unbound.limits 0.2.7 4924794a1803c33007a88896f58f9b9991ca7c74caf40787ff27e0302afeba79 unbound-opencode-limits-0.2.7.tgz"
+    "unbound.onscreen 0.2.31 ae6ea78a3a7be141385fda774fda71990a8ef36d74abf5cd2b123f2013c69998 unbound-opencode-onscreen-0.2.31.tgz"
+    "unbound.proactive 0.7.15 f9e316dff7487eedce7d2172f493e90b658d7d91dc30f26971e1a1ec54d2a75c unbound-opencode-proactive-0.7.15.tgz"
+    "unbound.help 0.1.16 74a420f4e7d0c3a909b156795104875621f4e3595c86e34e7efd298696e8432a unbound-opencode-help-0.1.16.tgz"
 )
 starter_instructions_checksum=5cd6c8eff2f90906ceedbc9aa366039b4d6efaf46a48bdabce1e27b967d949af
 starter_permissions_checksum=d608d6a1905d48757550c4491469159d39542a3c2f28c6f96afed457aed9f781
@@ -822,11 +822,12 @@ show_pair() {
         fail 'The private HTTPS address couldn’t reach OpenCode securely; check Tailscale and run sudo unbound-server pair again.'
     link=$(authorized -X POST "$loopback/api/pair" | pair_link "$host" 2>"$work/pair.log") ||
         fail 'OpenCode couldn’t make a pairing link; check the server and run sudo unbound-server pair again.'
-    say 'On your iPhone, open Unbound, find Pair with a server, and tap Scan pairing code.'
-    say 'On your Mac, open Unbound, choose Connect to another computer, paste the link below into Pairing link, then click Continue.'
+    say 'New iPhone or iPad: open Unbound, send the first message, then choose Scan the code.'
+    say 'New Mac: open Unbound, send the first message, choose Another computer, paste the link below into Pairing link, then click Continue.'
+    say 'Unbound already set up there? Open Settings → Server, choose the server listed there and find Pair with a server.'
     printf '%s' "$link" | qrencode -t ANSIUTF8 -m 4 2>"$work/qr.log" || say 'Copy the pairing link below into Unbound.'
     say "$link"
-    say 'Check that the address matches, then choose Pair with OpenCode.'
+    say 'Check that the address matches, then choose Connect this device (or Pair with OpenCode).'
     say 'This link works once and expires in 5 minutes; run sudo unbound-server pair for a new one.'
     if [[ ${1:-pair} == install ]]; then
         say 'Starter add-ons are installed: coordinator, Artifacts, Proactive, Fallback, Limits, Quiet Alerts, and Unbound Help. Updates refresh them, and your own settings are kept.'
@@ -853,7 +854,7 @@ install_claude() {
             fail 'Claude Code couldn’t be installed; check the Claude Code Linux setup guide and try again.'
         claude_ready || fail "Claude Code needs to be at least $claude_minimum; update it for the OpenCode account and try again."
     fi
-    say 'Claude Code is ready; on your iPhone or Mac, open Settings → Connections → Models → Claude Agent to sign in.'
+    say 'Claude Code is ready; on your iPhone or Mac, open Settings → Connections → Sign in to a model provider → Claude Agent to sign in.'
 }
 
 reset_sign_ins() {

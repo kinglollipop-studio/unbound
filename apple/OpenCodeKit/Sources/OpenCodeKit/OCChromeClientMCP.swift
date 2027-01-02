@@ -354,7 +354,7 @@ final class OCChromeClientMCP {
     let chrome = OCPairedChrome()
     var isAvailable: Bool
 
-    init(isAvailable: Bool = OCChromeClientMCP.extensionURL != nil && !OCBuildProfile.current.isPortable) {
+    init(isAvailable: Bool = OCChromeClientMCP.extensionURL != nil && OCBuildProfile.current.allowsMacChromeBridge) {
         self.isAvailable = isAvailable
     }
 

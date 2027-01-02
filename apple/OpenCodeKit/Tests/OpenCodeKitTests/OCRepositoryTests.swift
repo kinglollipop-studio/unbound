@@ -92,6 +92,19 @@ func unusableRepositoryLinksAreRefused(link: String) {
     #expect(OCGitHub.code(in: "! First copy your one-time code: AB12-CD34") == nil)
 }
 
+@Test func githubSignInToleratesShortServerErrors() {
+    #expect(OCGitHub.isTemporary(OCError("Try again.", status: 503)))
+    #expect(OCGitHub.isTemporary(OCError("Try again.", status: 500)))
+    #expect(OCGitHub.isTemporary(OCError("Try again.", status: 429)))
+    #expect(OCGitHub.isTemporary(OCError("Try again.", status: 408)))
+    #expect(OCGitHub.isTemporary(URLError(.timedOut)))
+    #expect(OCGitHub.isTemporary(URLError(.networkConnectionLost)))
+    #expect(!OCGitHub.isTemporary(OCError("Sign in again.", status: 401)))
+    #expect(!OCGitHub.isTemporary(OCError("Bad request.", status: 400)))
+    #expect(!OCGitHub.isTemporary(URLError(.cancelled)))
+    #expect(!OCGitHub.isTemporary(CancellationError()))
+}
+
 @Test func githubAccountSeparatesSignedOutFromUnreachable() throws {
     #expect(try OCGitHub.account(.init(exit: 0, output: "acme\n")) == .signedIn("acme"))
     #expect(try OCGitHub.account(.init(exit: 4, output: "")) == .signedOut)

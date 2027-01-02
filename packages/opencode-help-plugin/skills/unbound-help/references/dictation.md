@@ -9,7 +9,7 @@ Devices: Mac, iPhone, iPad.
 You need: Paired online workspace to change settings; microphone permission; supported Apple language/assets. Apple on-device: free, nothing to set up. Private transcription: server admin configures Cohere Transcribe 2 in OpenCode's base/global configuration (not per project); compute/hosting is yours. Cloud: OpenAI API key and a selected transcription model; OpenAI bills the API account. About 1–3 minutes for Apple, ~5 after the private endpoint exists, ~3–10 with a cloud key.
 
 ## Steps
-- Tap the house → **Dictation**.
+- **Settings** → **Dictation**.
 - Under **On this iPhone** / **On this iPad** / **On this Mac**, choose **Apple**; or select a configured model under **Your server**.
 - Under **Cloud**, choose **OpenAI** (the row says **Needs an API key** when missing) → **Use an API key** → **API key** → **Save API key**, then pick the available transcription model.
 - **Add another model** opens Connections.

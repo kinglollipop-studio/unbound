@@ -58,6 +58,22 @@ struct OCVisitorReviewTests {
         #expect(review.selectionNote == "Both notes")
     }
 
+    @Test func pruningASelectionKeepsTheTypedNote() {
+        let review = OCVisitorReview()
+        review.toggle("north")
+        review.toggle("south")
+        review.editNote("Ask about both paths", in: .selection(["north", "south"]))
+        review.retainSelection(["south"])
+        #expect(review.selected == ["south"])
+        #expect(review.selectionNote == "Ask about both paths")
+        #expect(review.note(.selection(["south"])) == "Ask about both paths")
+        review.retainSelection([])
+        #expect(review.selectionNote.isEmpty)
+        review.toggle("north")
+        review.toggle("south")
+        #expect(review.selectionNote == "Ask about both paths")
+    }
+
     @Test func typedDraftAndSelectionSurviveRetentionWithoutCrossingKeys() {
         let key = OCVisitorReview.DictationKey(profile: "profile-a", artifact: "artifact-a")
         let other = OCVisitorReview.DictationKey(profile: "profile-b", artifact: "artifact-a")
