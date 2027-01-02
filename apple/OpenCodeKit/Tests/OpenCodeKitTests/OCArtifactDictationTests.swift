@@ -135,6 +135,31 @@ struct OCArtifactDictationTests {
         #expect(review.notes["second"] == "Different note")
     }
 
+    @Test func pressingSendAgainAfterLeavingWhileDictationFinishesSendsOnce() async throws {
+        let recorder = StubDictationRecorder()
+        let dictation = OCArtifactDraftDictation(recording: OCDictation(control: .init(recorder: recorder)))
+        let review = OCVisitorReview()
+        review.open("first", done: false)
+        review.notes["first"] = "Please"
+        start(dictation, to: review.dictationDestination(.comment("first"), dictation: dictation))
+        await dictation.recording.control.operation?.value
+
+        var firstSends = 0, secondSends = 0
+        let first = try #require(dictation.commit.afterDictation(.send, using: dictation.recording) { firstSends += 1 })
+        dictation.leave(cancellingCommit: true)
+        review.open("second", done: false)
+        review.open("first", done: false)
+        let second = try #require(dictation.commit.afterDictation(.send, using: dictation.recording) { secondSends += 1 })
+
+        try complete(recorder)
+        await second.value
+        await dictation.recording.settled()
+        #expect(firstSends == 0)
+        #expect(secondSends == 1)
+        #expect(review.notes["first"] == "Please brighten the picture")
+        _ = first
+    }
+
     @Test func visitorSelectionDoesNotCarryDictatedWordsIntoADifferentGroup() async throws {
         let review = OCVisitorReview()
         review.toggle("first")
