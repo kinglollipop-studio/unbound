@@ -668,7 +668,7 @@ final class OCWorkspace {
     @ObservationIgnored private var pendingOpen: UUID?
     /// A shortcut must not replace a newer navigation, even before its chat has opened.
     var navigationGeneration: UUID? { pendingOpen == nil ? openGeneration : nil }
-    @ObservationIgnored private var eventReader: Task<Void, Never>?
+    @ObservationIgnored private var eventReader: (id: UUID, task: Task<Void, Never>)?
     @ObservationIgnored private var streamOwner: UUID?
     @ObservationIgnored private var streamSentInitialSnapshot = false
     @ObservationIgnored private var backgroundStreamGreeting: OCValue?
@@ -2642,14 +2642,17 @@ final class OCWorkspace {
     /// mounting or disappearing must not replace or cancel this connection.
     func startEventReader() {
         guard eventReader == nil, !deactivated, !sceneInBackground || voice?.isOngoing == true else { return }
-        eventReader = Task { [weak self] in
+        let id = UUID()
+        let task = Task { [weak self] in
             guard let self else { return }
             await follow()
+            if eventReader?.id == id { eventReader = nil }
         }
+        eventReader = (id, task)
     }
 
     private func stopEventReader() {
-        eventReader?.cancel()
+        eventReader?.task.cancel()
         eventReader = nil
         streamOwner = nil
     }

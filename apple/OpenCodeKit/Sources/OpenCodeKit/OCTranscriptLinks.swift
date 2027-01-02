@@ -7,13 +7,14 @@ struct OCOpenChatSettingsLink: Equatable {
     let app: OpenCodeApplication
     let thread: OCThread
     let isVisible: Bool
+    var room: OCWindowRoom? = nil
 
     static func == (one: Self, other: Self) -> Bool {
-        one.app === other.app && one.thread === other.thread && one.isVisible == other.isVisible
+        one.app === other.app && one.thread === other.thread && one.isVisible == other.isVisible && one.room == other.room
     }
 
     @MainActor func open(_ url: URL) -> Bool {
-        isVisible && app.openChatSettingsLink(url, from: thread)
+        isVisible && app.openChatSettingsLink(url, from: thread, room: room)
     }
 }
 

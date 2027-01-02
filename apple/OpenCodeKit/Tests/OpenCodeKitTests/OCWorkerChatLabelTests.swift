@@ -23,7 +23,7 @@ struct OCWorkerChatLabelTests {
         workspace.taskDirectory = OCTaskDirectory(sessions: [main, worker], active: [])
         let app = OpenCodeApplication()
         app.workspace = workspace
-        app.hasSideRoom = roomBeside
+        app.setFixtureRoom(side: roomBeside)
 
         // Both opened on their own, as a tapped alert or link does it.
         for (session, line, prompt) in [(worker, "Task in Unbound, Not running", roomBeside ? "Message this task" : "Add a reply"),

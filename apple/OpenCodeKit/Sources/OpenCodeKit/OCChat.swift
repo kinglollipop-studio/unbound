@@ -574,6 +574,8 @@ struct OCInlineRequestIDs: PreferenceKey {
 }
 
 struct OCChat: View {
+    @Environment(\.ocWindowRoom) private var sceneRoom
+    private var room: OCWindowRoom { sceneRoom ?? app.windowRoom() }
     let app: OpenCodeApplication
     let workspace: OCWorkspace
     @Bindable var thread: OCThread
@@ -1583,7 +1585,7 @@ struct OCChat: View {
 
     private var transcriptExposed: Bool {
         OCReadPresentation.transcriptExposed(visible: isVisible,
-            covered: chatCovered || windowCovered || app.coversChat || messagePanel != nil)
+            covered: chatCovered || windowCovered || app.coversChat(in: room) || messagePanel != nil)
     }
 
     private var transcriptRests: Bool {
@@ -1632,7 +1634,7 @@ struct OCChat: View {
         #if os(iOS)
         return canvas.modifier(OCChatSwipes(
             enabled: transcriptExposed && phase == .active && selectingText == nil,
-            canOpenTasks: app.canReturnToTasks || !app.showsTasks,
+            canOpenTasks: app.canReturnToTasks || !app.showsTasks(in: room),
             openTasks: { openTasksBySwipe() },
             focusReply: { if isVisible && !typesInCard { focused = true } }
         ))
@@ -1723,7 +1725,7 @@ struct OCChat: View {
         app.workspace?.saveDrafts()
         withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
             let savesPreference = app.widgetActivityVisit == nil
-            if app.canReturnToTasks { app.toggleTasks() } else { app.openTasks() }
+            if app.canReturnToTasks { app.toggleTasks(in: room) } else { app.openTasks() }
             if savesPreference, split, UIDevice.current.userInterfaceIdiom == .pad { remembersTasks = true }
         }
     }
@@ -1915,7 +1917,7 @@ struct OCChat: View {
 
     #if os(iOS)
     private var canRevealNotificationDecision: Bool {
-        isVisible && phase == .active && !app.coversChat && messagePanel == nil && app.tab == .chat
+        isVisible && phase == .active && !app.coversChat(in: room) && messagePanel == nil && app.tab == .chat
             && app.workspace === workspace && workspace.activeID == thread.id
     }
 
@@ -2346,7 +2348,7 @@ struct OCChat: View {
             .frame(maxWidth:760).frame(maxWidth:.infinity)
             .coordinateSpace(.named(OCOpenedPart.space))
             .environment(\.ocOpenedParts, layout.parts)
-            .environment(\.ocOpenChatSettingsLink, OCOpenChatSettingsLink(app: app, thread: thread, isVisible: isVisible))
+            .environment(\.ocOpenChatSettingsLink, OCOpenChatSettingsLink(app: app, thread: thread, isVisible: isVisible, room: room))
             .environment(\.ocOutOfSight, !isVisible)
             OCTranscriptFoldTail(minimum: max(suggestionTail?.minimum ?? 0, folds.isEmpty ? 0 : priorPage?.size.height ?? 0)) {
                 VStack(spacing: 0) {
@@ -3108,7 +3110,7 @@ struct OCChat: View {
         if thread.forms.contains(where: OCSessionClient.isAgentQuestion) { return String(localized: "Or answer in words") }
         guard replyingToTask else { return String(localized: "Message") }
         // Where a task can sit beside the main chat there are two message boxes, so a worker's says who it writes to.
-        return thread.session.parentID != nil && app.hasSideRoom
+        return thread.session.parentID != nil && room.hasSideRoom
             ? String(localized: "Message this task") : String(localized: "Add a reply")
     }
 
@@ -3135,7 +3137,7 @@ struct OCChat: View {
         OCMicrophoneBar(workspace: workspace, chat: chat?.session.archivedAt == nil ? chat : nil,
                         openDraft: { app.openSpokenDraft(split: split) },
                         openVoice: { app.openVoice(split: split) },
-                        openConnections: { app.openConnections() })
+                        openConnections: { app.openConnections(in: room) })
     }
 
     private var dictationOffComposer: Bool {
@@ -3187,7 +3189,7 @@ struct OCChat: View {
         case .commands: app.present(.commands, in: thread)
         case .catchUp: Task { await thread.askForCatchUp() }
         case .projectFiles: app.present(.files, in: thread)
-        case .terminal: app.present(.terminal, in: thread)
+        case .terminal: app.present(.terminal, in: thread, room: room)
         }
     }
 

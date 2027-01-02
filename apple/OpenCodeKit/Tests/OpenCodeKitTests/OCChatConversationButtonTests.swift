@@ -55,8 +55,8 @@ struct OCChatConversationButtonTests {
     @Test(arguments: Layout.allCases)
     func chatButtonLeavesEveryLayoutsOverlaysAndKeepsItsUsualJob(_ layout: Layout) throws {
         defer { cleanUp() }
-        app.hasSideRoom = layout.hasSideRoom
-        app.hasPaneRoom = layout.hasPaneRoom
+        app.setFixtureRoom(side: layout.hasSideRoom)
+        app.setFixtureRoom(pane: layout.hasPaneRoom)
         let before = app.latestRequests
 
         // An artifact, a picture or a drawing closed by its comments dock.
@@ -88,9 +88,26 @@ struct OCChatConversationButtonTests {
         #expect(app.tab == .chat && app.taskPage == nil && app.latestRequests == before + 1)
     }
 
+    @Test func theSameArtifactCoversOnlyTheCompactWindowsChat() throws {
+        defer { cleanUp() }
+        let wide = UUID(), compact = UUID()
+        app.updateWindowRoom(.init(hasSideRoom: true, hasPaneRoom: true), for: wide)
+        app.updateWindowRoom(.init(), for: compact)
+        app.open(.artifact(note))
+        let thread = try #require(workspace.thread)
+
+        #expect(!app.coversChat(in: app.windowRoom(in: wide)))
+        #expect(app.coversChat(in: app.windowRoom(in: compact)))
+        app.chooseChannelPill(in: thread, split: true, room: app.windowRoom(in: wide))
+        #expect(app.sheet == .channel && app.artifact != nil)
+        app.dismissPanel()
+        app.chooseChannelPill(in: thread, split: false, room: app.windowRoom(in: compact))
+        #expect(app.sheet == nil && app.artifact == nil)
+    }
+
     @Test func chatButtonKeepsAnArtifactWhileAnotherPlaceOpens() throws {
         defer { cleanUp() }
-        app.hasSideRoom = true
+        app.setFixtureRoom(side: true)
         app.open(.artifact(note))
         let before = app.latestRequests
 
@@ -112,8 +129,8 @@ struct OCChatConversationButtonTests {
 
     @Test func chatButtonLeavesATaskOriginsArtifactAndPane() throws {
         defer { cleanUp() }
-        app.hasSideRoom = true
-        app.hasPaneRoom = true
+        app.setFixtureRoom(side: true)
+        app.setFixtureRoom(pane: true)
         let before = app.latestRequests
 
         // Opening an artifact from a task leaves the Tasks tab active.
@@ -142,8 +159,8 @@ struct OCChatConversationButtonTests {
     func thePillOpensSettingsBesideTheChatAndReturnsWhenCovered(_ layout: Layout) throws {
         defer { cleanUp() }
         let thread = try #require(workspace.thread)
-        app.hasSideRoom = layout.hasSideRoom
-        app.hasPaneRoom = layout.hasPaneRoom
+        app.setFixtureRoom(side: layout.hasSideRoom)
+        app.setFixtureRoom(pane: layout.hasPaneRoom)
         let before = app.latestRequests
 
         // Beside the chat, the pill keeps its own job: settings open in one tap.
@@ -190,13 +207,13 @@ struct OCChatConversationButtonTests {
         if layout.hasSideRoom {
             #expect(app.sheet == .channel && workspace.taskVisit != nil)
             app.dismissPanel()
-            app.hasSideRoom = false
+            app.setFixtureRoom(side: false)
             app.chooseChannelPill(in: thread, split: layout.split)
             #expect(workspace.taskVisit == nil && workspace.activeID == main.id && app.sheet == nil && app.tab == .chat)
         } else {
             #expect(workspace.taskVisit == nil && workspace.activeID == main.id && app.sheet == nil && app.tab == .chat)
         }
-        app.hasSideRoom = layout.hasSideRoom
+        app.setFixtureRoom(side: layout.hasSideRoom)
 
         // Another place covers the conversation and goes back first.
         app.choose(.make)
@@ -212,8 +229,8 @@ struct OCChatConversationButtonTests {
 
     @Test func selectingTheConversationAlreadyOpenLeavesItsOverlays() throws {
         defer { cleanUp() }
-        app.hasSideRoom = true
-        app.hasPaneRoom = true
+        app.setFixtureRoom(side: true)
+        app.setFixtureRoom(pane: true)
         let before = app.latestRequests
 
         app.open(.artifact(note))
@@ -320,7 +337,7 @@ struct OCChatConversationButtonTests {
             try #require(button.accessibilityPerformPress?() == true)
         }
 
-        app.hasSideRoom = true
+        app.setFixtureRoom(side: true)
         app.open(.artifact(note))
         try await press("conversation.project")
         try await settle("the channel settings to open") { app.sheet == .channel }
@@ -340,7 +357,7 @@ struct OCChatConversationButtonTests {
 
     @Test func backStillNarrowsThenClosesAndNeverJumpsTheChat() throws {
         defer { cleanUp() }
-        app.hasSideRoom = true
+        app.setFixtureRoom(side: true)
         app.open(.artifact(note))
         app.artifactExpanded = true
         let before = app.latestRequests

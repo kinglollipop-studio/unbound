@@ -416,8 +416,8 @@ private final class ArtifactProtocol: URLProtocol {
 @Test @MainActor func openingATaskPutsAwayTheArtifactThatCoversTheTasks() {
     let app = OpenCodeApplication()
     let item = OCArtifactItem(location: fixtureEast, file: .init(path: fixtureFile, isDirectory: false))
-    app.hasPaneRoom = true
-    app.hasSideRoom = true
+    app.setFixtureRoom(pane: true)
+    app.setFixtureRoom(side: true)
     app.tab = .tasks
     app.open(.artifact(item))
     #expect(!app.showsTasks)
@@ -427,8 +427,8 @@ private final class ArtifactProtocol: URLProtocol {
     #expect(app.taskPage == "task")
 
     // With no room beside the chat the artifact fills the window, so the tasks would open under it.
-    app.hasPaneRoom = false
-    app.hasSideRoom = false
+    app.setFixtureRoom(pane: false)
+    app.setFixtureRoom(side: false)
     app.open(.artifact(item))
     app.openTasks()
     #expect(app.artifact == nil && app.showsTasks)

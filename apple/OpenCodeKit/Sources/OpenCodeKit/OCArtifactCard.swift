@@ -671,6 +671,8 @@ struct OCArtifactPane {
 
 /// Whatever is open on the right.
 struct OCOpenedItem: View {
+    @Environment(\.ocWindowRoom) private var sceneRoom
+    private var room: OCWindowRoom { sceneRoom ?? app.windowRoom() }
     let app: OpenCodeApplication
     let workspace: OCWorkspace
     let item: OCOpened
@@ -686,12 +688,12 @@ struct OCOpenedItem: View {
             case .artifact(let item):
                 OCOpenedArtifact(app: app, workspace: workspace, item: item, pane: pane)
                     .id(app.artifactOpening)
-                    .ocOnEscape { app.leaveArtifact() }
+                    .ocOnEscape { app.leaveArtifact(in: room) }
             case .pictures(let items, let start):
                 NavigationStack { OCOpenedPictures(api: workspace.api, items: items, start: start, pane: pane) }
             case .drawing(let drawing):
                 NavigationStack { OCOpenedDrawing(drawing: drawing, pane: pane) }
-                    .ocOnEscape { app.leaveArtifact() }
+                    .ocOnEscape { app.leaveArtifact(in: room) }
             }
         }
         .environment(\.ocArtifactReading, app.artifactReading)

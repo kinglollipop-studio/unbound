@@ -58,13 +58,21 @@ struct OCPushTapSwitch {
     private var switching: (tap: UUID, destination: String)?
 
     mutating func route(tap: UUID, destination: String?, current: String?) -> Route {
-        // Keep the destination even if its registration can't be read during the switch.
-        if let switching, switching.tap == tap {
-            return switching.destination == current ? .open : .waiting
+        if let switching {
+            // A connection belongs to its destination, not the tap that started it.
+            // Route the newest tap when that connection has actually replaced the old API.
+            guard switching.destination == current else { return .waiting }
+            self.switching = nil
         }
         guard let destination, destination != current else { return .open }
         switching = (tap, destination)
         return .connect(destination)
+    }
+
+    mutating func failed(_ owner: UUID) -> Bool {
+        guard switching?.tap == owner else { return false }
+        switching = nil
+        return true
     }
 }
 
@@ -675,9 +683,13 @@ private final class OCNotificationState {
     /// connection failure must not discard a more recent tap.
     @discardableResult
     func failedServerSwitch(for id: UUID) -> Bool {
-        guard tap?.id == id else { return false }
-        tap = nil
-        return true
+        guard tapSwitch.failed(id) else { return false }
+        if tap?.id == id {
+            tap = nil
+            return true
+        }
+        if tap != nil { tapRetry &+= 1 }
+        return false
     }
 
     func present(_ envelope: OCPushEnvelope) async -> UNNotificationPresentationOptions {

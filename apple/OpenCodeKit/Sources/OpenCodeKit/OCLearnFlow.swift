@@ -196,6 +196,7 @@ struct OCLearnFlow: View {
 
     private var localSheetOpen: Bool {
         scanning || showsHelp || signInEntry != nil || showOtherProviders || localSetup != nil
+            || pendingHelpDestination != nil || pendingProvider != nil || pickedLocalModel != nil
     }
 
     private var allProviderEntries: [OCProviderEntry] {

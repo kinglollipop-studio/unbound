@@ -82,6 +82,7 @@ public final class OCVoiceShortcutLaunch {
 @MainActor
 struct OCVoiceShortcutRoute: ViewModifier {
     let app: OpenCodeApplication
+    var room = OCWindowRoom()
     @Environment(\.scenePhase) private var phase
     private let launch = OCVoiceShortcutLaunch.shared
 
@@ -164,7 +165,7 @@ struct OCVoiceShortcutRoute: ViewModifier {
         workspace.select(target, clearingUnread: false)
         guard let thread = workspace.thread, thread.id == target.id else { return .finished }
         app.closeArtifact()
-        app.uncoverChat()
+        app.uncoverChat(in: room)
         app.widgetChatRequest = .init(focus: nil)
         app.showLatest()
         workspace.startVoice(in: thread, makePeer: makePeer)
