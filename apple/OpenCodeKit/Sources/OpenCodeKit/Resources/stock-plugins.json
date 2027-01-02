@@ -447,8 +447,8 @@
     "target": "@unbound/opencode-bloodshot@0.1.0",
     "pin": "0.1.0",
     "publisher": "Unbound",
-    "notice": "Adds a Bloodshot skill and tool that writes, checks and renders your own films. The first film takes longer because the app downloads the tool and the compiler it needs first: about 1.1 GB, usually a few minutes. No account is needed. Short previews render here; full-size 3D renders are best on a Mac with Apple Silicon.",
-    "bundleSHA256": "1fd9dccd2a09a8254620499d8cf9f0279f40f3af3daadf754b98992675e43684",
+    "notice": "A film is a program and runs with the same rights as OpenCode. Only run films you made or read first. Adds a Bloodshot skill and tool that writes, checks and renders your own films. The first film takes longer because the app downloads the tool and the compiler it needs first: about 1.1 GB, usually a few minutes. No account is needed. Short previews render here; full-size 3D renders are best on a Mac with Apple Silicon.",
+    "bundleSHA256": "64e36d8dca4ee2035497f2e0a98d5dd96c133e88d4442947efed99a1fb7602a2",
     "category": "Design & media"
   },
   {
