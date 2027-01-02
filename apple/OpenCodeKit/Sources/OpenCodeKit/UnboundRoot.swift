@@ -638,10 +638,6 @@ public final class OpenCodeApplication {
         reader.reading?.changed = changed
     }
 
-    func checkpointArtifact(in room: OCWindowRoom? = nil) {
-        if let presentation = windowPresentation(in: room) { checkpointArtifact(in: presentation) }
-    }
-
     private func checkpointArtifact(in presentation: OCWindowPresentation) {
         guard let workspace, let reader = presentation.artifact, case .artifact(let item) = reader.item,
               let origin = workspace.boardThread?.session, origin.archivedAt == nil, !workspace.showArchived,
@@ -1052,7 +1048,9 @@ public final class OpenCodeApplication {
 
     public func stop() {
         workspace?.saveDrafts(beforeClosing: true)
-        checkpointArtifact()
+        if let reader = checkpointedReader, let owner = presentations.first(where: { $0.artifact === reader }) {
+            checkpointArtifact(in: owner)
+        }
         workspace?.finishArtifactCheckpoint()
         workspace?.saveSnapshot(waiting: true)
         OCDraftWriter.finishWrites()
