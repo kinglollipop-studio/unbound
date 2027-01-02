@@ -93,7 +93,7 @@ final class OCDictation {
         @MainActor func write(_ words: String) -> Bool {
             guard acceptsWords() else { return false }
             text.wrappedValue = words
-            return text.wrappedValue == words
+            return text.wrappedValue.utf8.elementsEqual(words.utf8)
         }
     }
 
@@ -401,7 +401,12 @@ final class OCDictation {
     func draftWasSaved(_ text: String) {
         guard let checkpoint = checkpoint(for: text) else { return }
         if checkpoint.finished {
-            if finalWordsWaitingForSave { endKeeping(finished: true) }
+            if finalWordsWaitingForSave {
+                endKeeping(finished: true)
+                destination = nil
+                apple = nil
+                Task { [weak self] in self?.settle() }
+            }
             return
         }
         kept?.mark(shown: checkpoint.shown, replay: checkpoint.replay)
@@ -507,9 +512,11 @@ final class OCDictation {
                 waitForDraftSave()
             }
         case let .failure(message):
-            let saved = save()
+            save()
             if !control.canRetry {
-                endKeeping(finished: saved)
+                // A draft save does not prove anything about an interrupted
+                // capture that produced no transcript.
+                endKeeping(finished: kept?.isKnownEmpty == true)
             }
             issue = [outcome.notice, message, words.hasText ? "The live text is still in your draft." : nil,
                      control.canRetry ? "Your recording is kept." : nil]
@@ -559,7 +566,7 @@ final class OCDictation {
     private func settle() {
         guard !busy, delivery == nil else { return }
         onRecording = nil
-        if !control.canRetry {
+        if !control.canRetry, !finalWordsWaitingForSave {
             destination = nil
             apple = nil
         }

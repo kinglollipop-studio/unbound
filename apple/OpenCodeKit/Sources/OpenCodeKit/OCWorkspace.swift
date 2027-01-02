@@ -1021,7 +1021,7 @@ final class OCWorkspace {
     private func keepTaskDictation(_ dictation: OCDictation, for id: String) {
         taskDictations[id] = dictation
         dictation.onSettled = { [weak self, weak dictation] in
-            guard let self, let dictation, !dictation.control.canRetry, taskDictations[id] === dictation else { return }
+            guard let self, let dictation, !dictation.ownsDraft, taskDictations[id] === dictation else { return }
             taskDictations[id] = nil
         }
     }

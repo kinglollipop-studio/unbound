@@ -73,6 +73,7 @@ struct OCKeptRecording: Sendable {
     private let folder: URL
     private var audio: URL { folder.appending(component: id.uuidString + ".pcm") }
     private var note: URL { folder.appending(component: id.uuidString + ".json") }
+    var isKnownEmpty: Bool { (try? audio.resourceValues(forKeys: [.fileSizeKey]).fileSize) == 0 }
 
     /// Nil if this device can't store it. Dictation works without it.
     @MainActor static func create(for place: Place, dictation: OCDictationChoice? = nil, in folder: URL = folder) -> Self? {
