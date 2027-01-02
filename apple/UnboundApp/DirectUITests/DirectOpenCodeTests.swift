@@ -12,7 +12,10 @@ final class DirectOpenCodeTests: XCTestCase {
     }
 
     private func capture(_ name: String) {
-        let item = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        // The unfolded Duo lives on the inner display; the main screen can be the folded one.
+        let screenshot = ProcessInfo.processInfo.environment["OC_TEST_DUO_UNFOLDED"] == "1"
+            ? layoutWindow.screenshot() : XCUIScreen.main.screenshot()
+        let item = XCTAttachment(screenshot:screenshot)
         item.name = name
         item.lifetime = .keepAlways
         add(item)
@@ -1613,6 +1616,199 @@ final class DirectOpenCodeTests: XCTestCase {
         try waitForVisibleFrame(note, named: "quoted coordinator note", timeout: 8)
         capture("quoted coordinator note")
         XCTAssertFalse(app.alerts.firstMatch.exists, "Tapping a coordinator note’s quote must reveal the note.")
+    }
+
+    /// The list scrolls under the floating buttons and fades there, at the top and the bottom, in light and dark.
+    func testSidebarRowsScrollUnderButtonsAndFade() throws {
+        let fixture = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(fixture["OC_TEST_SIDEBAR_PAIR"] != nil, "Use the isolated --sidebar-edge fixture.")
+        continueAfterFailure = true
+        let orientation = fixture["OC_TEST_WIDE"]
+        if let orientation { XCUIDevice.shared.orientation = orientation == "2" ? .landscapeRight : .landscapeLeft }
+        defer { if orientation != nil { XCUIDevice.shared.orientation = .portrait } }
+        let light = ["-unbound.appearance", "<integer>1</integer>"]
+        let dark = ["-unbound.appearance", "<integer>2</integer>"]
+
+        func check(_ appearance: String) throws {
+            let row = app.buttons["sidebar.everything"].firstMatch
+            let toggle = app.buttons["conversation.sidebar"].firstMatch
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in row.exists || toggle.exists }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 30), .completed, "\(appearance): the paired workspace loads.")
+            if !row.exists { _ = row.waitForExistence(timeout: 3) }
+            if !row.exists { try tap("conversation.sidebar", timeout: 20) }
+            XCTAssertTrue(row.waitForExistence(timeout: 20), "\(appearance): the channel list shows.")
+            let search = app.buttons["sidebar.search"].firstMatch
+            let new = app.buttons["sidebar.new"].firstMatch
+            XCTAssertTrue(search.waitForExistence(timeout: 10) && new.exists, "\(appearance): the header buttons show.")
+            let controlsBottom = max(search.frame.maxY, new.frame.maxY)
+            let window = layoutWindow.frame
+            guard let list = app.scrollViews.allElementsBoundByIndex.filter({ view in
+                let frame = view.frame
+                return view.exists && frame.width > 100 && frame.contains(CGPoint(x: row.frame.midX, y: row.frame.midY))
+            }).min(by: { $0.frame.width < $1.frame.width }) else {
+                capture("sidebar missing list " + appearance)
+                XCTFail("\(appearance): the sidebar scroll view is missing.")
+                throw Failure.missing
+            }
+            capture("sidebar top " + appearance)
+            XCTAssertGreaterThanOrEqual(row.frame.minY, controlsBottom - 0.5,
+                                        "\(appearance): the first row rests fully below the buttons.")
+            XCTAssertLessThanOrEqual(list.frame.minY, min(search.frame.minY, new.frame.minY) + 1,
+                                     "\(appearance): the list extends under the top buttons instead of clipping below them.")
+            let up = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+            up.press(forDuration: 0.05, thenDragTo: up.withOffset(CGVector(dx: 0, dy: -160)),
+                     withVelocity: .slow, thenHoldForDuration: 0.15)
+            Thread.sleep(forTimeInterval: 0.5)
+            capture("sidebar scrolled " + appearance)
+            try tapVisibleButton("sidebar.search")
+            XCTAssertTrue(app.textFields["sidebar.filter"].firstMatch.waitForExistence(timeout: 8),
+                          "\(appearance): Search opens by tapping its button while the list is scrolled.")
+            try tapVisibleButton("sidebar.search.cancel")
+            XCTAssertTrue(app.textFields["sidebar.filter"].firstMatch.waitForNonExistence(timeout: 8),
+                          "\(appearance): Cancel closes search over the scrolled list.")
+            XCTAssertTrue(new.waitForExistence(timeout: 8), "\(appearance): the header buttons stay available.")
+
+            let places = app.buttons["sidebar.make"].firstMatch
+            let last = app.buttons["sidebar.new-project"].firstMatch
+            for _ in 0..<10 {
+                let bottomLimit = places.exists ? places.frame.minY : window.maxY
+                if last.exists, last.frame.midY > controlsBottom, last.frame.maxY <= bottomLimit + 1 { break }
+                let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+                from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -min(300, list.frame.height * 0.6))),
+                           withVelocity: .slow, thenHoldForDuration: 0.1)
+                Thread.sleep(forTimeInterval: 0.35)
+            }
+            capture("sidebar bottom " + appearance)
+            let bottomLimit = places.exists ? places.frame.minY : window.maxY
+            XCTAssertTrue(last.exists && last.frame.maxY <= bottomLimit + 1,
+                          "\(appearance): the last row can be reached above the bottom edge or bar.")
+            if places.exists {
+                XCTAssertGreaterThanOrEqual(list.frame.maxY, places.frame.maxY - 1,
+                                            "\(appearance): the list runs under the bottom bar instead of clipping above it.")
+            }
+        }
+
+        try launchAndPair("OC_TEST_SIDEBAR_PAIR", arguments: light, verifyDisplayedAddress: true)
+        try check("light")
+        app.terminate()
+        app.launchArguments = dark
+        app.launch()
+        if ProcessInfo.processInfo.environment["OC_TEST_DUO_UNFOLDED"] == "1" { try requireUnfoldedDuo() }
+        try check("dark")
+    }
+
+    /// One tap on the sidebar button hides the sidebar, the chat's button shows it again, holding still opens its menu,
+    /// Archived is a row at the end of the list, and Settings and Servers remain through the account button.
+    func testSidebarCloseHidesAndFindsArchived() throws {
+        let fixture = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(fixture["OC_TEST_SIDEBAR_PAIR"] != nil, "Use the isolated --sidebar-edge fixture.")
+        continueAfterFailure = true
+        let orientation = fixture["OC_TEST_WIDE"]
+        if let orientation { XCUIDevice.shared.orientation = orientation == "2" ? .landscapeRight : .landscapeLeft }
+        defer { if orientation != nil { XCUIDevice.shared.orientation = .portrait } }
+        let light = ["-unbound.appearance", "<integer>1</integer>"]
+        let dark = ["-unbound.appearance", "<integer>2</integer>"]
+
+        func check(_ appearance: String) throws {
+            let row = app.buttons["sidebar.everything"].firstMatch
+            let toggle = app.buttons["conversation.sidebar"].firstMatch
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in row.exists || toggle.exists }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 30), .completed, "\(appearance): the paired workspace loads.")
+            if !row.exists { _ = row.waitForExistence(timeout: 3) }
+            if !row.exists { try tap("conversation.sidebar", timeout: 20) }
+            XCTAssertTrue(row.waitForExistence(timeout: 20), "\(appearance): the channel list shows.")
+
+            let hide = app.buttons["sidebar.close"].firstMatch
+            XCTAssertTrue(hide.waitForExistence(timeout: 10), "\(appearance): the hide button shows.")
+            XCTAssertEqual(hide.label, "Hide sidebar", "\(appearance): the sidebar button is Hide sidebar.")
+            let window = layoutWindow.frame
+            guard let list = app.scrollViews.allElementsBoundByIndex.filter({ view in
+                let frame = view.frame
+                return view.exists && frame.width > 100 && frame.contains(CGPoint(x: row.frame.midX, y: row.frame.midY))
+            }).min(by: { $0.frame.width < $1.frame.width }) else {
+                capture("sidebar missing list " + appearance)
+                XCTFail("\(appearance): the sidebar scroll view is missing.")
+                throw Failure.missing
+            }
+
+            let archived = app.buttons["sidebar.archive.row"].firstMatch
+            for _ in 0..<10 {
+                if archived.exists, archived.frame.midY > hide.frame.maxY, archived.frame.maxY <= window.maxY + 1 { break }
+                let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+                from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -min(300, list.frame.height * 0.6))),
+                           withVelocity: .slow, thenHoldForDuration: 0.1)
+                Thread.sleep(forTimeInterval: 0.35)
+            }
+            XCTAssertTrue(archived.exists && archived.frame.height > 0 && archived.frame.maxY <= window.maxY + 1,
+                          "\(appearance): Archived sits at the end of the list.")
+            capture("sidebar archived row " + appearance)
+
+            archived.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            let back = app.buttons["Back to channels"].firstMatch
+            XCTAssertTrue(back.waitForExistence(timeout: 10), "\(appearance): Archived leads to the archived list.")
+            capture("sidebar archived list " + appearance)
+            back.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(back.waitForNonExistence(timeout: 10), "\(appearance): Back to channels returns to the list.")
+
+            let hideAgain = app.buttons["sidebar.close"].firstMatch
+            XCTAssertTrue(hideAgain.waitForExistence(timeout: 8), "\(appearance): the hide button returns.")
+            hideAgain.press(forDuration: 1.0)
+            let settingsItem = app.buttons["sidebar.account"].firstMatch
+            let serversItem = app.buttons["Servers"].firstMatch
+            let archivedItem = app.buttons["sidebar.archive"].firstMatch
+            let menuShown = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in settingsItem.exists && archivedItem.exists }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [menuShown], timeout: 8), .completed, "\(appearance): holding Hide sidebar opens its menu.")
+            XCTAssertTrue(serversItem.exists, "\(appearance): Servers stays in the held menu.")
+            capture("sidebar held menu " + appearance)
+            archivedItem.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(back.waitForExistence(timeout: 10), "\(appearance): Archived in the held menu opens the archived list.")
+            back.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(back.waitForNonExistence(timeout: 10), "\(appearance): the archived list closes again.")
+
+            let hideButton = app.buttons["sidebar.close"].firstMatch
+            try waitForVisibleFrame(hideButton, named: "Hide sidebar", timeout: 8)
+            hideButton.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(row.waitForNonExistence(timeout: 8), "\(appearance): one tap hides the sidebar.")
+            XCTAssertTrue(toggle.waitForExistence(timeout: 8), "\(appearance): the menu button that shows the sidebar appears.")
+            capture("sidebar hidden " + appearance)
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(app.buttons["sidebar.close"].firstMatch.waitForExistence(timeout: 10),
+                          "\(appearance): the menu button shows the sidebar again.")
+
+            app.buttons["sidebar.close"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(row.waitForNonExistence(timeout: 8), "\(appearance): the sidebar hides again for the account check.")
+            try tapVisibleButton("conversation.settings", timeout: 15)
+            let settingsSearch = app.textFields["settings.search"].firstMatch
+            XCTAssertTrue(settingsSearch.waitForExistence(timeout: 15), "\(appearance): the account button opens Settings.")
+            settingsSearch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            if !app.keyboards.firstMatch.waitForExistence(timeout: 3) { settingsSearch.tap() }
+            settingsSearch.typeText("Server")
+            let serverRow = app.buttons["settings.server"].firstMatch
+            let serverShown = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                guard serverRow.exists else { return false }
+                let frame = serverRow.frame
+                let window = self.layoutWindow.frame
+                return !frame.isEmpty && frame.width > 0 && frame.minY >= window.minY && frame.maxY <= window.maxY
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [serverShown], timeout: 8), .completed,
+                           "\(appearance): the Server row is one step inside Settings.")
+            capture("sidebar account settings " + appearance)
+            serverRow.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+            XCTAssertTrue(app.buttons["settings.server.list"].firstMatch.waitForExistence(timeout: 8),
+                          "\(appearance): the Server page opens from Settings.")
+            app.buttons["settings.server.list"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+            XCTAssertTrue(app.navigationBars["Servers"].firstMatch.waitForExistence(timeout: 8),
+                          "\(appearance): Servers opens one clear step inside Settings.")
+            capture("sidebar account servers " + appearance)
+        }
+
+        try launchAndPair("OC_TEST_SIDEBAR_PAIR", arguments: light, verifyDisplayedAddress: true)
+        try check("light")
+        app.terminate()
+        app.launchArguments = dark
+        app.launch()
+        if ProcessInfo.processInfo.environment["OC_TEST_DUO_UNFOLDED"] == "1" { try requireUnfoldedDuo() }
+        try check("dark")
     }
 
     /// Every emoji behind the plus can be reached where there is little room, and one tap is enough while the chat works.

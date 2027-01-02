@@ -12,6 +12,14 @@ on:
         description: Also exercise question choice on the unfolded Duo
         type: boolean
         default: false
+      sidebar_edge:
+        description: Check the sidebar scrolls under its buttons and fades on each simulator
+        type: boolean
+        default: false
+      sidebar_close:
+        description: Check the sidebar hides, reopens and finds Archived on each simulator
+        type: boolean
+        default: false
   pull_request:
     types: [labeled]
 
@@ -182,7 +190,7 @@ jobs:
             "-only-testing:UnboundUITests/DirectOpenCodeTests/$SMOKE_TEST"
       - name: Fetch pinned stock OpenCode for the Duo fixtures
         id: stock
-        if: github.event_name == 'workflow_dispatch' && inputs.question_choice && matrix.kind == 'Duo'
+        if: github.event_name == 'workflow_dispatch' && (inputs.sidebar_edge || inputs.sidebar_close || (inputs.question_choice && matrix.kind == 'Duo'))
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/opencode-darwin-arm64.zip"
@@ -197,3 +205,33 @@ jobs:
           python3 -IB .github/scripts/run_simulator_flow.py \
             "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$(cat "$RUNNER_TEMP/device-id")" \
             "$RUNNER_TEMP/question-choice"
+      - name: Run the sidebar scroll-edge check
+        if: github.event_name == 'workflow_dispatch' && inputs.sidebar_edge && steps.stock.outcome == 'success'
+        run: |
+          kind="$(printf '%s' "${{ matrix.kind }}" | tr '[:upper:]' '[:lower:]')"
+          python3 -IB .github/scripts/run_sidebar_flow.py \
+            "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$(cat "$RUNNER_TEMP/device-id")" \
+            "$RUNNER_TEMP/sidebar-edge" "$kind"
+      - name: Keep the sidebar scroll-edge pictures
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.sidebar_edge
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sidebar-edge-${{ matrix.kind }}
+          path: ${{ runner.temp }}/sidebar-edge/screenshots
+          retention-days: 14
+          if-no-files-found: warn
+      - name: Run the sidebar hide and archived check
+        if: github.event_name == 'workflow_dispatch' && inputs.sidebar_close && steps.stock.outcome == 'success'
+        run: |
+          kind="$(printf '%s' "${{ matrix.kind }}" | tr '[:upper:]' '[:lower:]')"
+          python3 -IB .github/scripts/run_sidebar_flow.py \
+            "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$(cat "$RUNNER_TEMP/device-id")" \
+            "$RUNNER_TEMP/sidebar-close" "$kind" --test testSidebarCloseHidesAndFindsArchived
+      - name: Keep the sidebar hide and archived pictures
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.sidebar_close
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sidebar-close-${{ matrix.kind }}
+          path: ${{ runner.temp }}/sidebar-close/screenshots
+          retention-days: 14
+          if-no-files-found: warn
