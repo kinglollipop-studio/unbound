@@ -108,10 +108,42 @@ async function present(file) {
   });
 }
 
+async function knownDirectories(ctx) {
+  if (typeof ctx.session?.list !== "function") throw new Error("OpenCode's project inventory is unavailable");
+  const directories = new Set();
+  let cursor;
+  const limit = 100;
+  for (let page = 0; page < 60; page++) {
+    const result = await ctx.session.list({ limit, cursor });
+    if (!Array.isArray(result?.data) || result.data.length > limit || !result.cursor) throw new Error("Unknown project inventory");
+    for (const session of result.data) {
+      const location = session.location;
+      if (!location || location.workspaceID || !path.isAbsolute(location.directory ?? "")) throw new Error("Unknown project location");
+      directories.add(location.directory);
+    }
+    const next = result.cursor.next;
+    if (!next || result.data.length < limit) return directories;
+    if (next === cursor) break;
+    cursor = next;
+  }
+  throw new Error("Incomplete project inventory");
+}
+
+async function ownsDirectory(directory, files, pin) {
+  for (const name of files) {
+    const marker = path.join(directory, name);
+    if (!(await present(marker))?.isFile()) continue;
+    const value = await readFile(marker, "utf8");
+    if (value.startsWith(pin + "\n") || value.startsWith(pin + " ")) return true;
+  }
+  return false;
+}
+
 export async function filmLifecycle(ctx, dir, slug) {
   const directory = ctx.location.directory;
   const tool = path.dirname(dir);
   const version = path.basename(dir);
+  const pin = slug + " " + version;
   const mayRemove = !ctx.location.workspaceID && Boolean(directory);
   if (!activatedLocations.has(tool)) activatedLocations.set(tool, new Set());
   const locations = activatedLocations.get(tool);
@@ -158,7 +190,11 @@ export async function filmLifecycle(ctx, dir, slug) {
       for (const entry of await readdirIfPresent(tool)) {
         const marker = path.join(tool, entry.name);
         if (marker === guard) continue;
-        if (entry.name.startsWith(".using-") || entry.name.startsWith(".cleaning-")) {
+        if (entry.name.startsWith(".using-")) {
+          // The parent can die before its detached render exits. A stale
+          // renderer lease isn't proof that the runtime is safe to remove.
+          return false;
+        } else if (entry.name.startsWith(".cleaning-")) {
           if (!(await ownedByDeadProcess(entry))) return false;
           staleUses.push(marker);
         } else if (entry.name.startsWith(".location-")) {
@@ -168,7 +204,8 @@ export async function filmLifecycle(ctx, dir, slug) {
           candidates.add(location);
         }
       }
-      const { found, anyDocument } = await inspectSettings(slug, new Set([...candidates, ...locations]));
+      const known = await knownDirectories(ctx);
+      const { found, anyDocument } = await inspectSettings(slug, new Set([...candidates, ...locations, ...known]));
       if (found || !anyDocument) return false;
       const lock = dir + ".lock";
       const lockInfo = await present(lock);
@@ -178,23 +215,26 @@ export async function filmLifecycle(ctx, dir, slug) {
         if (owner.host !== os.hostname() || !isDead(owner.pid)) return false;
       }
       const runtime = await present(dir);
-      if (runtime) {
-        if (!runtime.isDirectory()) return false;
-        const marker = path.join(dir, ".ready");
-        if (!(await present(marker))?.isFile() || !(await readFile(marker, "utf8")).startsWith(slug + " " + version)) return false;
-      }
-      for (const entry of await readdirIfPresent(tool)) {
+      if (runtime && (!runtime.isDirectory() || !(await ownsDirectory(dir, [".ready"], pin)))) return false;
+      const entries = await readdirIfPresent(tool);
+      for (const entry of entries) {
         const match = /^(.*)\.(?:tmp|stale)-(\d+)-\d+$/.exec(entry.name);
-        if (match?.[1] === version && entry.isDirectory() && isDead(Number(match[2]))) {
-          await rm(path.join(tool, entry.name), { recursive: true, force: true });
+        const candidate = path.join(tool, entry.name);
+        if (match?.[1] === version && entry.isDirectory() && isDead(Number(match[2])) &&
+            await ownsDirectory(candidate, [".unbound-film-download", ".ready"], pin)) {
+          await rm(candidate, { recursive: true, force: true });
         }
       }
       if (runtime) await rm(dir, { recursive: true, force: true });
       if (lockInfo) await rm(lock, { recursive: true, force: true });
       for (const marker of staleUses) await rm(marker, { force: true });
-      for (const entry of await readdirIfPresent(tool)) {
-        if (/^\.location-[a-f0-9]{64}$/.test(entry.name) && entry.isFile()) {
-          await rm(path.join(tool, entry.name), { force: true });
+      // Location data is shared across versions. Older versions can still
+      // need it, so discard it only when no other version is present.
+      if (!entries.some((entry) => entry.name !== version && /^\d+\.\d+\.\d+(?:$|[.+-])/.test(entry.name))) {
+        for (const entry of entries) {
+          if (/^\.location-[a-f0-9]{64}$/.test(entry.name) && entry.isFile()) {
+            await rm(path.join(tool, entry.name), { force: true });
+          }
         }
       }
       return true;
