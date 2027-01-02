@@ -5616,8 +5616,12 @@ final class DirectOpenCodeTests: XCTestCase {
             try await Task.sleep(for: .seconds(2))
             try await saveDriveSnapshot("drive-card-\(appearance)")
             photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            try await Task.sleep(for: .seconds(2))
+            try await saveDriveSnapshot("drive-picture-open-\(appearance)")
+            let previewPage = app.descendants(matching: .any)["files.preview"].firstMatch
+            XCTAssertTrue(previewPage.waitForExistence(timeout: 12), "The file preview page did not open inside Unbound.")
             let picture = app.descendants(matching: .any)["files.preview.image"].firstMatch
-            XCTAssertTrue(picture.waitForExistence(timeout: 20), "The picture did not open inside Unbound.")
+            XCTAssertTrue(picture.waitForExistence(timeout: 12), "The picture did not appear inside Unbound.")
             try await Task.sleep(for: .seconds(1))
             try await saveDriveSnapshot("drive-picture-\(appearance)")
             XCTAssertTrue(app.buttons["files.preview.open-drive"].firstMatch.exists
@@ -5638,6 +5642,7 @@ final class DirectOpenCodeTests: XCTestCase {
             document.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             let preview = app.descendants(matching: .any)["files.preview"].firstMatch
             XCTAssertTrue(preview.waitForExistence(timeout: 20), "The document did not open as a PDF.")
+            try await saveDriveSnapshot("drive-document-open-\(appearance)")
             try await Task.sleep(for: .seconds(2))
             try await saveDriveSnapshot("drive-document-\(appearance)")
             try finishPreview()

@@ -341,12 +341,9 @@ extension OCDriveInlineTests {
             "shot-clip": .init(info: clipInfo, data: clip),
             "shot-plan": .init(info: planInfo, data: plan),
         ]
-        let photoOpen = OCDriveOpen(url: URL(string: "https://drive.google.com/file/d/shot-photo/view"),
-                                    name: "Photo.png", fileID: "shot-photo", info: OCDriveInfo(photoInfo), failure: nil)
-        let clipOpen = OCDriveOpen(url: URL(string: "https://drive.google.com/file/d/shot-clip/view"),
-                                   name: "Clip.mp4", fileID: "shot-clip", info: OCDriveInfo(clipInfo), failure: nil)
-        let planOpen = OCDriveOpen(url: URL(string: "https://drive.google.com/file/d/shot-plan/view"),
-                                   name: "Plan notes.pdf", fileID: "shot-plan", info: OCDriveInfo(planInfo), failure: nil)
+        let clipCard = try #require(OCDriveFile(["action": "saved", "id": "shot-clip", "name": "Clip.mp4",
+                                                "size": .number(Decimal(clip.count)), "folder": "Website",
+                                                "url": "https://drive.google.com/file/d/shot-clip/view"]))
 
         func render<V: View>(_ view: V, width: CGFloat, height: CGFloat, settle: TimeInterval) async throws -> Data {
             let size = CGSize(width: width, height: height)
@@ -386,14 +383,31 @@ extension OCDriveInlineTests {
             let cardImage = try await render(cardView, width: 380, height: 300, settle: 2.5)
             try cardImage.write(to: output.appending(path: "mac-\(name)-card.png"))
 
-            for (scene, open) in [("picture", photoOpen), ("video", clipOpen), ("document", planOpen)] {
-                let panel = OCDrivePanel(drive: drive, open: open)
-                    .background(palette.background)
-                    .environment(\.duetPalette, palette)
-                    .environment(\.colorScheme, scheme)
-                let image = try await render(panel, width: 760, height: 560, settle: 3)
-                try image.write(to: output.appending(path: "mac-\(name)-\(scene).png"))
+            let picture = OCFilePreview(drive: drive, info: try #require(OCDriveInfo(photoInfo)),
+                                        url: URL(string: "https://drive.google.com/file/d/shot-photo/view"))
+                .background(palette.background)
+                .environment(\.duetPalette, palette)
+                .environment(\.colorScheme, scheme)
+            let pictureImage = try await render(picture, width: 760, height: 560, settle: 3)
+            try pictureImage.write(to: output.appending(path: "mac-\(name)-picture.png"))
+
+            let videoView = ScrollView {
+                OCDriveFileCard(file: clipCard, drive: drive, isVisible: true, onOpen: { _ in })
+                    .padding(20)
             }
+            .background(palette.background)
+            .environment(\.duetPalette, palette)
+            .environment(\.colorScheme, scheme)
+            let videoImage = try await render(videoView, width: 380, height: 300, settle: 2.5)
+            try videoImage.write(to: output.appending(path: "mac-\(name)-video.png"))
+
+            let document = OCFilePreview(drive: drive, info: try #require(OCDriveInfo(planInfo)),
+                                         url: URL(string: "https://drive.google.com/file/d/shot-plan/view"))
+                .background(palette.background)
+                .environment(\.duetPalette, palette)
+                .environment(\.colorScheme, scheme)
+            let documentImage = try await render(document, width: 760, height: 560, settle: 3)
+            try documentImage.write(to: output.appending(path: "mac-\(name)-document.png"))
         }
     }
 }
