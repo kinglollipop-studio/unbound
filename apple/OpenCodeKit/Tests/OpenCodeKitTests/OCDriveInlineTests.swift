@@ -92,7 +92,7 @@ struct OCDriveInlineTests {
     }
 
     @Test func anOlderPluginHasNoFileInfoMethod() async throws {
-        DriveWire.reset()
+        DriveWire.reset(methodMissing: true)
         let api = try makeAPI()
         let drive = OCGoogleDrive(api: api, directory: "/fixture")
         await #expect(throws: OCError.self) {
@@ -244,13 +244,13 @@ private final class DriveWire: URLProtocol {
                 let item = state.items[id]
                 let data = item?.data ?? state.payload
                 state.active = data
-                return (data, item?.info ?? ["ok": true, "id": id, "name": "Fixture.bin", "filename": "Fixture.bin",
+                return (data, item?.info ?? ["ok": true, "id": .string(id), "name": "Fixture.bin", "filename": "Fixture.bin",
                                               "mimeType": "application/octet-stream"])
             }
             let info = started.1
             send(200, ["output": ["ok": true, "token": "inline-1-AAAAAA", "size": .number(Decimal(started.0.count)),
-                                  "filename": info["filename"].string ?? "Fixture.bin",
-                                  "mimeType": info["mimeType"].string ?? "application/octet-stream"]])
+                                  "filename": .string(info["filename"].string ?? "Fixture.bin"),
+                                  "mimeType": .string(info["mimeType"].string ?? "application/octet-stream")]])
         case "fileChunk":
             let offset = input["offset"].int ?? 0
             let length = input["length"].int ?? 0

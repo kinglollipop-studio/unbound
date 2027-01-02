@@ -121,7 +121,8 @@ jobs:
       - name: Run the Drive picture test
         run: |
           set -euo pipefail
-          python3 - "$SIM_TEST_MANIFEST" "$RUNNER_TEMP/DrivePictures.xctestrun" <<'PY'
+          manifest="$(dirname "$SIM_TEST_MANIFEST")/DrivePictures.xctestrun"
+          python3 - "$SIM_TEST_MANIFEST" "$manifest" <<'PY'
           import os, plistlib, sys
           payload = plistlib.load(open(sys.argv[1], "rb"))
           for key, target in payload.items():
@@ -133,7 +134,7 @@ jobs:
               })
           open(sys.argv[2], "wb").write(plistlib.dumps(payload))
           PY
-          xcodebuild test-without-building -xctestrun "$RUNNER_TEMP/DrivePictures.xctestrun" \
+          xcodebuild test-without-building -xctestrun "$manifest" \
             -destination "platform=iOS Simulator,id=$(cat "$RUNNER_TEMP/device-id")" \
             -parallel-testing-enabled NO \
             "-only-testing:UnboundUITests/DirectOpenCodeTests/testDriveInlinePictures"
