@@ -10,8 +10,8 @@ You need: Reachable private HTTPS server (for example on the same Tailscale netw
 
 ## Steps
 - On the server, run `sudo unbound-server pair` for a fresh QR code and link, or on a device that is already connected open **Settings** → **Server** → **Pair another device**.
-- New iPhone or iPad: open Unbound, send the first message, then choose **Scan the code** and point it at the QR code. Use the scanner inside Unbound, not the Camera app, and allow the camera if asked. No second screen? Choose **Use a link instead**, paste the whole link into **Pairing link** and choose **Continue**. Don't open the link in a browser.
-- New Mac: open Unbound, send the first message, choose **Another computer**, paste the whole link into **Pairing link** and click **Continue**.
+- New iPhone or iPad: open Unbound, choose **Connect your computer**, then **Scan the code**, and point it at the QR code. Use the scanner inside Unbound, not the Camera app, and allow the camera if asked. No second screen? Choose **Use a link instead**, paste the whole link into **Pairing link** and choose **Continue**. Don't open the link in a browser.
+- New Mac: open Unbound, choose **Connect your computer**, then **Another computer**, paste the whole link into **Pairing link** and click **Continue**.
 - On **Is this your computer?**, compare the address with the `https://…ts.net` address on the server, then choose **Connect this device**. If it doesn't match, choose **Use another link**.
 - Unbound already set up on that device: **Settings** → **Server** → the server listed there → **Pair with a server**. Scan with **Scan pairing code** or paste the link and choose **Continue**, compare the address, then choose **Pair with OpenCode**.
 - A server that already has chats opens straight away. On a new server, **Choose your AI** comes next, and then your first message is sent.

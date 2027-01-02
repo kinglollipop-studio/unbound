@@ -10,11 +10,12 @@ You need: The Mac download from the Releases page at https://github.com/kingloll
 
 ## Steps
 - Download the Mac app from the Releases page, open the ZIP, move **Unbound for Mac** to Applications, and open it.
-- Unbound opens with a short tutorial and a message that is ready to send. Change it if you like, then send it.
+- Unbound opens with a sample shop. Choose **Try the demo** to look around first: it's built in, works offline and needs no account.
+- When you're ready, choose **Connect your computer**.
 - On **Where should I work?**, choose **Use this Mac**. Unbound starts the server that comes with it.
 - On **Choose your AI**, choose **OpenAI**, **Claude Agent** or **Other providers** and sign in. Claude Agent needs Claude Code on this Mac. If you already run Ollama, LM Studio or oMLX, choose **Use a local model** instead.
-- When the provider says **Ready**, choose it. Unbound creates **General** and sends your message.
-- Left the tutorial with **Later**? Open Help and choose **Resume tutorial**. To start over, choose **Replay tutorial**; your connections are kept.
+- Check **Your first message** and change it if you like. When the provider says **Ready**, choose it. Unbound creates **General** and sends your message.
+- Left the tutorial with **Later**? Open Help and choose **Resume tutorial**. To start over, choose **Replay tutorial**; your connections are kept. **Help** also opens the demo again: choose “Can I try a demo without an account?”, then **Open the demo**.
 
 ## Check that it worked
 **General** opens with a reply from your AI, and **Choose what to try next** appears above it. **Settings** → **Setup checklist** shows **2 of 2 ready**.

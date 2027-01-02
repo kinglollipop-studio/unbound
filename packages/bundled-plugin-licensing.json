@@ -74,12 +74,12 @@
       "bundleSHA256": "3340238403d711b4aaa50652b36f6ae1a669059cd98b9edbe79defc4bbed1d6d"
     },
     "help": {
-      "version": "0.1.17",
+      "version": "0.1.18",
       "license": "AGPL-3.0-only",
       "approval": "approved",
       "imports": "settled",
-      "reviewedArchiveSHA256": "fb62a83fd95b05cf9906604823864abb4b636f20aac3cbad441d599d40749833",
-      "bundleSHA256": "fb62a83fd95b05cf9906604823864abb4b636f20aac3cbad441d599d40749833"
+      "reviewedArchiveSHA256": "7fc60e036303417e0308e9eaaa71f15466155c10abee0fdfaacb0b056b50246e",
+      "bundleSHA256": "7fc60e036303417e0308e9eaaa71f15466155c10abee0fdfaacb0b056b50246e"
     },
     "bloodmotion": {
       "version": "0.1.0",
