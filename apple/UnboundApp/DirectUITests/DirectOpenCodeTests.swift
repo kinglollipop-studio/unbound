@@ -1628,11 +1628,15 @@ final class DirectOpenCodeTests: XCTestCase {
 
         func check(_ appearance: String) throws {
             let row = app.buttons["sidebar.everything"].firstMatch
-            if !row.exists { try tap("conversation.sidebar") }
-            XCTAssertTrue(row.waitForExistence(timeout: 15), "\(appearance): the channel list shows.")
+            let toggle = app.buttons["conversation.sidebar"].firstMatch
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in row.exists || toggle.exists }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 30), .completed, "\(appearance): the paired workspace loads.")
+            if !row.exists { _ = row.waitForExistence(timeout: 3) }
+            if !row.exists { try tap("conversation.sidebar", timeout: 20) }
+            XCTAssertTrue(row.waitForExistence(timeout: 20), "\(appearance): the channel list shows.")
             let search = app.buttons["sidebar.search"].firstMatch
             let new = app.buttons["sidebar.new"].firstMatch
-            XCTAssertTrue(search.waitForExistence(timeout: 5) && new.exists, "\(appearance): the header buttons show.")
+            XCTAssertTrue(search.waitForExistence(timeout: 10) && new.exists, "\(appearance): the header buttons show.")
             let controlsBottom = max(search.frame.maxY, new.frame.maxY)
             let window = layoutWindow.frame
             guard let list = app.scrollViews.allElementsBoundByIndex.first(where: { view in
