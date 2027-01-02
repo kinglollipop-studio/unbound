@@ -1,6 +1,7 @@
 import Foundation
 #if os(macOS)
 import AppKit
+import PDFKit
 import SwiftUI
 #endif
 import Synchronization
@@ -348,7 +349,7 @@ extension OCDriveInlineTests {
         func render<V: View>(_ view: V, width: CGFloat, height: CGFloat, settle: TimeInterval) async throws -> Data {
             let size = CGSize(width: width, height: height)
             let host = NSHostingView(rootView: view.frame(width: width, height: height))
-            let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: -6_000, y: 0), size: size),
+            let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: 80, y: 80), size: size),
                                   styleMask: .borderless, backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.contentView = host
@@ -369,7 +370,7 @@ extension OCDriveInlineTests {
             let size = CGSize(width: width, height: height)
             let host = NSHostingView(rootView: view.frame(width: width, height: height))
             host.wantsLayer = true
-            let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: -6_000, y: 0), size: size),
+            let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: 80, y: 80), size: size),
                                   styleMask: .borderless, backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.contentView = host
@@ -446,6 +447,12 @@ extension OCDriveInlineTests {
             try documentImage.write(to: output.appending(path: "mac-\(name)-document.png"))
             let documentLayer = try await renderLayer(document, width: 760, height: 560, settle: 3)
             try documentLayer.write(to: output.appending(path: "mac-\(name)-document-layer.png"))
+            if let pdf = PDFDocument(data: plan), let page = pdf.page(at: 0),
+               let tiff = page.thumbnail(of: CGSize(width: 728, height: 520), for: .mediaBox).tiffRepresentation,
+               let pageRep = NSBitmapImageRep(data: tiff),
+               let pagePNG = pageRep.representation(using: .png, properties: [:]) {
+                try pagePNG.write(to: output.appending(path: "mac-\(name)-document-page.png"))
+            }
         }
     }
 }

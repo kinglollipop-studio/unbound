@@ -20,6 +20,7 @@ env:
 
 jobs:
   ios-pictures:
+    if: github.event_name == 'workflow_dispatch'
     name: Pictures (${{ matrix.kind }})
     runs-on: xcode-27
     timeout-minutes: 75
