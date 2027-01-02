@@ -226,6 +226,10 @@ struct OCGrowTransition: Transition {
         static func edge(of page: CGSize) -> Self {
             .init(scale: 1, offset: .init(width: page.width, height: 0), height: page.height, page: page, fades: false)
         }
+
+        static func stationary(in page: CGSize) -> Self {
+            .init(scale: 1, offset: .zero, height: page.height, page: page, fades: false)
+        }
     }
 
     let place: Place
@@ -236,7 +240,8 @@ struct OCGrowTransition: Transition {
         let open = phase.isIdentity
         content
             .clipShape(Window(height: open ? place.page.height : place.height,
-                              radius: open || !place.fades ? 0 : radius / place.scale, whole: open))
+                              radius: open || !place.fades ? 0 : radius / place.scale,
+                              whole: open || !place.fades))
             .scaleEffect(open ? 1 : place.scale, anchor: .topLeading)
             .offset(open ? .zero : place.offset)
             .opacity(open || !place.fades ? 1 : 0)

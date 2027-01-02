@@ -1767,7 +1767,8 @@ struct OCWorkbench: View {
                                     UIAccessibility.post(notification: .screenChanged, argument: nil)
                                 }
                             }
-                            .transition(artifactTransition(artifact, compact: compactArtifact))
+                            .transition(artifactTransition(artifact, compact: compactArtifact,
+                                size: .init(width: artifactFills ? geo.size.width : paneWidth, height: geo.size.height)))
                             #else
                             .transition(.move(edge: .trailing))
                             #endif
@@ -1988,14 +1989,16 @@ struct OCWorkbench: View {
 
     /// Only the panel beside the chat is remembered as hidden, not the page in its place.
     #if os(iOS)
-    private func artifactTransition(_ item: OCOpened, compact: Bool) -> AnyTransition {
-        guard compact else { return .move(edge: .trailing) }
-        guard !reduceMotion else { return .identity }
-        // A back swipe follows the finger; a button can return to the card.
-        // Links and other entries without a visible source keep the normal slide.
-        guard !swipingArtifact, case .artifact = item else { return .move(edge: .trailing) }
-        let place = artifactFrames.place(of: item.id)
-        return place.fades ? AnyTransition(OCGrowTransition(place: place)) : .move(edge: .trailing)
+    private func artifactTransition(_ item: OCOpened, compact: Bool, size: CGSize) -> OCGrowTransition {
+        // Always use the same modifier on the mounted reader, even if a resize changes its destination.
+        if reduceMotion { return .init(place: .stationary(in: size)) }
+        // A back swipe follows the finger. A button can return to its visible card.
+        if compact, !swipingArtifact, case .artifact = item {
+            let card = artifactFrames.place(of: item.id)
+            if card.fades { return .init(place: card) }
+        }
+        // Wide panes and entries without a visible card keep their trailing slide.
+        return .init(place: .edge(of: size))
     }
     #endif
 
