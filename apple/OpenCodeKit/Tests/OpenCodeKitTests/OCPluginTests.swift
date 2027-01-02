@@ -269,6 +269,31 @@ struct OCPluginTests {
         }
     }
 
+    @MainActor
+    @Test func updateAvailableShowsOnlyAPlainNewLineWhenOneIsKnown() throws {
+        let figma = try catalogPlugin("opencode.figma")
+        let note = try #require(figma.whatsNew)
+        #expect(note.hasPrefix("New: "))
+        #expect(!note.contains("\n"))
+        #expect(OCPluginDetail.updateNote(for: figma, status: .updateAvailable, canUpdate: true) == note)
+        #expect(OCPluginDetail.updateNote(for: figma, status: .installed, canUpdate: false) == nil)
+        #expect(OCPluginDetail.updateNote(for: figma, status: .available, canUpdate: false) == nil)
+        #expect(OCPluginDetail.updateNote(for: figma, status: .updateAvailable, canUpdate: false) == nil)
+
+        var withoutNote = try catalogPlugin("unbound.onscreen")
+        withoutNote.whatsNew = nil
+        #expect(OCPluginDetail.updateNote(for: withoutNote, status: .updateAvailable, canUpdate: true) == nil)
+        withoutNote.whatsNew = "  \n"
+        #expect(OCPluginDetail.updateNote(for: withoutNote, status: .updateAvailable, canUpdate: true) == nil)
+
+        for id in ["nax-spec-kit", "tartinerlabs.quality", "tartinerlabs.business",
+                   "opencode.figma", "opencode.s3-artifacts", "opencode.cloudflare-artifacts",
+                   "opencode.vercel-artifacts"] {
+            let item = try catalogPlugin(id)
+            #expect(OCPluginDetail.updateNote(for: item, status: .updateAvailable, canUpdate: true) != nil)
+        }
+    }
+
     @Test func bundledHistoryOnlyMatchesTheExactDigestBoundArchive() throws {
         var item = try catalogPlugin("unbound.bloodshot")
         let digest = String(repeating: "a", count: 64)

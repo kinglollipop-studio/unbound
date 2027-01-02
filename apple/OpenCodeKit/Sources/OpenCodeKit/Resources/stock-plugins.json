@@ -197,6 +197,7 @@
     "source": "https://github.com/tartinerlabs/skills/tree/40607c9cdda25818ade4380d7cc0dd057e950265/plugins/quality",
     "notice": "Registers a collection of skills. Some workflows need additional tools or account access.",
     "pin": "40607c9cdda25818ade4380d7cc0dd057e950265",
+    "whatsNew": "New: quality skills now point to the official AI, Xcode and Expo skills and explain Expo Router layouts more clearly.",
     "publisher": "Community",
     "target": "github:tartinerlabs/skills#40607c9cdda25818ade4380d7cc0dd057e950265::path:plugins/quality",
     "previousVersions": [
@@ -226,6 +227,7 @@
     "source": "https://github.com/tartinerlabs/skills/tree/40607c9cdda25818ade4380d7cc0dd057e950265/plugins/business",
     "notice": "Registers a collection of skills. Some workflows need additional tools or account access.",
     "pin": "40607c9cdda25818ade4380d7cc0dd057e950265",
+    "whatsNew": "New: updated to the Tartiner Labs 2.34.0 release; the Business skills are unchanged.",
     "publisher": "Community",
     "target": "github:tartinerlabs/skills#40607c9cdda25818ade4380d7cc0dd057e950265::path:plugins/business",
     "previousVersions": [
@@ -244,6 +246,7 @@
     "source": "https://github.com/nathapp-io/nax-spec-kit-skills/tree/e4636770fd3371945b0bb39114f2c3fc4fa3d510",
     "notice": "Registers three skills, including a local spec-to-prd compiler that needs Node 20 or newer. The nax CLI is optional for drafting and review, and required for nax linting and plan generation.",
     "pin": "e4636770fd3371945b0bb39114f2c3fc4fa3d510",
+    "whatsNew": "New: a local spec-to-PRD compiler turns a reviewed spec into a plan and carries each design section to the stories it applies to.",
     "publisher": "Community",
     "target": "nax-spec-kit@git+https://github.com/nathapp-io/nax-spec-kit-skills.git#e4636770fd3371945b0bb39114f2c3fc4fa3d510",
     "previousVersions": [
@@ -392,6 +395,7 @@
   {
     "id": "opencode.figma",
     "pin": "0bca64a044e2313bc4120aabb9b7eef995dcee1c",
+    "whatsNew": "New: updated to the OpenCode 2.7.0 release.",
     "title": "Figma for OpenCode",
     "summary": "Connect Figma tools, design files and design-to-code skills.",
     "notice": "Adds the Figma MCP server and 14 skills. Figma sign-in is separate.",
@@ -483,6 +487,7 @@
   {
     "id": "opencode.s3-artifacts",
     "pin": "0bca64a044e2313bc4120aabb9b7eef995dcee1c",
+    "whatsNew": "New: updated to the OpenCode 2.7.0 release.",
     "title": "S3 Artifacts",
     "summary": "Publish and share OpenCode artifacts in an S3 bucket.",
     "notice": "Requires a configured bucket and credentials. Publishing transfers files to your storage provider.",
@@ -502,6 +507,7 @@
   {
     "id": "opencode.cloudflare-artifacts",
     "pin": "0bca64a044e2313bc4120aabb9b7eef995dcee1c",
+    "whatsNew": "New: updated to the OpenCode 2.7.0 release.",
     "title": "Cloudflare Artifacts",
     "summary": "Deploy projects from OpenCode to Cloudflare.",
     "notice": "Deployment requires a configured Cloudflare account and can create billable resources.",
@@ -521,6 +527,7 @@
   {
     "id": "opencode.vercel-artifacts",
     "pin": "0bca64a044e2313bc4120aabb9b7eef995dcee1c",
+    "whatsNew": "New: updated to the OpenCode 2.7.0 release.",
     "title": "Vercel Artifacts",
     "summary": "Publish project artifacts through Vercel.",
     "notice": "Requires Vercel access. Deployed content can be public and may incur charges.",

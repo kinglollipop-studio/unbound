@@ -81,13 +81,15 @@ class StockPluginUpdates(unittest.TestCase):
 
         target = f"example@git+https://example.org/example.git#{GIT_PIN}"
         source = f"https://example.org/example/tree/{GIT_PIN}"
-        args = ("pin", "example", "--version", "1.2.0", "--pin", GIT_PIN, "--target", target, "--source", source)
+        note = "New: the example plugin now stays calm."
+        args = ("pin", "example", "--version", "1.2.0", "--pin", GIT_PIN, "--target", target, "--source", source,
+                "--whats-new", note)
         self.run_update(*args)
 
         released, unchanged = self.rows()
         self.assertEqual(released, {
             "id": "example", "target": target, "pin": GIT_PIN, "version": "1.2.0", "source": source,
-            "title": "Example · Tools", "previousVersions": [PREVIOUS_GIT, OLDER_GIT],
+            "whatsNew": note, "title": "Example · Tools", "previousVersions": [PREVIOUS_GIT, OLDER_GIT],
         })
         self.assertEqual(unchanged, self.shipped[1])
         before_retry = self.catalog.read_bytes()
@@ -143,6 +145,25 @@ class StockPluginUpdates(unittest.TestCase):
                 self.assertIn("archive does not match", result.stderr)
                 self.assertEqual(self.catalog.read_bytes(), before)
 
+    def test_pin_update_requires_a_plain_whats_new_sentence(self):
+        target = f"example@git+https://example.org/example.git#{GIT_PIN}"
+        source = f"https://example.org/example/tree/{GIT_PIN}"
+        args = ("pin", "example", "--version", "1.2.0", "--pin", GIT_PIN, "--target", target, "--source", source)
+        result = subprocess.run(
+            [sys.executable, "-IB", str(SCRIPT), "--root", str(self.root), "--against", "HEAD", *args],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("--whats-new", result.stderr)
+
+    def test_check_fails_when_an_updated_pin_has_no_whats_new_sentence(self):
+        rows = self.rows()
+        rows[0].update(target="example@1.2.0", version="1.2.0", pin="1.2.0",
+                       previousVersions=[PREVIOUS_GIT, OLDER_GIT])
+        self.save(rows)
+        result = self.run_update("check", succeeds=False)
+        self.assertIn("missing plain whatsNew sentence for updated pin", result.stderr)
+
     def test_check_catches_a_hand_edit_missing_previous_identity_and_history(self):
         rows = self.rows()
         rows[0].update(target="example@1.2.0", version="1.2.0", pin="1.2.0", previousVersions=[])
@@ -164,7 +185,8 @@ class StockPluginUpdates(unittest.TestCase):
 
     def test_reverting_to_a_previous_shipped_target_removes_it_from_history(self):
         self.run_update("pin", "example", "--version", "1.0.0", "--pin", "1.0.0",
-                        "--target", "example@1.0.0", "--source", "https://example.org/example/1.0.0")
+                        "--target", "example@1.0.0", "--source", "https://example.org/example/1.0.0",
+                        "--whats-new", "New: restored the earlier example release.")
         self.assertEqual(self.rows()[0]["previousVersions"], [PREVIOUS_GIT])
         self.run_update("check")
 

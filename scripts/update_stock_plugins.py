@@ -17,6 +17,7 @@ CATALOG = Path("apple/OpenCodeKit/Sources/OpenCodeKit/Resources/stock-plugins.js
 SHIPPED_BASE = "origin/main"
 FIELDS = ("target", "pin", "version")
 HISTORY = "previousVersions"
+WHATS_NEW = "whatsNew"
 BUNDLE_VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:[+-][a-zA-Z0-9.-]+)*"
 
 
@@ -25,6 +26,12 @@ def identity(row):
     if any(not isinstance(value, str) or not value.strip() for value in result.values()):
         raise ValueError("target, pin and version must all be nonempty strings")
     return result
+
+
+def whats_new(value):
+    if not isinstance(value, str) or not value.strip() or "\n" in value or "\r" in value:
+        raise ValueError("whatsNew must be one nonempty line")
+    return value.strip()
 
 
 def archive_filename(plugin_id, version):
@@ -53,6 +60,8 @@ def index_catalog(rows):
         current = shipped_identity(row)
         if plugin_id in indexed or row["target"] in current_targets:
             raise ValueError(f"{plugin_id}: duplicate plugin ID or current target")
+        if WHATS_NEW in row:
+            row[WHATS_NEW] = whats_new(row[WHATS_NEW])
         indexed[plugin_id] = row
         current_targets.add(row["target"])
 
@@ -121,10 +130,15 @@ def check_catalog(rows, shipped_rows):
     current, shipped = index_catalog(rows), index_catalog(shipped_rows)
     omissions = []
     for plugin_id, row in current.items():
-        for entry in needed_history(row, shipped.get(plugin_id)):
+        shipped_row = shipped.get(plugin_id)
+        for entry in needed_history(row, shipped_row):
             if entry not in row.get(HISTORY, []):
                 omissions.append(f"{plugin_id}: missing shipped identity {entry['target']} "
                                  f"(pin {entry['pin']}, version {entry['version']})")
+        if (shipped_row is not None and "bundleSHA256" not in row
+                and shipped_identity(row) != shipped_identity(shipped_row)
+                and not row.get(WHATS_NEW)):
+            omissions.append(f"{plugin_id}: missing plain whatsNew sentence for updated pin {row['pin']}")
     if omissions:
         raise ValueError("\n".join(omissions))
 
@@ -189,6 +203,7 @@ def main():
     pin.add_argument("plugin_id")
     for field in (*FIELDS, "source"):
         pin.add_argument(f"--{field}", required=True)
+    pin.add_argument("--whats-new", required=True, help="one plain sentence describing what is new in this version")
     bundle = modes.add_parser("bundle", help="replace an app resource from a built .tgz and retain its shipped history")
     bundle.add_argument("plugin_id")
     bundle.add_argument("archive", type=Path)
@@ -207,6 +222,7 @@ def main():
                 check_catalog(rows, shipped)
                 return 0
             fields = {key: getattr(args, key) for key in (*FIELDS, "source")}
+            fields[WHATS_NEW] = whats_new(args.whats_new)
             output = catalogue_bytes(update_catalog(rows, shipped, args.plugin_id, fields))
         if output != path.read_bytes():
             path.write_bytes(output)
