@@ -314,6 +314,7 @@ private final class OCNotificationState {
     private var switchedFor: UUID?
     private var switchedOrigin: String?
     private let approvals = OCApprovalQueue()
+    @ObservationIgnored private var unfinishedApprovals = 0
     @ObservationIgnored private var approvalWindow: ApprovalWindow?
     /// The last alert answer, until something else is tapped. Only that one may change what is on screen.
     @ObservationIgnored private var newestApproval: UUID?
@@ -516,11 +517,17 @@ private final class OCNotificationState {
         let id = UUID()
         newestApproval = id
         let time = OCBackgroundTime("Answer an approval")
+        unfinishedApprovals += 1
+        // Each answer before this one can take its own time first.
+        let delay = 30 * Double(unfinishedApprovals)
+        let reminding = Task { await OCApprovalNotifications.postUnconfirmed(id, after: delay) }
         let answer = approvals.answer(target, action) {
             try OCApprovalConnection.saved(for: envelope).map { OCApprovalResponder(client: OCSessionClient(api: $0)) }
         } finish: { [weak self] outcome in
             if !outcome.stillOpen { self?.remove([requestID]) }
-            await OCApprovalNotifications.postOutcome(outcome)
+            self?.unfinishedApprovals -= 1
+            await reminding.value
+            await OCApprovalNotifications.postOutcome(outcome, id: id)
         }
         Task {
             let outcome = await answer.value

@@ -114,7 +114,11 @@ enum OCApprovalOutcome: Equatable, Sendable {
     case failed(String)
 
     /// Also shown when an alert's request is opened and this device's server doesn't have it.
+    #if os(watchOS)
     static let otherServer = String(localized: "This alert seems to come from another server. Open that server in Unbound on your iPhone, then try again.")
+    #else
+    static let otherServer = String(localized: "This alert came from a server that isn’t connected here anymore. Connect it in Unbound to answer.")
+    #endif
 
     var title: String {
         switch self {
@@ -123,8 +127,7 @@ enum OCApprovalOutcome: Equatable, Sendable {
         case .alwaysAllowedNotSaved: String(localized: "Allowed once, not always")
         case .declined: String(localized: "Declined")
         case .alreadyAnswered: String(localized: "Already answered")
-        case .notHere: String(localized: "Not sent")
-        case .failed: String(localized: "Still open")
+        case .notHere, .failed: String(localized: "Not sent")
         }
     }
 
@@ -139,7 +142,11 @@ enum OCApprovalOutcome: Equatable, Sendable {
         case .notHere:
             Self.otherServer
         case .failed(let reason):
+            #if os(watchOS)
             String(localized: "Couldn’t send your answer. \(reason) The request is still open.")
+            #else
+            String(localized: "Couldn’t send your answer. \(reason) Open Unbound to answer.")
+            #endif
         }
     }
 
@@ -188,15 +195,33 @@ enum OCApprovalNotifications {
         UNUserNotificationCenter.current().setNotificationCategories(categories)
     }
 
-    /// Shows a short result banner for an action that ran in the app or in the background.
-    static func postOutcome(_ outcome: OCApprovalOutcome) async {
+    /// A short result banner for an action that ran in the app or in the background.
+    static func result(_ outcome: OCApprovalOutcome, id: UUID) -> UNNotificationRequest {
+        notice(id, title: outcome.title, body: outcome.detail, trigger: nil)
+    }
+
+    /// The system shows this by itself when it pauses or ends the app before an answer's result is known.
+    /// Otherwise the result with the same ID replaces it first.
+    static func unconfirmed(_ id: UUID, after seconds: TimeInterval) -> UNNotificationRequest {
+        notice(id, title: String(localized: "Answer not confirmed"),
+               body: String(localized: "Your answer may not have been sent. Open Unbound to check."),
+               trigger: UNTimeIntervalNotificationTrigger(timeInterval: seconds, repeats: false))
+    }
+
+    private static func notice(_ id: UUID, title: String, body: String, trigger: UNNotificationTrigger?) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
-        content.title = outcome.title
-        content.body = outcome.detail
+        content.title = title
+        content.body = body
         content.sound = nil
-        let request = UNNotificationRequest(
-            identifier: outcomeIdentifierPrefix + UUID().uuidString, content: content, trigger: nil)
-        try? await UNUserNotificationCenter.current().add(request)
+        return UNNotificationRequest(identifier: outcomeIdentifierPrefix + id.uuidString, content: content, trigger: trigger)
+    }
+
+    static func postOutcome(_ outcome: OCApprovalOutcome, id: UUID = UUID()) async {
+        try? await UNUserNotificationCenter.current().add(result(outcome, id: id))
+    }
+
+    static func postUnconfirmed(_ id: UUID, after seconds: TimeInterval) async {
+        try? await UNUserNotificationCenter.current().add(unconfirmed(id, after: seconds))
     }
 
     static func isOutcomeIdentifier(_ identifier: String) -> Bool {

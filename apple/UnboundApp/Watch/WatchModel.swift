@@ -242,6 +242,8 @@ final class WatchModel {
         approvalLookups = [:]
         approvalNotice = nil
         call?.end()
+        callPath = []
+        call = nil
         faceVoice.cancel()
         faceVoiceChat = nil
         faceVoiceProblem = nil
@@ -779,16 +781,17 @@ final class WatchModel {
     /// The notification center calls this, so no screen can cancel it. Answers take turns, and the
     /// notice always shows the latest one.
     func performApprovalAction(_ target: OCApprovalTarget, _ action: OCApprovalAction) async -> OCApprovalOutcome {
-        guard let client else {
+        guard client != nil else {
             showApprovalFailure(Self.notLinked)
             return .failed(Self.notLinked)
         }
         let notice = WatchApprovalNotice(target: target)
         return await approvals.answer(target, action) { [self] in
             approvalNotice = notice
-            return responder(client, for: target)
+            // The link can change while an earlier answer is sent, so it's read only now.
+            return client.map { responder($0, for: target) }
         } finish: { [self] outcome in
-            if !outcome.stillOpen, api?.scopeID == client.api.scopeID {
+            if !outcome.stillOpen {
                 decisions.close(.permission, id: target.requestID, owner: target.sessionID)
                 askLookups.removeValue(forKey: target.requestID)
                 publishAsks()

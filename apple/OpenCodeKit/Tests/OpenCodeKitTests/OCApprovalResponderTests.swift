@@ -342,6 +342,73 @@ private struct SavedPairing {
     #expect(await second.value == .declined)
 }
 
+/// iOS can pause the app while an answer waits. Coming back hours later must not send it then.
+@Test @MainActor func anAnswerWhoseTimeRanOutIsNotSentLater() async throws {
+    let waiting = ["ses_main": [permissionRow("per_exact", owner: "ses_main")]]
+    let (client, session) = try approvalClient()
+    defer { session.retire() }
+
+    // The pairing becomes readable only after the time is up.
+    ApprovalWire.state.withLock { state in state = .init(pending: waiting) }
+    var tries = 0
+    let locked = await OCApprovalQueue(limit: .milliseconds(50)).answer(target("ses_main", "per_exact"), .allowOnce) {
+        tries += 1
+        if tries == 1 { throw OCKeychain.Locked() }
+        return OCApprovalResponder(client: client)
+    } finish: { _ in }.value
+    #expect(locked.stillOpen)
+
+    // The server becomes reachable only after the time is up.
+    ApprovalWire.state.withLock { state in state = .init(pending: waiting, failingReads: 1) }
+    let unreachable = await OCApprovalResponder(client: client, limit: .milliseconds(300))
+        .answer(target: target("ses_main", "per_exact"), action: .allowOnce)
+    #expect(unreachable.stillOpen)
+
+    // The server's reply to the check arrives only after the time is up, as when the app was paused meanwhile.
+    ApprovalWire.state.withLock { state in state = .init(pending: waiting) }
+    let paused = await OCApprovalResponder(client: client, limit: .seconds(-30))
+        .answer(target: target("ses_main", "per_exact"), action: .allowOnce)
+    #expect(paused.stillOpen)
+
+    // The answer before it took so long that its own turn comes too late.
+    ApprovalWire.state.withLock { state in state = .init(pending: waiting) }
+    let queue = OCApprovalQueue(limit: .milliseconds(200), patience: .milliseconds(100))
+    _ = queue.answer(target("ses_main", "per_other"), .allowOnce) { throw OCKeychain.Locked() } finish: { _ in }
+    let late = await queue.answer(target("ses_main", "per_exact"), .allowOnce) {
+        OCApprovalResponder(client: client)
+    } finish: { _ in }.value
+    #expect(late.stillOpen)
+    #expect(ApprovalWire.state.withLock { $0.replies }.isEmpty)
+}
+
+@Test func aLostAnswerIsReportedByTheSystemUnlessItsResultReplacesThat() throws {
+    let id = UUID()
+    let lost = OCApprovalNotifications.unconfirmed(id, after: 30)
+    #expect(lost.content.title == "Answer not confirmed")
+    #expect(lost.content.body.contains("Open Unbound"))
+    #expect(try #require(lost.trigger as? UNTimeIntervalNotificationTrigger).timeInterval == 30)
+    let result = OCApprovalNotifications.result(.allowedOnce, id: id)
+    // The system replaces a waiting or shown notification that has the same identifier.
+    #expect(result.identifier == lost.identifier)
+    #expect(result.trigger == nil)
+    #expect(OCApprovalNotifications.isOutcomeIdentifier(result.identifier))
+    for outcome in [OCApprovalOutcome.failed("Offline."), .notHere] {
+        #expect(outcome.title == "Not sent")
+        #expect(outcome.detail.contains("Unbound"))
+    }
+}
+
+/// After a restart nothing in Keychain can be read until the first unlock.
+@Test @MainActor func anAnswerBeforeTheFirstUnlockSaysWhatToDo() async throws {
+    let envelope = OCPushEnvelope(userInfo: ["oc": ["deviceID": "dev-1", "box": "box"]])
+    let outcome = await OCApprovalQueue(limit: .milliseconds(50)).answer(target("ses_main", "per_exact"), .allowOnce) {
+        try OCApprovalConnection.saved(for: envelope, owner: { _ in throw OCError("unreadable") }, servers: [], token: { _ in nil })
+            .map { OCApprovalResponder(client: OCSessionClient(api: $0)) }
+    } finish: { _ in }.value
+    #expect(outcome.stillOpen)
+    #expect(outcome.detail.contains("Unlock this device"))
+}
+
 @Test @MainActor func twoAnswersToOneRequestTakeTurnsAndOnlyTheFirstCounts() async throws {
     ApprovalWire.state.withLock { state in
         state = .init(pending: ["ses_main": [permissionRow("per_exact", owner: "ses_main")]])

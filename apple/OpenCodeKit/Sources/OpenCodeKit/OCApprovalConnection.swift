@@ -14,7 +14,11 @@ enum OCApprovalConnection {
         token: (URL) throws -> String? = { try OCKeychain.load($0) },
         transport: URLSession? = nil
     ) throws -> OCAPI? {
-        guard let envelope, let origin = try owner(envelope.deviceID) else { return nil }
+        guard let envelope else { return nil }
+        let named: String?
+        // The push keys become readable with the first unlock after a restart.
+        do { named = try owner(envelope.deviceID) } catch { throw OCKeychain.Locked() }
+        guard let origin = named else { return nil }
         for server in servers where (try? OCPushClient.origin(of: server)) == origin {
             if let token = try token(server) {
                 return try OCAPI(baseURL: server, token: token, transport: transport)

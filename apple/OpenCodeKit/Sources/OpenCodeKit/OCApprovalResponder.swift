@@ -37,6 +37,8 @@ struct OCApprovalResponder: Sendable {
                 }
                 guard !(400..<500).contains(status), ContinuousClock.now < deadline else { throw error }
                 try await Task.sleep(for: min(.milliseconds(500), limit))
+                // The system may have paused the app meanwhile. An old answer isn't sent when it returns.
+                guard ContinuousClock.now < deadline else { throw error }
             }
         }
     }
@@ -50,6 +52,7 @@ struct OCApprovalResponder: Sendable {
         guard target.kind == .permission else {
             return .failed(String(localized: "This request needs to be opened in Unbound."))
         }
+        let started = ContinuousClock.now
         let row: OCValue
         do {
             guard let found = try await waiting(target) else { return .alreadyAnswered }
@@ -59,6 +62,8 @@ struct OCApprovalResponder: Sendable {
         } catch {
             return .failed(Self.reason(error))
         }
+        // A read that was under way when the system paused the app can still finish after it returns.
+        guard ContinuousClock.now - started < limit + .seconds(10) else { return .failed(Self.tooLate) }
         let decision: OCPermissionDecision = switch action {
         case .allowOnce: .once
         case .alwaysAllow: .always
@@ -92,6 +97,8 @@ struct OCApprovalResponder: Sendable {
             return .alwaysAllowedNotSaved(Self.reason(error))
         }
     }
+
+    static let tooLate = String(localized: "Couldn’t connect to your server in time.")
 
     private static func reason(_ error: any Error) -> String {
         error.localizedDescription

@@ -5,11 +5,15 @@ import Foundation
 @MainActor
 final class OCApprovalQueue {
     private let limit: Duration
+    private let patience: Duration
     private var last: Task<OCApprovalOutcome, Never>?
 
     /// Time for a device that is still unlocking or reconnecting, and short enough for the time
-    /// the system gives an app that was just left. It starts when an answer's turn comes.
-    init(limit: Duration = .seconds(20)) { self.limit = limit }
+    /// the system gives an app that was just left. It starts when an answer's turn comes. An answer whose
+    /// turn comes only after `patience`, such as when the app was paused, isn't sent anymore.
+    init(limit: Duration = .seconds(20), patience: Duration = .seconds(60)) {
+        (self.limit, self.patience) = (limit, patience)
+    }
 
     /// `responder` is asked for when the answer's turn comes. It throws while the connection can't be
     /// read yet, and is nil when this device isn't connected to the alert's server. `finish` shows the
@@ -18,9 +22,12 @@ final class OCApprovalQueue {
                 using responder: @escaping @MainActor () throws -> OCApprovalResponder?,
                 finish: @escaping @MainActor (OCApprovalOutcome) async -> Void) -> Task<OCApprovalOutcome, Never> {
         let earlier = last
-        let task = Task { [limit] in
+        let tapped = ContinuousClock.now
+        let task = Task { [limit, patience] in
             _ = await earlier?.value
-            let outcome = await Self.send(target, action, within: limit, using: responder)
+            let outcome = ContinuousClock.now - tapped < patience
+                ? await Self.send(target, action, within: limit, using: responder)
+                : .failed(OCApprovalResponder.tooLate)
             await finish(outcome)
             return outcome
         }
@@ -39,6 +46,7 @@ final class OCApprovalQueue {
             } catch {
                 guard ContinuousClock.now < deadline else { return .failed(error.localizedDescription) }
                 try? await Task.sleep(for: .milliseconds(100))
+                guard ContinuousClock.now < deadline else { return .failed(error.localizedDescription) }
             }
         }
     }
