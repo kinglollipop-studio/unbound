@@ -323,6 +323,7 @@ public final class OpenCodeApplication {
         if room != nil { closeArtifact(in: room) }
         keepReaderChat(nil, in: room)
         workspace.select(session)
+        paneFollowsChat(in: room)
         uncoverChat(in: room)
         tab = .chat
         dismissPanel()
@@ -569,6 +570,7 @@ public final class OpenCodeApplication {
         closeArtifact(in: room)
         presentation.paneExpanded = false
         presentation.paneOrigin = thread ?? (workspace?.taskVisit == nil ? nil : workspace?.thread)
+        presentation.paneChat = thread ?? workspace?.readerChat(in: room?.sceneID) ?? workspace?.thread
         presentation.pane = next
     }
 
@@ -758,6 +760,7 @@ public final class OpenCodeApplication {
         guard let presentation = windowPresentation(in: room) else { return }
         presentation.pane = nil
         presentation.paneOrigin = nil
+        presentation.paneChat = nil
         presentation.paneExpanded = false
         // Turned upright since, the window would show the tasks in place of the chat.
         if presentation.tasksBehindPane, room?.hasPaneRoom == true, tab == .chat { tab = .tasks }
@@ -791,10 +794,11 @@ public final class OpenCodeApplication {
 
     /// Another conversation was chosen, so an open pane goes along with it.
     func paneFollowsChat(in room: OCWindowRoom?) {
-        guard let presentation = windowPresentation(in: room) else { return }
+        guard let presentation = windowPresentation(in: room), presentation.pane != nil else { return }
         // A pane explicitly opened into the new visit can already show that chat.
         if let visit = workspace?.taskVisit, presentation.paneOrigin?.id == visit.item.id { return }
         presentation.paneOrigin = nil
+        presentation.paneChat = workspace?.thread
     }
 
     func isPaneOpen(_ next: OCPane, in thread: OCThread?, room: OCWindowRoom? = nil) -> Bool {
@@ -910,6 +914,7 @@ public final class OpenCodeApplication {
                 presentation.visitorNotice = nil
                 presentation.pane = nil
                 presentation.paneOrigin = nil
+                presentation.paneChat = nil
                 presentation.paneExpanded = false
                 presentation.tasksBehindPane = false
             }
@@ -1168,6 +1173,7 @@ private struct OCNotificationHost: ViewModifier {
                         // The chat may have been open already, behind a pane.
                         app.widgetChatRequest = .init(focus: nil)
                         app.keepReaderChat(nil, in: room)
+                        app.paneFollowsChat(in: room)
                         app.closeArtifact(in: room)
                         app.uncoverChat(in: room)
                         app.tab = .chat

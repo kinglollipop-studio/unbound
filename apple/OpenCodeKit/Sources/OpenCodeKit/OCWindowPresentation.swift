@@ -11,12 +11,13 @@ final class OCWindowPresentation {
     var visitorNotice: OCVisitorNotice?
     var pane: OCPane?
     var paneOrigin: OCThread?
+    var paneChat: OCThread?
     var paneExpanded = false
     var tasksBehindPane = false
 
     func paneThread(in workspace: OCWorkspace?) -> OCThread? {
         guard pane != nil else { return nil }
-        return paneOrigin ?? readerChat ?? workspace?.thread
+        return paneOrigin ?? paneChat ?? readerChat ?? workspace?.thread
     }
 }
 
