@@ -268,6 +268,7 @@ final class DirectOpenCodeTests: XCTestCase {
 
     func testOpenArtifactKeepsItsDraftAndPageThroughBothHingeMoves() async throws {
         let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["OC_TEST_FOLD_PAIR"] != nil, "Use the isolated Duo hinge fixture.")
         let control = try XCTUnwrap(environment["OC_TEST_ARTIFACT_HINGE"].flatMap(URL.init(string:)))
         let artifact = try XCTUnwrap(environment["OC_TEST_FOLD_ARTIFACT"])
         let project = try XCTUnwrap(environment["OC_TEST_FOLD_PROJECT"])
@@ -276,9 +277,16 @@ final class DirectOpenCodeTests: XCTestCase {
         defer { XCUIDevice.shared.orientation = .portrait }
         try launchAndPair("OC_TEST_FOLD_PAIR", pauseTutorial: true)
         try requireUnfoldedDuo()
-        try openSnapshotProject(project)
-        try tap(hasWideSidebar ? "sidebar.make" : "dock.make")
+        try openPairedProject(project, title: "Artifact fold fixture")
+        let dock = app.buttons["dock.make"].firstMatch
+        let sidebar = app.buttons["sidebar.make"].firstMatch
+        let make = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            dock.isHittable || sidebar.isHittable
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [make], timeout: 12), .completed, "Make must be reachable after pairing.")
+        try tap(dock.isHittable ? "dock.make" : "sidebar.make")
         try tapVisibleButton("artifacts.item." + artifact)
+        print("Duo fixture opened its artifact.")
 
         let reader = app.descendants(matching: .any)["artifacts.detail"].firstMatch
         let web = reader.webViews.firstMatch
@@ -5243,6 +5251,19 @@ final class DirectOpenCodeTests: XCTestCase {
         default:
             XCTFail("Unknown exact Settings capture case.")
         }
+    }
+
+    private func openPairedProject(_ project: String, title: String) throws {
+        let heading = app.buttons["conversation.project"].firstMatch
+        try waitForVisibleFrame(heading, named: "paired conversation", timeout: 24)
+        if heading.label == title { return }
+        let row = app.buttons["session." + project].firstMatch
+        let menu = app.buttons["conversation.sidebar"].firstMatch
+        if !row.waitForExistence(timeout: 6), menu.isHittable {
+            menu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+        try tap("session." + project, timeout: 12)
+        XCTAssertTrue(waitForLabel(title, on: heading, timeout: 12), "The named fixture project must be open.")
     }
 
     private func openSnapshotProject(_ project: String) throws {

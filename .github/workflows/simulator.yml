@@ -177,6 +177,7 @@ jobs:
           bash .github/scripts/duo_unfold.sh "$UDID" \
             "$RUNNER_TEMP/duo-unfolded-app.png" "$RUNNER_TEMP/displays-app.json" "$RUNNER_TEMP/screenshot-app.txt"
       - name: Run simulator smoke test
+        if: inputs.artifact_fold != true
         env:
           SMOKE_TEST: ${{ matrix.kind == 'Duo' && 'testSimulatorTrialLaunchesUnfoldedDuo' || 'testSimulatorTrialLaunchesApp' }}
         run: |

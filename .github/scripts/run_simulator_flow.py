@@ -193,7 +193,7 @@ def run_test(manifest, device, workspace, environment, invite, test):
             OFFLINE["stop_child"](child)
     # Only diagnostics useful for these tests, never the raw XCTest log or fixture outputs.
     for line in log.read_text(errors="replace").splitlines():
-        if any(marker in line for marker in ("Folded Duo window:", "Unfolded Duo window:", "XCTAssert", "error:", "Test Case ",
+        if any(marker in line for marker in ("Folded Duo window:", "Unfolded Duo window:", "Duo fixture opened", "XCTAssert", "error:", "Test Case ",
                                              "** TEST ", "Could not scroll", "Couldn’t tap")):
             print(line.replace(invite, "[fixture invitation]"))
     if status:
