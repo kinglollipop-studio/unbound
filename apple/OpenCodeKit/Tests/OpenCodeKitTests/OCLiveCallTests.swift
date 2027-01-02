@@ -74,6 +74,41 @@ struct OCLiveCallTests {
         #expect(unavailable.wire.state.withLock { $0.requests.map(\.path) } == ["/api/experimental/voice/models"])
     }
 
+    @Test func microphoneHoldSpansConnectAndSavingUntilEnded() async throws {
+        let fixture = try LiveCallFixture()
+        defer { fixture.finish() }
+        var changes: [Bool] = []
+        fixture.call.onHoldChanged = { changes.append($0) }
+        fixture.peer.earlyStart = true
+        fixture.wire.state.withLock {
+            $0.models = ["fixture/voice"]
+            $0.defaultModel = "voice"
+        }
+        await fixture.call.load()
+        try await eventually { fixture.call.phase == .live }
+        #expect(fixture.call.hasMicrophone)
+        #expect(changes.isEmpty)
+
+        // Saving words at the end still holds the microphone, so the lease stays until the call has ended.
+        fixture.call.end()
+        #expect(fixture.call.phase == .ending)
+        #expect(fixture.call.hasMicrophone)
+        #expect(changes.isEmpty)
+        try fixture.peer.emit(["type": "session.closed"])
+        try await eventually { fixture.call.phase == .ended }
+        #expect(changes == [false])
+
+        // A call that never starts releases the lease when it becomes unavailable.
+        let unavailable = try LiveCallFixture()
+        defer { unavailable.finish() }
+        var unavailableChanges: [Bool] = []
+        unavailable.call.onHoldChanged = { unavailableChanges.append($0) }
+        unavailable.wire.state.withLock { $0.models = [] }
+        await unavailable.call.load()
+        #expect(unavailable.call.phase == .unavailable)
+        #expect(unavailableChanges == [false])
+    }
+
     @Test func anEmptyReloadCatalogDoesNotPreventOneVoiceSession() async throws {
         let fixture = try LiveCallFixture()
         defer { fixture.finish() }

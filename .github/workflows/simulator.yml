@@ -16,6 +16,10 @@ on:
         description: Check the emoji grid on a long message on each simulator
         type: boolean
         default: false
+      server_update:
+        description: Check server update screens, progress and rollback on iPhone and iPad
+        type: boolean
+        default: false
   pull_request:
     types: [labeled]
 
@@ -108,6 +112,31 @@ jobs:
         with:
           ref: ${{ needs.select-revision.outputs.commit }}
           persist-credentials: false
+          fetch-depth: 2
+      - name: Decide whether to run the server update proof
+        id: server_proof
+        env:
+          DEVICE_KIND: ${{ matrix.kind }}
+          PROOF_REQUESTED: ${{ inputs.server_update }}
+          PR_LABEL: ${{ github.event.label.name }}
+        run: |
+          set -euo pipefail
+          enabled=false
+          if [[ "$DEVICE_KIND" != "Duo" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$PROOF_REQUESTED" == "true" ]]; then
+              enabled=true
+            fi
+            # Before the input exists on the default branch, the run-simulators
+            # label opts in only for a PR that changes the server update proof.
+            if [[ "$GITHUB_EVENT_NAME" == "pull_request" && "$PR_LABEL" == "run-simulators" ]] \
+              && [[ -f apple/UnboundApp/DirectUITests/DirectServerUpdateTests.swift ]] \
+              && [[ -f .github/scripts/run_server_update_flow.py ]] \
+              && [[ -n $(git diff --name-only HEAD^1 HEAD -- \
+                apple/UnboundApp/DirectUITests/DirectServerUpdateTests.swift .github/scripts/run_server_update_flow.py) ]]; then
+              enabled=true
+            fi
+          fi
+          echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
       - name: Install pinned XcodeGen
         env:
           XCODEGEN_VERSION: ${{ env.XCODEGEN_VERSION }}
@@ -184,6 +213,62 @@ jobs:
             -destination "platform=iOS Simulator,id=$UDID" \
             -parallel-testing-enabled NO \
             "-only-testing:UnboundUITests/DirectOpenCodeTests/$SMOKE_TEST"
+      - name: Find OpenSSL 3 for the server update fixture feed
+        id: openssl
+        if: steps.server_proof.outputs.enabled == 'true'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          set -euo pipefail
+          for candidate in /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl "$(command -v openssl || true)"; do
+            if [[ -n "$candidate" && -x "$candidate" ]] && "$candidate" version | grep -q '^OpenSSL 3\.'; then
+              echo "path=$candidate" >> "$GITHUB_OUTPUT"
+              echo "Using $candidate"
+              exit 0
+            fi
+          done
+          if [[ ! -x /opt/homebrew/opt/openssl@3/bin/openssl ]]; then
+            brew install openssl@3
+          fi
+          test -x /opt/homebrew/opt/openssl@3/bin/openssl
+          /opt/homebrew/opt/openssl@3/bin/openssl version
+          echo "path=/opt/homebrew/opt/openssl@3/bin/openssl" >> "$GITHUB_OUTPUT"
+      - name: Fetch pinned stock OpenCode for the server update proof
+        if: steps.server_proof.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          arch="$(uname -m)"
+          files="$RUNNER_TEMP/server-update-opencode"
+          python3 -I deploy/macos/fetch-opencode.py --arch "$arch" --output "$files"
+          mkdir -p "$RUNNER_TEMP/stock-opencode"
+          archive="$(ls "$files"/opencode-darwin-*.zip | head -1)"
+          unzip -q -o "$archive" -d "$RUNNER_TEMP/stock-opencode"
+          binary="$(find "$RUNNER_TEMP/stock-opencode" -type f -name opencode | head -1)"
+          test -n "$binary"
+          chmod +x "$binary"
+          "$binary" --version
+          printf 'SERVER_UPDATE_OPENCODE=%s\n' "$binary" >> "$GITHUB_ENV"
+      - name: Run the server update proof
+        if: steps.server_proof.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          UDID="$(cat "$RUNNER_TEMP/device-id")"
+          kind="phone"
+          [[ "${{ matrix.kind }}" == "iPad" ]] && kind="tablet"
+          python3 -IB .github/scripts/run_server_update_flow.py \
+            "$SERVER_UPDATE_OPENCODE" "$SIM_TEST_MANIFEST" "$UDID" "$RUNNER_TEMP/server-update" \
+            --kind "$kind" --openssl "${{ steps.openssl.outputs.path }}" --keep
+      - name: Keep server update proof evidence
+        if: always() && steps.server_proof.outputs.enabled == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-update-${{ matrix.kind }}
+          path: |
+            ${{ runner.temp }}/server-update/screenshots/**/*.png
+            ${{ runner.temp }}/server-update/screenshots/**/*.jpg
+            ${{ runner.temp }}/server-update/screenshots/**/*.jpeg
+          retention-days: 14
+          if-no-files-found: warn
       - name: Fetch pinned stock OpenCode for the Duo fixtures
         id: stock
         if: github.event_name == 'workflow_dispatch' && (inputs.emoji_grid || (inputs.question_choice && matrix.kind == 'Duo'))
