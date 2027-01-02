@@ -618,6 +618,14 @@ public final class OpenCodeApplication {
            incoming.reviewFromQuestion == shown.reviewFromQuestion,
            incoming.openingQuestion == shown.openingQuestion,
            incoming.delivery == shown.delivery, existing.originID == origin { return }
+        let growFrom: OCGrowTransition.Place?
+        if let room, room.sceneID != nil, !room.hasSideRoom,
+           case .artifact(let artifact) = item {
+            let card = presentation.artifactFrames.place(of: artifact.growSourceID)
+            growFrom = card.fades ? card : nil
+        } else {
+            growFrom = nil
+        }
         cancelArtifactReturn()
         if let room { hidePane(in: room) }
         let visible = visibleTab(in: room)
@@ -634,6 +642,7 @@ public final class OpenCodeApplication {
         if case .pictures(let items, _) = item { expanded = items.count > 1 } else { expanded = false }
         let reader = OCArtifactWindowPresentation(item: item, originID: origin, expanded: expanded,
                                                   publication: publication)
+        reader.growFrom = growFrom
         installArtifact(reader, in: presentation)
         checkpointArtifact(in: presentation)
     }
@@ -1890,7 +1899,6 @@ struct OCWorkbench: View {
     @Environment(\.scenePhase) private var phase
     #if os(iOS)
     @Environment(\.verticalSizeClass) private var verticalSize
-    @State private var artifactFrames = OCRowFrames()
     @State private var keyboardTarget = UIView()
     @State private var artifactPull = OCArtifactPull()
     @State private var swipingArtifact = false
@@ -2072,7 +2080,7 @@ struct OCWorkbench: View {
                 .environment(\.ocCovered, artifactFills || (drawer || pulling) && !fitsSidebar)
                 .environment(\.ocUnderArtifact, artifactFills)
                 #if os(iOS)
-                .ocGrowArea(artifactFrames)
+                .ocGrowArea(presentation.artifactFrames)
                 #endif
                 .ocCoversQuestionEditors(artifactFills || app.sheet != nil ||
                                          (openPane != nil && presentation.paneExpanded && presentation.paneThread(in: workspace) != nil))
@@ -2110,7 +2118,7 @@ struct OCWorkbench: View {
                                     UIAccessibility.post(notification: .screenChanged, argument: nil)
                                 }
                             }
-                            .transition(artifactTransition(reader.item, compact: compactArtifact,
+                            .transition(artifactTransition(reader, compact: compactArtifact,
                                 size: .init(width: artifactFills ? geo.size.width : paneWidth, height: geo.size.height)))
                             #else
                             .transition(.move(edge: .trailing))
@@ -2130,7 +2138,10 @@ struct OCWorkbench: View {
                         swipingArtifact = false
                     }
                 }
-                .environment(\.ocArtifactGrowFrames, artifactFrames)
+                .onChange(of: geo.size) { _, _ in
+                    presentation.artifact?.growFrom = nil
+                }
+                .environment(\.ocArtifactGrowFrames, presentation.artifactFrames)
                 #endif
                 .onChange(of: room, initial: true) { _, room in
                     windowRoom = room
@@ -2336,13 +2347,12 @@ struct OCWorkbench: View {
 
     /// Only the panel beside the chat is remembered as hidden, not the page in its place.
     #if os(iOS)
-    private func artifactTransition(_ item: OCOpened, compact: Bool, size: CGSize) -> OCGrowTransition {
+    private func artifactTransition(_ opening: OCArtifactWindowPresentation, compact: Bool, size: CGSize) -> OCGrowTransition {
         // Always use the same modifier on the mounted reader, even if a resize changes its destination.
         if reduceMotion { return .init(place: .stationary(in: size), extendsSlideIntoSafeArea: true) }
         // A back swipe follows the finger. A button can return to its visible card.
-        if compact, !swipingArtifact, case .artifact(let artifact) = item {
-            let card = artifactFrames.place(of: artifact.growSourceID)
-            if card.fades { return .init(place: card) }
+        if compact, !swipingArtifact, let card = opening.growFrom {
+            return .init(place: card)
         }
         // Wide panes and entries without a visible card keep their trailing slide.
         return .init(place: .edge(of: size), extendsSlideIntoSafeArea: true)

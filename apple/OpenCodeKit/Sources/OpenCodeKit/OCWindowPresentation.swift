@@ -4,6 +4,7 @@ import SwiftUI
 /// belong to the application; closing one window does not close another window's work.
 @MainActor @Observable
 final class OCWindowPresentation {
+    let artifactFrames = OCRowFrames()
     var artifact: OCArtifactWindowPresentation?
     /// The transcript under a reader or docked editor belongs to this window even if
     /// selecting a chat elsewhere changes the workspace's default selection.
@@ -51,6 +52,7 @@ final class OCArtifactWindowPresentation {
     var expanded: Bool {
         didSet { if expanded != oldValue { changed?() } }
     }
+    var growFrom: OCGrowTransition.Place?
     @ObservationIgnored var changed: (() -> Void)?
 
     init(item: OCOpened, originID: String?, expanded: Bool = false,

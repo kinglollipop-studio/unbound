@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import OpenCodeKit
@@ -266,6 +267,74 @@ struct OCWindowArtifactIsolationTests {
         #expect(reviewA.review.detail == "a" && reviewA.review.note(.comment("a")) == "Draft A")
         #expect(fixture.app.windowRoom(in: fixture.sceneA)?.sceneID == fixture.sceneA)
         #expect(fixture.app.windowRoom(in: fixture.sceneB)?.sceneID == fixture.sceneB)
+    }
+
+    @Test func openingSnapshotsOnlyItsOwnAddressedCompactCardFrame() throws {
+        let fixture = try TwoWindowFixture()
+        defer { fixture.finish() }
+        let compact = OCWindowRoom(hasSideRoom: false, hasPaneRoom: false, split: false)
+        fixture.app.updateWindowRoom(compact, for: fixture.sceneA)
+        fixture.app.updateWindowRoom(compact, for: fixture.sceneB)
+        let roomA = try #require(fixture.roomA)
+        let roomB = try #require(fixture.roomB)
+        let presentationA = try #require(fixture.app.windowPresentation(in: roomA))
+        let presentationB = try #require(fixture.app.windowPresentation(in: roomB))
+        let artifact: OCArtifactItem
+        switch fixture.item {
+        case .artifact(let item): artifact = item
+        default:
+            Issue.record("Expected an artifact in the isolation fixture")
+            return
+        }
+        let source = artifact.growSourceID
+
+        let pageA = CGRect(x: 0, y: 0, width: 390, height: 844)
+        let rowA = CGRect(x: 20, y: 120, width: 350, height: 76)
+        let ownerA = UUID()
+        presentationA.artifactFrames.rememberPage { pageA }
+        presentationA.artifactFrames.rememberRow(source, owner: ownerA, frame: { rowA }, setMonitor: { _ in })
+        let pageB = CGRect(x: 0, y: 0, width: 430, height: 932)
+        let firstRowB = CGRect(x: 24, y: 210, width: 380, height: 84)
+        let ownerB = UUID()
+        presentationB.artifactFrames.rememberPage { pageB }
+        presentationB.artifactFrames.rememberRow(source, owner: ownerB, frame: { firstRowB }, setMonitor: { _ in })
+
+        let first = try #require(fixture.workspace.thread)
+        fixture.app.open(fixture.item, publication: fixture.publication, room: roomA, from: first)
+        let readerA = try #require(presentationA.artifact)
+        let expectedA = try #require(OCGrowTransition.Place(row: rowA, page: pageA))
+        let expectedB1 = try #require(OCGrowTransition.Place(row: firstRowB, page: pageB))
+        #expect(readerA.growFrom == expectedA)
+        #expect(readerA.growFrom != expectedB1)
+
+        let secondRowB = CGRect(x: 24, y: 370, width: 380, height: 84)
+        presentationB.artifactFrames.rememberRow(source, owner: ownerB, frame: { secondRowB }, setMonitor: { _ in })
+        fixture.workspace.select(fixture.secondSession)
+        let second = try #require(fixture.workspace.thread)
+        fixture.app.open(fixture.item, publication: fixture.publication, room: roomB, from: second)
+        let readerB = try #require(presentationB.artifact)
+        let expectedB2 = try #require(OCGrowTransition.Place(row: secondRowB, page: pageB))
+        #expect(readerB.growFrom == expectedB2)
+        #expect(readerB.growFrom != expectedA && readerB.growFrom != expectedB1)
+        #expect(readerA.growFrom == expectedA)
+
+        fixture.app.closeArtifact(in: roomB)
+        presentationB.artifactFrames.forgetRow(source, owner: ownerB)
+        fixture.app.open(fixture.item, publication: fixture.publication, room: roomB, from: second)
+        #expect(try #require(presentationB.artifact).growFrom == nil)
+
+        fixture.app.closeArtifact(in: roomB)
+        let offscreen = CGRect(x: 24, y: pageB.maxY + 20, width: 380, height: 84)
+        presentationB.artifactFrames.rememberRow(source, owner: ownerB, frame: { offscreen }, setMonitor: { _ in })
+        fixture.app.open(fixture.item, publication: fixture.publication, room: roomB, from: second)
+        #expect(try #require(presentationB.artifact).growFrom == nil)
+
+        fixture.app.closeArtifact(in: roomB)
+        fixture.app.updateWindowRoom(OCWindowRoom(hasSideRoom: true, hasPaneRoom: true, split: true), for: fixture.sceneB)
+        let wideRoomB = try #require(fixture.roomB)
+        presentationB.artifactFrames.rememberRow(source, owner: ownerB, frame: { secondRowB }, setMonitor: { _ in })
+        fixture.app.open(fixture.item, publication: fixture.publication, room: wideRoomB, from: second)
+        #expect(try #require(presentationB.artifact).growFrom == nil)
     }
 }
 
