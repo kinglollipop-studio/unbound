@@ -298,9 +298,9 @@ struct OCInternalMessageGroupTests {
         #expect(item.notes.map(\.text) == ["I’ll send the copy to the layout desk."])
         #expect(item.first.parts.compactMap { item.first.words(in: $0) } == ["The layout desk has your sample."])
 
-        let quoted = try #require(transcriptItems(rows, keeping: [boundary], unreadAnchor: boundary).first { $0.id == boundary })
-        #expect(quoted.notes.isEmpty, "Being unread must not remove the normal protection for a quote target.")
-        #expect(quoted.first.words(in: mixed.parts[0]) == "I’ll send the copy to the layout desk.")
+        let kept = try #require(transcriptItems(rows, keeping: [boundary], unreadAnchor: boundary).first { $0.id == boundary })
+        #expect(kept.notes.isEmpty, "Being unread must not undo a content pin.")
+        #expect(kept.first.words(in: mixed.parts[0]) == "I’ll send the copy to the layout desk.")
     }
 
     @Test func closingProseAfterTheHandoffInTheSameStepStaysFull() throws {
@@ -788,7 +788,7 @@ struct OCInternalMessageGroupTests {
         #expect(OCFindInProject.bodyText(reply) == "I’ll check its receipt.\nI couldn't open the receipt.")
     }
 
-    @Test func aQuotedLiveNoteDoesNotLeaveAnEmptyKeptRow() throws {
+    @Test func aFoldedLiveNoteDoesNotLeaveAnEmptyRow() throws {
         let cause = try handoff("received", from: "ses_worker", text: "Check the sample.", at: 11)
         let tool: OCValue = ["type": "tool", "name": "read", "id": "read", "state": ["status": "running"]]
         let live = try row("live", "assistant", at: 12, ["content": [
@@ -796,7 +796,7 @@ struct OCInternalMessageGroupTests {
         ]])
         let part = live.parts[0].id
         let projection = OCInternalMessages.project(in: [cause, live], shown: [cause.id, live.id],
-                                                    keeping: [live.id], liveStep: live.id, quotedParts: [part])
+                                                    liveStep: live.id)
         #expect(projection.items.map(\.id) == [cause.id])
         #expect(projection.items.first?.notes.map(\.id) == [part])
     }

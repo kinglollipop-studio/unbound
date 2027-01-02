@@ -1236,7 +1236,9 @@ final class OCWorkspace {
         let previous = thread
         let previousOrigin = shownOrigin
         defer {
-            for chat in [previous, previousOrigin].compactMap({ $0 }) where chat !== thread && chat !== shownOrigin {
+            // A task's originating chat stays mounted in case it is shown beside it.
+            for chat in [previous, previousOrigin].compactMap({ $0 })
+                where chat !== thread && chat !== shownOrigin && chat !== taskVisit?.origin {
                 chat.dictation.discardQuietTake()
             }
             forgetShownDraft()
