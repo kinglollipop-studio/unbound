@@ -16,6 +16,7 @@ private enum SidebarSize {
 }
 
 struct OCChannelSidebar: View {
+    @Environment(\.ocWindowRoom) private var room
     let app: OpenCodeApplication
     @Bindable var workspace: OCWorkspace
     /// Without the bar under the conversation, the sidebar leads to Artifacts and Computer.
@@ -414,7 +415,7 @@ struct OCChannelSidebar: View {
 
     private func open(_ task: OCTaskRecord) {
         workspace.openTask(task, fromBoard: false)
-        app.uncoverChat()
+        app.uncoverChat(in: room)
         openedTask()
         if app.tab != .tasks { app.tab = .chat }
     }

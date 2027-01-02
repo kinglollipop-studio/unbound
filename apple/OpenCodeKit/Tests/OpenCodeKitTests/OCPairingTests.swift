@@ -3,6 +3,16 @@ import Testing
 @testable import OpenCodeKit
 
 @Suite struct PairingAndRequestTests {
+    @Test @MainActor func aFailedSwitchCanWakeAnAlertWithoutAnObservedLoadingFrame() async throws {
+        let server = OCServerSelection(loadToken: { _ in nil }, defaults: nil)
+        let target = try #require(URL(string: "https://fixture.invalid"))
+        let before = server.connectionEnds
+        #expect(!server.loading)
+        let connected = await server.connect(target)
+        #expect(!connected)
+        #expect(!server.loading)
+        #expect(server.connectionEnds == before + 1)
+    }
     @Test func appHandoffRequiresAnExactPairingLink() throws {
         let raw = "https://opencode.example:8443/auth/connect/once_1"
         let source = try OCPairing(link:raw)
