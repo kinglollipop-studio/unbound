@@ -16,12 +16,12 @@
     "title": "Unbound Coordinator",
     "summary": "Plan work, hand bigger jobs to tasks, check results and hear when something needs you.",
     "source": "Bundled with Unbound",
-    "version": "0.1.3",
-    "target": "@unbound/opencode-coordinator@0.1.3",
-    "pin": "0.1.3",
+    "version": "0.1.4",
+    "target": "@unbound/opencode-coordinator@0.1.4",
+    "pin": "0.1.4",
     "publisher": "Unbound",
     "notice": "Adds working instructions to every conversation on this server. Use only one coordinator plugin at a time.",
-    "bundleSHA256": "0c6070631d8039e4d8194763412c7b62f49478a268e46e648e916fc4f51aeb24"
+    "bundleSHA256": "cdba20c573607f1f474ac171ae961da75097994f32fe93d3cfe4f80630e71763"
   },
   {
     "id": "unbound.proactive",

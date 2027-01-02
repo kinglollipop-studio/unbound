@@ -28,7 +28,7 @@ engine_restarted=no
 # Starter add-ons bundled with the Mac app, in Mac order. Keep these rows and the
 # files in site/unbound/packages equal to the Apple resources.
 starter_packages=(
-    "unbound.coordinator 0.1.3 0c6070631d8039e4d8194763412c7b62f49478a268e46e648e916fc4f51aeb24 unbound-opencode-coordinator-0.1.3.tgz"
+    "unbound.coordinator 0.1.4 cdba20c573607f1f474ac171ae961da75097994f32fe93d3cfe4f80630e71763 unbound-opencode-coordinator-0.1.4.tgz"
     "unbound.artifacts 0.3.11 f5b88b0f07b4f17f82c651a35c51185934ccf45aaf9960541c31097d670f97ce unbound-opencode-artifacts-0.3.11.tgz"
     "unbound.fallback 0.2.22 73546e3987517ca1b1fea398fc14e7b6d6a70f6842eb70c8367b8b20a7a8dd17 unbound-opencode-fallback-0.2.22.tgz"
     "unbound.limits 0.2.7 4924794a1803c33007a88896f58f9b9991ca7c74caf40787ff27e0302afeba79 unbound-opencode-limits-0.2.7.tgz"

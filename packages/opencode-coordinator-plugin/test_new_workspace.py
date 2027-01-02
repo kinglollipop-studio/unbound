@@ -56,7 +56,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         system = system_text(body)
         call = None
         answer = "Ready."
-        if body.get("tools") and "DELEGATE" in text:
+        if body.get("tools") and "DELEGATE CUSTOM" in text:
+            call = ("subagent", {"agent": "fixture-worker", "description": "Work by kind", "prompt": "CUSTOM-WORKER-JOB"})
+        elif body.get("tools") and "DELEGATE" in text:
             call = ("subagent", {"agent": "general", "description": "Look around", "prompt": "WORKER-JOB"})
         elif body.get("tools") and "DELETE" in text:
             call = ("shell", {"command": "rm -rf keepsakes", "description": "Remove a folder"})
@@ -150,9 +152,13 @@ def main():
             "experimental": json.loads((RESOURCES / "new-workspace-experiments.json").read_text()),
             # Only the test needs a model.
             "model": "fixture/m",
+            "agents": {"fixture-worker": {"mode": "subagent", "model": "fixture/custom"}},
             "providers": {"fixture": {"name": "Fixture", "package": "aisdk:@ai-sdk/openai-compatible",
                           "settings": {"baseURL": f"http://127.0.0.1:{model.server_address[1]}/v1", "apiKey": "fixture"},
-                          "models": {"m": {"name": "Fixture", "capabilities": {"tools": True}}}}},
+                          "models": {
+                              "m": {"name": "Fixture", "capabilities": {"tools": True}},
+                              "custom": {"name": "Custom", "capabilities": {"tools": True}},
+                          }}},
         }
         (profile / "opencode.jsonc").write_text(json.dumps(settings, indent=2))
         (profile / "AGENTS.md").write_bytes((RESOURCES / "new-workspace-instructions.md").read_bytes())
@@ -223,8 +229,19 @@ def main():
                 system = system_text(call)
                 check(f"a {label} gets its own instructions once", system.count(heading) == 1 and other not in system)
                 check(f"a {label} gets the starting AGENTS.md once", system.count(instructions) == 1)
-                found = pack.PRIVATE.search(re.sub(re.escape(str(root)), "", system))
+                # Mask the fixture home before its parent so the suffix /home/
+                # does not look like a path from someone else's setup.
+                found = pack.PRIVATE.search(system.replace(str(home), "").replace(str(root), ""))
                 check(f"a {label} sees nothing about another owner's setup", not found, found and found.group())
+
+            coordinator = system_text(request_with("DELEGATE this"))
+            expected = ("Choose the kind of agent for the job and leave `model` empty. "
+                        "Name a model only when the owner asks for one for that job.")
+            check("the coordinator chooses a kind and leaves the model unset unless asked", expected in coordinator)
+            say("DELEGATE CUSTOM")
+            custom = wait(lambda: request_with("CUSTOM-WORKER-JOB"))
+            check("an owner-configured kind still reaches its own model without an explicit model in the call",
+                  custom and custom.get("model") == "custom", custom and custom.get("model"))
 
             keep = files / "keepsakes"
             keep.mkdir()
