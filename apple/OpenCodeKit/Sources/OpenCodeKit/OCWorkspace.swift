@@ -659,6 +659,8 @@ final class OCWorkspace {
     @ObservationIgnored private var needsActivity = false
     @ObservationIgnored private var activityRead: Task<Set<String>, Error>?
     @ObservationIgnored private var retainedThreads: [String: OCThread] = [:]
+    @ObservationIgnored private var savedOutboxRead: Task<Void, Never>?
+    @ObservationIgnored private var readSavedOutbox = false
     /// What recently open conversations last showed, newest last, so coming back doesn't start with an empty screen.
     @ObservationIgnored private var recent: [(id: String, messages: [OCMessage], children: [OCSession], deleted: OCMessageDeletionCopy?,
                                               place: OCReadingPlace?, end: String?)] = []
@@ -1525,6 +1527,7 @@ final class OCWorkspace {
                     select(row, readMetadata: true)
                 }
                 hasDirectorySnapshot = true
+                if !archived { findSavedOutbox(in: list, epoch: epoch) }
                 if firstDirectoryRead == .pending, !archived {
                     firstDirectoryRead = hasChats ? .chats : .empty
                 }
@@ -2039,6 +2042,8 @@ final class OCWorkspace {
 
     private func pauseReads() {
         connectionEpoch &+= 1
+        savedOutboxRead?.cancel()
+        savedOutboxRead = nil
         rootUnread.reset()
         catalogs.invalidateClaudeModels()
         catalogs.sidebarProjectIDs = []
@@ -2203,6 +2208,49 @@ final class OCWorkspace {
         var seen = Set([thread?.id].compactMap { $0 })
         let sending = retainedThreads.values.filter(\.needsOffscreenDeliveryReads)
         return ([shownOrigin].compactMap { $0 } + (voice?.threads ?? []) + sending).filter { seen.insert($0.id).inserted }
+    }
+
+    /// The sidebar opens just one chat on launch. Find the others with a saved
+    /// FIFO head using the same scoped filenames as the draft writer.
+    private func findSavedOutbox(in known: [OCSession], epoch: UInt64) {
+        guard !sceneInBackground, !readSavedOutbox, savedOutboxRead == nil else { return }
+        savedOutboxRead = Task { [weak self] in
+            guard let self else { return }
+            defer { if connectionEpoch == epoch { savedOutboxRead = nil } }
+            let scan = await OCDraftFile.savedOutboxFiles()
+            do {
+                try requireConnection(epoch)
+                var remaining = scan.files
+                @MainActor func retainWaiting(_ rows: [OCSession]) {
+                    var reads: Set<RefreshKind> = []
+                    for row in rows where row.archivedAt == nil {
+                        let name = OCDraftFile.path(profile: profile, id: row.id).lastPathComponent
+                        guard remaining.remove(name) != nil else { continue }
+                        let chat = retainedThreads[row.id] ?? retainThread(row)
+                        if chat.needsOffscreenDeliveryReads { reads.insert(chat === thread ? .thread : .others) }
+                        else { pruneThread(row.id) }
+                    }
+                    if !reads.isEmpty { changed(reads) }
+                }
+                retainWaiting(known)
+                // An older draft only has an opaque filename. Match those
+                // not found in the root list against the native task rows too.
+                var cursor: String?
+                var seen = Set<String>()
+                while !remaining.isEmpty {
+                    let page = try await client.list(cursor: cursor, limit: OCSessionClient.wholeList, archived: false,
+                                                     requireComplete: true)
+                    try requireConnection(epoch)
+                    retainWaiting(page.rows)
+                    guard let next = page.next else { break }
+                    guard seen.insert(next).inserted else { throw OCError("OpenCode repeated a page of conversations.") }
+                    cursor = next
+                }
+                readSavedOutbox = scan.complete
+            } catch {
+                // Don't consume the launch recovery if the read was cut off.
+            }
+        }
     }
 
     func reconcileOpenChildren() {
@@ -2772,6 +2820,7 @@ struct OCOutgoing: Codable, Equatable, Sendable {
         postMayHaveStarted ? String(localized: "Delivery not confirmed") : String(localized: "Not sent yet")
     }
     var isCommand: Bool { correction == nil && visitorFeedback == nil && text.hasPrefix("/") }
+    var resumesOnConnection: Bool { !isCommand && delivery != .queue && stopped != true && retryBlocked != true }
     /// The message as OpenCode stores it, with the quote it answers, the message it replaces and its long pastes.
     var sentText: String {
         visitorFeedback?.prompt ?? OCSentText.prompt(text, pastes: pastes ?? [], replyTo: replyTo, correction: correction)
@@ -3062,9 +3111,38 @@ struct OCDraftFile: Codable, Equatable, Sendable {
         selectedSkillHasDraft = selectedCommand.hasPrefix("/skills ") && draft.contains { !$0.isWhitespace } ? true : nil
     }
 
+    private static let folder = URL.applicationSupportDirectory.appending(path: "\(OCBuildProfile.current.storageDirectory)/Unsent")
+
     static func path(profile: String, id: String) -> URL {
         let digest = SHA256.hash(data: Data((profile + "\u{0}" + id).utf8)).map { String(format: "%02x", $0) }.joined()
-        return URL.applicationSupportDirectory.appending(path: "\(OCBuildProfile.current.storageDirectory)/Unsent").appending(component: digest + ".json")
+        return folder.appending(component: digest + ".json")
+    }
+
+    private struct SavedHead: Decodable { let pending: OCOutgoing? }
+
+    /// Read only the stored head, never the unrelated words in the composer.
+    static func savedOutboxFiles(in folder: URL = folder) async -> (files: Set<String>, complete: Bool) {
+        await Task.detached(priority: .utility) {
+            let paths: [URL]
+            do {
+                paths = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil,
+                                                                     options: .skipsHiddenFiles)
+            } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile { return ([], true) }
+            catch { return ([], false) }
+            var found = Set<String>()
+            var complete = true
+            for path in paths where path.pathExtension == "json" && path.deletingPathExtension().lastPathComponent.count == 64 {
+                do {
+                    let stored = try JSONDecoder().decode(SavedHead.self, from: Data(contentsOf: path))
+                    if stored.pending?.resumesOnConnection == true { found.insert(path.lastPathComponent) }
+                } catch is DecodingError {
+                    // An unreadable draft remains for the existing draft recovery in its chat.
+                } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
+                    // A receipt can remove the file between listing and reading it.
+                } catch { complete = false }
+            }
+            return (found, complete)
+        }.value
     }
 
     func store(at path: URL) throws {

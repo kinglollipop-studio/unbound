@@ -5527,6 +5527,60 @@ struct OCThreadTests {
         #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs } == [pending.id])
     }
 
+    @Test(arguments: [false, true], [false, true]) @MainActor
+    func aColdLaunchResumesTheSavedOutboxWithoutOpeningItsChat(_ alreadyAdmitted: Bool, _ child: Bool) async throws {
+        let fixture = try makeFixture()
+        defer { cleanup(fixture) }
+        let first = OCOutgoing(id: "msg_cold_head", text: "Oldest waiting message", files: [], postStarted: true)
+        let second = OCOutgoing(id: "msg_cold_follower", text: "Next waiting message", files: [])
+        try OCDraftFile(pending: first, queued: [second]).store(at: fixture.draftPath)
+        let selected = try OCSession(raw: ["id": "ses_selected", "title": "Already open",
+                                           "location": ["directory": "/fixture/project"]])
+        var other = fixture.session.raw
+        if child { other["parentID"] = .string(selected.id) }
+        let rootRows = child ? [selected.raw] : [selected.raw, other]
+        let allRows = [selected.raw, other]
+        let receipt = rawMessage(first.id, first.sentText)
+        OCThreadProtocol.wire.withLock {
+            $0.rootRows = rootRows
+            $0.children = allRows
+            if alreadyAdmitted { $0.messages = [receipt] }
+        }
+        let workspace = OCWorkspace(api: fixture.client.api, profile: fixture.profile,
+                                    snapshot: .init(home: nil, sessions: try rootRows.map(OCSession.init(raw:)),
+                                                    conversationID: selected.id, messages: [], children: []))
+        defer { workspace.deactivate() }
+        #expect(workspace.openThread(fixture.session.id) == nil)
+        await workspace.synchronize()
+        let expected = alreadyAdmitted ? [second.id] : [first.id, second.id]
+        try await waitForDeliveryFixture {
+            OCThreadProtocol.wire.withLock { $0.sentPromptIDs } == expected
+                && !FileManager.default.fileExists(atPath: fixture.draftPath.path)
+        }
+        #expect(workspace.activeID == selected.id)
+        #expect(workspace.openThread(fixture.session.id) == nil)
+    }
+
+    @Test func coldOutboxDiscoveryDoesNotPickUpManualOrUnsubmittedWork() async throws {
+        let folder = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let waiting = OCOutgoing(id: "msg_waiting", text: "Waiting", files: [])
+        let drafts = [
+            OCDraftFile(pending: waiting),
+            OCDraftFile(pending: .init(id: "msg_stopped", text: "Stopped", files: [], stopped: true)),
+            OCDraftFile(pending: .init(id: "msg_refused", text: "Refused", files: [], retryBlocked: true)),
+            OCDraftFile(pending: .init(id: "msg_held", text: "Held", files: [], delivery: .queue)),
+            OCDraftFile(pending: .init(id: "msg_command", text: "/compact", files: [])),
+            OCDraftFile(text: "Not submitted", queued: [waiting]),
+        ]
+        for (offset, draft) in drafts.enumerated() {
+            let name = String(repeating: String(offset), count: 64) + ".json"
+            try draft.store(at: folder.appending(component: name))
+        }
+        let result = await OCDraftFile.savedOutboxFiles(in: folder)
+        #expect(result.complete && result.files == [String(repeating: "0", count: 64) + ".json"])
+    }
+
     @Test @MainActor func anEarlierHealthyReadCannotSpendTheWakeForALaterWaitingMessage() async throws {
         let fixture = try makeFixture(retryDelays: [30])
         defer { cleanup(fixture) }
@@ -5945,6 +5999,7 @@ private final class OCThreadProtocol: URLProtocol {
         var commandFailure: CommandFailure?
         var acceptsCompaction = false, compactionReads = 0
         var directMessage: OCValue?
+        var rootRows: [OCValue]?
         var transcript: String?
         var sentPromptIDs: [String] = [], activeIDs: [String] = [], nextActivityIDs: [[String]] = []
         var children: [OCValue] = [], messages: [OCValue] = []
@@ -6290,9 +6345,13 @@ private final class OCThreadProtocol: URLProtocol {
             if closed { respond(url, status: 204) }
             else { respond(url, status: 409, payload: ["_tag": "FormAlreadySettledError"]) }
         case ("GET", "/api/session"):
+            let rootList = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains {
+                $0.name == "parentID" && $0.value == "null"
+            } == true
             let (body, hold) = Self.wire.withLock { wire -> (OCValue, Bool) in
                 defer { wire.holdNextChildren = false }
-                return (["data": .array(wire.children)], wire.holdNextChildren)
+                let rows = rootList ? wire.rootRows ?? wire.children : wire.children
+                return (["data": .array(rows)], wire.holdNextChildren)
             }
             if hold { Self.childrenGate.withLock { $0 = HeldHistory(source: self, url: url, body: body) }; return }
             respond(url, status: 200, payload: body)

@@ -788,6 +788,8 @@ final class OCThread: Identifiable {
             deliveryError = Self.stopped
         } else if composer.pending?.retryBlocked == true {
             deliveryError = "The request was refused. Check it before sending again."
+        } else if composer.pending?.resumesOnConnection == true {
+            deliveryError = Self.reconnecting
         }
     }
 
@@ -3157,8 +3159,7 @@ final class OCThread: Identifiable {
     }
 
     private func scheduleRetry() {
-        guard !deactivated, retryTask == nil, let item = composer.pending, !item.isCommand, item.delivery != .queue,
-              item.stopped != true, item.retryBlocked != true,
+        guard !deactivated, session.archivedAt == nil, retryTask == nil, let item = composer.pending, item.resumesOnConnection,
               deliveryError == nil || deliveryError == Self.reconnecting else { return }
         let retry = UUID()
         retryID = retry
@@ -3219,14 +3220,13 @@ final class OCThread: Identifiable {
     }
 
     var waitsForConnection: Bool {
-        guard let item = pendingDelivery, !item.isCommand, item.delivery != .queue,
-              item.stopped != true, item.retryBlocked != true else { return false }
+        guard session.archivedAt == nil, pendingDelivery?.resumesOnConnection == true else { return false }
         return deliveryError == Self.stillOffline || deliveryError == Self.reconnecting
     }
 
     private func canAutomaticallyRetry(_ item: OCOutgoing) -> Bool {
-        !deactivated && !retrying && composer.pending?.id == item.id &&
-            composer.pending?.stopped != true && composer.pending?.retryBlocked != true &&
+        !deactivated && session.archivedAt == nil && !retrying && composer.pending?.id == item.id &&
+            composer.pending?.resumesOnConnection == true &&
             (deliveryError == nil || deliveryError == Self.reconnecting)
     }
 
