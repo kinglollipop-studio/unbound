@@ -214,7 +214,7 @@ struct OCWatchOverlayHostedTests {
     }
 }
 
-private enum WatchKeyboardRoomChange: String, CaseIterable, Sendable {
+enum WatchKeyboardRoomChange: String, CaseIterable, Sendable {
     case folded, enlarged
 
     /// A width change stands for a fold or rotation; a height change stands
