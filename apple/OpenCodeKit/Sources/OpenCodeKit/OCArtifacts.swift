@@ -2,6 +2,8 @@ import Combine
 import SwiftUI
 
 struct OCArtifacts: View {
+    @Environment(\.ocWindowRoom) private var sceneRoom
+    private var room: OCWindowRoom { sceneRoom ?? app?.windowRoom() ?? .init() }
     let workspace: OCWorkspace
     var app: OpenCodeApplication? = nil
     let directory: String
@@ -202,7 +204,7 @@ struct OCArtifacts: View {
 
     private var libraryWatch: LoadedScope? {
         guard phase == .active, workspace.isOnline, activeSelection != nil, files == nil,
-              app?.coversChat != true else { return nil }
+              app?.coversChat(in: room) != true else { return nil }
         return LoadedScope(readKey)
     }
 

@@ -119,7 +119,9 @@ struct OCLearnGuidesFlow: View {
 
     private var busy: Bool { action.busy }
 
-    private var localSheetOpen: Bool { showsHelp || showsAsk || showsSample }
+    private var localSheetOpen: Bool {
+        showsHelp || showsAsk || showsSample || pendingHelp != nil || pendingAsk != nil || sampleConnectPending
+    }
 
     private var yields: Bool { app.learnGuideYields || yieldingForChat }
 

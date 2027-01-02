@@ -26,6 +26,17 @@ struct OCPushTapSwitchTests {
         #expect(route.route(tap: latest, destination: destination, current: destination) == .open)
     }
 
+    @Test func aFailedConnectionLetsTheNewTapRetryButAnOlderFailureCantClearIt() {
+        let first = "https://first.example", second = "https://second.example"
+        let original = UUID(), newer = UUID()
+        var route = OCPushTapSwitch()
+        #expect(route.route(tap: original, destination: second, current: first) == .connect(second))
+        #expect(route.failed(original))
+        #expect(route.route(tap: newer, destination: second, current: first) == .connect(second))
+        #expect(!route.failed(original))
+        #expect(route.route(tap: newer, destination: second, current: first) == .waiting)
+    }
+
     @Test func aNewTapCanChooseItsOwnServer() {
         let first = "https://first.example"
         let second = "https://second.example"
@@ -34,7 +45,9 @@ struct OCPushTapSwitchTests {
 
         #expect(route.route(tap: UUID(), destination: first, current: first) == .open)
         #expect(route.route(tap: UUID(), destination: nil, current: first) == .open)
-        #expect(route.route(tap: UUID(), destination: second, current: first) == .connect(second))
-        #expect(route.route(tap: UUID(), destination: last, current: first) == .connect(last))
+        let pending = UUID(), newer = UUID()
+        #expect(route.route(tap: pending, destination: second, current: first) == .connect(second))
+        #expect(route.route(tap: newer, destination: last, current: first) == .waiting)
+        #expect(route.route(tap: newer, destination: last, current: second) == .connect(last))
     }
 }

@@ -657,7 +657,7 @@ struct OCChatReturnTests {
         let item = OCArtifactItem(location: .init(directory: "/fixture", title: "Project"),
                                   file: .init(path: "Artifacts/Note.md", isDirectory: false))
         stage.app.workspace = stage.workspace
-        stage.app.hasSideRoom = !covered
+        stage.app.setFixtureRoom(side: !covered)
         stage.app.open(.artifact(item))
         let chat = stage.window.contentView
         if covered {

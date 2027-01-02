@@ -13,6 +13,7 @@ struct OCHomeWidgetLaunch {
 struct OCHomeWidgetNavigation: ViewModifier {
     let app: OpenCodeApplication
     @Binding var launch: OCHomeWidgetLaunch?
+    var room = OCWindowRoom()
     @Environment(\.scenePhase) private var phase
     private var widgets: OCHomeWidgets { .shared }
 
@@ -33,7 +34,7 @@ struct OCHomeWidgetNavigation: ViewModifier {
 
     func body(content: Content) -> some View {
         if OCCompanionFeatures.included {
-            routing(content.modifier(OCVoiceShortcutRoute(app: app)))
+            routing(content.modifier(OCVoiceShortcutRoute(app: app, room: room)))
         } else {
             content
         }
@@ -114,7 +115,7 @@ struct OCHomeWidgetNavigation: ViewModifier {
     private func makeRoom(in workspace: OCWorkspace) {
         workspace.typing = nil
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        app.hidePane()
+        app.hidePane(in: room)
         app.closeArtifact()
     }
 }
