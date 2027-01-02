@@ -9,7 +9,7 @@ Devices: Mac, iPhone, iPad.
 You need: Reachable compatible OpenCode server; provider account only if the service asks; about 2–5 minutes on an existing account. No fee is collected in the flow; each provider/connector/model bills on its own terms. The directory is a catalog of presets/guides, not preinstalled paid subscriptions or a guarantee that every third-party label is available.
 
 ## Steps
-- Tap the house → **Settings** → **Connections** → **Add a connection or skill** (the grid shortcut is another entry).
+- **Settings** → **Connections** → **Add a connection or skill**.
 - Search **Search connections, plugins & skills**; choose a service (or category **All** / **Models** / **Plugins** / **Skills** / **Design & media** / **Developer** / **Productivity** / **Search & research**), then **Connect**.
 - To add a custom remote MCP endpoint: + / **Add connection** → **Name**, **Address, starting with https://**, **Add**.
 - On a connected-app row or its more menu, choose **Sign in** when offered; follow the provider's browser flow, approve only the listed access, and return.
