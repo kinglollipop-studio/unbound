@@ -8,6 +8,9 @@ final class DriveVideoMacTests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-unbound.openCode.selected", "isolated-fixture", "-unbound.openCode.origins", "()", "-unbound.setupChecklist.profile", "finished"]
         app.launch()
+        app.activate()
+        let welcome = app.buttons["welcome.connect"].firstMatch
+        if welcome.waitForExistence(timeout: 5) { welcome.click() }
 
         let field = app.descendants(matching: .any)["server.link"].firstMatch
         if !field.waitForExistence(timeout: 30) {

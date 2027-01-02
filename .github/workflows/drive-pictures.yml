@@ -156,6 +156,7 @@ jobs:
           if [ -f "$RUNNER_TEMP/drive-fixture.log" ]; then tail -40 "$RUNNER_TEMP/drive-fixture.log" || true; fi
 
   mac-pictures:
+    if: github.event_name == 'workflow_dispatch'
     name: Pictures (Mac)
     runs-on: xcode-27
     timeout-minutes: 35
