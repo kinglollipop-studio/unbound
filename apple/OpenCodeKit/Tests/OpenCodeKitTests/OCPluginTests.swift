@@ -269,7 +269,6 @@ struct OCPluginTests {
         }
     }
 
-    @MainActor
     @Test func updateAvailableShowsOnlyAPlainNewLineWhenOneIsKnown() throws {
         let figma = try catalogPlugin("opencode.figma")
         let note = try #require(figma.whatsNew)

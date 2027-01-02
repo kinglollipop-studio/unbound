@@ -602,7 +602,7 @@ struct OCPluginDetail: View {
             : String(localized: "Requirements")
     }
 
-    static func updateNote(for item: OCPlugin, status: OCPlugin.Status?, canUpdate: Bool) -> String? {
+    nonisolated static func updateNote(for item: OCPlugin, status: OCPlugin.Status?, canUpdate: Bool) -> String? {
         guard canUpdate, status == .updateAvailable,
               let note = item.whatsNew?.trimmingCharacters(in: .whitespacesAndNewlines),
               !note.isEmpty, !note.contains(where: { $0.isNewline }) else { return nil }
