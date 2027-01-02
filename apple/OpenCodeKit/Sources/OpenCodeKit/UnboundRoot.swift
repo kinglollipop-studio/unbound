@@ -1852,6 +1852,32 @@ private struct OCColumnDock: View {
     }
 }
 
+private struct OCWorkbenchProposalNotice: ViewModifier {
+    let proposals: OCProposalController
+    @Environment(\.duetPalette) private var palette
+
+    func body(content: Content) -> some View {
+        content
+            .overlayPreferenceValue(OCInlineRequestIDs.self, alignment: .top) { requests in
+                if requests.isEmpty, let notice = proposals.notice {
+                    Label(notice, systemImage: "checkmark.circle")
+                        .foregroundStyle(palette.ink)
+                        .font(.subheadline.weight(.medium))
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .glassEffect(.regular, in: .capsule)
+                        .padding(.top, 68).padding(.horizontal)
+                        .allowsHitTesting(false)
+                        .accessibilityIdentifier("proposal.notice")
+                }
+            }
+            .task(id: proposals.notice) {
+                guard proposals.notice != nil else { return }
+                try? await Task.sleep(for: .seconds(4))
+                if !Task.isCancelled { proposals.clearNotice() }
+            }
+    }
+}
+
 struct OCWorkbench: View {
 
     let app: OpenCodeApplication
@@ -2212,23 +2238,7 @@ struct OCWorkbench: View {
             .onChange(of: workspace.proposals.selected?.id) { _, value in
                 if value != nil { editorFocused = false; drawer = false }
             }
-            .overlayPreferenceValue(OCInlineRequestIDs.self, alignment: .top) { requests in
-                if requests.isEmpty, let notice = workspace.proposals.notice {
-                    Label(notice, systemImage: "checkmark.circle")
-                        .foregroundStyle(palette.ink)
-                        .font(.subheadline.weight(.medium))
-                        .padding(.horizontal, 14).padding(.vertical, 10)
-                        .glassEffect(.regular, in: .capsule)
-                        .padding(.top, 68).padding(.horizontal)
-                        .allowsHitTesting(false)
-                        .accessibilityIdentifier("proposal.notice")
-                }
-            }
-            .task(id: workspace.proposals.notice) {
-                guard workspace.proposals.notice != nil else { return }
-                try? await Task.sleep(for: .seconds(4))
-                if !Task.isCancelled { workspace.proposals.clearNotice() }
-            }
+            .modifier(OCWorkbenchProposalNotice(proposals: workspace.proposals))
             .onChange(of:fitsSidebar) { _,_ in drawer = false }
             .onChange(of: app.sidebarRequests) { _, _ in toggleSidebar(wide: fitsSidebar, tucked: tuckedSidebar) }
             .onChange(of: app.widgetChatRequest, initial: true) { _, request in
