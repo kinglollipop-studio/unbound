@@ -310,7 +310,7 @@ final class DirectOpenCodeTests: XCTestCase {
             } else {
                 let folded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                     let frame = self.app.windows.firstMatch.frame
-                    return min(frame.width, frame.height) > 0 && max(frame.width, frame.height) < 669
+                    return (1..<500).contains(min(frame.width, frame.height)) && max(frame.width, frame.height) < 700
                 }, object: app)
                 let result = await XCTWaiter.fulfillment(of: [folded], timeout: 12)
                 XCTAssertEqual(result, .completed, "The simulator did not switch to its outer window.")
