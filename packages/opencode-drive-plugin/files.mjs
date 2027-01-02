@@ -98,7 +98,7 @@ export async function downloadHome(kind) {
 
 export async function stageInline() {
   const home = await downloadHome("inline")
-  await pruneInline(home)
+  await pruneInlineFolder(home)
   const folder = await fs.mkdtemp(path.join(home, `inline-${process.pid}-`))
   return { token: path.basename(folder), folder, file: path.join(folder, "file"),
     close: async () => { await fs.rm(folder, { recursive: true, force: true }).catch(() => {}) } }
