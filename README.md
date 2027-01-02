@@ -1,31 +1,41 @@
-# Unbound
+<p align="center"><img src="docs/images/unbound-icon.png" width="104" height="104" alt=""></p>
 
-Unbound is a Mac, iPhone and iPad app for running coding agents on your own computer with [OpenCode](https://opencode.ai/). Send one line from your phone: a lead agent splits the work among several others, asks you only what matters, and waits for your approval wherever you are.
+<h1 align="center">Unbound</h1>
 
-<!-- Picture: replace docs/images/unbound-mac.png to change it. Use the real app with an invented project. -->
+<p align="center">Run coding agents on your own computer,<br>and talk to them from your Mac, iPhone&nbsp;or&nbsp;iPad.</p>
+
+<p align="center">
+  <a href="https://github.com/kinglollipop-studio/unbound/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/download-for-mac-dark.png"><img src="docs/images/download-for-mac.png" width="236" height="52" alt="Download for Mac"></picture></a>
+</p>
+
+<p align="center"><sub>For Macs with Apple silicon and macOS 27 or later. Free&nbsp;and&nbsp;open&nbsp;source.</sub></p>
+
+<!-- Pictures: the real app with an invented project. Replace the files in docs/images to change them. -->
 ![Unbound on a Mac: a conversation in the middle, and on the right four tasks, one of them ready for review](docs/images/unbound-mac.png)
 
-*The real app, with an invented project.*
+Send one line about your project. A lead agent splits the work among several others, asks you only what matters, and waits for your approval wherever you are. The work itself runs in [OpenCode](https://opencode.ai/), on a computer you choose.
+
+![Unbound on three devices: an iPhone chat asks whether to fix only the crash or add tests too, an iPad shows a dark mode sketch of a shop, and an Apple Watch asks to approve a git push](docs/images/unbound-devices.webp)
+
+*The real app, with an invented project. The iPhone, iPad and Watch apps aren't a download yet; see [below](#iphone-and-ipad).*
 
 ## Start here
-
-OpenCode does the work on a computer you choose. Unbound is how you talk to it.
 
 ### Mac
 
 1. Download the ZIP from the [latest release](https://github.com/kinglollipop-studio/unbound/releases/latest) and unzip it. Move **Unbound for Mac** to your **Applications** folder before you open it, so it can update itself.
 2. Open it and send the message that is waiting there.
-3. Choose **Use this Mac**, then sign in to the AI you already use. Unbound brings OpenCode along, so you don't need a server.
+3. Choose **Use this Mac**, then sign in to the AI you already use, or use a local model. Unbound brings OpenCode along, so you don't need a server.
 
 It keeps itself up to date: signed updates install when you quit the app.
 
 ### iPhone and iPad
 
-TestFlight by invitation is coming. Until then, [build the app yourself](docs/build-the-app.md). Your phone also needs a computer that stays on, such as the server below; it can't use the Mac app as its server.
+TestFlight by invitation is coming. Until then, [build the app yourself](docs/build-the-app.md) for iOS or iPadOS 27 or later. Your phone also needs a computer that stays on, such as the server below; it can't use the Mac app as its server.
 
 ### Linux server
 
-Use an empty computer or rented server with Ubuntu 24.04 or Debian 13:
+Use an empty computer or rented server with Ubuntu 24.04 or Debian 13, and a free Tailscale account:
 
 ```sh
 git clone https://github.com/kinglollipop-studio/unbound && bash unbound/deploy/opencode/first-server/setup.sh
@@ -33,33 +43,13 @@ git clone https://github.com/kinglollipop-studio/unbound && bash unbound/deploy/
 
 It installs OpenCode and Tailscale, a private network between your own devices. It asks you to sign in to Tailscale, then shows a QR code to scan in Unbound. The [server guide](docs/first-server-setup.md) has every step.
 
-## What you need
+## Good to know
 
-| To | You need |
-| --- | --- |
-| Use the Mac download | An Apple silicon Mac with macOS 27 or later, and an AI account or a local model |
-| Work from your iPhone or iPad | iOS or iPadOS 27 or later, and a computer that stays on |
-| Run a server | Ubuntu 24.04 or Debian 13, and a free Tailscale account |
-| Build the app yourself | An Apple silicon Mac with Xcode 27 and XcodeGen, and a server to connect to |
+**Cost.** Unbound is free. You pay for your own AI: a plan such as ChatGPT or Claude, an API key, or nothing for a model on your own computer. [What can cost extra](docs/costs-and-limits.md#what-it-costs)
 
-## What it costs
+**Your data.** Chats, files and settings stay on the computer where OpenCode runs. Unbound has no account and no server of its own. The AI you choose receives what it needs to answer, and on a new setup OpenCode keeps notes for later chats, which you can [turn off](docs/data-and-connections.md#shared-home-memory). Anyone you pair with your server can use everything on it. [More about your data](docs/data-and-connections.md)
 
-Unbound is free and open source. You pay for your own AI: a plan such as ChatGPT or Claude, an API key, or nothing for a model on your own computer. A rented server and live voice calls (your own OpenAI API key) cost extra. Building for your own iPhone may need Apple's developer program, US $99 a year.
-
-## Where your data goes
-
-- Chats, files and settings stay on the computer where OpenCode runs. Unbound has no account and no server of its own.
-- The AI you choose receives what it needs to answer, including files the agents read.
-- On a new setup, **Shared home memory** is on: OpenCode keeps notes for later chats, and recent chat text can go to your AI to tidy them. You can [turn it off](docs/data-and-connections.md#shared-home-memory).
-- Anyone you pair with your server can use everything on it. Pair only your own devices.
-
-More in [Your data and connections](docs/data-and-connections.md).
-
-## What doesn't work yet
-
-- **Alerts when the app is closed:** only in an iPhone or iPad app you build yourself, with [your own small relay](docs/push-alerts.md). The Mac app shows what is waiting inside its window.
-- **App Store:** there is no App Store version, and no app for Windows, Linux or Android.
-- **Chrome on your Mac:** agents can't use the tabs in your own Chrome yet, neither in the first Mac download nor in an app you build.
+**Not there yet.** There is no App Store version and no app for Windows, Linux or Android. The Mac app doesn't send alerts while it's closed, and agents can't use the tabs in your own Chrome. [All limits](docs/costs-and-limits.md#what-doesnt-work-yet)
 
 ## Help
 
@@ -69,13 +59,9 @@ More in [Your data and connections](docs/data-and-connections.md).
 
 ## More to read
 
-- [Set up your own server](docs/first-server-setup.md), or [do it by hand](docs/first-server.md)
-- [Build the app](docs/build-the-app.md)
-- [Your data and connections](docs/data-and-connections.md): memory, updates, Recap, Coordinator
-- [Dictation on your server](docs/set-up-dictation.md)
-- [What is bundled, and icon credits](docs/bundled-software.md)
-- [How Unbound and OpenCode divide the work](docs/opencode-ownership.md)
-- [Contributing](CONTRIBUTING.md)
+- **Set up:** [your own server](docs/first-server-setup.md), or [the same by hand](docs/first-server.md); [dictation on your server](docs/set-up-dictation.md)
+- **Use:** [your data and connections](docs/data-and-connections.md), with memory, updates, Recap and Coordinator; [costs and limits](docs/costs-and-limits.md)
+- **Build:** [the app from source](docs/build-the-app.md); [how Unbound and OpenCode divide the work](docs/opencode-ownership.md); [what is bundled, and icon credits](docs/bundled-software.md); [contributing](CONTRIBUTING.md)
 
 ## License
 
