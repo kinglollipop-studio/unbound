@@ -50,7 +50,11 @@ final class DriveVideoMacTests: XCTestCase {
         let preview = app.descendants(matching: .any)["files.preview"].firstMatch
         XCTAssertTrue(preview.waitForExistence(timeout: 30), "The Drive video did not open inside Unbound.")
         let video = app.descendants(matching: .any)["files.video"].firstMatch
-        XCTAssertTrue(video.waitForExistence(timeout: 30), "The video player did not load.")
+        if !video.waitForExistence(timeout: 30) {
+            print(app.debugDescription)
+            XCTFail("The video player did not load.")
+            return
+        }
 
         let play = app.buttons.matching(NSPredicate(format: "label IN %@",
             ["Play", "Play Video", "Play Movie", "Play movie"])).firstMatch

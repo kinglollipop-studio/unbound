@@ -295,4 +295,5 @@ jobs:
           if [ -f "$RUNNER_TEMP/drive-video.pid" ]; then
             kill "$(cat "$RUNNER_TEMP/drive-video.pid")" 2>/dev/null || true
           fi
-          if [ -f "$RUNNER_TEMP/drive-video-fixture.log" ]; then tail -40 "$RUNNER_TEMP/drive-video-fixture.log" || true; fi
+                  if [ -f "$RUNNER_TEMP/drive-video-fixture.log" ]; then tail -40 "$RUNNER_TEMP/drive-video-fixture.log" || true; fi
+          if [ -f "$RUNNER_TEMP/drive-video-fixture/opencode.log" ]; then tail -100 "$RUNNER_TEMP/drive-video-fixture/opencode.log" || true; fi

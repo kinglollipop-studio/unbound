@@ -15,6 +15,7 @@ struct OCFileVideoPreview: View {
             if failed {
                 ContentUnavailableView("Couldn’t play this video", systemImage: "film",
                                        description: Text("Use File options to save or share the original."))
+                    .accessibilityIdentifier("files.video.failed")
             } else if let player, player.currentItem != nil {
                 OCVideoPlayerView(player: player, onFailure: playbackFailed) { playing = $0 }
                     .accessibilityElement(children: .contain)
@@ -22,6 +23,7 @@ struct OCFileVideoPreview: View {
                     .accessibilityValue(Text(playing ? "Playing" : "Paused"))
             } else {
                 ProgressView("Preparing video…")
+                    .accessibilityIdentifier("files.video.loading")
             }
         }
         .task(id: file.url) { await load() }
