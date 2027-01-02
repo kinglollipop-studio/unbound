@@ -120,18 +120,19 @@ struct OCVisitorReviewTests {
         let item = try #require(OCArtifactItem(published: ["id": "art_local", "entry": "index.html", "title": "Page"],
                                               workspace: nil))
         app.workspace = workspace
+        let presentation = try #require(app.windowPresentation(in: nil))
         app.open(.artifact(item))
-        let previous = try #require(app.visitorReviewSession)
+        let previous = try #require(presentation.artifact?.visitorReview)
         previous.showing = true
         previous.review.open("old", done: false)
         let client = OCVisitorCommentsAPI(api: workspace.api, scope: .init(artifactID: "art_local", directory: "/fixture"))
         await previous.inbox.refresh(client)
         #expect(previous.inbox.readRevision > 0)
         app.closeArtifact()
-        #expect(app.visitorReviewSession == nil)
+        #expect(presentation.artifact == nil)
 
         app.open(.artifact(item))
-        let reopened = try #require(app.visitorReviewSession)
+        let reopened = try #require(presentation.artifact?.visitorReview)
         #expect(!reopened.showing)
         #expect(reopened.review.detail == nil)
         #expect(reopened.inbox !== previous.inbox && reopened.namedInbox !== previous.namedInbox)
@@ -146,20 +147,22 @@ struct OCVisitorReviewTests {
         let item = try #require(OCArtifactItem(published: ["id": "art_local", "entry": "index.html", "title": "Page",
                                                          "sessionID": "ses_verified"], workspace: nil))
         app.workspace = workspace
-        app.open(.artifact(item))
-        let session = try #require(app.visitorReviewSession)
+        let scene = UUID()
+        app.updateWindowRoom(.init(hasSideRoom: true), for: scene)
+        app.open(.artifact(item), room: app.windowRoom(in: scene))
+        let session = try #require(app.windowPresentation(in: app.windowRoom(in: scene))?.artifact?.visitorReview)
         session.review.open("north", done: false)
         session.review.editNote("Keep my note", in: .comment("north"))
         session.review.toggle("north")
         session.showing = true
-        app.hasSideRoom = true
-        let next = try #require(app.visitorReviewSession)
+        app.updateWindowRoom(.init(hasSideRoom: false), for: scene)
+        let next = try #require(app.windowPresentation(in: app.windowRoom(in: scene))?.artifact?.visitorReview)
         #expect(next === session)
         #expect(next.inbox === session.inbox && next.namedInbox === session.namedInbox)
         #expect(next.showing && next.review.detail == "north" && next.review.selected == ["north"])
         #expect(next.review.note(.comment("north")) == "Keep my note")
-        app.hasSideRoom = false
-        let afterGap = try #require(app.visitorReviewSession)
+        app.updateWindowRoom(.init(hasSideRoom: true), for: scene)
+        let afterGap = try #require(app.windowPresentation(in: app.windowRoom(in: scene))?.artifact?.visitorReview)
         #expect(afterGap === session && afterGap.showing && afterGap.review.detail == "north")
         #expect(afterGap.review.selected == ["north"] && afterGap.review.note(.comment("north")) == "Keep my note")
     }

@@ -811,18 +811,38 @@ struct OCWorkspaceIncomingTests {
         try await eventually("both workbenches have reported room") {
             app.windowRoom(in: wide)?.hasPaneRoom == true && app.windowRoom(in: compact)?.hasPaneRoom == false
         }
-        app.present(.connections, in: original, room: app.windowRoom(in: wide))
-        try #require(app.paneThread === original)
+        let wideRoom = app.windowRoom(in: wide)
+        let compactRoom = app.windowRoom(in: compact)
+        app.present(.connections, in: original, room: wideRoom)
+        app.present(.connections, in: original, room: compactRoom)
+        try #require(app.paneThread(in: wideRoom) === original)
+        try #require(app.paneThread(in: compactRoom) === original)
+
+        let drawing = OCOpened.drawing(.init(source: "<svg viewBox='0 0 40 40'></svg>", runs: false))
+        if opensDrawing {
+            app.open(drawing, room: compactRoom)
+            #expect(app.windowPresentation(in: compactRoom)?.artifact?.item == drawing)
+            #expect(app.shownPane(in: compactRoom) == nil)
+            #expect(app.windowPresentation(in: wideRoom)?.pane == .connections && app.paneThread(in: wideRoom) === original)
+        }
 
         let next = try OCSession(raw: ["id": "ses_next", "title": "Next", "location": ["directory": "/fixture/next"]])
         workspace.select(next)
-        let drawing = OCOpened.drawing(.init(source: "<svg viewBox='0 0 40 40'></svg>", runs: false))
-        if opensDrawing { app.open(drawing) }
+        #expect(app.paneThread(in: wideRoom)?.id == original.id)
+        if !opensDrawing { #expect(app.paneThread(in: compactRoom)?.id == original.id) }
+        workspace.select(original.session)
+
+        app.chooseSession(next, in: workspace, openingSettings: false, keepsTasksOpen: false, split: true, room: wideRoom)
 
         try await eventually("the open pane follows the new chat without closing") {
-            app.pane == .connections && app.paneThread?.id == next.id
+            app.windowPresentation(in: wideRoom)?.pane == .connections && app.paneThread(in: wideRoom)?.id == next.id
         }
-        if opensDrawing { #expect(app.artifact == drawing && app.shownPane == nil) }
+        if opensDrawing {
+            #expect(app.windowPresentation(in: compactRoom)?.artifact?.item == drawing && app.shownPane(in: compactRoom) == nil)
+        } else {
+            #expect(app.windowPresentation(in: compactRoom)?.pane == .connections && app.paneThread(in: compactRoom)?.id == original.id)
+        }
+        #expect(app.windowPresentation(in: wideRoom)?.artifact == nil)
     }
 
     @Test func closingTheSecondWindowDoesNotInterruptTheFirstWindowsStream() async throws {
@@ -2259,22 +2279,23 @@ struct OCWorkspaceIncomingTests {
         let file = try #require(OCArtifactItem(link: "Artifacts/Plan.md", directory: "/fixture/home/Projects/alpha", title: "Alpha"))
         let item = presentedInAnotherChat ? file.shown(in: "ses_other") : file
         app.open(.artifact(item))
-        app.artifactExpanded = true
-        let reading = try #require(app.artifactReading)
+        let presentation = try #require(app.windowPresentation(in: nil))
+        presentation.artifact?.expanded = true
+        let reading = try #require(presentation.artifact?.reading)
         reading.select("Artifacts/Versions/Plan - 123456789a/Revision 1.md")
         reading.source = true
         reading.place.sourceScroll = 740
 
         workspace.suspend()
         await workspace.synchronize()
-        #expect(app.artifact == .artifact(item) && app.artifactExpanded)
+        #expect(presentation.artifact?.item == .artifact(item) && presentation.artifact?.expanded == true)
         workspace.suspend()
         FixtureProtocol.state.withLock { $0.offline = true }
         await workspace.synchronize()
-        #expect(!workspace.isOnline && app.artifact == .artifact(item))
+        #expect(!workspace.isOnline && presentation.artifact?.item == .artifact(item))
         FixtureProtocol.state.withLock { $0.offline = false }
         await workspace.synchronize()
-        #expect(workspace.isOnline && app.artifact == .artifact(item))
+        #expect(workspace.isOnline && presentation.artifact?.item == .artifact(item))
 
         // End the original workspace. Only the snapshot is available to the next process.
         app.stop()
@@ -2285,17 +2306,18 @@ struct OCWorkspaceIncomingTests {
         next.synchronizeWorkspace(api: newAPI, profile: profile, restoredScope: newAPI.scopeID, snapshot: saved)
         let reconnected = try #require(next.workspace)
         defer { reconnected.deactivate() }
-        #expect(reconnected.thread != nil && next.artifact == nil, "The saved chat must be available before the server answers.")
+        let reconnectedPresentation = next.windowPresentation(in: nil)
+        #expect(reconnected.thread != nil && reconnectedPresentation?.artifact == nil, "The saved chat must be available before the server answers.")
         #expect(reconnected.thread?.loaded == false)
 
         await reconnected.synchronize()
         await next.restoreArtifact(in: reconnected)
-        #expect(next.artifact == .artifact(item) && next.artifactExpanded && next.tab == tab)
-        if presentedInAnotherChat, case .artifact(let restored)? = next.artifact {
+        #expect(reconnectedPresentation?.artifact?.item == .artifact(item) && reconnectedPresentation?.artifact?.expanded == true && next.tab == tab)
+        if presentedInAnotherChat, case .artifact(let restored)? = reconnectedPresentation?.artifact?.item {
             #expect(try await reconnected.chat(of: restored, presentedIn: restored.presentingChat) == "ses_other")
         }
-        #expect(next.artifactReading?.saved == .init(path: "Artifacts/Versions/Plan - 123456789a/Revision 1.md",
-                                                     source: true, sourceScroll: 740))
+        #expect(reconnectedPresentation?.artifact?.reading?.saved == .init(path: "Artifacts/Versions/Plan - 123456789a/Revision 1.md",
+                                                                           source: true, sourceScroll: 740))
         next.closeArtifact()
         #expect(next.tab == tab)
         #expect(await OCLaunchSnapshot.load(profile: profile)?.artifact == nil)
@@ -2325,7 +2347,7 @@ struct OCWorkspaceIncomingTests {
         if scenario == "new destination" { app.cancelArtifactReturn() }
         await workspace.synchronize()
         await app.restoreArtifact(in: workspace)
-        #expect(app.artifact == nil && !app.artifactExpanded && app.tab == .chat)
+        #expect(app.windowPresentation(in: nil)?.artifact == nil && app.tab == .chat)
         #expect(workspace.activeID == "ses_1")
         #expect(workspace.artifactCheckpoint == nil)
     }
@@ -2355,7 +2377,7 @@ struct OCWorkspaceIncomingTests {
         #expect(workspace.activeID == other.id)
         await workspace.synchronize()
         await next.restoreArtifact(in: workspace)
-        #expect(next.artifact == .artifact(item) && next.tab == .tasks && next.taskPage == other.id)
+        #expect(next.windowPresentation(in: nil)?.artifact?.item == .artifact(item) && next.tab == .tasks && next.taskPage == other.id)
         next.closeArtifact()
         #expect(workspace.taskVisit?.item.id == other.id && workspace.taskVisit?.fromBoard == true)
         #expect(workspace.boardThread?.id == thread.id)

@@ -51,19 +51,27 @@ private func message(_ namespace: OCVisitorScope.Namespace?, push: String = "1",
     }
 
     func open(_ namespace: OCVisitorScope.Namespace = publicKind, push: String = "1",
-              patience: Duration = .seconds(8)) async throws -> Bool {
+              sceneID: UUID? = nil, patience: Duration = .seconds(8)) async throws -> Bool {
         let alert = try #require(OCVisitorAlert(message(namespace, push: push)))
-        return await app.openVisitorAlert(alert, in: workspace, patience: patience)
+        return await app.openVisitorAlert(alert, in: workspace, sceneID: sceneID, patience: patience)
     }
 
     /// Something the owner already has open when the tap arrives.
-    func showArtifact() {
+    func showArtifact(room: OCWindowRoom? = nil) {
         app.open(.artifact(OCArtifactItem(published: ["id": "art_other", "provider": "local", "visibility": "local",
-                                                      "entry": "index.html", "title": "Other"], workspace: nil)!))
+                                                      "entry": "index.html", "title": "Other"], workspace: nil)!), room: room)
     }
 
+    var presentation: OCWindowPresentation? { app.windowPresentation(in: nil) }
+    var artifactPresentation: OCArtifactWindowPresentation? { presentation?.artifact }
+    var artifactOpening: UUID? { artifactPresentation?.id }
+    var artifactReading: OCArtifactReading? { artifactPresentation?.reading }
+    var visitorFocus: OCVisitorFocus? { artifactPresentation?.visitorFocus }
+    var visitorScope: OCVisitorScope? { artifactPresentation?.visitorScope }
+    var visitorNotice: OCVisitorNotice? { presentation?.visitorNotice }
+
     var artifact: OCArtifactItem? {
-        if case .artifact(let item) = app.artifact { item } else { nil }
+        if case .artifact(let item)? = artifactPresentation?.item { item } else { nil }
     }
 
     /// Everything that could have written to the server.
@@ -94,21 +102,21 @@ func aTappedAlertOpensItsExactCommentInsideTheVerifiedMainChat(namespace: OCVisi
 
     #expect(tap.workspace.activeID == "ses_main" && tap.app.tab == .chat)
     #expect(tap.artifact?.source == .published("art_local"))
-    let first = try #require(tap.app.visitorFocus)
+    let first = try #require(tap.visitorFocus)
     #expect(first.scope == .init(artifactID: "art_local", directory: "/repos/app-worktree", namespace: namespace))
     #expect(first.comment?.id == "1" && first.comment?.text == "Can we move the date?")
-    #expect(tap.app.visitorNotice == nil)
+    #expect(tap.visitorNotice == nil)
 
     #expect(try await tap.open(namespace, push: "2"))
 
-    let second = try #require(tap.app.visitorFocus)
+    let second = try #require(tap.visitorFocus)
     #expect(second.comment?.id == "2" && second.comment?.text == "A second comment.")
     #expect(second.id != first.id && tap.artifact?.source == .published("art_local"))
     #expect(!tap.wroteDraft)
     #expect(tap.posts == Array(repeating: "/api/rpc/\(namespace.rawValue)/resolveVisitorAlert", count: 2))
 
     tap.app.closeArtifact()
-    #expect(tap.workspace.activeID == "ses_main" && tap.app.tab == .chat && tap.app.artifact == nil)
+    #expect(tap.workspace.activeID == "ses_main" && tap.app.tab == .chat && tap.artifactPresentation == nil)
 }
 
 @Test(arguments: [publicKind, namedKind]) @MainActor
@@ -117,38 +125,38 @@ func aVisitorAlertForTheOpenArtifactKeepsItsViewIdentityAndReader(namespace: OCV
     defer { tap.finish() }
 
     #expect(try await tap.open(namespace, push: "1"))
-    let opening = try #require(tap.app.artifactOpening)
-    let reading = try #require(tap.app.artifactReading)
+    let opening = try #require(tap.artifactOpening)
+    let reading = try #require(tap.artifactReading)
 
     #expect(try await tap.open(namespace, push: "2"))
 
     #expect(tap.workspace.activeID == "ses_main" && tap.app.tab == .chat)
-    #expect(tap.app.artifactOpening == opening)
-    #expect(tap.app.artifactReading === reading)
-    let focus = try #require(tap.app.visitorFocus)
+    #expect(tap.artifactOpening == opening)
+    #expect(tap.artifactReading === reading)
+    let focus = try #require(tap.visitorFocus)
     #expect(focus.comment?.id == "2" && focus.comment?.text == "A second comment.")
-    #expect(tap.app.visitorScope == focus.scope)
+    #expect(tap.visitorScope == focus.scope)
 
     let fromChat = try #require(tap.artifact).shown(in: "ses_main")
     tap.app.closeArtifact()
     tap.app.open(.artifact(fromChat))
-    let chatOpening = try #require(tap.app.artifactOpening)
-    let chatReading = try #require(tap.app.artifactReading)
+    let chatOpening = try #require(tap.artifactOpening)
+    let chatReading = try #require(tap.artifactReading)
     #expect(try await tap.open(namespace, push: "2"))
-    #expect(tap.app.artifactOpening == chatOpening)
-    #expect(tap.app.artifactReading === chatReading)
-    #expect(tap.app.visitorFocus?.comment?.id == "2")
+    #expect(tap.artifactOpening == chatOpening)
+    #expect(tap.artifactReading === chatReading)
+    #expect(tap.visitorFocus?.comment?.id == "2")
 
     tap.showArtifact()
-    let otherOpening = try #require(tap.app.artifactOpening)
-    let otherReading = try #require(tap.app.artifactReading)
+    let otherOpening = try #require(tap.artifactOpening)
+    let otherReading = try #require(tap.artifactReading)
     #expect(otherOpening != chatOpening && otherReading !== chatReading)
 
     #expect(try await tap.open(namespace, push: "1"))
-    #expect(tap.app.artifactOpening != otherOpening)
-    #expect(tap.app.artifactReading !== otherReading)
+    #expect(tap.artifactOpening != otherOpening)
+    #expect(tap.artifactReading !== otherReading)
     #expect(tap.artifact?.source == .published("art_local"))
-    #expect(tap.app.visitorFocus?.comment?.id == "1")
+    #expect(tap.visitorFocus?.comment?.id == "1")
 }
 
 // Only the server saying the artifact is gone counts as gone; anything else may work next time.
@@ -165,10 +173,10 @@ func anArtifactThatCannotOpenShowsTheRetainedCommentOverTheMainChat(mode: String
     #expect(ContinuousClock.now - start < .seconds(30))
 
     #expect(tap.workspace.activeID == "ses_main" && tap.app.tab == .chat)
-    #expect(tap.app.artifact == nil && tap.app.visitorFocus == nil)
-    #expect(tap.app.visitorNotice?.title == (mode.hasPrefix("missing-artifact")
+    #expect(tap.artifactPresentation == nil && tap.visitorFocus == nil)
+    #expect(tap.visitorNotice?.title == (mode.hasPrefix("missing-artifact")
         ? "This artifact is no longer available" : "This artifact couldn’t be loaded"))
-    #expect(tap.app.visitorNotice?.message == (mode.hasSuffix("no-comment") ? nil : "Dana: Can we move the date?"))
+    #expect(tap.visitorNotice?.message == (mode.hasSuffix("no-comment") ? nil : "Dana: Can we move the date?"))
     #expect(!tap.wroteDraft && tap.posts.count == 1)
 }
 
@@ -179,7 +187,7 @@ func anArtifactThatCannotOpenShowsTheRetainedCommentOverTheMainChat(mode: String
     #expect(try await tap.open())
 
     #expect(tap.workspace.activeID == "ses_main" && tap.artifact?.source == .published("art_local"))
-    let focus = try #require(tap.app.visitorFocus)
+    let focus = try #require(tap.visitorFocus)
     #expect(focus.comment == nil)
 }
 
@@ -190,7 +198,7 @@ func aVerifiedDeletedAlertOpensItsArtifactWithoutCommentFocusOrNotice(namespace:
 
     #expect(try await tap.open(namespace))
     #expect(tap.workspace.activeID == "ses_main" && tap.artifact?.source == .published("art_local"))
-    #expect(tap.app.visitorFocus == nil && tap.app.visitorNotice == nil && !tap.wroteDraft)
+    #expect(tap.visitorFocus == nil && tap.visitorNotice == nil && !tap.wroteDraft)
 }
 
 @Test(arguments: ["unverified", "wrong-push", "wrong-chat", "no-source", "unrelated-author", "old-server",
@@ -202,9 +210,9 @@ func aFailedLookupOpensTheAlertsOwnMainChatAndSaysSo(mode: String) async throws 
     #expect(try await tap.open())
 
     #expect(tap.workspace.activeID == "ses_main" && tap.app.tab == .chat)
-    #expect(tap.app.artifact == nil && tap.app.visitorFocus == nil && !tap.wroteDraft)
-    #expect(tap.app.visitorNotice?.title == "Couldn’t open this comment")
-    #expect(tap.app.visitorNotice?.message == "OpenCode couldn’t load it.")
+    #expect(tap.artifactPresentation == nil && tap.visitorFocus == nil && !tap.wroteDraft)
+    #expect(tap.visitorNotice?.title == "Couldn’t open this comment")
+    #expect(tap.visitorNotice?.message == "OpenCode couldn’t load it.")
 }
 
 @Test(arguments: ["archived-main", "child-destination", "missing-destination-chat",
@@ -216,23 +224,30 @@ func anAlertWhoseChatIsNotAnOpenMainChatOpensNothing(mode: String) async throws 
     #expect(try await tap.open())
 
     #expect(tap.workspace.activeID == "ses_cached")
-    #expect(tap.app.artifact == nil && tap.app.visitorFocus == nil && !tap.wroteDraft)
-    #expect(tap.app.visitorNotice?.title == "Couldn’t open this comment")
-    #expect(tap.app.visitorNotice?.message == "OpenCode couldn’t verify its main chat.")
+    #expect(tap.artifactPresentation == nil && tap.visitorFocus == nil && !tap.wroteDraft)
+    #expect(tap.visitorNotice?.title == "Couldn’t open this comment")
+    #expect(tap.visitorNotice?.message == "OpenCode couldn’t verify its main chat.")
 }
 
-// On a compact phone, the notice takes the reader back to chat.
+// With the reader inline, a native notice stays with the addressed window and does not close the compact reader.
 @Test(arguments: ["unverified", "archived-main", "missing-artifact"]) @MainActor
-func theMessageClosesTheCompactArtifact(mode: String) async throws {
+func theMessageKeepsTheCompactArtifactAndShowsItsNoticeThere(mode: String) async throws {
     let tap = try Tap(mode)
     defer { tap.finish() }
-    tap.showArtifact()
-    tap.app.artifactCoversPhone = true
+    let compact = UUID(), sibling = UUID()
+    tap.app.updateWindowRoom(.init(), for: compact)
+    tap.app.updateWindowRoom(.init(hasSideRoom: true), for: sibling)
+    let compactRoom = tap.app.windowRoom(in: compact)
+    let siblingRoom = tap.app.windowRoom(in: sibling)
+    tap.showArtifact(room: compactRoom)
+    let reader = try #require(tap.app.windowPresentation(in: compactRoom)?.artifact)
 
-    #expect(try await tap.open())
+    #expect(try await tap.open(sceneID: compact))
 
-    #expect(tap.app.artifact == nil && tap.app.visitorNotice != nil)
-    #expect(!tap.app.artifactCoversPhone)
+    #expect(tap.app.windowPresentation(in: compactRoom)?.artifact === reader)
+    #expect(tap.app.windowPresentation(in: compactRoom)?.visitorNotice != nil)
+    #expect(tap.app.windowPresentation(in: siblingRoom)?.visitorNotice == nil)
+    #expect(tap.app.windowPresentation(in: siblingRoom)?.artifact == nil)
 }
 
 @Test @MainActor func anArtifactBesideTheChatStaysWhenNothingElseOpens() async throws {
@@ -242,7 +257,7 @@ func theMessageClosesTheCompactArtifact(mode: String) async throws {
 
     #expect(try await tap.open())
 
-    #expect(tap.artifact?.source == .published("art_other") && tap.app.visitorNotice != nil)
+    #expect(tap.artifact?.source == .published("art_other") && tap.visitorNotice != nil)
 }
 
 // Workers get archived all the time; only the chat the alert opens has to be open.
@@ -253,7 +268,7 @@ func theMessageClosesTheCompactArtifact(mode: String) async throws {
     #expect(try await tap.open())
 
     #expect(tap.workspace.activeID == "ses_main" && tap.artifact?.source == .published("art_local"))
-    #expect(tap.app.visitorNotice == nil)
+    #expect(tap.visitorNotice == nil)
 }
 
 // A lookup that fails or takes too long still leaves the alert's own chat to open.
@@ -268,8 +283,8 @@ func anUnansweredLookupOpensTheAlertsOwnMainChat(mode: String) async throws {
 
     #expect(ContinuousClock.now - start < .seconds(30))
 
-    #expect(tap.workspace.activeID == "ses_main" && tap.app.tab == .chat && tap.app.artifact == nil)
-    #expect(tap.app.visitorNotice?.message == "OpenCode couldn’t load it.")
+    #expect(tap.workspace.activeID == "ses_main" && tap.app.tab == .chat && tap.artifactPresentation == nil)
+    #expect(tap.visitorNotice?.message == "OpenCode couldn’t load it.")
     #expect(tap.workspace.error == nil && !tap.wroteDraft)
 }
 
@@ -285,7 +300,7 @@ func anAlertStaysPendingWhenItsChatCannotBeReachedEither(mode: String) async thr
     #expect(ContinuousClock.now - start < .seconds(30))
 
     #expect(tap.workspace.activeID == "ses_cached" && tap.workspace.error != nil)
-    #expect(tap.app.visitorNotice == nil)
+    #expect(tap.visitorNotice == nil)
 }
 
 @Test @MainActor func aCancelledLookupKeepsTheAlertAndShowsNothing() async throws {
@@ -299,7 +314,7 @@ func anAlertStaysPendingWhenItsChatCannotBeReachedEither(mode: String) async thr
     opening.cancel()
 
     #expect(await !opening.value)
-    #expect(tap.workspace.activeID == "ses_cached" && tap.workspace.error == nil && tap.app.visitorNotice == nil)
+    #expect(tap.workspace.activeID == "ses_cached" && tap.workspace.error == nil && tap.visitorNotice == nil)
 }
 
 @Test @MainActor func anOfflineAlertStaysPendingForLater() async throws {
@@ -322,7 +337,7 @@ func anAlertStaysPendingWhenItsChatCannotBeReachedEither(mode: String) async thr
     AlertServer.release.signal()
 
     #expect(await opening.value)
-    #expect(tap.workspace.activeID == "ses_other" && tap.app.artifact == nil)
+    #expect(tap.workspace.activeID == "ses_other" && tap.artifactPresentation == nil)
 }
 
 @Test @MainActor func theAlertsCommentStaysListedUntilItsPageLoads() async throws {
@@ -355,9 +370,9 @@ func anAlertStaysPendingWhenItsChatCannotBeReachedEither(mode: String) async thr
     let tap = try Tap("verified")
     defer { tap.finish() }
     #expect(try await tap.open(push: "2"))
-    let item = try #require(tap.app.artifact)
+    let opening = try #require(tap.artifactPresentation)
     let size = CGSize(width: 1000, height: 700)
-    let host = NSHostingView(rootView: OCOpenedItem(app: tap.app, workspace: tap.workspace, item: item, beside: true)
+    let host = NSHostingView(rootView: OCOpenedItem(app: tap.app, workspace: tap.workspace, opening: opening, beside: true)
         .frame(width: size.width, height: size.height))
     let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: -6_000, y: 0), size: size),
                           styleMask: .borderless, backing: .buffered, defer: false)
@@ -386,7 +401,7 @@ func anAlertStaysPendingWhenItsChatCannotBeReachedEither(mode: String) async thr
 
     #expect(shows(host, "A second comment."))
     #expect(!shows(host, "Can we move the date?"))
-    #expect(tap.app.visitorFocus == nil)
+    #expect(tap.visitorFocus == nil)
 }
 #endif
 
@@ -458,9 +473,9 @@ private func alertViewShows(_ value: Any, _ target: String) -> Bool {
     let tap = try Tap("verified")
     defer { tap.finish() }
     #expect(try await tap.open(push: "1"))
-    let item = try #require(tap.app.artifact)
+    let opening = try #require(tap.artifactPresentation)
     let size = CGSize(width: 1000, height: 700)
-    let host = NSHostingView(rootView: OCOpenedItem(app: tap.app, workspace: tap.workspace, item: item, beside: true)
+    let host = NSHostingView(rootView: OCOpenedItem(app: tap.app, workspace: tap.workspace, opening: opening, beside: true)
         .frame(width: size.width, height: size.height))
     let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: -6_000, y: 0), size: size),
                           styleMask: .borderless, backing: .buffered, defer: false)
@@ -482,9 +497,9 @@ private struct AlertArtifactHost: View {
     let workspace: OCWorkspace
 
     var body: some View {
-        if let item = app.artifact {
-            OCOpenedItem(app: app, workspace: workspace, item: item, beside: true)
-                .id(item.id)
+        if let opening = app.windowPresentation(in: nil)?.artifact {
+            OCOpenedItem(app: app, workspace: workspace, opening: opening, beside: true)
+                .id(opening.id)
         }
     }
 }
@@ -493,8 +508,8 @@ private struct AlertArtifactHost: View {
     let tap = try Tap("verified")
     defer { tap.finish() }
     #expect(try await tap.open(push: "1"))
-    let opening = try #require(tap.app.artifactOpening)
-    let reading = try #require(tap.app.artifactReading)
+    let opening = try #require(tap.artifactOpening)
+    let reading = try #require(tap.artifactReading)
     let artifact = try #require(tap.artifact)
     let dictationKey = OCVisitorReview.DictationKey(profile: tap.workspace.profile, artifact: artifact.pinID)
     let review = OCVisitorReview()
@@ -512,7 +527,7 @@ private struct AlertArtifactHost: View {
     defer { window.close() }
 
     let firstDeadline = ContinuousClock.now + .seconds(10)
-    while (!alertViewShows(host, "Can we move the date?") || review.detail == nil || tap.app.visitorFocus != nil),
+    while (!alertViewShows(host, "Can we move the date?") || review.detail == nil || tap.visitorFocus != nil),
           ContinuousClock.now < firstDeadline {
         try await Task.sleep(for: .milliseconds(20))
     }
@@ -529,28 +544,28 @@ private struct AlertArtifactHost: View {
     #expect(alertViewShows(host, "Keep this draft"))
 
     #expect(try await tap.open(push: "2"))
-    #expect(tap.app.artifactOpening == opening)
-    #expect(tap.app.artifactReading === reading)
+    #expect(tap.artifactOpening == opening)
+    #expect(tap.artifactReading === reading)
     let secondDeadline = ContinuousClock.now + .seconds(10)
-    while (!alertViewShows(host, "A second comment.") || tap.app.visitorFocus != nil),
+    while (!alertViewShows(host, "A second comment.") || tap.visitorFocus != nil),
           ContinuousClock.now < secondDeadline {
         try await Task.sleep(for: .milliseconds(20))
     }
     #expect(alertViewShows(host, "A second comment."))
-    #expect(tap.app.visitorFocus == nil)
+    #expect(tap.visitorFocus == nil)
     #expect(review.detail != firstComment)
     #expect(review.notes[firstComment] == "Keep this draft")
 
     #expect(try await tap.open(push: "1"))
-    #expect(tap.app.artifactOpening == opening)
-    #expect(tap.app.artifactReading === reading)
+    #expect(tap.artifactOpening == opening)
+    #expect(tap.artifactReading === reading)
     let restoredDeadline = ContinuousClock.now + .seconds(10)
-    while (!alertViewShows(host, "Can we move the date?") || tap.app.visitorFocus != nil),
+    while (!alertViewShows(host, "Can we move the date?") || tap.visitorFocus != nil),
           ContinuousClock.now < restoredDeadline {
         try await Task.sleep(for: .milliseconds(20))
     }
     #expect(alertViewShows(host, "Can we move the date?"))
-    #expect(tap.app.visitorFocus == nil)
+    #expect(tap.visitorFocus == nil)
     #expect(review.detail == firstComment)
     let keptDraftDeadline = ContinuousClock.now + .seconds(2)
     while !alertViewShows(host, "Keep this draft"), ContinuousClock.now < keptDraftDeadline {
