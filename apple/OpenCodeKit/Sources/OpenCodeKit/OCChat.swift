@@ -2236,8 +2236,9 @@ struct OCChat: View {
                             }
                         }
                         ForEach(artifacts[anchor.id] ?? []) { artifact in
-                            OCArtifactCard(artifact: artifact, workspace: workspace, isVisible: isVisible) {
-                                let item = $0.shown(in: thread.id).delivered(in: thread.id, by: anchor.id)
+                            let delivery = OCArtifactItem.Delivery(session: thread.id, message: anchor.id)
+                            OCArtifactCard(artifact: artifact, workspace: workspace, delivery: delivery, isVisible: isVisible) {
+                                let item = $0.shown(in: thread.id).delivered(in: delivery.session, by: delivery.message)
                                 if workspace.showsArtifactDelivery(item.delivery) { open(.artifact(item)) }
                             }
                             .ocReadingRow([anchor.id + " " + artifact.id], in: layout.rows)

@@ -73,7 +73,7 @@ struct OCArtifactReturn: Codable, Equatable, Sendable {
     var delivery: OCArtifactItem.Delivery?
 }
 
-/// Shared by the side panel and the compact cover. Scrolling changes only this in-memory place.
+/// The reader’s place, also checkpointed for reopening the app.
 @MainActor final class OCArtifactReading {
     var path: String?
     var source: Bool

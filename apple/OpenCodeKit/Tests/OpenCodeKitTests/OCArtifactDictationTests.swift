@@ -113,6 +113,28 @@ struct OCArtifactDictationTests {
         #expect(comments.text == "A different note")
     }
 
+    @Test func reattachingTheVisitorEditorDoesNotCancelItsQueuedSend() async throws {
+        let review = OCVisitorReview()
+        review.open("first", done: false)
+        let recorder = StubDictationRecorder()
+        let dictation = OCArtifactDraftDictation(recording: OCDictation(control: .init(recorder: recorder)))
+        start(dictation, to: review.dictationDestination(.comment("first"), dictation: dictation))
+        await dictation.recording.control.operation?.value
+
+        let session = OCVisitorReviewSession(review: review)
+        let key = OCVisitorReview.DictationKey(profile: "visitor-" + UUID().uuidString, artifact: "art_fixture")
+        defer { OCUnsent.keep(nil as OCVisitorReview?, for: key) }
+        let old = UUID()
+        session.attach(old)
+        var sends = 0
+        let pending = try #require(dictation.commit.afterDictation(.send, using: dictation.recording) { sends += 1 })
+        session.detach(old, key: key)
+        session.attach(UUID())
+        try complete(recorder)
+        await pending.value
+        #expect(sends == 1)
+    }
+
     @Test func visitorNotesKeepLateWordsWithTheOriginalComment() async throws {
         let review = OCVisitorReview()
         review.open("first", done: false)
@@ -133,6 +155,31 @@ struct OCArtifactDictationTests {
         #expect(!review.blocksGroupSend("first"))
         #expect(review.notes["first"] == "Please brighten the picture")
         #expect(review.notes["second"] == "Different note")
+    }
+
+    @Test func pressingSendAgainAfterLeavingWhileDictationFinishesSendsOnce() async throws {
+        let recorder = StubDictationRecorder()
+        let dictation = OCArtifactDraftDictation(recording: OCDictation(control: .init(recorder: recorder)))
+        let review = OCVisitorReview()
+        review.open("first", done: false)
+        review.notes["first"] = "Please"
+        start(dictation, to: review.dictationDestination(.comment("first"), dictation: dictation))
+        await dictation.recording.control.operation?.value
+
+        var firstSends = 0, secondSends = 0
+        let first = try #require(dictation.commit.afterDictation(.send, using: dictation.recording) { firstSends += 1 })
+        dictation.leave(cancellingCommit: true)
+        review.open("second", done: false)
+        review.open("first", done: false)
+        let second = try #require(dictation.commit.afterDictation(.send, using: dictation.recording) { secondSends += 1 })
+
+        try complete(recorder)
+        await second.value
+        await dictation.recording.settled()
+        #expect(firstSends == 0)
+        #expect(secondSends == 1)
+        #expect(review.notes["first"] == "Please brighten the picture")
+        _ = first
     }
 
     @Test func visitorSelectionDoesNotCarryDictatedWordsIntoADifferentGroup() async throws {

@@ -1,22 +1,28 @@
 #!/usr/bin/env python3
-"""Run the manual Duo question choice check against an isolated stock OpenCode server."""
+"""Exercise Duo app flows against an isolated stock OpenCode server."""
 
 import argparse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import plistlib
 import runpy
+import signal
 import subprocess
+import sys
 import threading
+import time
 from urllib.parse import urlencode
 
 ROOT = Path(__file__).resolve().parents[2]
 OFFLINE = runpy.run_path(str(ROOT / "scripts/test_opencode_offline.py"))
 STOCK = runpy.run_path(str(ROOT / "packages/opencode-artifacts-plugin/test_stock_opencode_2_6_7.py"))
 ARTIFACTS = "/api/experimental/artifacts"
-TEST = "testOnePreviewDoesNotReplaceTheChoices"
+QUESTION_TEST = "testOnePreviewDoesNotReplaceTheChoices"
+FOLD_TEST = "testOpenArtifactKeepsItsDraftAndPageThroughBothHingeMoves"
+COMPACT_TEST = "testFoldedArtifactOpensFromCardAndSwipesBack"
 
 
 class Fixture:
@@ -93,7 +99,205 @@ def seed_question(fixture):
     }, f"{path}/{form['id']}"
 
 
-def test_manifest(source, environment):
+def seed_fold(fixture, dark=False):
+    project = fixture.session("Artifact fold fixture", project=True, order=1)
+    style = "<style>:root { color-scheme: dark; background: #171819; color: #f5f5f5 }</style>" if dark else ""
+    motion = """
+        <p id="motion" role="status"></p>
+        <script>
+        const preference = matchMedia("(prefers-reduced-motion: reduce)");
+        function showMotionPreference() {
+            document.getElementById("motion").textContent = preference.matches
+              ? "Reduce Motion on" : "Reduce Motion off";
+        }
+        preference.addEventListener("change", showMotionPreference);
+        showMotionPreference();
+        </script>
+    """ if dark else ""
+    artifact = fixture.artifact(project, "Page with saved edits", style + motion + """
+        <h1>A page with saved edits</h1>
+        <button id="save">Save a page edit</button>
+        <p>A paragraph for a comment.</p>
+        <p id="ready" role="status"></p>
+        <p id="saved" role="status"></p>
+        <p id="live" role="status"></p>
+        <script>
+        const bridge = window.webkit?.messageHandlers?.unboundAnswers;
+        const load = () => bridge.postMessage({stateAction: "load"});
+        const saved = document.getElementById("saved");
+        const live = document.getElementById("live");
+        if (bridge) load().then(json => {
+          document.getElementById("ready").textContent = "Page storage ready";
+          if (JSON.parse(json)?.edit === "draft page edit") {
+            saved.textContent = "Saved page edit restored";
+          }
+        });
+        document.getElementById("save").onclick = async () => {
+          await bridge.postMessage({stateAction: "save", json: JSON.stringify({edit: "draft page edit"})});
+          if (JSON.parse(await load())?.edit === "draft page edit") {
+            saved.textContent = "Saved edit verified";
+            live.textContent = "Original page still running";
+          }
+        };
+        </script>
+    """)
+    return {"OC_TEST_FOLD_PROJECT": project, "OC_TEST_FOLD_ARTIFACT": artifact}
+
+
+class SimulatorRecorder:
+    """Records the Duo outer display and finalizes the movie with SIGINT."""
+
+    def __init__(self, device, path):
+        self.device = device
+        self.path = Path(path)
+        self.log_path = self.path.with_name(self.path.name + ".log")
+        self.process = None
+        self.log = None
+
+    def start(self):
+        if self.process is not None and self.process.poll() is None:
+            return
+        self.stop()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.unlink(missing_ok=True)
+        self.log_path.unlink(missing_ok=True)
+        # The folded Duo's outer display is primary (LCD); the default capture
+        # is the dark inner panel (LCD-1).
+        command = ["xcrun", "simctl", "io", self.device, "recordVideo",
+                   "--codec=h264", "--display=primary", "--mask=ignored", "--force", str(self.path)]
+        log = self.log_path.open("w", encoding="utf-8")
+        try:
+            self.process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                            start_new_session=True)
+        except OSError:
+            log.close()
+            raise
+        self.log = log
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            text = self.log_path.read_text(errors="replace")
+            status = self.process.poll()
+            if status is not None:
+                self.log.close()
+                self.log = None
+                self.process = None
+                if status != 0 or not self.path.exists() or self.path.stat().st_size == 0:
+                    raise RuntimeError(f"simctl recordVideo exited {status}: {text.strip()[-300:]}")
+                return
+            if "Recording started" in text:
+                return
+            time.sleep(0.1)
+        # The outer display can stay dark until the Duo folds; let recording run.
+
+    def stop(self):
+        process, log = self.process, self.log
+        self.process = None
+        self.log = None
+        if process is None:
+            return
+        forced = False
+        try:
+            if process.poll() is None:
+                try:
+                    os.killpg(os.getpgid(process.pid), signal.SIGINT)
+                except ProcessLookupError:
+                    pass
+                try:
+                    process.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    forced = True
+                    try:
+                        os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.wait(timeout=5)
+        finally:
+            if log is not None:
+                log.close()
+        text = self.log_path.read_text(errors="replace") if self.log_path.exists() else ""
+        status = process.returncode
+        if forced or status not in (0, -signal.SIGINT, 128 + signal.SIGINT):
+            raise RuntimeError(f"simctl recordVideo exited {status}: {text.strip()[-300:]}")
+        if not self.path.exists() or self.path.stat().st_size == 0:
+            raise RuntimeError(f"simctl recordVideo wrote no movie: {text.strip()[-300:]}")
+        print(f"Recorded {self.path} ({self.path.stat().st_size} bytes).", flush=True)
+
+
+@contextmanager
+def hinge_control(helper, device, fixture, issued, record_path=None):
+    recorder = SimulatorRecorder(device, record_path) if record_path is not None else None
+    lock = threading.Lock()
+
+    class HingeHandler(BaseHTTPRequestHandler):
+        def log_message(self, _format, *_args):
+            pass
+
+        def failure(self, error):
+            print(f"Hinge control {self.path}: {error}", file=sys.stderr, flush=True)
+            self.send_error(500, " ".join(str(error).split())[:200])
+
+        def do_POST(self):
+            if self.path != "/pair":
+                self.send_error(404)
+                return
+            try:
+                invite = fixture.request("POST", "/api/pair")["code"]
+                issued.append(invite)
+                url = f"http://127.0.0.1:{fixture.port}/auth/connect/{invite}".encode()
+            except Exception:
+                self.send_error(500)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(url)))
+            self.end_headers()
+            self.wfile.write(url)
+
+        def do_GET(self):
+            if self.path in ("/record-start", "/record-stop"):
+                with lock:
+                    if recorder is not None:
+                        try:
+                            if self.path == "/record-start":
+                                recorder.start()
+                            else:
+                                recorder.stop()
+                        except Exception as error:
+                            self.failure(error)
+                            return
+                self.send_response(200)
+                self.end_headers()
+                return
+            angles = {"/fold": ("0", "180"), "/unfold": ("180", "0")}.get(self.path)
+            if angles is None:
+                self.send_error(404)
+                return
+            try:
+                subprocess.run(["xcrun", "simctl", "spawn", device, str(helper), *angles, "0.6"],
+                               check=True, timeout=15)
+            except (subprocess.SubprocessError, OSError):
+                self.send_error(500)
+                return
+            self.send_response(200)
+            self.end_headers()
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), HingeHandler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            thread.join()
+            with lock:
+                if recorder is not None:
+                    try:
+                        recorder.stop()
+                    except Exception as error:
+                        print(f"Recording cleanup failed: {error}", file=sys.stderr, flush=True)
+
+
+def test_manifest(source, environment, test):
     payload = plistlib.loads(source.read_bytes())
     if "TestConfigurations" in payload:
         targets = [target for config in payload["TestConfigurations"] for target in config["TestTargets"]]
@@ -103,19 +307,19 @@ def test_manifest(source, environment):
         raise RuntimeError("Expected only the Unbound UI test target.")
     targets[0].setdefault("EnvironmentVariables", {}).update(environment)
     # __TESTROOT__ must still resolve beside the build products.
-    target = source.with_name("question-choice.xctestrun")
+    target = source.with_name(test + ".xctestrun")
     fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "wb") as handle:
         plistlib.dump(payload, handle)
     return target
 
 
-def run_test(manifest, device, workspace, environment, invite):
-    manifest = test_manifest(manifest, environment)
+def run_test(manifest, device, workspace, environment, invite, test, *, issued=()):
+    manifest = test_manifest(manifest, environment, test)
     result = workspace / "ui.xcresult"
     command = ["xcrun", "xcodebuild", "test-without-building", "-xctestrun", str(manifest),
                "-destination", f"platform=iOS Simulator,id={device}", "-parallel-testing-enabled", "NO",
-               f"-only-testing:UnboundUITests/DirectOpenCodeTests/{TEST}", "-resultBundlePath", str(result)]
+               f"-only-testing:UnboundUITests/DirectOpenCodeTests/{test}", "-resultBundlePath", str(result)]
     log = workspace / "ui.log"
     timed_out = False
     with log.open("w", encoding="utf-8") as output:
@@ -129,16 +333,20 @@ def run_test(manifest, device, workspace, environment, invite):
             OFFLINE["stop_child"](child)
     # Only diagnostics useful for these tests, never the raw XCTest log or fixture outputs.
     for line in log.read_text(errors="replace").splitlines():
-        if any(marker in line for marker in ("Unfolded Duo window:", "XCTAssert", "error:", "Test Case ",
+        if any(marker in line for marker in ("Folded Duo window:", "Unfolded Duo window:", "Duo fixture", "Duo pairing:", "Duo comment:", "XCTAssert", "error:", "Test Case ",
                                              "** TEST ", "Could not scroll", "Couldn’t tap")):
-            print(line.replace(invite, "[fixture invitation]"))
+            for secret in (invite, *issued):
+                if secret:
+                    line = line.replace(secret, "[fixture invitation]")
+            print(line)
     if status:
-        raise RuntimeError(f"{TEST} timed out." if timed_out else f"{TEST} exited {status}.")
+        raise RuntimeError(f"{test} timed out." if timed_out else f"{test} exited {status}.")
     summary = json.loads(subprocess.check_output(
         ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(result)]))
     if [summary.get(key) for key in ("passedTests", "failedTests", "skippedTests")] != [1, 0, 0]:
-        raise RuntimeError(f"{TEST} did not pass without skips.")
-    print(f"{TEST} passed on the unfolded Duo (1 passed, 0 failed, 0 skipped).")
+        raise RuntimeError(f"{test} did not pass without skips.")
+    place = "the folded Duo" if test == COMPACT_TEST else "both Duo displays" if test == FOLD_TEST else "the unfolded Duo"
+    print(f"{test} passed on {place} (1 passed, 0 failed, 0 skipped).")
 
 
 def main():
@@ -147,17 +355,34 @@ def main():
     parser.add_argument("manifest", type=Path)
     parser.add_argument("device")
     parser.add_argument("workspace", type=Path)
+    parser.add_argument("--hinge", type=Path, help="Exercise artifact continuity using this compiled hinge helper")
+    parser.add_argument("--test", choices=(FOLD_TEST, COMPACT_TEST), default=FOLD_TEST,
+                        help="Hinge fixture UI test to run")
+    parser.add_argument("--record", type=Path,
+                        help="Record the Duo outer display to this movie when the test calls /record-start and /record-stop")
     args = parser.parse_args()
+    if not args.hinge and (args.record is not None or args.test != FOLD_TEST):
+        parser.error("--test and --record require --hinge")
     os.umask(0o077)
     binary = STOCK["checked_binary"](args.binary)
     with stock_fixture(binary, args.workspace.resolve()) as fixture:
         fixture.session("Everything", primary=True, order=0)
+        if args.hinge:
+            environment = seed_fold(fixture, dark=args.test == COMPACT_TEST)
+            environment["OC_TEST_DUO_UNFOLDED"] = "1"
+            issued = []
+            # Preparing an XCTest runner can take longer than a pairing code lasts.
+            with hinge_control(args.hinge.resolve(strict=True), args.device, fixture, issued,
+                               args.record.resolve() if args.record is not None else None) as control:
+                environment["OC_TEST_ARTIFACT_HINGE"] = control
+                run_test(args.manifest, args.device, args.workspace, environment, None, args.test, issued=issued)
+            return
         environment, receipt = seed_question(fixture)
         print("Seeded stock OpenCode for question choice.", flush=True)
         invite = fixture.request("POST", "/api/pair")["code"]
         environment["OC_TEST_DECISION_PAIR"] = f"http://127.0.0.1:{fixture.port}/auth/connect/{invite}"
         environment["OC_TEST_DUO_UNFOLDED"] = "1"
-        run_test(args.manifest, args.device, args.workspace, environment, invite)
+        run_test(args.manifest, args.device, args.workspace, environment, invite, QUESTION_TEST)
         state = fixture.request("GET", receipt)["data"]["state"]
         if state.get("status") != "answered" or state.get("answer") != {
             "q0": "A custom first answer", "q1": "Change it"
