@@ -2,94 +2,14 @@ import Foundation
 import Observation
 import SwiftUI
 
-/// A sample place for the first message. The three choices only change the
-/// suggested message, the reply and the picture, never what Unbound can do.
-enum OCLearnPlace: String, CaseIterable, Codable, Identifiable, Sendable {
-    case lake, trail, city
+/// The little shop the tutorial and the built-in demo share.
+enum OCLearnShop {
+    static let sceneAsset = "learn-shop"
+    static let sceneLabel = String(localized: "Driftwood’s striped shop on the shore, with a sailboat and pines in the evening sun")
 
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .lake: String(localized: "Lake")
-        case .trail: String(localized: "Trail")
-        case .city: String(localized: "City")
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .lake: "water.waves"
-        case .trail: "mountain.2"
-        case .city: "building.2"
-        }
-    }
-
-    /// The painted scene in LearnScenes.xcassets.
-    var sceneAsset: String { "learn-" + rawValue }
-
-    var sceneLabel: String {
-        switch self {
-        case .lake: String(localized: "A painted lake with a sailboat")
-        case .trail: String(localized: "A painted trail into the hills")
-        case .city: String(localized: "A painted city at sunset")
-        }
-    }
-
-    var draft: String {
-        switch self {
-        case .lake: String(localized: "Plan a lakeside picnic for two.")
-        case .trail: String(localized: "Plan a short hike for two.")
-        case .city: String(localized: "Plan a city stroll for two.")
-        }
-    }
-
-    var pageTitle: String {
-        switch self {
-        case .lake: String(localized: "By the lake")
-        case .trail: String(localized: "Into the hills")
-        case .city: String(localized: "A slow Saturday")
-        }
-    }
-
-    /// Used only by the sample page and the written sample reply.
-    var sampleReply: String {
-        switch self {
-        case .lake: String(localized: "Go before noon for a quiet spot by the water. Bring tomato sandwiches, peaches and a blanket. Save the last half hour for a walk along the shore.")
-        case .trail: String(localized: "Start at nine and pick a marked loop under three miles. Pack water and trail mix. Stop at the overlook for an early lunch.")
-        case .city: String(localized: "Start at the flower market, then take a side street to a bakery. Pick up two pastries and enjoy them in a nearby square.")
-        }
-    }
-
-    /// First and second checklist items follow the number of people.
-    var countedItems: [(one: String, many: String)] {
-        switch self {
-        case .lake: [(String(localized: "tomato sandwich"), String(localized: "tomato sandwiches")),
-                      (String(localized: "peach"), String(localized: "peaches"))]
-        case .trail: [(String(localized: "water bottle"), String(localized: "water bottles")),
-                      (String(localized: "trail mix portion"), String(localized: "trail mix portions"))]
-        case .city: [(String(localized: "pastry"), String(localized: "pastries")),
-                     (String(localized: "coffee cup"), String(localized: "coffee cups"))]
-        }
-    }
-
-    var fixedItems: [String] {
-        switch self {
-        case .lake: [String(localized: "Picnic blanket"), String(localized: "Walk the shoreline")]
-        case .trail: [String(localized: "Trail map"), String(localized: "Check the weather")]
-        case .city: [String(localized: "Market tote"), String(localized: "Find a sunny bench")]
-        }
-    }
-
-    /// Four checklist lines for the given number of people (1 to 12).
-    func checklist(people: Int) -> [String] {
-        let count = max(1, min(12, people))
-        let pair = countedItems
-        return [
-            "\(count) " + (count == 1 ? pair[0].one : pair[0].many),
-            "\(count) " + (count == 1 ? pair[1].one : pair[1].many),
-        ] + fixedItems
-    }
+    /// The first real message. It has to work on any computer, where no shop files exist yet.
+    static let draft = String(localized: "Driftwood’s shop crashes when the cart is empty. Write a small checkout function that sends people back to the shop instead, and show how you tested it.")
+    static let listTitle = String(localized: "Checkout test list")
 }
 
 /// Whether the tutorial guide steps aside for a real app surface, and whether
@@ -198,29 +118,18 @@ enum OCLearnFlowDecision {
         return saved
     }
 
-    /// Leaving the sample returns to the step it was opened from. A connection
-    /// step that has become ready moves on to Choose your AI; an unknown or
-    /// stale saved page (or a relaunch on the sample) falls back to the
-    /// connected provider step or the platform's connecting step. An offline
-    /// local Mac goes back to "Where should I work?" rather than to an empty
-    /// provider screen.
-    static func sampleConnectPage(remembered: String?, hasConnection: Bool,
-                                  fallback: String) -> String {
-        let connectSteps: Set<String> = ["pair", "review", "newServer", "whereToWork"]
-        let offline = fallback == "provider" ? "whereToWork" : fallback
-        if let remembered {
-            if remembered == "provider" { return hasConnection ? "provider" : offline }
-            if connectSteps.contains(remembered) {
-                return hasConnection ? "provider" : remembered
-            }
-            if remembered == "start" { return "start" }
-        }
-        return hasConnection ? "provider" : offline
+    /// Where setup goes on after the demo: to connecting a computer, or to
+    /// Choose your AI when one is connected. An offline local Mac goes back to
+    /// "Where should I work?" rather than to an empty provider screen.
+    static func demoExitPage(remembered: String?, hasConnection: Bool, fallback: String) -> String {
+        if hasConnection { return "provider" }
+        if let remembered, ["pair", "review", "newServer", "whereToWork"].contains(remembered) { return remembered }
+        return fallback == "provider" ? "whereToWork" : fallback
     }
 
     /// The connection becoming ready moves setup once per server. It never
     /// moves someone who is not on a connecting step or already handled it,
-    /// except when they came back from the sample to a connecting fallback
+    /// except when they came back to a connecting fallback
     /// while offline: the reconnected device belongs on Choose your AI, not
     /// stranded on pairing.
     static func connectionReady(currentStep: String, handled: Bool, hasChats: Bool,
@@ -436,7 +345,6 @@ struct OCLearnProgress: Codable, Equatable {
     var finished = false
     var replaying = false
     var phase: OCLearnPhase = .setup
-    var place: OCLearnPlace = .lake
     var draft: String = ""
     var draftEdited = false
     var paused = false
@@ -444,8 +352,6 @@ struct OCLearnProgress: Codable, Equatable {
     var pausedLabel: String?
     /// The last setup screen, never a pairing link or an invitation code.
     var setupPage: String?
-    var people = 2
-    var checks: [Int] = []
     var made = false
     var sent: String?
     var firstMessageID: String?
@@ -469,8 +375,8 @@ struct OCLearnProgress: Codable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case finished, replaying, phase, place, draft, draftEdited, paused, pausedPage, pausedLabel, setupPage
-        case people, checks, made, sent, firstMessageID, history, picks, picksTouched, available, queue, guideStep, done, steps, provider, proof, artifact, workerAttempt
+        case finished, replaying, phase, draft, draftEdited, paused, pausedPage, pausedLabel, setupPage
+        case made, sent, firstMessageID, history, picks, picksTouched, available, queue, guideStep, done, steps, provider, proof, artifact, workerAttempt
     }
 
     init() {}
@@ -480,15 +386,12 @@ struct OCLearnProgress: Codable, Equatable {
         finished = try c.decodeIfPresent(Bool.self, forKey: .finished) ?? false
         replaying = try c.decodeIfPresent(Bool.self, forKey: .replaying) ?? false
         phase = try c.decodeIfPresent(OCLearnPhase.self, forKey: .phase) ?? .setup
-        place = try c.decodeIfPresent(OCLearnPlace.self, forKey: .place) ?? .lake
         draft = try c.decodeIfPresent(String.self, forKey: .draft) ?? ""
         draftEdited = try c.decodeIfPresent(Bool.self, forKey: .draftEdited) ?? false
         paused = try c.decodeIfPresent(Bool.self, forKey: .paused) ?? false
         pausedPage = try c.decodeIfPresent(String.self, forKey: .pausedPage)
         pausedLabel = try c.decodeIfPresent(String.self, forKey: .pausedLabel)
         setupPage = try c.decodeIfPresent(String.self, forKey: .setupPage)
-        people = try c.decodeIfPresent(Int.self, forKey: .people) ?? 2
-        checks = try c.decodeIfPresent([Int].self, forKey: .checks) ?? []
         made = try c.decodeIfPresent(Bool.self, forKey: .made) ?? false
         sent = try c.decodeIfPresent(String.self, forKey: .sent)
         firstMessageID = try c.decodeIfPresent(String.self, forKey: .firstMessageID)
@@ -518,7 +421,7 @@ final class OCLearnVisit {
 
     var currentDraft: String {
         if progress.draftEdited || !progress.draft.isEmpty { return progress.draft }
-        return progress.place.draft
+        return OCLearnShop.draft
     }
 
     init(defaults: UserDefaults? = .standard, alreadyPaired: Bool) {
@@ -528,7 +431,7 @@ final class OCLearnVisit {
             progress = saved
         } else {
             var fresh = OCLearnProgress()
-            fresh.draft = OCLearnPlace.lake.draft
+            fresh.draft = OCLearnShop.draft
             fresh.finished = alreadyPaired
             if alreadyPaired { fresh.phase = .done }
             progress = fresh
@@ -580,10 +483,8 @@ final class OCLearnVisit {
     /// Keeps the tutorial available under Help -> Replay tutorial without
     /// touching connections or pages that already exist.
     func replay() {
-        let keptPlace = progress.place
         progress = OCLearnProgress()
-        progress.place = keptPlace
-        progress.draft = keptPlace.draft
+        progress.draft = OCLearnShop.draft
         progress.replaying = true
         replayID = UUID()
         revision &+= 1

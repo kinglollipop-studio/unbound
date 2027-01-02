@@ -20,12 +20,9 @@ struct OCLearnPreviewHost: View {
         #endif
     }
 
-    @State private var place = OCLearnPlace.lake
-    @State private var draft = OCLearnPlace.lake.draft
+    @State private var draft = OCLearnShop.draft
     @State private var link = ""
     @State private var empty = ""
-    @State private var people = 2
-    @State private var checks = Set<Int>()
 
     var body: some View {
         content
@@ -54,18 +51,13 @@ struct OCLearnPreviewHost: View {
         #endif
         case "provider":
             OCLearnProviderScreen(
-                connectedNote: String(localized: "Your computer is connected."),
+                connectedNote: String(localized: "Your computer is connected."), message: $draft,
                 providers: [
                     .init(id: "openai", name: "ChatGPT", detail: "Sign in to use this provider", ready: false),
                     .init(id: "claude-agent", name: "Claude", detail: "Sign in to use this provider", ready: false),
                 ],
                 busy: false, checking: false,
                 onChoose: { _ in }, onLocal: {}, onOther: {}, onLater: {}, onHelp: {})
-        case "sample":
-            OCLearnSampleChecklistScreen(place: place, people: $people, checks: checks,
-                                         onToggle: { index in
-                if checks.contains(index) { checks.remove(index) } else { checks.insert(index) }
-            }, onChangePeople: { _ in }, onConnect: {}, onLater: {}, onHelp: {}, onMenu: {})
         case "goals":
             OCLearnGoalsScreen(
                 items: OCLearnCatalog.goalOrder.map { id in

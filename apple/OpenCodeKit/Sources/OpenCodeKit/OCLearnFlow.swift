@@ -25,7 +25,6 @@ struct OCLearnFlow: View {
     @State private var showsLeave = false
     @State private var showsHelp = false
     @State private var pendingHelpDestination: OCLearnHelpDestination?
-    @State private var stepBeforeSample: Step?
     @State private var providerList = OCLearnProviderList()
     @State private var providerReloadToken = 0
     @State private var handledScope: UUID?
@@ -49,7 +48,7 @@ struct OCLearnFlow: View {
     }
 
     private enum Step: String {
-        case start, pair, review, newServer, whereToWork, provider, sample
+        case start, pair, review, newServer, whereToWork, provider
     }
 
     @MainActor init(app: OpenCodeApplication, visit: OCLearnVisit) {
@@ -110,7 +109,7 @@ struct OCLearnFlow: View {
                 visit.update { progress in
                     if progress.draft != value {
                         progress.draft = value
-                        progress.draftEdited = value != progress.place.draft
+                        progress.draftEdited = value != OCLearnShop.draft
                     }
                 }
             }
@@ -225,18 +224,12 @@ struct OCLearnFlow: View {
         switch step {
         case .start:
             OCLearnStartScreen(
-                place: visit.progress.place,
-                draft: $draft,
-                onPlace: { place in choose(place) },
-                onSkip: { pause(label: "Your first message") },
-                onLater: { pause(label: "Your first message") },
+                connected: workspace != nil,
+                issue: issue,
+                onDemo: beginSample,
+                onConnect: connect,
                 onHelp: { showsHelp = true },
-                onMenu: { showsLeave = true },
-                onSend: { sendTapped() },
-                onTools: { needsServer() },
-                onMic: { needsServer() },
-                onVoice: { needsServer() },
-                issue: issue)
+                onMenu: { showsLeave = true })
         case .pair:
             OCLearnPairScreen(
                 link: $link,
@@ -277,6 +270,7 @@ struct OCLearnFlow: View {
         case .provider:
             OCLearnProviderScreen(
                 connectedNote: connectedNote,
+                message: $draft,
                 providers: providerRows,
                 busy: sending,
                 checking: providerList.state == .loading
@@ -290,22 +284,6 @@ struct OCLearnFlow: View {
                 failed: providerList.state == .failed,
                 canChoose: hasConnection,
                 onRetry: { requestProviderReload() })
-        case .sample:
-            OCLearnSampleChecklistScreen(
-                place: visit.progress.place,
-                people: Binding(get: { visit.progress.people }, set: { value in visit.update { $0.people = value } }),
-                checks: Set(visit.progress.checks),
-                onToggle: { index in
-                    visit.update { progress in
-                        if let at = progress.checks.firstIndex(of: index) { progress.checks.remove(at: at) }
-                        else { progress.checks.append(index) }
-                    }
-                },
-                onChangePeople: { _ in },
-                onConnect: { leaveSample() },
-                onLater: { pause(label: "Try a sample") },
-                onHelp: { showsHelp = true },
-                onMenu: { showsLeave = true })
         }
     }
 
@@ -347,23 +325,6 @@ struct OCLearnFlow: View {
         app.openDemo()
     }
 
-    private func leaveSample() {
-        issue = nil
-        let remembered = stepBeforeSample?.rawValue
-        let page = OCLearnFlowDecision.sampleConnectPage(
-            remembered: remembered, hasConnection: hasConnection,
-            fallback: serverStep().rawValue)
-        let landing = Step(rawValue: page) ?? serverStep()
-        if hasConnection, landing == .provider, let workspace {
-            handledScope = workspace.api.scopeID
-            resumeFromProviderOnConnect = false
-        } else if remembered == "provider" {
-            let connectSteps: Set<Step> = [.pair, .review, .newServer, .whereToWork]
-            resumeFromProviderOnConnect = connectSteps.contains(landing)
-        }
-        step = landing
-    }
-
     private var canScan: Bool {
         #if os(iOS)
         true
@@ -391,24 +352,15 @@ struct OCLearnFlow: View {
 
     // MARK: - Opening choices
 
-    private func choose(_ place: OCLearnPlace) {
+    private func connect() {
         issue = nil
-        visit.update { progress in
-            progress.place = place
-            progress.draft = place.draft
-            progress.draftEdited = false
-            progress.checks = []
-        }
-        draft = place.draft
-    }
-
-    private func needsServer() {
-        issue = nil
-        if workspace == nil {
+        if OCLearnFlowDecision.sendAction(hasWorkspace: workspace != nil) == .askForServer {
             step = serverStep()
-        } else {
-            sendTapped()
+            return
         }
+        guard !sending else { return }
+        sendTask?.cancel()
+        sendTask = Task { await continueAfterServer() }
     }
 
     private func serverStep() -> Step {
@@ -420,20 +372,6 @@ struct OCLearnFlow: View {
         let page = "pair"
         #endif
         return Step(rawValue: page) ?? .pair
-    }
-
-    private func sendTapped() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        draft = text
-        issue = nil
-        if OCLearnFlowDecision.sendAction(hasWorkspace: workspace != nil) == .askForServer {
-            step = serverStep()
-            return
-        }
-        guard !sending else { return }
-        sendTask?.cancel()
-        sendTask = Task { await continueAfterServer() }
     }
 
     private func reviewLink(_ raw: String) {
@@ -521,7 +459,7 @@ struct OCLearnFlow: View {
             progress.pausedPage = progress.phase.rawValue
             progress.pausedLabel = label ?? progress.pausedLabel
             progress.draft = draft
-            progress.draftEdited = draft != progress.place.draft
+            progress.draftEdited = draft != OCLearnShop.draft
         }
     }
 
@@ -631,7 +569,7 @@ struct OCLearnFlow: View {
         defer { sending = false }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else {
-            step = .start
+            issue = String(localized: "Write your first message, then choose your AI.")
             return
         }
         do {

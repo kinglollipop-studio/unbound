@@ -73,21 +73,20 @@ struct OCLearnTopBar: View {
 }
 
 struct OCLearnScene: View {
-    let place: OCLearnPlace
     var hidden: Bool = false
 
     @Environment(\.duetPalette) private var palette
 
     var body: some View {
         Color.clear
-            .aspectRatio(400.0 / 216.0, contentMode: .fit)
+            .aspectRatio(720.0 / 374.0, contentMode: .fit)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, maxHeight: 230)
+            .frame(maxWidth: .infinity, maxHeight: 260)
             .background(palette.subtle)
-            .overlay { Image(place.sceneAsset, bundle: .module).resizable().scaledToFill() }
+            .overlay { Image(OCLearnShop.sceneAsset, bundle: .module).resizable().scaledToFill() }
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(hidden ? "" : place.sceneLabel)
+            .accessibilityLabel(hidden ? "" : OCLearnShop.sceneLabel)
             .accessibilityAddTraits(hidden ? [] : .isImage)
             .accessibilityHidden(hidden)
     }
@@ -151,19 +150,24 @@ struct OCLearnPrimaryButton: View {
 
 struct OCLearnGhostButton: View {
     let title: String
+    let systemImage: String?
     let identifier: String?
     let action: () -> Void
 
     @Environment(\.duetPalette) private var palette
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    init(_ title: String, identifier: String? = nil, action: @escaping () -> Void) {
-        self.title = title; self.identifier = identifier; self.action = action
+    init(_ title: String, systemImage: String? = nil, identifier: String? = nil, action: @escaping () -> Void) {
+        self.title = title; self.systemImage = systemImage; self.identifier = identifier; self.action = action
     }
 
     var body: some View {
         Button(action: action) {
-            Text(verbatim: title).font(.body.weight(.semibold))
+            HStack(spacing: 8) {
+                if let systemImage { Image(systemName: systemImage).accessibilityHidden(true) }
+                Text(verbatim: title)
+            }
+                .font(.body.weight(.semibold))
                 .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil, alignment: .leading)
                 .padding(.horizontal, 20).padding(.vertical, 12)
@@ -522,95 +526,57 @@ private struct OCLearnSetupScaffold<Content: View>: View {
 // MARK: - 1. Start Screen
 
 struct OCLearnStartScreen: View {
-    let place: OCLearnPlace
-    @Binding var draft: String
-    let onPlace: (OCLearnPlace) -> Void
-    let onSkip: () -> Void
-    let onLater: () -> Void
+    /// A replay starts here with the computer already connected.
+    var connected = false
+    var issue: String? = nil
+    let onDemo: () -> Void
+    let onConnect: () -> Void
     let onHelp: () -> Void
     let onMenu: () -> Void
-    let onSend: () -> Void
-    let onTools: () -> Void
-    let onMic: () -> Void
-    let onVoice: () -> Void
-    var issue: String? = nil
 
     @Environment(\.duetPalette) private var palette
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
         VStack(spacing: 0) {
             OCLearnTopBar(
-                title: String(localized: "General"), crumb: String(localized: "First conversation"),
-                leading: .menu, onLeading: onMenu, onHelp: onHelp, onLater: onLater
+                title: "Driftwood", crumb: String(localized: "First conversation"),
+                leading: .menu, onLeading: onMenu, onHelp: onHelp
             )
             GeometryReader { space in
-                let roomy = space.size.width >= 720 && !dynamicTypeSize.isAccessibilitySize
-                VStack(spacing: 0) {
-                    ScrollView {
+                // A phone on its side or a short window puts the picture beside the words.
+                let beside = space.size.width > 620 && space.size.height < 560 && !type.isAccessibilitySize
+                let layout = beside ? AnyLayout(HStackLayout(alignment: .center, spacing: 28))
+                    : AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
+                ScrollView {
+                    layout {
+                        OCLearnScene()
                         VStack(alignment: .leading, spacing: 14) {
-                            opening
-                                .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 12)
-                            if roomy { composer.padding(.bottom, 16) }
+                            OCLearnAuthorLine()
+                            OCLearnHeading(String(localized: "Let’s fix checkout."))
+                            OCLearnMutedCopy(String(localized: "Driftwood’s shop crashes when the cart is empty. Find the bug, test a fix and try dark mode."))
+                            actions.padding(.top, 5)
+                            if let issue, !issue.isEmpty { OCLearnIssueLabel(message: issue) }
                         }
-                        .frame(maxWidth: roomy ? 650 : 548, alignment: .leading).frame(maxWidth: .infinity)
                     }
-                    .scrollBounceBehavior(.basedOnSize).frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if !roomy { composer }
+                    .padding(.horizontal, 20).padding(.vertical, 18)
+                    .frame(maxWidth: beside ? 920 : 540, minHeight: space.size.height)
+                    .frame(maxWidth: .infinity)
                 }
+                .scrollBounceBehavior(.basedOnSize)
             }
         }
         .background(palette.background.ignoresSafeArea())
     }
 
-    private var opening: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            OCLearnScene(place: place)
-            OCLearnAuthorLine().padding(.top, 4)
-            OCLearnHeading(String(localized: "Let’s plan a day out."))
-            OCLearnMutedCopy(String(localized: "Pick a place, then send the message below. Or type your own question."))
-            placePicker.padding(.top, 2)
-            if let issue, !issue.isEmpty { OCLearnIssueLabel(message: issue) }
-        }
-    }
-
-    private var composer: some View {
-        OCLearnComposer(
-            text: $draft, onSend: onSend,
-            tip: String(localized: "Unbound needs a connected computer and AI. Your AI plan may charge."),
-            onSkipTip: onSkip, onTools: onTools, onMic: onMic, onVoice: onVoice
-        )
-    }
-
-    private var placePicker: some View {
-        let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: 10))
-            : AnyLayout(HStackLayout(spacing: 10))
-        return layout {
-            ForEach(OCLearnPlace.allCases) { option in
-                let selected = option == place
-                Button { onPlace(option) } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: option.symbol)
-                            .font(.subheadline.weight(selected ? .semibold : .regular)).accessibilityHidden(true)
-                        Text(verbatim: option.title)
-                            .font(.subheadline.weight(selected ? .semibold : .regular))
-                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.85)
-                            .fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)
-                    }
-                    .foregroundStyle(selected ? palette.accent : palette.ink)
-                    .padding(.horizontal, 12).padding(.vertical, 10).frame(maxWidth: .infinity, minHeight: 44)
-                    .background(palette.surface, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .strokeBorder(selected ? palette.accent : palette.border, lineWidth: 1).allowsHitTesting(false)
-                    }
-                    .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                }
-                .buttonStyle(.plain).accessibilityLabel(option.title)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .accessibilityIdentifier("learn.place." + option.rawValue)
-            }
+    private var actions: some View {
+        VStack(spacing: 10) {
+            OCLearnPrimaryButton(String(localized: "Try the demo"), systemImage: nil, identifier: "learn.sample", action: onDemo)
+            OCLearnGhostButton(connected ? String(localized: "Continue setup") : String(localized: "Connect your computer"),
+                               systemImage: connected ? nil : "desktopcomputer", identifier: "learn.connect", action: onConnect)
+            Text("Prepared replies, all offline. No account or server needed.")
+                .font(.footnote).foregroundStyle(palette.muted).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity).padding(.top, 2)
         }
     }
 }
@@ -684,7 +650,7 @@ struct OCLearnPairScreen: View {
             if busy { OCLearnSpinner(String(localized: "Connecting to your computer…")) }
             if let issue, !issue.isEmpty { OCLearnIssueLabel(message: issue) }
             OCLearnGhostButton(String(localized: "I haven’t set up a computer yet"), identifier: "learn.newServer", action: onNewServer)
-            OCLearnLinkButton(String(localized: "Try the sample page"), identifier: "learn.sample", action: onSample)
+            OCLearnLinkButton(String(localized: "Try the demo"), identifier: "learn.sample", action: onSample)
         }
         .onAppear { usingLink = initiallyUsingLink }
     }
@@ -863,6 +829,8 @@ struct OCLearnProviderRow: Identifiable, Equatable, Sendable {
 
 struct OCLearnProviderScreen: View {
     let connectedNote: String?
+    /// Choosing an AI sends this, so it has to be in view and can be changed.
+    @Binding var message: String
     let providers: [OCLearnProviderRow]
     let busy: Bool
     let checking: Bool
@@ -888,6 +856,16 @@ struct OCLearnProviderScreen: View {
             OCLearnHeading(String(localized: "Choose your AI"))
             if let connectedNote, !connectedNote.isEmpty { OCLearnSuccess(connectedNote) }
             OCLearnMutedCopy(String(localized: "Run a model on your own computer or sign in to a provider."))
+            OCLearnNoteCard {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Your first message").font(.subheadline.weight(.semibold)).foregroundStyle(palette.ink)
+                    TextField("Your first message", text: $message, axis: .vertical)
+                        .textFieldStyle(.plain).font(.body).foregroundStyle(palette.ink).tint(palette.accent)
+                        .lineLimit(1...8).disabled(busy)
+                        .accessibilityLabel("Your first message").accessibilityIdentifier("learn.message")
+                    OCLearnMutedCopy(String(localized: "It’s sent when you choose an AI below."), font: .footnote)
+                }
+            }
             if checking {
                 OCLearnSpinner(String(localized: "Checking your AI providers…"))
             } else if busy {
@@ -934,100 +912,6 @@ struct OCLearnProviderScreen: View {
         }
     }
 }
-
-// MARK: - 9. Sample Checklist Screen
-
-struct OCLearnSampleChecklistScreen: View {
-    let place: OCLearnPlace
-    @Binding var people: Int
-    let checks: Set<Int>
-    let onToggle: (Int) -> Void
-    let onChangePeople: (Int) -> Void
-    let onConnect: () -> Void
-    let onLater: () -> Void
-    let onHelp: () -> Void
-    let onMenu: () -> Void
-
-    @Environment(\.duetPalette) private var palette
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    private var items: [String] { place.checklist(people: people) }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            OCLearnTopBar(
-                title: String(localized: "Try a sample"), crumb: String(localized: "No account needed"),
-                leading: .menu, onLeading: onMenu, onHelp: onHelp, onLater: onLater
-            )
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    OCLearnScene(place: place)
-                        .overlay(alignment: .topLeading) {
-                            Text("Sample page").font(.footnote.weight(.semibold)).foregroundStyle(palette.ink)
-                                .padding(.vertical, 5).padding(.horizontal, 10)
-                                .background(palette.surface.opacity(0.92), in: Capsule())
-                                .padding(12)
-                        }
-                    OCLearnHeading(place.pageTitle)
-                    OCLearnMutedCopy(String(localized: "Add a friend and watch the list change. Tap an item as you pack it."))
-                    peopleCounterRow
-                    OCLearnCard {
-                        ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                            OCLearnListRow(
-                                title: item, ticked: checks.contains(index),
-                                showDivider: index > 0, identifier: "learn.tick.\(index)",
-                                action: { onToggle(index) }
-                            )
-                        }
-                    }
-                    if checks.count == 4 { OCLearnSuccess(String(localized: "All packed.")) }
-                    OCLearnMutedCopy(
-                        String(localized: "To make your own list, connect your computer and AI. Your AI plan may charge."),
-                        font: .footnote
-                    )
-                    OCLearnPrimaryButton(String(localized: "Back to connecting"), identifier: "learn.connectFromSample", action: onConnect)
-                }
-                .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 28)
-                .frame(maxWidth: 548, alignment: .leading).frame(maxWidth: .infinity)
-            }
-            .scrollBounceBehavior(.basedOnSize).frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .background(palette.background.ignoresSafeArea())
-    }
-
-    private var peopleCounterRow: some View {
-        let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
-        return layout {
-            Text("People").font(.body.weight(.semibold)).foregroundStyle(palette.ink)
-            if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 0) }
-            HStack(spacing: 12) {
-                counterButton("minus", label: String(localized: "Fewer people"), id: "learn.people.less", disabled: people <= 1) {
-                    let next = max(1, people - 1); people = next; onChangePeople(next)
-                }
-                Text(verbatim: String(people)).font(.body.weight(.bold)).monospacedDigit()
-                    .foregroundStyle(palette.ink).frame(minWidth: 24).multilineTextAlignment(.center)
-                    .accessibilityLabel(people == 1 ? String(localized: "1 person") : String(localized: "\(people) people"))
-                counterButton("plus", label: String(localized: "More people"), id: "learn.people.more", disabled: people >= 12) {
-                    let next = min(12, people + 1); people = next; onChangePeople(next)
-                }
-            }
-        }
-    }
-
-    private func counterButton(_ symbol: String, label: String, id: String, disabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.body.weight(.semibold)).foregroundStyle(disabled ? palette.muted : palette.ink)
-                .frame(width: 44, height: 44).background(disabled ? palette.subtle : palette.surface, in: Circle())
-                .overlay { Circle().strokeBorder(palette.border, lineWidth: 1).allowsHitTesting(false) }
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain).disabled(disabled)
-        .accessibilityLabel(label).accessibilityIdentifier(id)
-    }
-}
-
 
 // MARK: - First Reply Coach
 

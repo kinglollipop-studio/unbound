@@ -30,7 +30,9 @@ struct OCLearnGuideMeta: Identifiable, Equatable, Sendable {
 
 enum OCLearnCatalog {
     static let goalOrder = ["worker", "voice", "alerts", "phone", "mac", "share", "call", "film", "mic", "time"]
-    static var packingListStarterURL: URL? { Bundle.module.url(forResource: "learn-plan-starter", withExtension: "html") }
+    /// Where the computer finds the ready-made page.
+    static let starterPath = "Artifacts/.checkout-list-starter.html"
+    static var testListStarterURL: URL? { Bundle.module.url(forResource: "learn-list-starter", withExtension: "html") }
 
     static func guide(_ id: String) -> OCLearnGuideMeta {
         guides[id] ?? guides["worker"]!
@@ -63,18 +65,18 @@ enum OCLearnCatalog {
     /// The worker gets one self-contained file. Make serves the pictures in a
     /// companion script: OpenCode can then include the small entry HTML in the
     /// snapshot, which is required for Make's private saved-state bridge.
-    static func packingListFiles(_ html: String) throws -> [String: String] {
+    static func testListFiles(_ html: String) throws -> [String: String] {
         let html = html.replacingOccurrences(of: "\r\n", with: "\n")
         guard let marker = html.range(of: "\nconst SCENES = "),
               let end = html[marker.upperBound...].firstIndex(of: "\n") else {
-            throw OCError("The packing list is missing its pictures.")
+            throw OCError("The test list is missing its pictures.")
         }
         let declarationStart = html.index(after: marker.lowerBound)
         let declaration = html[declarationStart..<end].trimmingCharacters(in: .whitespaces)
-        guard declaration.hasSuffix("};") else { throw OCError("Couldn’t read the packing list’s pictures.") }
+        guard declaration.hasSuffix("};") else { throw OCError("Couldn’t read the test list’s pictures.") }
         var entry = html
         entry.replaceSubrange(declarationStart..<end, with: "</script>\n<script src=\"scenes.js\"></script>\n<script>")
-        guard entry.utf8.count < 64 * 1_024 else { throw OCError("The packing list is too large to keep its saved state.") }
+        guard entry.utf8.count < 64 * 1_024 else { throw OCError("The test list is too large to keep its saved state.") }
         return ["index.html": entry, "scenes.js": declaration]
     }
 
@@ -83,14 +85,14 @@ enum OCLearnCatalog {
         table["worker"] = .init(
             id: "worker", title: "Make a page", goalDetail: "Uses the AI you connected.",
             steps: [
-                .init(copy: "Unbound can hand a job to a helper and keep chatting with you. Both use your AI plan. The helper starts from a ready-made page and fills in your plan.",
-                      actionTitle: "Ask a helper to make a packing list", checkedNote: nil, footnote: "You can follow the helper in Tasks while you keep chatting."),
-                .init(copy: "Your packing list is ready. Open it and try ticking something off.",
+                .init(copy: "Unbound can hand a job to a helper and keep chatting with you. Both use your AI plan. The helper starts from a ready-made page and fills in the checks for Driftwood’s checkout.",
+                      actionTitle: "Ask a helper to make a test list", checkedNote: nil, footnote: "You can follow the helper in Tasks while you keep chatting."),
+                .init(copy: "Your test list is ready. Open it and try ticking something off.",
                       actionTitle: "Open the page", checkedNote: nil, footnote: nil),
             ],
-            proof: "Your packing list is ready.",
+            proof: "Your test list is ready.",
             missing: "The page hasn’t appeared in Artifacts yet. The helper may still be working in Tasks. Wait a moment, then check Tasks again.",
-            doneTitle: "Open your packing list", helpFeatureID: "models-workers")
+            doneTitle: "Open your test list", helpFeatureID: "models-workers")
         table["voice"] = .init(
             id: "voice", title: "Talk live", goalDetail: "Costs extra: needs an OpenAI account with pay-as-you-go.",
             steps: [
@@ -163,7 +165,7 @@ enum OCLearnCatalog {
             steps: [
                 .init(copy: "The microphone writes a draft. It doesn’t send it. Allow microphone access on this device first.",
                       actionTitle: "Allow the microphone", checkedNote: "Microphone access is allowed.", footnote: nil),
-                .init(copy: "Open the chat, tap the mic and say “Pack a map.” The words appear in the message box without sending.",
+                .init(copy: "Open the chat, tap the mic and say “Check the cart.” The words appear in the message box without sending.",
                       actionTitle: "Check the draft", checkedNote: nil, footnote: "Check the words before you send."),
             ],
             proof: "Your words appeared in the draft. Nothing was sent.",
@@ -173,7 +175,7 @@ enum OCLearnCatalog {
             id: "time", title: "Schedule a task", goalDetail: "Uses your AI plan when it runs",
             steps: [
                 .init(copy: "Open your chat settings and choose Scheduled tasks. Leave the computer on so it can do the job at the right time. Your AI plan may charge each time it runs.",
-                      actionTitle: "Open Scheduled tasks", checkedNote: nil, footnote: "Try a one-time check-in one minute from now: “Remind me to pack.”"),
+                      actionTitle: "Open Scheduled tasks", checkedNote: nil, footnote: "Try a one-time check-in one minute from now: “Remind me to check the shop.”"),
             ],
             proof: "The reminder appeared in General.",
             missing: "In Scheduled tasks, create a task that runs in a minute, then wait for it to appear in General.",
@@ -181,35 +183,22 @@ enum OCLearnCatalog {
         return table
     }()
 
-    /// The real wording for the worker's request, with the plan already chosen.
-    static func workerRequest(place: OCLearnPlace, people: Int, custom: String?,
-                              output: String = "Artifacts/Day plan.html") -> String {
-        let count = max(1, min(12, people))
-        let pair = place.countedItems
-        let second = pair.count > 1 ? pair[1] : pair[0]
-        let fixed = place.fixedItems
-        let secondFixed = fixed.count > 1 ? fixed[1] : fixed[0]
-        let plan: String
-        if let custom, !custom.isEmpty {
-            plan = "My plan: " + custom
-        } else {
-            plan = place.draft
-        }
-        return """
-        Turn my plan into a packing list. \(plan) It is for \(count) \(count == 1 ? "person" : "people").
+    /// The real wording for the worker's request.
+    static func workerRequest(output: String = "Artifacts/Checkout test list.html") -> String {
+        """
+        Make a checkout test list for Driftwood, a small shop whose checkout crashes when the cart is empty.
 
-        The ready-made page is at Artifacts/.day-plan-starter.html. Copy it to \(output), then change only the values in the PLAN object near the top of the copied file:
-        scene: "\(place.rawValue)"
-        people: \(count)
-        title: "\(place.pageTitle)"
-        one: "\(pair[0].one)"
-        many: "\(pair[0].many)"
-        two: "\(second.one)"
-        twos: "\(second.many)"
-        fixed1: "\(fixed[0])"
-        fixed2: "\(secondFixed)"
+        The ready-made page is at \(starterPath). Copy it to \(output), then change only the values in the PLAN object near the top of the copied file:
+        count: 2
+        title: "\(OCLearnShop.listTitle)"
+        one: "\(String(localized: "mug in the cart"))"
+        many: "\(String(localized: "mugs in the cart"))"
+        two: "\(String(localized: "price on the receipt"))"
+        twos: "\(String(localized: "prices on the receipt"))"
+        fixed1: "\(String(localized: "An empty cart opens the shop"))"
+        fixed2: "\(String(localized: "Dark mode is easy to read"))"
 
-        Keep every other line exactly as it is. The people counter, the tick boxes and “All packed.” must keep working. Tell me when the page is ready.
+        Keep every other line exactly as it is. The mug counter, the tick boxes and “All checked.” must keep working. Tell me when the page is ready.
         """
     }
 }
@@ -336,12 +325,6 @@ enum OCLearnHelpRouter {
 
     /// Hidden guides behind the old welcome screen must not open while setup
     /// is still paused, or the overlay would have nowhere visible to appear.
-    /// "Back to connecting" from the sample resumes only setup or paused setup;
-    /// a paused goals/guide overlay opens Server settings instead.
-    static func sampleConnectResumesSetup(_ visit: OCLearnVisit) -> Bool {
-        visit.showsSetup || (visit.canResume && visit.progress.phase == .setup)
-    }
-
     static func isSettingUp(finished: Bool, phase: OCLearnPhase, serverSettingUp: Bool,
                             paused: Bool = false, connected: Bool = false) -> Bool {
         if serverSettingUp { return true }
@@ -380,7 +363,7 @@ enum OCLearnHelpRouter {
         case .guide(let guide):
             launchGuide(guide, visit: visit)
         case .sample:
-            break
+            app.openDemo()
         case .connections:
             if app.server.isSettingUp || workspace?.thread == nil {
                 app.present(.settings, settingsPage: .connections, choosing: false)
@@ -442,8 +425,8 @@ enum OCLearnHelpBuilder {
     // These questions provide a short answer for this screen and link to the
     // relevant feature in the shared guide for the full setup.
     private static let faqTopics: [(id: String, question: String, answer: String, featureID: String)] = [
-        ("sample", "Can I try this without an account?",
-         "Yes. On the Connect your computer screen, choose Try the sample page. You can check off items without signing in.", "sample"),
+        ("sample", "Can I try a demo without an account?",
+         "Yes. Choose Try the demo on the first screen or on Connect your computer, or open it here. It’s built in, works offline and sends nothing to a server.", "sample"),
         ("claude", "Do I need Claude?",
          "No. Use a service you already pay for, a pay-as-you-go account, or an AI model you’ve set up on your computer.", "connections"),
         ("cost", "What will I pay for?",
@@ -453,7 +436,7 @@ enum OCLearnHelpBuilder {
         ("privacy", "Who can see my work?",
          "Pair only devices you trust: they can reach the chats and files available to Unbound on that computer. Anyone with a public link can see the copy you published.", "permissions"),
         ("worker", "What is a worker?",
-         "A helper that can do a separate job, such as making your packing list. Find it under Tasks while you keep using the main chat.", "models-workers"),
+         "A helper that can do a separate job, such as making a test list. Find it under Tasks while you keep using the main chat.", "models-workers"),
         ("pages", "Where are my pages?",
          "Open Make to find your pages. You can also open a page from the link in the chat that made it.", "artifacts"),
         ("alerts", "Why didn’t I get an alert?",

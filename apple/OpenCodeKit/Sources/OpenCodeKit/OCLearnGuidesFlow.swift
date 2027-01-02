@@ -103,8 +103,6 @@ struct OCLearnGuidesFlow: View {
     @State private var askQuestion = ""
     @State private var pendingAsk: String?
     @State private var askNote: String?
-    @State private var showsSample = false
-    @State private var sampleConnectPending = false
     @State private var pendingHelp: PendingHelp?
     @State private var yieldingForChat = false
     @State private var sockets = OCLearnRealState()
@@ -121,7 +119,7 @@ struct OCLearnGuidesFlow: View {
     private var busy: Bool { action.busy }
 
     private var localSheetOpen: Bool {
-        showsHelp || showsAsk || showsSample || pendingHelp != nil || pendingAsk != nil || sampleConnectPending
+        showsHelp || showsAsk || pendingHelp != nil || pendingAsk != nil
     }
 
     private var yields: Bool { app.learnGuideYields || yieldingForChat }
@@ -205,15 +203,6 @@ struct OCLearnGuidesFlow: View {
             }
             .environment(\.duetPalette, palette)
         }
-        #if os(iOS)
-        .fullScreenCover(isPresented: $showsSample, onDismiss: { runPendingSampleConnect() }) {
-            OCLearnHelpSamplePage(visit: visit, onConnect: sampleConnect, onClose: { showsSample = false })
-        }
-        #else
-        .sheet(isPresented: $showsSample, onDismiss: { runPendingSampleConnect() }) {
-            OCLearnHelpSamplePage(visit: visit, onConnect: sampleConnect, onClose: { showsSample = false })
-        }
-        #endif
     }
 
     private func runPendingAsk() {
@@ -227,17 +216,6 @@ struct OCLearnGuidesFlow: View {
                 askNote = String(localized: "Couldn’t send your question. Another message is still sending. Try again in a moment.")
             }
         }
-    }
-
-    private func sampleConnect() {
-        sampleConnectPending = true
-        showsSample = false
-    }
-
-    private func runPendingSampleConnect() {
-        guard sampleConnectPending else { return }
-        sampleConnectPending = false
-        OCLearnHelpRouter.open(.settings(.server), app: app, workspace: workspace, visit: visit, room: room)
     }
 
     // MARK: Goals
@@ -328,12 +306,12 @@ struct OCLearnGuidesFlow: View {
     private var currentMeta: OCLearnGuideMeta { OCLearnCatalog.guide(currentID) }
 
     private var isDone: Bool {
-        progress.done.contains(currentID) && (currentID != "worker" || packingList != nil)
+        progress.done.contains(currentID) && (currentID != "worker" || testList != nil)
     }
 
     private var currentStep: Int {
         let meta = currentMeta
-        if currentID == "worker", packingList == nil { return 0 }
+        if currentID == "worker", testList == nil { return 0 }
         return min(max(progress.steps[currentID] ?? 0, 0), meta.steps.count - 1)
     }
 
@@ -344,7 +322,7 @@ struct OCLearnGuidesFlow: View {
         var copy = item.copy
         var actionTitle = item.actionTitle
         if currentID == "worker", step == 0, workerAttempt != nil {
-            actionTitle = String(localized: "Check the packing list")
+            actionTitle = String(localized: "Check the test list")
         }
         if currentID == "phone", app.server.local {
             copy = String(localized: "Your phone can’t connect to the Mac app on its own. Set up a computer that can stay on. Connecting your phone won’t move the chats saved on this Mac.")
@@ -475,7 +453,7 @@ struct OCLearnGuidesFlow: View {
 
     private func startWorker() {
         guard workspace.isOnline else {
-            fail(String(localized: "Your computer isn’t connected. Reconnect before asking for a packing list."))
+            fail(String(localized: "Your computer isn’t connected. Reconnect before asking for a test list."))
             return
         }
         startGuideAction { ticket in await runWorker(ticket) }
@@ -495,22 +473,20 @@ struct OCLearnGuidesFlow: View {
                     }
                     return
                 }
-                let starterPath = "Artifacts/.day-plan-starter.html"
-                guard let starterURL = OCLearnCatalog.packingListStarterURL else {
+                guard let starterURL = OCLearnCatalog.testListStarterURL else {
                     if action.isCurrent(ticket), !Task.isCancelled {
-                        fail(String(localized: "This version of Unbound is missing the sample page. Try the guide after updating."))
+                        fail(String(localized: "This version of Unbound is missing the ready-made page. Try the guide after updating."))
                     }
                     return
                 }
                 // Don't send a paid request if this computer can't keep the page.
                 _ = try await workspace.api.get(OCArtifactLibrary.publishedPath, query: OCAPI.location(folder))
-                let starter = try await OCFile.read(api: workspace.api, directory: folder, name: starterPath)
+                let starter = try await OCFile.read(api: workspace.api, directory: folder, name: OCLearnCatalog.starterPath)
                 try await starter.write(Data(contentsOf: starterURL), api: workspace.api)
                 // The visible copy in Make is the private publication, not
                 // this temporary file, which can't save its interactive state.
-                let output = "Artifacts/.day-plan-\(UUID().uuidString.prefix(8)).html"
-                let request = OCLearnCatalog.workerRequest(place: progress.place, people: progress.people,
-                                                           custom: progress.draftEdited ? progress.sent : nil, output: output)
+                let output = "Artifacts/.checkout-list-\(UUID().uuidString.prefix(8)).html"
+                let request = OCLearnCatalog.workerRequest(output: output)
                 attempt = OCLearnWorkerAttempt(server: server, directory: folder, output: output,
                                                launch: .init(parentID: thread.id, text: request))
                 try Task.checkCancellation()
@@ -541,8 +517,8 @@ struct OCLearnGuidesFlow: View {
                 let file = try? await OCFile.read(api: workspace.api, directory: attempt.directory, name: attempt.output)
                 if let data = file?.original, let html = String(data: data, encoding: .utf8),
                    !html.contains("\"one shared item\""), html.contains("PLAN"),
-                   html.contains("All packed."), html.contains("messageHandlers?.unboundAnswers") {
-                    let publication = try await keepPackingList(html, madeBy: attempt)
+                   html.contains("All checked."), html.contains("messageHandlers?.unboundAnswers") {
+                    let publication = try await keepTestList(html, madeBy: attempt)
                     if !Task.isCancelled, action.isCurrent(ticket) {
                         visit.update { p in
                             guard p.phase == .guide, p.queue.indices.contains(p.guideStep),
@@ -567,15 +543,15 @@ struct OCLearnGuidesFlow: View {
             }
         } catch {
             if action.isCurrent(ticket), !Task.isCancelled {
-                fail(String(localized: "Couldn’t get the packing list. Check that your computer is connected, then try again."))
+                fail(String(localized: "Couldn’t get the test list. Check that your computer is connected, then try again."))
             }
         }
     }
 
-    private func keepPackingList(_ html: String, madeBy attempt: OCLearnWorkerAttempt) async throws -> String {
+    private func keepTestList(_ html: String, madeBy attempt: OCLearnWorkerAttempt) async throws -> String {
         let path = OCArtifactLibrary.publishedPath
         let location = OCAPI.location(attempt.directory)
-        let title = String(localized: "Day plan")
+        let title = OCLearnShop.listTitle
         func privateResult(_ row: OCValue) -> String? {
             guard row["sessionID"].string == attempt.launch.sessionID, row["entry"].string == "index.html",
                   row["provider"].string == "local", row["visibility"].string == "local" else { return nil }
@@ -584,7 +560,7 @@ struct OCLearnGuidesFlow: View {
         // A reply lost just after creation must not make another copy on retry.
         let existing = try await workspace.api.get(path, query: location)
         if let saved = existing["data"].array.lazy.compactMap(privateResult).first { return saved }
-        let files = try OCLearnCatalog.packingListFiles(html)
+        let files = try OCLearnCatalog.testListFiles(html)
         let response = try await workspace.api.send("POST", path, body: [
             "sessionID": .string(attempt.launch.sessionID), "title": .string(title), "visibility": "local",
             "files": .object(files.mapValues(OCValue.string)),
@@ -595,14 +571,14 @@ struct OCLearnGuidesFlow: View {
         return id
     }
 
-    private var packingList: OCArtifactItem? {
+    private var testList: OCArtifactItem? {
         guard workerAttempt != nil, let id = progress.artifact, id.hasPrefix("art_") else { return nil }
-        return OCArtifactItem(publication: id, linkTitle: visit.progress.place.pageTitle)
+        return OCArtifactItem(publication: id, linkTitle: OCLearnShop.listTitle)
     }
 
     private func openArtifact() {
-        guard let item = packingList else {
-            fail(String(localized: "Couldn’t find the packing list. Open Make to look for it."))
+        guard let item = testList else {
+            fail(String(localized: "Couldn’t find the test list. Open Make to look for it."))
             return
         }
         app.open(.artifact(item), room: room)
@@ -892,7 +868,7 @@ struct OCLearnGuidesFlow: View {
         guard visit.active, visit === app.server.learn, app.workspace === workspace else { return }
         switch destination {
         case .sample:
-            showsSample = true
+            app.openDemo()
         case .guide(let guide):
             cancelGuideAction()
             yieldingForChat = false

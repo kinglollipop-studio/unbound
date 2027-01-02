@@ -1304,15 +1304,26 @@ public final class OpenCodeApplication {
         guard let open = demo else { return }
         demo = nil
         open.end()
-        if learnSetupScreen == .tutorial {
+        let learn = server.learn
+        if learnSetupScreen == .tutorial || connecting && learn.canResume && learn.progress.phase == .setup {
             #if os(macOS)
-            let page = OCLearnFlowDecision.resumedSetupPage(
+            let fallback = OCLearnFlowDecision.resumedSetupPage(
                 isMac: true, local: server.local, serversEmpty: server.servers.isEmpty,
                 showsWelcome: server.showsWelcome, isSettingUp: server.isSettingUp)
             #else
-            let page = "pair"
+            let fallback = "pair"
             #endif
-            server.learn.update { $0.setupPage = page }
+            let connected = workspace.map {
+                $0.isOnline && $0.hasDirectorySnapshot && (server.local || !($0.home ?? "").isEmpty)
+            } ?? false
+            let page = OCLearnFlowDecision.demoExitPage(
+                remembered: learn.progress.setupPage, hasConnection: connected, fallback: fallback)
+            learn.update {
+                $0.paused = false
+                $0.pausedPage = nil
+                $0.pausedLabel = nil
+                $0.setupPage = page
+            }
         } else if connecting, workspace != nil {
             present(.settings, settingsPage: .server)
         }
@@ -1487,8 +1498,6 @@ public struct UnboundRoot: View {
     @State private var showNotificationsAfterRestore = false
     @State private var learnHelpOpen = false
     @State private var pendingLearnHelp: OCLearnHelpDestination?
-    @State private var learnHelpSample = false
-    @State private var sampleConnectPending = false
     #if os(macOS)
     @State private var choosesComputer = false
     #else
@@ -1589,40 +1598,6 @@ public struct UnboundRoot: View {
         default:
             OCLearnHelpRouter.open(destination, app: app, workspace: app.workspace, visit: learn, room: app.windowRoom(in: sceneID), choosing: false)
         }
-    }
-
-    private func sampleConnectFromHelp() {
-        let learn = app.server.learn
-        if OCLearnHelpRouter.sampleConnectResumesSetup(learn) {
-            #if os(macOS)
-            let fallback = OCLearnFlowDecision.resumedSetupPage(
-                isMac: true, local: app.server.local, serversEmpty: app.server.servers.isEmpty,
-                showsWelcome: app.server.showsWelcome, isSettingUp: app.server.isSettingUp)
-            #else
-            let fallback = "pair"
-            #endif
-            let connected = app.workspace.map {
-                $0.isOnline && $0.hasDirectorySnapshot && (app.server.local || !($0.home ?? "").isEmpty)
-            } ?? false
-            let page = OCLearnFlowDecision.sampleConnectPage(
-                remembered: learn.progress.setupPage, hasConnection: connected, fallback: fallback)
-            learn.update {
-                $0.paused = false
-                $0.pausedPage = nil
-                $0.pausedLabel = nil
-                $0.setupPage = page
-            }
-        } else {
-            sampleConnectPending = true
-        }
-        learnHelpSample = false
-    }
-
-    private func runPendingSampleConnect() {
-        guard sampleConnectPending else { return }
-        sampleConnectPending = false
-        OCLearnHelpRouter.open(.settings(.server), app: app, workspace: app.workspace, visit: app.server.learn,
-                               room: app.windowRoom(in: sceneID))
     }
 
     private var previewRequested: Bool {
@@ -1765,13 +1740,7 @@ public struct UnboundRoot: View {
             })
             .environment(\.duetPalette, palette)
         }
-        .sheet(isPresented: $learnHelpSample, onDismiss: { runPendingSampleConnect() }) {
-            OCLearnHelpSamplePage(visit: app.server.learn, onConnect: sampleConnectFromHelp, onClose: {
-                learnHelpSample = false
-            })
-            .environment(\.duetPalette, palette)
-        }
-        .onChange(of: learnHelpOpen || learnHelpSample || pendingLearnHelp != nil || sampleConnectPending, initial: true) { _, open in
+        .onChange(of: learnHelpOpen || pendingLearnHelp != nil, initial: true) { _, open in
             app.setLearnSheetOpen(open, by: sceneID)
         }
         // First-run setup, Welcome and the workbench are the same app scene.

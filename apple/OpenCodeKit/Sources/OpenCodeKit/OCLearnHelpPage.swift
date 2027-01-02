@@ -53,33 +53,6 @@ enum OCLearnChat {
     }
 }
 
-/// The sample page opened from Help, using the same saved ticks as the tutorial.
-struct OCLearnHelpSamplePage: View {
-    let visit: OCLearnVisit
-    let onConnect: () -> Void
-    let onClose: () -> Void
-    @Environment(\.duetPalette) private var palette
-
-    var body: some View {
-        OCLearnSampleChecklistScreen(
-            place: visit.progress.place,
-            people: Binding(get: { visit.progress.people }, set: { value in visit.update { $0.people = value } }),
-            checks: Set(visit.progress.checks),
-            onToggle: { index in
-                visit.update { progress in
-                    if let at = progress.checks.firstIndex(of: index) { progress.checks.remove(at: at) }
-                    else { progress.checks.append(index) }
-                }
-            },
-            onChangePeople: { _ in },
-            onConnect: onConnect,
-            onLater: onClose,
-            onHelp: onClose,
-            onMenu: onClose)
-        .environment(\.duetPalette, palette)
-    }
-}
-
 /// Help inside Settings, on every device. The same screen and the same shared
 /// guide data as the tutorial's Help.
 struct OCSettingsHelpPage: View {
@@ -87,18 +60,16 @@ struct OCSettingsHelpPage: View {
     let workspace: OCWorkspace
     let visit: OCLearnVisit
     let leave: () -> Void
-    let onServer: () -> Void
     let onOpen: (OCLearnHelpDestination) -> Void
 
     @Environment(\.duetPalette) private var palette
+    @Environment(\.ocDemo) private var demo
     @Environment(\.ocWindowRoom) private var room
     @State private var sockets = OCLearnRealState()
     @State private var ask = false
     @State private var question = ""
     @State private var pendingAsk: String?
     @State private var note: String?
-    @State private var showsSample = false
-    @State private var sampleConnectPending = false
 
     private var canAsk: Bool {
         OCLearnChat.canAsk(hasWorkspace: true, visit: visit, setupRunning: app.server.isSettingUp)
@@ -112,7 +83,9 @@ struct OCSettingsHelpPage: View {
             canResume: visit.canResume,
             resumeLabel: visit.resumeLabel,
             onAsk: {
-                if canAsk {
+                if demo != nil {
+                    note = OCDemoServer.needsServer
+                } else if canAsk {
                     question = ""
                     ask = true
                 } else {
@@ -124,6 +97,7 @@ struct OCSettingsHelpPage: View {
                 leave()
             },
             onReplay: {
+                if demo != nil { return note = OCDemoServer.needsServer }
                 visit.replay()
                 leave()
             },
@@ -141,20 +115,6 @@ struct OCSettingsHelpPage: View {
             }
             .environment(\.duetPalette, palette)
         }
-        #if os(iOS)
-        .fullScreenCover(isPresented: $showsSample, onDismiss: { runPendingSampleConnect() }) {
-            OCLearnHelpSamplePage(visit: visit, onConnect: sampleConnect, onClose: { showsSample = false })
-        }
-        #else
-        .sheet(isPresented: $showsSample, onDismiss: { runPendingSampleConnect() }) {
-            OCLearnHelpSamplePage(visit: visit, onConnect: sampleConnect, onClose: { showsSample = false })
-        }
-        #endif
-    }
-
-    private func sampleConnect() {
-        sampleConnectPending = true
-        showsSample = false
     }
 
     private func runPendingAsk() {
@@ -169,25 +129,22 @@ struct OCSettingsHelpPage: View {
         }
     }
 
-    private func runPendingSampleConnect() {
-        guard sampleConnectPending else { return }
-        sampleConnectPending = false
-        onServer()
-    }
-
     private func start(_ id: String) {
         let destination = OCLearnHelpRouter.destination(for: id)
+        if demo != nil {
+            note = destination == .sample
+                ? String(localized: "You’re in the demo now. Go back to the chat to try it.") : OCDemoServer.needsServer
+            return
+        }
         if OCLearnHelpRouter.isSettingUp(visit: visit, app: app, connected: true) {
             if destination == .sample {
-                showsSample = true
+                onOpen(.sample)
             } else {
                 note = String(localized: "Finish setting up first, then open this from Help. Your draft is kept.")
             }
             return
         }
         switch destination {
-        case .sample:
-            showsSample = true
         case .guide(let guide):
             OCLearnHelpRouter.launchGuide(guide, visit: visit)
             leave()

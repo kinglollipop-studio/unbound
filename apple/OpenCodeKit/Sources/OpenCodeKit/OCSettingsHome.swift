@@ -569,27 +569,6 @@ struct OCSettingsHome: View {
         stacked ? [page] : compactPath
     }
 
-    /// "Back to connecting" from the Help sample always lands on Server, even
-    /// when Settings was opened directly to Server and selection is unchanged.
-    static func helpServerFromSample(selection: OCSettingsPage, compactPath: [OCSettingsPage],
-                                     stacked: Bool) -> (selection: OCSettingsPage, compactPath: [OCSettingsPage]) {
-        (.server, routedCompactPath(compactPath, to: .server, stacked: stacked))
-    }
-
-    private func openServerFromHelp() {
-        pendingHelpOpen = nil
-        guard !edit.saving else { return }
-        if edit.changed {
-            leaving = .to(.server)
-        } else {
-            let route = Self.helpServerFromSample(selection: selection, compactPath: navigation.compactPath,
-                                                  stacked: usesStack)
-            navigation.select(route.selection)
-            selectedJump = nil
-            navigation.compactPath = route.compactPath
-        }
-    }
-
     private var usesStack: Bool {
         #if os(macOS)
         false
@@ -783,7 +762,6 @@ struct OCSettingsHome: View {
         case .help:
             OCSettingsHelpPage(app: app, workspace: workspace, visit: app.server.learn,
                                leave: { leave(.out) },
-                               onServer: { openServerFromHelp() },
                                onOpen: { destination in
                                    pendingHelpOpen = nil
                                    guard !edit.saving else { return }
