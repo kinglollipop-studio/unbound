@@ -11,19 +11,9 @@ struct OCArtifactPluginTests {
 
     @Test func bundledClaimsMatchOnlyTheirOwnPackageAcrossArchiveVersions() {
         let directory = BundleWire.configDirectory
-        let packages = [
-            ("unbound.artifacts", "@unbound/opencode-artifacts", "0.3.11", "unbound-opencode-artifacts"),
-            ("unbound.coordinator", "@unbound/opencode-coordinator", "0.1.3", "unbound-opencode-coordinator"),
-            ("unbound.proactive", "@unbound/opencode-proactive", "0.7.15", "unbound-opencode-proactive"),
-            ("unbound.fallback", "@unbound/opencode-fallback", "0.2.22", "unbound-opencode-fallback"),
-            ("unbound.limits", "@unbound/opencode-limits", "0.2.7", "unbound-opencode-limits"),
-            ("unbound.onscreen", "@unbound/opencode-onscreen", "0.2.31", "unbound-opencode-onscreen"),
-            ("unbound.chrome", "@unbound/opencode-chrome", "0.1.0", "unbound-opencode-chrome"),
-            ("unbound.nanolize", "@unbound/opencode-nanolize", "0.1.0", "unbound-opencode-nanolize"),
-            ("unbound.bloodshot", "@unbound/opencode-bloodshot", "0.1.0", "unbound-opencode-bloodshot"),
-            ("unbound.openfilm", "@unbound/opencode-openfilm", "0.1.0", "unbound-opencode-openfilm"),
-            ("unbound.help", "@unbound/opencode-help", "0.1.16", "unbound-opencode-help"),
-        ]
+        let packages = OCPluginBundle.Package.allCases.map { package in
+            (package.id, "@unbound/opencode-" + package.rawValue, package.version, "unbound-opencode-" + package.rawValue)
+        }
         for (id, name, version, archive) in packages {
             let digest = id == "unbound.artifacts" ? OCArtifactPlugin.digest : String(repeating: "a", count: 64)
             let plugin = fixture(id: id, target: name + "@" + version, version: version, pin: version, digest: digest)
@@ -134,6 +124,28 @@ struct OCArtifactPluginTests {
         #expect(known.installedVersion(plugin) == "1.5.96")
     }
 
+    @Test func aPairedCoordinatorOnTheOriginalMacBundleIsStillRecognized() throws {
+        let plugin = try item("unbound.coordinator")
+        let directory = BundleWire.configDirectory
+        let file = OCFile(directory: directory, name: "opencode.jsonc", original: nil)
+        let previousVersion = "0.1.3"
+        let digest = "0c6070631d8039e4d8194763412c7b62f49478a268e46e648e916fc4f51aeb24"
+        let target = OCValue.string("file:\(directory)/private-packages/\(previousVersion)-\(digest)/unbound-opencode-coordinator-\(previousVersion).tgz")
+        let row: OCValue = ["id": .string(plugin.id),
+                            "source": ["type": "package", "target": target, "version": .string(previousVersion)],
+                            "state": ["status": "active"]]
+        let snapshot = OCPluginSnapshot(file: file, rows: [row], declared: [target],
+                                        otherDeclarations: [], serverVersion: "2.7.0", loadedGlobal: [target])
+        #expect(plugin.related(target))
+        #expect(snapshot.status(plugin) == .other)
+        #expect(snapshot.installedVersion(plugin) == previousVersion)
+        #expect(snapshot.runs(plugin))
+        #expect(snapshot.listings(installedOnly: true).contains(plugin))
+        #expect(snapshot.unlisted.isEmpty)
+        #expect(!snapshot.canOffer(plugin))
+        #expect(!snapshot.canRemove(plugin))
+    }
+
     @Test @MainActor func coordinatorNeverWritesPairedSettingsWhenTheirScopeOrContentsAreUnknown() async throws {
         let plugin = try item("unbound.coordinator")
         BundleWire.state.withLock { $0 = .init() }
@@ -160,7 +172,7 @@ struct OCArtifactPluginTests {
         let configuration = Data(try OCValue.object(["plugins": .array(entries)]).json().utf8)
         BundleWire.state.withLock {
             $0 = .init(config: configuration, loaded: entries, rows: [
-                ["id": "unbound.coordinator", "source": ["type": "package", "target": bundled, "version": "0.1.3"],
+                ["id": "unbound.coordinator", "source": ["type": "package", "target": bundled, "version": .string(plugin.pin)],
                  "state": ["status": "active"]],
                 ["id": "site-extension", "source": ["type": "local", "path": "/fixture owner/plugins/site-extension"],
                  "state": ["status": "active"]],

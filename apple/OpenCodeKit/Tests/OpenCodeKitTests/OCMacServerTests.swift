@@ -182,6 +182,7 @@ struct OCMacServerTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let host = OCMacServer(root: root, executable: root)
         let (_, profile) = try makeFirstReleaseProfile(root)
+        let coordinatorOptions: OCValue = ["memory": false]
         var oldTargets: [OCValue] = []
         for package in Self.firstRelease {
             let target = firstReleaseTarget(package, in: profile)
@@ -189,7 +190,11 @@ struct OCMacServerTests {
             try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
             try OCMacServer.writeNewPrivateFile(Data("first release archive".utf8), at: path)
-            oldTargets.append(.string(target))
+            if package.id == "unbound.coordinator" {
+                oldTargets.append(["package": .string(target), "options": coordinatorOptions])
+            } else {
+                oldTargets.append(.string(target))
+            }
         }
         let custom: OCValue = ["package": "file:/fixture owner/plugins/custom", "options": ["keep": true]]
         let permissionRules: OCValue = [["effect": "ask", "action": "shell", "resource": "*"]]
@@ -221,7 +226,11 @@ struct OCMacServerTests {
             let bundle = try #require(item.bundle)
             let archive = try #require(bundle.archive)
             let target = try #require(item.declaration(in: profile.path)?.string)
-            #expect(plugins[index] == .string(target), "\(package.id)")
+            if package.id == "unbound.coordinator" {
+                #expect(plugins[index] == ["package": .string(target), "options": coordinatorOptions], "\(package.id)")
+            } else {
+                #expect(plugins[index] == .string(target), "\(package.id)")
+            }
             let saved = profile.appending(path: bundle.relativePath)
             #expect(try Data(contentsOf: saved) == archive, "\(package.id)")
             #expect(try permissions(saved) == 0o600, "\(package.id)")
