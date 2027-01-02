@@ -388,6 +388,7 @@ extension OCDriveInlineTests {
                 .background(palette.background)
                 .environment(\.duetPalette, palette)
                 .environment(\.colorScheme, scheme)
+                .environment(\.scenePhase, .active)
             let pictureImage = try await render(picture, width: 760, height: 560, settle: 3)
             try pictureImage.write(to: output.appending(path: "mac-\(name)-picture.png"))
 
@@ -406,6 +407,7 @@ extension OCDriveInlineTests {
                 .background(palette.background)
                 .environment(\.duetPalette, palette)
                 .environment(\.colorScheme, scheme)
+                .environment(\.scenePhase, .active)
             let documentImage = try await render(document, width: 760, height: 560, settle: 3)
             try documentImage.write(to: output.appending(path: "mac-\(name)-document.png"))
         }

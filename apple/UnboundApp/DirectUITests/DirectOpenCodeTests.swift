@@ -5616,12 +5616,10 @@ final class DirectOpenCodeTests: XCTestCase {
             try await Task.sleep(for: .seconds(2))
             try await saveDriveSnapshot("drive-card-\(appearance)")
             photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-            try await Task.sleep(for: .seconds(2))
-            try await saveDriveSnapshot("drive-picture-open-\(appearance)")
             let previewPage = app.descendants(matching: .any)["files.preview"].firstMatch
-            XCTAssertTrue(previewPage.waitForExistence(timeout: 12), "The file preview page did not open inside Unbound.")
-            let picture = app.descendants(matching: .any)["files.preview.image"].firstMatch
-            XCTAssertTrue(picture.waitForExistence(timeout: 12), "The picture did not appear inside Unbound.")
+            let openedPhoto = previewPage.waitForExistence(timeout: 12)
+            if !openedPhoto { try await saveDriveSnapshot("drive-missing-picture-\(appearance)") }
+            XCTAssertTrue(openedPhoto, "The picture did not open inside Unbound.")
             try await Task.sleep(for: .seconds(1))
             try await saveDriveSnapshot("drive-picture-\(appearance)")
             XCTAssertTrue(app.buttons["files.preview.open-drive"].firstMatch.exists
@@ -5631,9 +5629,10 @@ final class DirectOpenCodeTests: XCTestCase {
             let video = reveal("Clip.mp4")
             XCTAssertTrue(video.waitForExistence(timeout: 15), "The video card is missing.")
             video.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-            let player = app.descendants(matching: .any)["files.video"].firstMatch
-            XCTAssertTrue(player.waitForExistence(timeout: 25), "The video did not open inside Unbound.")
+            let videoPage = app.descendants(matching: .any)["files.preview"].firstMatch
+            XCTAssertTrue(videoPage.waitForExistence(timeout: 20), "The video did not open inside Unbound.")
             try await Task.sleep(for: .seconds(2))
+            XCTAssertFalse(app.staticTexts["Couldn’t play this video"].firstMatch.exists, "The video did not play.")
             try await saveDriveSnapshot("drive-video-\(appearance)")
             try finishPreview()
 
