@@ -2,8 +2,7 @@ import Combine
 import SwiftUI
 
 struct OCArtifacts: View {
-    @Environment(\.ocWindowRoom) private var sceneRoom
-    private var room: OCWindowRoom { sceneRoom ?? app?.windowRoom() ?? .init() }
+    @Environment(\.ocWindowRoom) private var room
     let workspace: OCWorkspace
     var app: OpenCodeApplication? = nil
     let directory: String
@@ -360,7 +359,7 @@ struct OCArtifacts: View {
 
     private func open(_ item: OCArtifactItem) {
         focus = nil
-        app?.open(.artifact(item))
+        app?.open(.artifact(item), room: room)
     }
 
     private func libraryView(compact: Bool) -> some View {

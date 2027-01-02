@@ -671,8 +671,7 @@ struct OCArtifactPane {
 
 /// Whatever is open on the right.
 struct OCOpenedItem: View {
-    @Environment(\.ocWindowRoom) private var sceneRoom
-    private var room: OCWindowRoom { sceneRoom ?? app.windowRoom() }
+    @Environment(\.ocWindowRoom) private var room
     let app: OpenCodeApplication
     let workspace: OCWorkspace
     let item: OCOpened

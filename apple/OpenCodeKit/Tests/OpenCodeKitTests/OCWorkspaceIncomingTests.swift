@@ -775,6 +775,56 @@ struct OCWorkspaceIncomingTests {
     #endif
 
     #if os(macOS)
+    @Test(arguments: [false, true])
+    func sharedChatSelectionKeepsThePaneAndFollowsTheNewChat(opensDrawing: Bool) async throws {
+        let (workspace, original, profile) = try await readyWorkspace(.init())
+        let app = OpenCodeApplication()
+        app.workspace = workspace
+        let wide = UUID(), compact = UUID()
+        app.updateWindowRoom(.init(hasPaneRoom: true), for: compact)
+
+        func mount(_ id: UUID, width: CGFloat) -> NSWindow {
+            let bounds = CGRect(x: -6_000, y: 0, width: width, height: 620)
+            let window = NSWindow(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(rootView: OCWorkbench(app: app, workspace: workspace, sceneID: id)
+                .environment(workspace)
+                .environment(workspace.catalogs)
+                .environment(\.ocDecisionApp, app)
+                .environment(\.scenePhase, .active))
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            window.orderFrontRegardless()
+            return window
+        }
+        let wideWindow = mount(wide, width: 1_160)
+        let compactWindow = mount(compact, width: 700)
+        defer {
+            for window in [wideWindow, compactWindow] {
+                window.contentView = nil
+                window.close()
+            }
+            workspace.deactivate()
+            workspace.api.transport.retire()
+            cleanUp(profile)
+        }
+        try await eventually("both workbenches have reported room") {
+            app.windowRoom(in: wide)?.hasPaneRoom == true && app.windowRoom(in: compact)?.hasPaneRoom == false
+        }
+        app.present(.connections, in: original, room: app.windowRoom(in: wide))
+        try #require(app.paneThread === original)
+
+        let next = try OCSession(raw: ["id": "ses_next", "title": "Next", "location": ["directory": "/fixture/next"]])
+        workspace.select(next)
+        let drawing = OCOpened.drawing(.init(source: "<svg viewBox='0 0 40 40'></svg>", runs: false))
+        if opensDrawing { app.open(drawing) }
+
+        try await eventually("the open pane follows the new chat without closing") {
+            app.pane == .connections && app.paneThread?.id == next.id
+        }
+        if opensDrawing { #expect(app.artifact == drawing && app.shownPane == nil) }
+    }
+
     @Test func closingTheSecondWindowDoesNotInterruptTheFirstWindowsStream() async throws {
         let (workspace, thread, profile) = try await readyWorkspace(.init(
             active: ["ses_1": ["status": "running"]],
@@ -2115,19 +2165,19 @@ struct OCWorkspaceIncomingTests {
         app.dismissPanel()
         app.panelClosed(in: workspace.api.scopeID)
         #expect(app.incomingLink == nil)
-        #expect(app.learnSetupScreen == .app && !app.coversChat)
+        #expect(app.learnSetupScreen == .app && !app.coversChat(in: nil))
 
         // The empty server's first finished read decides the tutorial once.
         await workspace.synchronize()
         #expect(workspace.hasDirectorySnapshot && workspace.isOnline && !workspace.hasChats)
         #expect(app.learnSetupScreen == .tutorial)
-        #expect(app.coversChat)
+        #expect(app.coversChat(in: nil))
 
         // A dropped connection resets transient read state, but not the choice.
         workspace.markDisconnected(reason: "fixture dropped")
         #expect(!workspace.hasDirectorySnapshot && !workspace.isOnline)
         #expect(app.learnSetupScreen == .tutorial)
-        #expect(app.coversChat)
+        #expect(app.coversChat(in: nil))
 
         await workspace.synchronize()
         #expect(workspace.hasDirectorySnapshot && workspace.isOnline)
@@ -2147,13 +2197,13 @@ struct OCWorkspaceIncomingTests {
         await workspace.synchronize()
         #expect(workspace.hasDirectorySnapshot && workspace.thread != nil && workspace.hasChats)
         #expect(app.learnSetupScreen == .finishOutsideTutorial)
-        #expect(!app.coversChat)
+        #expect(!app.coversChat(in: nil))
 
         // The decision found chats and stays held across a dropped connection.
         workspace.markDisconnected(reason: "fixture dropped")
         #expect(!workspace.hasDirectorySnapshot)
         #expect(app.learnSetupScreen == .finishOutsideTutorial)
-        #expect(!app.coversChat)
+        #expect(!app.coversChat(in: nil))
 
         await workspace.synchronize()
         #expect(app.learnSetupScreen == .finishOutsideTutorial)
@@ -2162,7 +2212,7 @@ struct OCWorkspaceIncomingTests {
         #expect(app.learnSetupScreen == .app)
         workspace.markDisconnected(reason: "fixture dropped")
         #expect(app.learnSetupScreen == .app)
-        #expect(!app.coversChat)
+        #expect(!app.coversChat(in: nil))
     }
 
     @Test func launchShowsTheSavedConversationBeforeOpenCodeAnswers() async throws {

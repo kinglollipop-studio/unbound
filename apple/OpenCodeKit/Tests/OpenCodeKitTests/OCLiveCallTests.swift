@@ -318,6 +318,16 @@ struct OCLiveCallTests {
         #expect(app.sheet == .settings && app.tab == .make)
         app.dismissPanel()
         app.openMicrophoneActivity(id)
+        #expect(app.pane == .connections && app.tab == .chat && app.workspace?.thread === fixture.thread)
+
+        let scene = UUID(), sibling = UUID()
+        app.updateWindowRoom(.init(), for: sibling)
+        app.updateWindowRoom(.init(hasSideRoom: true, hasPaneRoom: true, split: true), for: scene)
+        app.openMicrophoneActivity(id, room: app.windowRoom(in: scene))
+        #expect(app.pane == .connections)
+
+        app.updateWindowRoom(.init(), for: scene)
+        app.openMicrophoneActivity(id, room: app.windowRoom(in: scene))
         #expect(app.pane == nil && app.tab == .chat && app.workspace?.thread === fixture.thread)
 
         app.tab = .make

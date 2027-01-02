@@ -118,7 +118,7 @@ public final class OCVoiceShortcutLaunch {
 @MainActor
 struct OCVoiceShortcutRoute: ViewModifier {
     let app: OpenCodeApplication
-    var room = OCWindowRoom()
+    let sceneID: UUID
     @Environment(\.scenePhase) private var phase
     private var launch: OCVoiceShortcutLaunch { app.voiceShortcutLaunch }
 
@@ -172,7 +172,8 @@ struct OCVoiceShortcutRoute: ViewModifier {
         guard canShow() else { return .waitForReadiness }
         func reopenCall() -> OCVoiceShortcutLaunch.Result {
             guard app.prepareExternalNavigation(in: workspace) else { return .finished }
-            app.closeArtifact()
+            let room = app.windowRoom(in: sceneID)
+            if room != nil { app.closeArtifact() }
             app.widgetChatRequest = .init(focus: nil)
             app.openVoice(split: false, room: room, choosing: false)
             return .finished
@@ -212,7 +213,8 @@ struct OCVoiceShortcutRoute: ViewModifier {
         guard let target, app.prepareExternalNavigation(in: workspace) else { return .finished }
         workspace.select(target, clearingUnread: false, choosing: false)
         guard let thread = workspace.thread, thread.id == target.id else { return .finished }
-        app.closeArtifact()
+        let room = app.windowRoom(in: sceneID)
+        if room != nil { app.closeArtifact() }
         app.uncoverChat(in: room)
         app.widgetChatRequest = .init(focus: nil)
         app.showLatest()

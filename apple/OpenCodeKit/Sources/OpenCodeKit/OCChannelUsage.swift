@@ -81,6 +81,7 @@ struct OCUsageTotals: Equatable, Sendable {
 
 /// The Usage tab in a channel's settings.
 struct OCChannelUsage: View {
+    @Environment(\.ocWindowRoom) private var room
     let app: OpenCodeApplication
     let workspace: OCWorkspace
     let thread: OCThread
@@ -581,14 +582,14 @@ struct OCChannelUsage: View {
         // `openTask` leaves an archived task alone, so that one opens like any other chat.
         if let record = workspace.taskDirectory?.tasks.first(where: { $0.id == id && $0.session.archivedAt == nil }) {
             workspace.openTask(record, fromBoard: false)
-            app.uncoverChat()
+            app.uncoverChat(in: room)
             if app.tab != .tasks { app.tab = .chat }
             return
         }
         Task {
             await workspace.open(id)
             guard workspace.activeID == id else { return }
-            app.uncoverChat()
+            app.uncoverChat(in: room)
             app.tab = .chat
         }
     }
