@@ -352,7 +352,7 @@ struct OCThreadTests {
         #expect(body["text"].string?.hasSuffix("\n\n" + written) == true)
         #expect(body["files"].array.map { $0["name"].string } == files)
         #expect(workspace.thread?.composer == OCDraftFile())
-        var reopened = try JSONDecoder().decode(OCDraftFile.self, from: Data(contentsOf: fixture.draftPath))
+        let reopened = try JSONDecoder().decode(OCDraftFile.self, from: Data(contentsOf: fixture.draftPath))
         #expect(reopened == thread.composer)
         expected.replyTo = question
         #expect(reopened == expected)
