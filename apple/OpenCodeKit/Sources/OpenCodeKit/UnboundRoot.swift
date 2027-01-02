@@ -2011,8 +2011,8 @@ struct OCWorkbench: View {
             let chatDockEdges = (visible || (showProgress && insideTask) ? HorizontalEdge.Set.leading : [])
                 .union(paneBeside || taskBeside || (besideChat && boardThread != nil) ? .trailing : [])
             let drawerWidth = min(352, geo.size.width * 0.88)
-            ZStack(alignment:.leading) {
-                HStack(spacing:0) {
+            let workbench = ZStack(alignment:.leading) {
+                let columns = HStack(spacing:0) {
                     if visible {
                         sidebarBeside(split: split)
                             .frame(width:sidebarWidth)
@@ -2068,6 +2068,7 @@ struct OCWorkbench: View {
                         }
                     }
                 }
+                let overlays = columns
                 .environment(\.ocCovered, artifactFills || (drawer || pulling) && !fitsSidebar)
                 .environment(\.ocUnderArtifact, artifactFills)
                 #if os(iOS)
@@ -2116,6 +2117,7 @@ struct OCWorkbench: View {
                             #endif
                     }
                 }
+                overlays
                 .animation(animation, value: presentation.pane)
                 .animation(animation, value: presentation.paneExpanded)
                 .animation(animation, value: showsArtifact)
@@ -2180,6 +2182,7 @@ struct OCWorkbench: View {
                 }
                 #endif
             }
+            let placed = workbench
             #if os(macOS)
             .environment(\.ocMacLasso, macLasso)
             .onChange(of: thread?.id, initial: true) { _, id in
@@ -2195,6 +2198,7 @@ struct OCWorkbench: View {
             .background { OCWorkbenchKeyboardTarget(view: keyboardTarget).accessibilityHidden(true).allowsHitTesting(false) }
             .environment(\.ocWorkbenchKeyboardTarget, keyboardTarget)
             #endif
+            let interactive = placed
             #if os(macOS)
             .simultaneousGesture(edgePan(drawerWidth), including: fitsSidebar ? .subviews : .all)
             #else
@@ -2241,6 +2245,7 @@ struct OCWorkbench: View {
                 settleDrawer(open: opens)
             })
             #endif
+            let notices = interactive
             // Outside the edge swipe, so moving the window never opens the sidebar.
             .ocWatchWindow(app: app, workspace: workspace, edgeInsets: geo.safeAreaInsets,
                            chatDockEdges: chatDockEdges, dockChatID: taskBeside ? visit?.origin.id : nil)
@@ -2252,6 +2257,7 @@ struct OCWorkbench: View {
                 if value != nil { editorFocused = false; drawer = false }
             }
             .modifier(OCWorkbenchProposalNotice(proposals: workspace.proposals))
+            let routing = notices
             .onChange(of: tablet && split && geo.size.width >= (size.isAccessibilitySize ? 1290 : 1030) &&
                         boardThread != nil, initial: true) { wasWide, isWide in
                 guard tablet, showsTasks, presentation.pane == nil else { return }
@@ -2269,6 +2275,7 @@ struct OCWorkbench: View {
                 workspace.typing = request.focus
                 app.widgetChatRequest = nil
             }
+            routing
             .onChange(of: editorFocused) { _, focused in if focused { app.cancelArtifactReturn() } }
             .onChange(of:drawer) { _, value in
                 guard value else { return }
