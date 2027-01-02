@@ -77,10 +77,15 @@ struct OCReactionMenuRow: View {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var ocReactionTranscriptExposed = true
+}
+
 extension View {
     func ocReactionPopover(isPresented: Binding<Bool>, current: String?, press: OCPress, key: String,
-                           react: @escaping (String) -> Void) -> some View {
-        modifier(OCReactionPopover(isPresented: isPresented, current: current, press: press, key: key, react: react))
+                           canReact: Bool, react: @escaping (String) -> Void) -> some View {
+        modifier(OCReactionPopover(isPresented: isPresented, current: current, press: press, key: key,
+                                   canReact: canReact, react: react))
     }
 }
 
@@ -89,15 +94,22 @@ private struct OCReactionPopover: ViewModifier {
     let current: String?
     let press: OCPress
     let key: String
+    let canReact: Bool
     let react: (String) -> Void
+    @Environment(\.ocOpenedParts) private var openedParts
+    @Environment(\.ocOutOfSight) private var outOfSight
+    @Environment(\.ocReactionTranscriptExposed) private var transcriptExposed
     @State private var anchor: UnitPoint?
+    @State private var hold: UUID?
+
+    private var allowed: Bool { canReact && transcriptExposed && !outOfSight }
 
     func body(content: Content) -> some View {
         content
             .background {
                 // Only ask for geometry on the way into the picker. In particular,
                 // idle transcript rows must not record frames during layout or scrolling.
-                if isPresented, anchor == nil {
+                if allowed, isPresented, anchor == nil {
                     GeometryReader { proxy in
                         Color.clear.onAppear {
                             let bubble = CGRect(origin: .zero, size: proxy.size)
@@ -117,16 +129,37 @@ private struct OCReactionPopover: ViewModifier {
                     .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
-            .popover(isPresented: Binding(get: { isPresented && anchor != nil }, set: { isPresented = $0 }),
+            .popover(isPresented: Binding(get: { allowed && isPresented && anchor != nil },
+                                          set: { if !$0 { dismiss() } }),
                      attachmentAnchor: .point(anchor ?? .center)) {
                 OCReactionGrid(current: current) { emoji in
-                    isPresented = false
+                    guard allowed, isPresented else { return }
+                    dismiss()
                     react(emoji)
                 }
                 .presentationCompactAdaptation(.popover)
             }
-            .onChange(of: isPresented) { _, showing in if !showing { anchor = nil } }
-            .onDisappear { if anchor != nil { anchor = nil } }
+            .onChange(of: isPresented, initial: true) { _, showing in
+                if showing, allowed {
+                    guard hold == nil else { return }
+                    let id = UUID()
+                    hold = id
+                    openedParts?.setReactionPicker(id, open: true)
+                } else {
+                    dismiss()
+                }
+            }
+            .onChange(of: allowed) { _, allowed in if !allowed { dismiss() } }
+            .onDisappear { dismiss() }
+    }
+
+    private func dismiss() {
+        if isPresented { isPresented = false }
+        if anchor != nil { anchor = nil }
+        if let hold {
+            openedParts?.setReactionPicker(hold, open: false)
+            self.hold = nil
+        }
     }
 }
 

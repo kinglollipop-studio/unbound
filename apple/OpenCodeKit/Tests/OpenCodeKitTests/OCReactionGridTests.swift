@@ -26,6 +26,28 @@ import Testing
         #expect(!stage.parts.choosing)
     }
 
+    @Test func archivingTheChatClosesItsPickerWithoutRemovingTheBubble() async throws {
+        let stage = PickerStage()
+        defer { stage.window.close() }
+        try await stage.open()
+        stage.canReact = false
+        try await stage.settle()
+        #expect(stage.bubbleExists)
+        #expect(!stage.showing)
+        #expect(!stage.parts.choosing)
+    }
+
+    @Test func aRemovedPickerCannotReleaseAnotherPickersHold() {
+        let parts = OCOpenedParts()
+        let old = UUID(), current = UUID()
+        parts.setReactionPicker(old, open: true)
+        parts.setReactionPicker(current, open: true)
+        parts.setReactionPicker(old, open: false)
+        #expect(parts.choosing)
+        parts.setReactionPicker(current, open: false)
+        #expect(!parts.choosing)
+    }
+
     @Observable @MainActor
     private final class PickerStage {
         let window: NSWindow
@@ -34,6 +56,7 @@ import Testing
         var showing = false
         var bubbleExists = true
         var hidden = false
+        var canReact = true
 
         init() {
             _ = NSApplication.shared
@@ -49,6 +72,7 @@ import Testing
             showing = true
             try await settle()
             try #require(showing)
+            try #require(parts.choosing)
         }
 
         func settle() async throws {
@@ -66,7 +90,7 @@ import Testing
             ScrollView {
                 if stage.bubbleExists {
                     Text("Fixture message")
-                        .ocReactionPopover(isPresented: $stage.showing, current: nil, press: stage.press, key: "reply") { _ in }
+                        .ocReactionPopover(isPresented: $stage.showing, current: nil, press: stage.press, key: "reply", canReact: stage.canReact) { _ in }
                 }
             }
             .environment(\.ocOpenedParts, stage.parts)

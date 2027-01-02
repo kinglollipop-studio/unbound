@@ -278,7 +278,6 @@ private struct OCAgentMessageText: View {
     let actions: OCAgentMessageActions
     let openTask: ((OCSession) -> Void)?
     @Environment(\.duetPalette) private var palette
-    @Environment(\.ocOpenedParts) private var openedParts
     @State private var choosingEmoji = false
     @State private var finding = false
     @State private var press = OCPress()
@@ -313,7 +312,8 @@ private struct OCAgentMessageText: View {
                                active: !selecting) {
                     menu
                 }
-                .ocReactionPopover(isPresented: $choosingEmoji, current: entry.ownerReaction, press: press, key: entry.id) {
+                .ocReactionPopover(isPresented: $choosingEmoji, current: entry.ownerReaction, press: press,
+                                   key: entry.id, canReact: canReact) {
                     react($0)
                 }
             if entry.reaction != nil || entry.ownerReaction != nil {
@@ -326,14 +326,7 @@ private struct OCAgentMessageText: View {
         .padding(.trailing, entry.target == nil ? 0 : 76)
         .modifier(OCMessageHover(enabled: canReply, canReact: canReact, mine: false, reply: { reply() }) { menu })
         #endif
-        .onChange(of: choosingEmoji) { _, choosing in openedParts?.choosing = choosing }
-        .onDisappear {
-            if choosingEmoji {
-                openedParts?.choosing = false
-                choosingEmoji = false
-            }
-            doneSelecting()
-        }
+        .onDisappear { doneSelecting() }
     }
 
     private func bubble(selecting: Bool, finding: Bool = false) -> some View {
