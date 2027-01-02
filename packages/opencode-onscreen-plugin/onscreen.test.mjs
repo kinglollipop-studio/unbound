@@ -44,3 +44,16 @@ test("a catch-up after quiet hours isn't sent for a conversation on screen, othe
   assert.equal(await skipped("plugin", app, {}, "unbound.proactive.quiet-summary:plugin:ses"), false)
   assert.equal(await skipped("plugin", app, {}, "unbound.limits:ses"), false)
 })
+
+test("plugin cleanup ends its event subscription", async () => {
+  let signal
+  const stop = await plugin.setup({
+    options: {},
+    rpc: { register: async () => ({ events: { emit: async () => {} } }) },
+    experimental: { push: { hook: async () => {} } },
+    event: { async *subscribe({ signal: given } = {}) { signal = given } },
+  })
+  assert.equal(signal?.aborted, false)
+  await stop()
+  assert.equal(signal?.aborted, true)
+})

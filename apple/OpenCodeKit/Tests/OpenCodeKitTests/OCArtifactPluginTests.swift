@@ -14,10 +14,10 @@ struct OCArtifactPluginTests {
         let packages = [
             ("unbound.artifacts", "@unbound/opencode-artifacts", "0.3.11", "unbound-opencode-artifacts"),
             ("unbound.coordinator", "@unbound/opencode-coordinator", "0.1.3", "unbound-opencode-coordinator"),
-            ("unbound.proactive", "@unbound/opencode-proactive", "0.7.10", "unbound-opencode-proactive"),
-            ("unbound.fallback", "@unbound/opencode-fallback", "0.2.16", "unbound-opencode-fallback"),
-            ("unbound.limits", "@unbound/opencode-limits", "0.2.4", "unbound-opencode-limits"),
-            ("unbound.onscreen", "@unbound/opencode-onscreen", "0.2.30", "unbound-opencode-onscreen"),
+            ("unbound.proactive", "@unbound/opencode-proactive", "0.7.13", "unbound-opencode-proactive"),
+            ("unbound.fallback", "@unbound/opencode-fallback", "0.2.18", "unbound-opencode-fallback"),
+            ("unbound.limits", "@unbound/opencode-limits", "0.2.6", "unbound-opencode-limits"),
+            ("unbound.onscreen", "@unbound/opencode-onscreen", "0.2.31", "unbound-opencode-onscreen"),
             ("unbound.chrome", "@unbound/opencode-chrome", "0.1.0", "unbound-opencode-chrome"),
             ("unbound.nanolize", "@unbound/opencode-nanolize", "0.1.0", "unbound-opencode-nanolize"),
             ("unbound.bloodshot", "@unbound/opencode-bloodshot", "0.1.0", "unbound-opencode-bloodshot"),
@@ -200,8 +200,8 @@ struct OCArtifactPluginTests {
 
     @Test func freshQuietPluginCatalogNamesTheSealedArchives() throws {
         for (id, version, digest) in [
-            ("unbound.onscreen", "0.2.30", "009629f66626e2b9724b697033c593da44036407849ddc31f13479513563d89c"),
-            ("unbound.proactive", "0.7.10", "23bdc51520c0c212c22016eb8b514258ecb48d252bd24cad98d23063c996692e"),
+            ("unbound.onscreen", "0.2.31", "ae6ea78a3a7be141385fda774fda71990a8ef36d74abf5cd2b123f2013c69998"),
+            ("unbound.proactive", "0.7.13", "c54badda10a45bb51093e904185c6c1d2909a962ab7dfd8cff3a65edfdabe39d"),
             ("unbound.bloodshot", "0.1.0", "3fccea97e799e4c41454bc53e242520b1f6bd96a88bdc40c5d60bebcfcb54f7f"),
             ("unbound.openfilm", "0.1.0", "3340238403d711b4aaa50652b36f6ae1a669059cd98b9edbe79defc4bbed1d6d"),
             ("unbound.bloodmotion", "0.1.0", "c5907ef61b4caf0ea2ef1b55616111a848434f52bc9f8cb52ec058ba544b9c01"),

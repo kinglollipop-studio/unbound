@@ -1,7 +1,7 @@
 {
   "name": "unbound-role-selector",
   "description": "Role instructions for stock OpenCode: coordinator and worker prompts, checklists, ledgers, updates and approvals.",
-  "version": "1.6.2",
+  "version": "1.6.5",
   "license": "AGPL-3.0-only",
   "private": true,
   "exports": {

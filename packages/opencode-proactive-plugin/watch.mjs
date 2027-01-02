@@ -303,6 +303,12 @@ export async function startWatch(ctx, { active, models, coordinator, quietReques
   const approvals = (shared.approvals ??= new Map())
   const own = ({ sessionID }) => ctx.permission.list({ sessionID })
   approvals.set(location, own)
+  // OpenCode starts one copy per loaded folder. Remember them so the shared look never asks a
+  // sleeping folder's native services for in-memory forms or automations, which would boot it.
+  const loaded = (shared.locations ??= new Map())
+  const here = { directory: ctx.location?.directory, workspaceID: ctx.location?.workspaceID }
+  if (typeof here.directory === "string" && here.directory) loaded.set(location, here)
+  const unloaded = (session) => Boolean(typeof ctx.location?.directory === "string" && ctx.location.directory && session?.location && !loaded.has(approvalLocationKey(session.location)))
   const store = openStore(ctx, shared)
 
   // The only place OpenCode tells a plugin what still runs for an idle conversation. Its end wakes the
@@ -337,6 +343,8 @@ export async function startWatch(ctx, { active, models, coordinator, quietReques
   }
 
   async function requestsOf(session) {
+    // Pending forms and approvals live in the folder's memory, so a sleeping folder has none.
+    if (unloaded(session)) return { open: [], noPermissions: false, noForms: false }
     const sessionID = session.id
     const lookup = approvals.get(approvalLocationKey(session.location))
     const [permissions, forms] = await Promise.all([
@@ -481,7 +489,7 @@ export async function startWatch(ctx, { active, models, coordinator, quietReques
         : session.parentID || !session.time?.idle || now - millis(session.time.idle) > limits.old)) continue
       const [history, automations] = await Promise.all([
         readFacts(ctx, session, summarize).catch(() => null),
-        session.parentID || running(session) ? [] : ctx.experimental.automation.list({ sessionID }).catch(() => []),
+        session.parentID || running(session) || unloaded(session) ? [] : ctx.experimental.automation.list({ sessionID }).catch(() => []),
       ])
       if (!history) continue
       const state = {
@@ -510,8 +518,13 @@ export async function startWatch(ctx, { active, models, coordinator, quietReques
 
   /** Schedules that keep failing. The conversation that made one hears it once, until it has worked again. */
   async function failing(ledger, byID, now) {
-    const all = await ctx.experimental.automation.list({}).then(rows, () => null)
-    if (!all) return []
+    // Reading the global list boots every folder that owns an automation. Ask only the folders that are loaded.
+    const directories = [...new Set([...loaded.values()].map((item) => item.directory).filter((directory) => typeof directory === "string" && directory))]
+    const lists = directories.length
+      ? await Promise.all(directories.map((directory) => ctx.experimental.automation.list({ directory }).then(rows, () => null)))
+      : [await ctx.experimental.automation.list({}).then(rows, () => null)]
+    if (lists.some((list) => list === null)) return []
+    const all = lists.flat()
     const before = JSON.stringify(ledger.failing), findings = []
     // A failed run doesn't raise runCount. It only moves the time of the last change.
     ledger.failing = Object.fromEntries(all.filter((item) => item.status === "active" && item.lastOutcome === "failed").map((item) => {
@@ -686,7 +699,7 @@ export async function startWatch(ctx, { active, models, coordinator, quietReques
   const first = setTimeout(tick, Math.min(tickMs, Math.max(1000, SERVER_STARTED + limits.cut + 1000 - Date.now())))
   first.unref?.()
   return {
-    stop: () => { clearInterval(timer); clearTimeout(first); if (approvals.get(location) === own) approvals.delete(location) },
+    stop: () => { clearInterval(timer); clearTimeout(first); if (approvals.get(location) === own) approvals.delete(location); if (loaded.get(location) === here) loaded.delete(location) },
     /** What the brief should name, read fresh, because the watch is silent at night. */
     open: async (now = Date.now(), include) => {
       const { state, unchecked } = await readOpen(now, (await readLedger()).done)

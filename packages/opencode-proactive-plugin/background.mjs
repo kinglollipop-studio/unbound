@@ -5,7 +5,7 @@
 // the home conversation. That agent posts through one tool, or stays silent.
 import { createHash, randomUUID } from "node:crypto"
 import { backupProblem } from "./backup.mjs"
-import { startModels } from "./models.mjs"
+import { modelName, startModels } from "./models.mjs"
 import { describeApps, legacyReadingCode, plainCode, readingCode, readingPlan, roomAfter, textReadingCode } from "./apps.mjs"
 import { isTest, OPEN } from "./open.mjs"
 import { LIMITS, ownerViewed, readOwnerViews, startWatch } from "./watch.mjs"
@@ -780,7 +780,7 @@ export async function registerBackground(ctx, { lock, sessionDirectory, emit, su
   // The last stop before a paid request: a run that started in time could still outlast the plan.
   await ctx.session.hook("model.request", async (event) => {
     if (event.agent !== AGENT) return
-    const cost = await models.blocked(`${event.model.providerID}/${event.model.id}`)
+    const cost = await models.blocked(modelName(event.model))
     if (cost) throw new Error(`Background run stopped: ${cost}`)
   })
 
@@ -794,12 +794,13 @@ export async function registerBackground(ctx, { lock, sessionDirectory, emit, su
     }
     await alerts.hold(event).catch(() => console.warn("unbound.proactive: could not hold an alert"))
   })
+  const events = new AbortController()
   if (ctx.event) {
     (async () => {
-      for await (const { data } of ctx.event.subscribe({ types: ["form.replied"] })) {
+      for await (const { data } of ctx.event.subscribe({ types: ["form.replied"], signal: events.signal })) {
         await alerts.answeredForm(data.sessionID, data.id).catch(() => console.warn("unbound.proactive: could not update a held question"))
       }
-    })().catch(() => {})
+    })().catch((error) => events.signal.aborted || console.error("unbound.proactive:", error?.message ?? error))
   }
 
   const properties = Object.fromEntries(Object.entries(DEFAULTS).map(([name, value]) => [name,
@@ -939,5 +940,5 @@ export async function registerBackground(ctx, { lock, sessionDirectory, emit, su
     const quietWake = await syncSchedules(current.settings, home, current, { onlyQuietWake: true })
     if (quietWake) await ctx.storage.set(key, { ...current, quietWake, quietWakeRevoked: false })
   }, directory).catch(() => {}) : undefined // New alerts pass through without a catch-up.
-  return { stop: () => { alerts.stop(); watch.stop(); checks.stop(); copies.delete(refresh) }, judgeChange: checks.add, read, update, checkModel: async (model) => ({ blocked: await models.problem(model) }) }
+  return { stop: () => { events.abort(); alerts.stop(); watch.stop(); checks.stop(); copies.delete(refresh) }, judgeChange: checks.add, read, update, checkModel: async (model) => ({ blocked: await models.problem(model) }) }
 }
