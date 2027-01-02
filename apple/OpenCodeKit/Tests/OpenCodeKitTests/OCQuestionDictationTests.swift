@@ -81,9 +81,10 @@ struct OCQuestionDictationTests {
         do {
             let first = try #require(open(raw, api: api))
             oldDraft = first
-            operation = try #require(first.startSubmission(.answer, operation: {
+            let pending = first.startSubmission(.answer, operation: {
                 for await _ in gate.stream {}
-            }, onSuccess: {}))
+            }, onSuccess: {})
+            operation = try #require(pending)
         }
         #expect(open(raw, api: api)?.startSubmission(.answer, operation: {}, onSuccess: {}) == nil)
         gate.continuation.finish()
