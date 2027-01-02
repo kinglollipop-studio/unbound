@@ -237,8 +237,19 @@ private final class FallbackWire: URLProtocol {
     #expect(sent["settings"] == ["placeOpenScaleWorkers": false])
 
     let ignored = OCFallbackClient(api: try placementAPI("placement-ignore"))
-    await #expect(throws: OCError.self) {
-        try await ignored.setOpenScalePlacement(false, after: existing, directory: "/fixture")
+    do {
+        _ = try await ignored.setOpenScalePlacement(false, after: existing, directory: "/fixture")
+        Issue.record("An unverified placement save must fail.")
+    } catch {
+        #expect(error.localizedDescription == "This setting couldn't be saved. Try again.")
+    }
+
+    let failing = OCFallbackClient(api: try placementAPI("placement-failure"))
+    do {
+        _ = try await failing.setOpenScalePlacement(false, after: existing, directory: "/fixture")
+        Issue.record("A failed placement save must throw.")
+    } catch {
+        #expect(error.localizedDescription == "This setting couldn't be saved. Try again.")
     }
 }
 
@@ -275,7 +286,9 @@ private final class PlacementWire: URLProtocol {
             Self.inputs.withLock { $0.append(input) }
             let next: OCValue = url.host == "placement-ignore.invalid" ? settings
                 : ["fallback": .null, "agents": [:], "planLimit": "ask", "placeOpenScaleWorkers": false]
-            output = ["ok": true, "revision": 4, "settings": next]
+            output = url.host == "placement-failure.invalid"
+                ? ["ok": false, "error": "fixture_save_failed"]
+                : ["ok": true, "revision": 4, "settings": next]
         default:
             status = 400
             output = ["_tag": "RpcError", "type": "rpc.method_not_found"]

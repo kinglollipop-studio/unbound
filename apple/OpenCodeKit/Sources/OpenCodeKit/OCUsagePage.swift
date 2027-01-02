@@ -162,31 +162,20 @@ private struct OCUsageForm: View {
                     ForEach(limits.plans) {
                         OCPlanUsageCard(plan: $0, accountNames: state?.values, namesKnown: state?.namesKnown ?? false, now: now)
                     }
+                    let offersPlacement = limits.offersWorkerPlacement(fallbacks: fallbacks, fresh: fallbackFresh)
                     ForEach(planGroups) { group in
                         if group.plans.count == 1 && group.rows.count == 1, let plan = group.plans.first {
                             OCFlatPlanUsageCard(balance: plan, fresh: limitsFresh)
                         } else {
-                            OCProviderUsageGroupCard(group: group, fresh: limitsFresh)
-                        }
-                    }
-                    if limits.offersWorkerPlacement(fallbacks: fallbacks, fresh: fallbackFresh) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            OCSettingsGroup {
-                                OCSettingsSwitch(title: String(localized: "Use the other plan when one is full"),
-                                                 note: String(localized: "New workers only, running ones stay where they are."),
-                                                 isOn: Binding {
-                                                     placementOverride ?? fallbacks?.placeOpenScaleWorkers ?? false
-                                                 } set: { setPlacement($0) },
-                                                 id: "usage.placeOpenScaleWorkers")
-                                    .disabled(!fallbackFresh || saving)
-                            }
-                            if let placementError {
-                                Label(placementError, systemImage: "exclamationmark.triangle")
-                                    .font(.footnote).foregroundStyle(palette.warn)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .padding(.horizontal, 14)
-                                    .accessibilityIdentifier("usage.placeOpenScaleWorkers.error")
-                            }
+                            let placement: OCProviderPlacement? = offersPlacement && group.plans.filter(\.isOpenScalePlan).count >= 2
+                                ? OCProviderPlacement(
+                                    binding: Binding {
+                                        placementOverride ?? fallbacks?.placeOpenScaleWorkers ?? false
+                                    } set: { setPlacement($0) },
+                                    error: placementError,
+                                    enabled: fallbackFresh && !saving)
+                                : nil
+                            OCProviderUsageGroupCard(group: group, fresh: limitsFresh, placement: placement)
                         }
                     }
                     if !limits.plans.isEmpty, let checked = limits.checkedAt {
@@ -312,7 +301,7 @@ private struct OCUsageForm: View {
         }
     }
 
-    private func loadFallbacks(_ id: UUID) async {
+    private func loadFallbacks(_ id: UUID, clearPlacementError: Bool = true) async {
         guard reads.canPublish(id) else { return }
         let copies = OCSettingsDisplayCopies.shared, key = fallbackCopyKey
         let ticket = await copies.begin(for: key)
@@ -323,6 +312,7 @@ private struct OCUsageForm: View {
             if reads.canPublish(id) {
                 fallbacks = choices
                 fallbackFresh = true
+                if clearPlacementError { placementError = nil }
                 if let ticket { await copies.save(OCFallbackSettingsCopy(choices), for: key, ticket: ticket) }
             }
         } catch { }
@@ -343,20 +333,30 @@ private struct OCUsageForm: View {
     private func setPlacement(_ on: Bool) {
         guard fallbackFresh, !saving, let current = fallbacks, let offered = current.placeOpenScaleWorkers, offered != on else { return }
         placementOverride = on
-        placementError = nil
-        save {
-            fallbacks = try await OCFallbackClient(api: api).setOpenScalePlacement(on, after: current, directory: directory)
-            placementOverride = nil
-            placementError = nil
-        } undo: {
-            placementOverride = nil
-        } failed: { message in
-            placementError = message
+        saving = true
+        // A read that began before a save could bring back the old choice.
+        reads = OCUsagePage.Reads()
+        error = nil
+        Task {
+            do {
+                fallbacks = try await OCFallbackClient(api: api).setOpenScalePlacement(on, after: current, directory: directory)
+                placementOverride = nil
+                placementError = nil
+            } catch {
+                let message = error.localizedDescription
+                placementOverride = nil
+                // A failed or conflicting save may have moved the server revision; reload it before the next tap.
+                if let latest = try? await OCFallbackClient(api: api).settings(directory: directory) {
+                    fallbacks = latest
+                    fallbackFresh = true
+                }
+                placementError = message
+            }
+            saving = false
         }
     }
 
-    private func save(_ work: @escaping () async throws -> Void, undo: @escaping () -> Void = {},
-                      failed: @escaping (String) -> Void = { _ in }) {
+    private func save(_ work: @escaping () async throws -> Void, undo: @escaping () -> Void = {}) {
         saving = true
         // A read that began before a save could bring back the old choice.
         reads = OCUsagePage.Reads()
@@ -365,7 +365,6 @@ private struct OCUsageForm: View {
             do { try await work() } catch {
                 let message = error.localizedDescription
                 undo()
-                failed(message)
                 self.error = message
             }
             saving = false
@@ -524,9 +523,46 @@ struct OCFlatPlanUsageCard: View {
 }
 
 /// Several plans or keys of one provider, with each plan under its name like Claude's accounts.
+struct OCProviderPlacement {
+    let binding: Binding<Bool>
+    let error: String?
+    let enabled: Bool
+}
+
+/// The worker placement switch lives inside the provider entry, below its plans.
+struct OCGroupedPlacementRow: View {
+    let placement: OCProviderPlacement
+    @Environment(\.duetPalette) private var palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(isOn: placement.binding) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: String(localized: "Use the other plan when one is full"))
+                        .foregroundStyle(palette.ink)
+                    Text(verbatim: String(localized: "New workers only, running ones stay where they are."))
+                        .font(.subheadline).foregroundStyle(palette.muted)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .toggleStyle(OCRowSwitch())
+            .disabled(!placement.enabled)
+            .accessibilityIdentifier("usage.placeOpenScaleWorkers")
+            if let error = placement.error {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.footnote).foregroundStyle(palette.warn)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("usage.placeOpenScaleWorkers.error")
+            }
+        }
+    }
+}
+
 struct OCProviderUsageGroupCard: View {
     let group: OCUsageLimits.ProviderGroup
     var fresh = true
+    var placement: OCProviderPlacement? = nil
     @Environment(\.duetPalette) private var palette
 
     var body: some View {
@@ -535,6 +571,10 @@ struct OCProviderUsageGroupCard: View {
             ForEach(Array(group.plans.enumerated()), id: \.element.id) { index, plan in
                 if index > 0 { Divider().overlay(palette.border) }
                 OCGroupedPlanSection(balance: plan, fresh: fresh)
+            }
+            if let placement {
+                Divider().overlay(palette.border)
+                OCGroupedPlacementRow(placement: placement)
             }
             if !group.credits.isEmpty {
                 Divider().overlay(palette.border)

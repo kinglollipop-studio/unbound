@@ -67,7 +67,12 @@ export default { id: "unbound.fallback", async setup(ctx) {
   await ctx.rpc.register({ id: "unbound.fallback", methods: { getFallbacks: object, updateFallbacks: object }, events: {} }, {
     getFallbacks: async () => ({ revision, settings }),
     updateFallbacks: async (input) => {
-      if (failNext) { failNext = false; return { ok: false, error: "fixture_save_failed" } }
+      if (failNext) {
+        failNext = false
+        revision += 1
+        return { ok: false, error: "fixture_save_failed" }
+      }
+      if (input?.expectedRevision !== revision) return { ok: false, error: "settings_conflict" }
       const patch = input?.settings ?? {}
       if (typeof patch.placeOpenScaleWorkers !== "boolean") return { ok: false, error: "invalid_setting:placeOpenScaleWorkers" }
       revision += 1
