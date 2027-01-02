@@ -235,6 +235,31 @@ extension OCJSONDocument {
         return result
     }
 
+    /// Replace only the package string in a single, exact plugin declaration.
+    /// For an object declaration, leave its options and comments untouched.
+    func replacingPluginPackage(in entry: OCValue, with package: String) throws -> Data {
+        let path = ["plugins"]
+        guard let node = try arrayNode(path), case .array(var entries) = node.value,
+              let index = entries.firstIndex(of: entry), entries.lastIndex(of: entry) == index else { throw Self.invalid }
+        let member = node.fields[index].value
+        let replacement = OCValue.string(package)
+        let field: Node
+        if entry.string != nil {
+            field = member
+            entries[index] = replacement
+        } else {
+            guard let property = member.fields.first(where: { $0.key == "package" }), property.value.value.string != nil else {
+                throw Self.invalid
+            }
+            field = property.value
+            entries[index]["package"] = replacement
+        }
+        var result = bytes
+        result.replaceSubrange(field.range, with: try replacement.json().utf8)
+        try verify(result, path: path, values: entries)
+        return result
+    }
+
     func containsMarked(_ item: OCValue, at path: [String], marker: String) throws -> Bool {
         try markedRange(item, at: path, marker: marker) != nil
     }

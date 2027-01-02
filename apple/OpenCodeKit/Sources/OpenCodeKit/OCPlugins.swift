@@ -6,6 +6,11 @@ struct OCPlugin: Decodable, Equatable, Identifiable, Sendable {
     var logo: String?
     var bundleSHA256: String?
     var category: String? = nil
+    var previousVersions: [PreviousVersion]? = nil
+
+    struct PreviousVersion: Decodable, Equatable, Sendable {
+        let target, pin, version: String
+    }
     private var bundledPackage: OCPluginBundle.Package? { .init(id: id) }
     var isBundled: Bool { bundledPackage != nil || bundleSHA256 != nil }
     var bundle: OCPluginBundle? { .init(plugin: self) }
@@ -29,7 +34,13 @@ struct OCPlugin: Decodable, Equatable, Identifiable, Sendable {
         case available = "Install", installed = "Installed", waiting = "Configured"
         case removing = "Removal pending"
         case failed = "Failed to load", other = "Managed elsewhere"
-        var canRemove: Bool { self == .installed || self == .waiting || self == .failed }
+        case updateAvailable = "Update available", differentVersion = "Different version"
+        var canRemove: Bool {
+            switch self {
+            case .installed, .waiting, .failed, .updateAvailable, .differentVersion: true
+            case .available, .removing, .other: false
+            }
+        }
     }
 
     func matches(_ text: String) -> Bool {
@@ -44,7 +55,7 @@ struct OCPlugin: Decodable, Equatable, Identifiable, Sendable {
         let oldTuple = isCoordinator ? entry.array.first?.string : nil
         guard let raw = entry.string ?? entry["package"].string ?? oldTuple else { return false }
         let key = raw.hasPrefix("-") ? String(raw.dropFirst()) : raw
-        if key == target || key == id { return true }
+        if key == target || key == id || previousVersions?.contains(where: { $0.target == key }) == true { return true }
         if isCoordinator && Self.coordinatorReference(key) { return true }
         if bundledPackage?.namesArchive(key) == true { return true }
         if target.hasPrefix("github:") {
@@ -93,21 +104,81 @@ struct OCPlugin: Decodable, Equatable, Identifiable, Sendable {
         return .string(target)
     }
 
+    enum ConfiguredVersion: Equatable {
+        case current, previous(PreviousVersion), different
+    }
+
+    static func packageTarget(_ entry: OCValue) -> String? {
+        entry.string ?? entry["package"].string
+    }
+
+    func configuredVersion(of entry: OCValue, directory: String?) -> ConfiguredVersion? {
+        guard let raw = Self.packageTarget(entry), !raw.hasPrefix("-") else { return nil }
+        if raw == declaration(in: directory)?.string { return .current }
+        if let prior = previousVersions?.first(where: { prior in
+            if !isBundled { return raw == prior.target }
+            guard let directory else { return false }
+            return raw == "file:" + directory + "/" + prior.target
+        }) { return .previous(prior) }
+        return isExplicitAlternate(raw, directory: directory) ? .different : nil
+    }
+
+    /// Exact same package family and syntax, not an alias, local project, or a
+    /// copy in another directory. Other versions are removable, never updated.
+    private func isExplicitAlternate(_ raw: String, directory: String?) -> Bool {
+        if isBundled {
+            guard let directory, let bundledPackage, raw.hasPrefix("file:" + directory + "/private-packages/") else { return false }
+            let parts = raw.dropFirst(("file:" + directory + "/private-packages/").count).split(separator: "/", omittingEmptySubsequences: false)
+            guard parts.count == 2, let split = parts[0].lastIndex(of: "-") else { return false }
+            let version = parts[0][..<split]
+            let digest = parts[0][parts[0].index(after: split)...]
+            return !version.isEmpty && digest.utf8.count == 64 &&
+                digest.utf8.allSatisfy("0123456789abcdef".utf8.contains) &&
+                parts[1] == "unbound-opencode-\(bundledPackage.rawValue)-\(version).tgz"
+        }
+        if let hash = target.firstIndex(of: "#") {
+            let end = target.range(of: "::path:")?.lowerBound ?? target.endIndex
+            guard hash < end else { return false }
+            let prefix = target[...hash], suffix = target[end...]
+            guard raw.hasPrefix(prefix), raw.hasSuffix(suffix), raw.count > prefix.count + suffix.count else { return false }
+            let ref = raw.dropFirst(prefix.count).dropLast(suffix.count)
+            return !ref.contains(where: { $0 == "#" || $0 == ":" || $0.isWhitespace })
+        }
+        guard let separator = target.lastIndex(of: "@"), separator != target.startIndex else { return false }
+        let prefix = target[...separator]
+        guard raw.hasPrefix(prefix) else { return false }
+        let release = raw.dropFirst(prefix.count)
+        return !release.isEmpty && release.utf8.allSatisfy {
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-+".utf8.contains($0)
+        }
+    }
+
     func status(declared: [OCValue], runtime: [OCValue], directory: String? = nil) -> Status {
         let claims = declared.filter(related)
         let active = runtime.filter(matchesRuntime)
         guard !claims.isEmpty || !active.isEmpty else { return .available }
-        guard let exact = declaration(in: directory), claims == [exact], active.count < 2 else { return .other }
-        guard let live = active.first else { return .waiting }
-        guard live["source"]["type"] == "package", live["source"]["target"] == exact,
-              live["state"]["status"] != "disabled" else { return .other }
-        if isBundled {
-            if let liveID = live["id"].string, liveID != id { return .other }
-            if let version = live["source"]["version"].string, version != pin { return .other }
+        guard claims.count == 1, let claim = claims.first, active.count < 2,
+              let configured = configuredVersion(of: claim, directory: directory) else { return .other }
+        let knownPin: String?
+        switch configured {
+        case .current: knownPin = pin
+        case .previous(let prior): knownPin = prior.pin
+        case .different: knownPin = nil
         }
-        if live["state"]["status"] == "failed" { return .failed }
-        guard live["id"].string == id, live["source"]["version"].string == pin else { return .other }
-        return live["state"]["status"] == "active" ? .installed : .waiting
+        let missing: Status = configured == .current ? .waiting
+            : knownPin == nil ? .differentVersion : .updateAvailable
+        guard let live = active.first else { return missing }
+        guard live["source"]["type"] == "package", live["source"]["target"].string == Self.packageTarget(claim),
+              live["state"]["status"] != "disabled" else { return .other }
+        if let liveID = live["id"].string, !liveID.isEmpty, !matchesRuntimeID(liveID) { return .other }
+        if let actualPin = live["source"]["version"].string, let knownPin, !actualPin.isEmpty, actualPin != knownPin {
+            return .other
+        }
+        if live["state"]["status"] == "failed" { return configured == .current ? .failed : missing }
+        guard live["state"]["status"] == "active" else { return missing }
+        guard matchesRuntimeID(live["id"].string),
+              knownPin == nil || live["source"]["version"].string == knownPin else { return .other }
+        return configured == .current ? .installed : missing
     }
 
     func matchesRuntime(_ row: OCValue) -> Bool {
@@ -196,29 +267,52 @@ struct OCPluginSnapshot: Sendable {
         guard !otherDeclarations.contains(where: item.related) else { return .other }
         let loaded = loadedGlobal.filter(item.related)
         if !loaded.isEmpty {
-            if let target = item.declaration(in: file.directory), loaded == [target] {
-                if !declared.contains(where: item.related),
-                   item.status(declared: [target], runtime: rows, directory: file.directory).canRemove {
-                    return .removing
-                }
-            } else if item.isBundled {
-                return .other
+            guard loaded.count == 1, let entry = loaded.first,
+                  item.configuredVersion(of: entry, directory: file.directory) != nil else { return .other }
+            if !declared.contains(where: item.related),
+               item.status(declared: [entry], runtime: rows, directory: file.directory).canRemove {
+                return .removing
             }
         }
         return item.status(declared: declared, runtime: rows, directory: file.directory)
     }
 
+    func configuredEntry(_ item: OCPlugin) -> OCValue? {
+        let claims = declared.filter(item.related)
+        return claims.count == 1 ? claims.first : nil
+    }
+
+    func canUpdate(_ item: OCPlugin) -> Bool {
+        canOffer(item) && status(item) == .updateAvailable
+    }
+
+    func displayedVersion(_ item: OCPlugin) -> String {
+        if let actual = installedVersion(item) { return actual }
+        if item.isCoordinator { return String(localized: "Version unknown") }
+        if let entry = configuredEntry(item) {
+            switch item.configuredVersion(of: entry, directory: file.directory) {
+            case .previous(let prior): return prior.version
+            case .different: return String(localized: "Different version")
+            case .current, nil: break
+            }
+        }
+        return item.version
+    }
+
     func installedVersion(_ item: OCPlugin) -> String? {
         let active = rows.filter(item.matchesRuntime)
-        guard item.isBundled, active.count == 1, let live = active.first, item.matchesRuntimeID(live["id"].string),
+        guard active.count == 1, let live = active.first, item.matchesRuntimeID(live["id"].string),
               live["state"]["status"] == "active" else { return nil }
+        if let entry = configuredEntry(item),
+           case .previous(let prior) = item.configuredVersion(of: entry, directory: file.directory),
+           live["source"]["target"].string == OCPlugin.packageTarget(entry) { return prior.version }
+        if live["source"]["version"].string == item.pin { return item.version }
         return live["source"]["version"].string
     }
 
-    /// The version that runs on the server when it isn't the one in this app, such as a newer one.
-    /// The app then leaves it alone, but everything it offers still works.
+    /// Bundled features intentionally managed outside Connections still work.
     func otherVersion(_ item: OCPlugin) -> String? {
-        guard let version = installedVersion(item), version != item.version else { return nil }
+        guard item.isBundled, let version = installedVersion(item), version != item.version else { return nil }
         return version
     }
 
@@ -227,7 +321,11 @@ struct OCPluginSnapshot: Sendable {
         rows.filter { row in !OCPlugin.catalog.contains { $0.matchesRuntime(row) } }.map(OCServerComponent.init)
     }
 
-    func runs(_ item: OCPlugin) -> Bool { status(item) == .installed || otherVersion(item) != nil }
+    func runs(_ item: OCPlugin) -> Bool {
+        let status = status(item)
+        return status == .installed || otherVersion(item) != nil ||
+            ((status == .updateAvailable || status == .differentVersion) && installedVersion(item) != nil)
+    }
 
     func listedAsInstalled(_ item: OCPlugin) -> Bool {
         let state = status(item)
@@ -256,10 +354,14 @@ struct OCPluginSnapshot: Sendable {
             }
         }
         let document = try latest.file.document
-        let edited = if install {
-            try latest.insertingPlugin(item, target: target, in: document)
+        let edited: Data
+        if install {
+            edited = try latest.insertingPlugin(item, target: target, in: document)
         } else {
-            try document.removing(target, from: ["plugins"])
+            guard let entry = latest.configuredEntry(item) else {
+                throw OCError("The configuration changed. Refresh and check the current plugin.", status: 409)
+            }
+            edited = try document.removing(entry, from: ["plugins"])
         }
         let saved = try await latest.file.write(edited, api: api)
         return try Self(file: saved, rows: latest.rows, declared: saved.document.value["plugins"].array,
@@ -502,8 +604,7 @@ struct OCPluginDetail: View {
 
     private var status: OCPlugin.Status? { state.snapshot?.status(item) }
     private var version: String {
-        guard item.isCoordinator else { return item.version }
-        return state.snapshot?.installedVersion(item) ?? String(localized: "Version unknown")
+        state.snapshot?.displayedVersion(item) ?? item.version
     }
     private var pending: Bool { status == .waiting || status == .removing }
     private var busy: Bool { state.change != nil || catalogs?.reloading == true }
@@ -663,6 +764,11 @@ struct OCPluginDetail: View {
                     }
                 }
                 .frame(minHeight: 44)
+                if state.snapshot?.canUpdate(item) == true {
+                    primaryAction(version == item.version ? "Update" : "Update to \(item.version)", id: "plugin.update") {
+                        state.startUpdate(item, api: api, directory: directory)
+                    }
+                }
                 if item.isCoordinator {
                     Text("Unbound can’t verify all Coordinator settings on this server, so it won’t change them.").font(.footnote)
                 } else if status == .other {
@@ -670,14 +776,9 @@ struct OCPluginDetail: View {
                 }
             } else if status == .available, let snapshot = state.snapshot {
                 if snapshot.canOffer(item) {
-                    Button { state.start(item, install: true, api: api, directory: directory) } label: {
-                        Text("Install").font(.headline).foregroundStyle(palette.primaryButtonForeground)
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                            .background(palette.primaryButtonBackground, in: Capsule())
-                            .contentShape(Capsule())
+                    primaryAction("Install", id: "plugin.install") {
+                        state.start(item, install: true, api: api, directory: directory)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("plugin.install")
                 } else if let reason = snapshot.unavailableReason(for: item) {
                     Label(reason, systemImage: "info.circle")
                         .font(.footnote).foregroundStyle(palette.muted)
@@ -690,6 +791,17 @@ struct OCPluginDetail: View {
         .padding(.horizontal, 18).padding(.vertical, 8)
         .frame(maxWidth: .infinity)
         .background(.bar)
+    }
+
+    private func primaryAction(_ title: LocalizedStringKey, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.headline).foregroundStyle(palette.primaryButtonForeground)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .background(palette.primaryButtonBackground, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(id)
     }
 
     private func progress(_ text: String) -> some View {

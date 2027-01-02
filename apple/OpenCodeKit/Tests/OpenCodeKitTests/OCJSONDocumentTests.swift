@@ -43,6 +43,26 @@ import Testing
         #expect(text.contains("\"scale\": 1.2500"))
     }
 
+    @Test func replacingPluginPackageOnlyChangesItsString() throws {
+        let source = #"""
+        {
+          "plugins": [
+            "other@1",
+            { "package": /* keep */ "example@1", "options": { "name": "{env:OWNER_NAME}", "ratio": 1.000 } },
+            "next@1",
+          ],
+        }
+        """#
+        let doc = try parse(source)
+        let entry = doc.value["plugins"].array[1]
+        let changed = try doc.replacingPluginPackage(in: entry, with: "example@2")
+        #expect(utf8(changed) == source.replacingOccurrences(of: "example@1", with: "example@2"))
+        let next = try OCJSONDocument(changed)
+        let restored = try next.replacingPluginPackage(in: next.value["plugins"].array[1], with: "example@1")
+        #expect(utf8(restored) == source)
+        #expect(throws: (any Error).self) { try doc.replacingPluginPackage(in: "missing", with: "example@2") }
+    }
+
     @Test func handlesEscapedQuotesAndURLs() throws {
         let originalURL = #"https://opencode.local:4096/api//v1?q="hi"&p=a\b"#
         let note = "keep /* not a comment */ and // not a comment"
