@@ -6,15 +6,24 @@ from pathlib import Path
 SOURCE_DIR = Path(__file__).resolve().parent
 PKG_VERSION = "0.1.0"
 ARCHIVE_NAME = f"unbound-opencode-bloodmotion-{PKG_VERSION}.tgz"
-PACKAGE_FILES = ("LICENSE", "README.md", "index.mjs", "install.mjs", "package.json", "skills/bloodmotion/SKILL.md")
+PACKAGE_FILES = ("LICENSE", "README.md", "index.mjs", "install.mjs", "package.json", "skills/bloodmotion/SKILL.md", "film-policy.mjs", "film-lifecycle.mjs")
 
-def build_and_verify_tarball(source_dir, out_tarball):
+SHARED = ("film-policy.mjs", "film-lifecycle.mjs")
+
+def files(source_dir=SOURCE_DIR):
+    root = Path(source_dir).resolve(strict=True)
     payload = {}
     for name in PACKAGE_FILES:
-        path = Path(source_dir).resolve(strict=True) / name
-        if not path.is_file() or path.resolve() != path:
+        location = root.parent / "opencode-film-common" if name in SHARED else root
+        source = location / name
+        if not source.is_file() or source.resolve() != source:
             raise ValueError(f"Missing or linked package file: {name}")
-        payload[name] = path.read_bytes()
+        payload[name] = source.read_bytes()
+    return payload
+
+
+def build_and_verify_tarball(source_dir, out_tarball):
+    payload = files(source_dir)
     packed = io.BytesIO()
     with gzip.GzipFile(filename="", fileobj=packed, mode="wb", mtime=0) as stream:
         with tarfile.open(fileobj=stream, mode="w", format=tarfile.USTAR_FORMAT) as archive:

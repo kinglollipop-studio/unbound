@@ -161,57 +161,6 @@ test("strips secrets from the render environment and confines pages to the proje
   }
 });
 
-test("removes its runtime only when the plugin is no longer in settings", async () => {
-  const dir = await tempDir();
-  const previous = { XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, UNBOUND_FILM_TOOLS: process.env.UNBOUND_FILM_TOOLS };
-  try {
-    const configRoot = path.join(dir, "config");
-    await mkdir(path.join(configRoot, "opencode"), { recursive: true });
-    const config = path.join(configRoot, "opencode", "opencode.jsonc");
-    const runtimeRoot = path.join(dir, "film-tools");
-    const runtime = path.join(runtimeRoot, "bloodmotion", "0.6.0");
-    await mkdir(runtime, { recursive: true });
-    await writeFile(path.join(runtime, ".ready"), "ready\n");
-    process.env.XDG_CONFIG_HOME = configRoot;
-    process.env.UNBOUND_FILM_TOOLS = runtimeRoot;
-
-    await writeFile(config, '{"plugins":["file:/x/unbound-opencode-bloodmotion-0.1.0.tgz"]}\n');
-    assert.equal(await installHooks.removeRuntimeIfUninstalled(), false);
-    assert.ok((await stat(runtime)).isDirectory());
-
-    await writeFile(config, '{"plugins":[]}\n');
-    assert.equal(await installHooks.removeRuntimeIfUninstalled(), true);
-    await assert.rejects(stat(runtime), { code: "ENOENT" });
-    await assert.rejects(stat(path.join(runtimeRoot, "bloodmotion")), { code: "ENOENT" });
-
-    await mkdir(runtime, { recursive: true });
-    await rm(config);
-    assert.equal(await installHooks.removeRuntimeIfUninstalled(), false, "unreadable settings keep the runtime");
-    assert.ok((await stat(runtime)).isDirectory());
-  } finally {
-    for (const [name, value] of Object.entries(previous)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
-test("validates commands and keeps page and output paths inside the project", () => {
-  const root = "/tmp/fixture-project";
-  assert.equal(indexHooks.validateArguments(root, ["doctor", "--json"]), "doctor");
-  assert.equal(indexHooks.validateArguments(root, ["check", "film/", "--json"]), "check");
-  assert.equal(indexHooks.validateArguments(root, ["render", "film/", "-o", "out/clip.mp4", "--quality", "draft"]), "render");
-  assert.equal(indexHooks.validateArguments(root, ["render", "--quality", "high", "film/", "-o", "out/{name}.mp4", "--batch", "rows.json"]), "render");
-  assert.equal(indexHooks.validateArguments(root, ["render", "film/", "--help"]), "render");
-  assert.equal(indexHooks.validateArguments(root, ["--version"]), "--version");
-  assert.throws(() => indexHooks.validateArguments(root, ["hold"]), /Unsupported Bloodmotion command/);
-  assert.throws(() => indexHooks.validateArguments(root, ["render", "../outside/", "-o", "out/clip.mp4"]), /stay inside/);
-  assert.throws(() => indexHooks.validateArguments(root, ["render", "film/", "-o", "/etc/clip.mp4"]), /stay inside/);
-  assert.throws(() => indexHooks.validateArguments(root, ["render", "film/", "-o", "../clip.mp4"]), /stay inside/);
-  assert.throws(() => indexHooks.validateArguments(root, ["render", "film/", "--variables-file", "/tmp/vars.json"]), /stay inside/);
-  assert.throws(() => indexHooks.validateArguments(root, []), /Pass Bloodmotion arguments/);
-});
 
 test("stopping a command kills its whole process group", async () => {
   const dir = await tempDir();

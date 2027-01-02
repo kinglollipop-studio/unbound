@@ -5,9 +5,11 @@ description: Make, look at and render short videos and motion graphics from HTML
 
 # Bloodmotion
 
+**Only run films you made or read first.** A film is a program and runs with the same rights as OpenCode. A web address or redirect can still reach a local service; Bloodmotion does not return the local response.
+
 Bloodmotion turns a HyperFrames-style HTML page into a video without launching Chrome. You write the page, check it, look at still pictures, fix what is wrong, and render. Use `bloodmotion_run` for every step. The tool prepares the pinned Bloodmotion 0.6.0 runtime once and keeps all paths relative to the project folder.
 
-**Safety first: until Unbound's review of Bloodmotion's engine is settled, render only pages we made or that you have read in full.** A page runs its own scripts and can read files in the project folder and fetch web addresses named in the page. The tool confines page reads to the project folder and removes API keys and other secrets from the render environment, but a page you did not write or read could still read project files or contact the web. Keep assets local and next to the page, and do not put keys or private files in a project you render with an unread page.
+Keep assets local and next to the page. The tool removes keys from the environment and checks project paths; it is not a sandbox.
 
 ## What it is best at
 
@@ -83,5 +85,3 @@ window.__timelines = { main: tl };
 - Keep the page, assets, caches and outputs inside the project folder. Paths passed to the tool must stay inside the project folder; use relative paths.
 - Do not edit the installed runtime; it is pinned to Bloodmotion 0.6.0 and updates only when a new Unbound plugin release changes the pin.
 - Stopping the conversation cancels a running render and stops its child processes.
-- Only render pages we made or that you have read, until the safety review is settled. The tool sets `BM_INSIDE` to the project folder and strips provider keys from the environment, but a page's scripts can still read project files and fetch URLs it names.
-- Do not put API keys, tokens or private data in a project folder that will be rendered by an untrusted page.

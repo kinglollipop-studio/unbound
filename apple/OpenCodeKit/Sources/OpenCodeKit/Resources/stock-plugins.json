@@ -473,8 +473,8 @@
     "target": "@unbound/opencode-bloodmotion@0.1.0",
     "pin": "0.1.0",
     "publisher": "Unbound",
-    "notice": "Adds a Bloodmotion skill and tool that writes, checks and renders HTML pages as videos and motion graphics. The first film takes longer because the app downloads Bloodmotion first: about 63 MB, usually a minute or two. No account is needed. Short clips render on the server; full-length or high-resolution renders are best on a Mac with room.",
-    "bundleSHA256": "6c040bfa9448b3976fa0d549e5b958b2d697c535e762ee77e9120dcb4f4a1335",
+    "notice": "A film is a program and runs with the same rights as OpenCode. Only run films you made or read first. A web address or redirect can still reach a local service; Bloodmotion does not return the local response. Adds a Bloodmotion skill and tool that writes, checks and renders HTML pages as videos and motion graphics. The first film takes longer because the app downloads Bloodmotion first: about 63 MB, usually a minute or two. No account is needed. Short clips render on the server; full-length or high-resolution renders are best on a Mac with room.",
+    "bundleSHA256": "3776c99017ddbed4d2528f7f727ebb826d12c53173a28ddfa4a240876eeca961",
     "category": "Design & media"
   },
   {

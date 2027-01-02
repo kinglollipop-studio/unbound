@@ -13,6 +13,8 @@
     "index.mjs",
     "skills/bloodmotion/SKILL.md",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "film-policy.mjs",
+    "film-lifecycle.mjs"
   ]
 }

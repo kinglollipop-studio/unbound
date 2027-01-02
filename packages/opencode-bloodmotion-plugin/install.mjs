@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { filmEnvironment } from "./film-policy.mjs";
 
 export const VERSION = "0.6.0";
 export const SOURCE_COMMIT = "6b0a691a2642b27ee34f1d291793a596b765de76";
@@ -49,7 +50,7 @@ const LOCK_WAIT_MS = Number(process.env.UNBOUND_FILM_LOCK_WAIT_MS) > 0
   ? Number(process.env.UNBOUND_FILM_LOCK_WAIT_MS)
   : 1800000;
 
-function command(cmd, args, { cwd, env, timeoutMs = 600000 } = {}) {
+function command(cmd, args, { cwd, env = filmEnvironment(), timeoutMs = 600000 } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "", stderr = "";
@@ -97,7 +98,7 @@ async function fetchToFile(url, dest) {
 export async function download(url, dest, expected) {
   await fs.rm(dest, { force: true });
   try {
-    const result = await command("curl", ["-fsSL", "--retry", "3", "--connect-timeout", "30", "-o", dest, url], { timeoutMs: 1800000 });
+    const result = await command("curl", ["-q", "-fsSL", "--retry", "3", "--connect-timeout", "30", "-o", dest, url], { timeoutMs: 1800000 });
     if (result.code !== 0) throw Object.assign(new Error("curl exited " + result.code + ": " + result.stderr.trim()), { code: "CURL_FAILED" });
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
@@ -383,7 +384,8 @@ export async function environment(dir, inside) {
   await fs.chmod(path.join(state, "xdg-runtime"), 0o700).catch(() => {});
   const prefix = process.platform === "darwin" ? ["/opt/homebrew/bin", "/usr/local/bin"].filter((folder) => existsSync(folder)) : [];
   const env = {
-    PATH: [...prefix, process.env.PATH || "/usr/local/bin:/usr/bin:/bin"].filter(Boolean).join(":"),
+    ...filmEnvironment(),
+    PATH: [...prefix, filmEnvironment().PATH].join(":"),
     HOME: path.join(state, "home"),
     TMPDIR: path.join(state, "tmp"),
     XDG_CACHE_HOME: path.join(state, "cache"),
@@ -393,28 +395,7 @@ export async function environment(dir, inside) {
     BLOODMOTION_CACHE: path.join(state, "cache", "bloodmotion"),
     BM_INSIDE: inside,
   };
-  if (process.env.LANG) env.LANG = process.env.LANG;
-  if (process.env.LC_CTYPE) env.LC_CTYPE = process.env.LC_CTYPE;
   return env;
 }
 
-// Called when OpenCode unloads the plugin. Delete the plugin's own runtime
-// only when the global settings no longer mention it; a server shutdown (with
-// the plugin still installed) keeps the downloaded runtime for next time.
-export async function removeRuntimeIfUninstalled() {
-  let text = "";
-  try {
-    const configRoot = process.env.XDG_CONFIG_HOME || path.join(process.env.HOME || os.homedir(), ".config");
-    text = await fs.readFile(path.join(configRoot, "opencode", "opencode.jsonc"), "utf8");
-  } catch {
-    return false;
-  }
-  if (text.includes("opencode-bloodmotion") || text.includes("unbound.bloodmotion")) return false;
-  const dir = runtimeDir();
-  await fs.rm(dir, { recursive: true, force: true });
-  await fs.rm(dir + ".lock", { recursive: true, force: true });
-  await fs.rmdir(path.dirname(dir)).catch(() => {});
-  return true;
-}
-
-export const __test = { acquireLock, releaseLock, lockIsStale, ready, executablePaths, repairExecutables, placeRuntime, archiveFor, glibcVersion, hasAvx2, removeRuntimeIfUninstalled };
+export const __test = { acquireLock, releaseLock, lockIsStale, ready, executablePaths, repairExecutables, placeRuntime, archiveFor, glibcVersion, hasAvx2 };
