@@ -1145,7 +1145,7 @@ struct OCThreadTests {
         OCThreadProtocol.wire.withLock { $0.activeIDs = [OCThreadProtocol.sessionID] }
     }
 
-    @Test @MainActor func replyingDuringADictatedSendOnlyQuotesTheNextMessage() async throws {
+    @Test(arguments: [false, true]) @MainActor func replyingDuringADictatedSendOnlyQuotesTheNextMessage(_ interrupted: Bool) async throws {
         let fixture = try makeFixture()
         defer { cleanup(fixture) }
         let workspace = OCWorkspace(api: fixture.client.api, profile: fixture.profile)
@@ -1166,16 +1166,23 @@ struct OCThreadTests {
         thread.dictation.send()
         thread.reply(to: first)
         thread.reply(to: next)
+        if interrupted { thread.dictation.stopTranscribing() }
         let complete = try #require(recorder.completion)
         complete(.success(.init(pcm: OCDictationTestAudio.speech())))
         await thread.dictation.settled()
+        if interrupted {
+            // Stopping transcription doesn't lose the response the owner chose for the next draft.
+            #expect(thread.composer.text == "Use" && thread.composer.replyTo == first)
+            thread.dictation.discardRecording()
+            await thread.submit()
+        }
         try await waitForDeliveryFixture { !thread.sending }
         await workspace.refresh()
         #expect(thread.composer.isEmpty && thread.composer.replyTo == next)
         thread.composer.text = "Today."
         await thread.submit()
         let prompts = OCThreadProtocol.wire.withLock { $0.promptBodies }
-        #expect(prompts.map { $0["text"].string } == [first.prompt("Use blue."), next.prompt("Today.")])
+        #expect(prompts.map { $0["text"].string } == [first.prompt(interrupted ? "Use" : "Use blue."), next.prompt("Today.")])
     }
 
     @Test @MainActor func pastingAFileCannotInterruptADictatedSend() async throws {
