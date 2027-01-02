@@ -33,16 +33,33 @@ struct OCVoiceShortcutLaunchTests {
         #expect(launch.pending == nil)
     }
 
-    @Test func aLaterSheetOrNavigationCancelsATapEvenWhenNothingIsLoading() throws {
+    @Test(arguments: ["sheet", "tab", "channel"])
+    func aLaterDestinationCancelsATapEvenWhenNothingIsLoading(action: String) throws {
         let launch = OCVoiceShortcutLaunch()
         let profile = "https://fixture.invalid"
-        launch.submit(profile: profile)
-        let sleeping = OCVoiceShortcutLaunch.Connection(scope: UUID(), epoch: 1, online: true, hasDirectory: false, liveCall: false)
+        let server = OCServerSelection(loadToken: { _ in nil }, transport: nil)
+        let api = try OCAPI(baseURL: #require(URL(string: profile)), token: "fixture-only",
+                            transport: URLSession(configuration: .ephemeral))
+        server.resume(api, snapshot: nil)
+        let app = OpenCodeApplication(server: server, voiceShortcutLaunch: launch)
+        let workspace = OCWorkspace(api: api, profile: profile + "/" + UUID().uuidString)
+        app.workspace = workspace
+        defer { workspace.deactivate(); api.transport.retire() }
+        launch.submit(profile: workspace.profile)
+        let sleeping = OCVoiceShortcutLaunch.Connection(scope: api.scopeID, epoch: 1, online: true, hasDirectory: false, liveCall: false)
         #expect(launch.start(in: sleeping) { _ in .finished } == nil)
         try #require(launch.pending != nil)
-        launch.cancelForNewDestination()
+
+        switch action {
+        case "sheet": app.present(.settings)
+        case "tab": app.choose(.chat)
+        default:
+            let row = try OCSession(raw: ["id": "ses_fixture", "title": "Fixture"])
+            app.chooseSession(row, in: workspace, openingSettings: false, keepsTasksOpen: false, split: false)
+        }
+
         #expect(launch.pending == nil)
-        let ready = OCVoiceShortcutLaunch.Connection(scope: sleeping.scope, epoch: 1, online: true, hasDirectory: true, liveCall: false)
+        let ready = OCVoiceShortcutLaunch.Connection(scope: api.scopeID, epoch: 1, online: true, hasDirectory: true, liveCall: false)
         #expect(launch.start(in: ready) { _ in .finished } == nil)
     }
 

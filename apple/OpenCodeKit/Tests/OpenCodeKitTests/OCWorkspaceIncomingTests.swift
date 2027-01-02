@@ -2287,20 +2287,20 @@ struct OCWorkspaceIncomingTests {
         var snapshot = OCLaunchSnapshot(home: fixture.home, sessions: fixture.sessions, conversationID: thread.id,
                                         messages: thread.rows, children: [])
         snapshot.artifact = OCArtifactReturn(item: .init(item), originID: thread.id, tab: "chat", task: nil, taskPage: nil)
-        let app = OpenCodeApplication()
+        let launch = OCVoiceShortcutLaunch()
+        let app = OpenCodeApplication(server: OCServerSelection(), voiceShortcutLaunch: launch)
         app.synchronizeWorkspace(api: fixture.api, profile: profile, restoredScope: fixture.api.scopeID, snapshot: snapshot)
         let workspace = try #require(app.workspace)
         defer { workspace.deactivate() }
         await workspace.synchronize()
 
-        let launch = OCVoiceShortcutLaunch()
         launch.submit(profile: profile)
-        await app.restoreArtifact(in: workspace, voiceLaunch: launch)
+        await app.restoreArtifact(in: workspace)
         #expect(app.artifact == nil)
         #expect(workspace.artifactCheckpoint == snapshot.artifact)
 
         launch.cancel()
-        await app.restoreArtifact(in: workspace, voiceLaunch: launch)
+        await app.restoreArtifact(in: workspace)
         #expect(app.artifact == .artifact(item))
     }
 

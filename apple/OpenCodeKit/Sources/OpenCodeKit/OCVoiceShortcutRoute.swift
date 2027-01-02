@@ -23,14 +23,36 @@ public final class OCVoiceShortcutLaunch {
         let hasDirectory: Bool
         let liveCall: Bool
 
-        var canOpen: Bool { online && (hasDirectory || liveCall) }
+        var endingCall = false
+
+        var canOpen: Bool { !endingCall && (liveCall || (online && hasDirectory)) }
     }
 
-    enum Result { case finished, awaitReconnect }
+    enum Result { case finished, awaitReconnect, waitForCall }
+    private struct Attempt: Equatable {
+        let scope: UUID
+        let epoch: UInt64
+    }
 
     private(set) var pending: Request?
     @ObservationIgnored private var opening: Task<Void, Never>?
-    @ObservationIgnored private var attempted: Connection?
+    @ObservationIgnored private var attemptedCall: Attempt?
+    @ObservationIgnored private var attemptedFolder: Attempt?
+
+    func deferredArtifactRequest(for profile: String) -> Request? {
+        guard let pending, pending.profile == profile, .now < pending.expires else { return nil }
+        return pending
+    }
+
+    func expire(_ request: Request) async {
+        do { try await ContinuousClock().sleep(until: request.expires) }
+        catch { return }
+        if pending == request { cancel() }
+    }
+
+    func cancel(for profile: String) {
+        if pending?.profile == profile { cancel() }
+    }
 
     #if os(iOS)
     public static func submit() {
@@ -51,29 +73,33 @@ public final class OCVoiceShortcutLaunch {
     func start(in connection: Connection, open: @escaping @MainActor (Request) async -> Result) -> Task<Void, Never>? {
         guard let request = pending else { return nil }
         guard .now < request.expires else { cancel(); return nil }
-        guard connection.canOpen, attempted?.scope != connection.scope || attempted?.epoch != connection.epoch else { return nil }
+        guard connection.canOpen else { return nil }
+        let attempt = Attempt(scope: connection.scope, epoch: connection.epoch)
+        if connection.liveCall {
+            guard attemptedCall != attempt else { return nil }
+            attemptedCall = attempt
+        } else {
+            guard attemptedFolder != attempt else { return nil }
+            attemptedFolder = attempt
+        }
         opening?.cancel()
-        attempted = connection
         let job = Task { [weak self] in
             guard !Task.isCancelled else { return }
             let result = await open(request)
             guard let self, !Task.isCancelled, pending == request else { return }
             opening = nil
             if result == .finished { cancel() }
+            if result == .waitForCall, !connection.liveCall { attemptedFolder = nil }
         }
         opening = job
         return job
     }
 
-    /// If the owner opened a sheet during a lookup, it is the newer action.
-    func abandonLookup() {
-        if opening != nil { cancel() }
-    }
-
     func cancel() {
         opening?.cancel()
         opening = nil
-        attempted = nil
+        attemptedCall = nil
+        attemptedFolder = nil
         pending = nil
     }
 }
@@ -84,11 +110,12 @@ struct OCVoiceShortcutRoute: ViewModifier {
     let app: OpenCodeApplication
     var room = OCWindowRoom()
     @Environment(\.scenePhase) private var phase
-    private let launch = OCVoiceShortcutLaunch.shared
+    private var launch: OCVoiceShortcutLaunch { app.voiceShortcutLaunch }
 
     private struct Context: Equatable {
         let active: Bool
         let canOpen: Bool
+        let navigating: Bool
         let connection: OCVoiceShortcutLaunch.Connection?
     }
 
@@ -97,13 +124,18 @@ struct OCVoiceShortcutRoute: ViewModifier {
             OCVoiceShortcutLaunch.Connection(
                 scope: workspace.api.scopeID, epoch: workspace.connectionEpoch,
                 online: workspace.isOnline, hasDirectory: workspace.hasDirectorySnapshot,
-                liveCall: workspace.voice?.hasMicrophone == true)
+                liveCall: workspace.voice?.isOn == true, endingCall: workspace.voice?.phase == .ending)
         }
-        let context = Context(active: phase == .active, canOpen: app.canOpenExternalDestination, connection: connection)
+        let context = Context(active: phase == .active, canOpen: app.canOpenExternalDestination,
+                              navigating: app.workspace?.navigationGeneration == nil, connection: connection)
+        let pending = launch.pending
         content
-            .onChange(of: launch.pending, initial: true) { _, _ in start(context) }
-            .onChange(of: context) { _, next in
-                if !next.canOpen { launch.abandonLookup() }
+            .onChange(of: pending, initial: true) { _, _ in start(context) }
+            .task(id: pending) {
+                if let pending { await launch.expire(pending) }
+            }
+            .onChange(of: context) { previous, next in
+                if previous.canOpen, !next.canOpen { launch.cancel() }
                 start(next)
             }
             .onChange(of: app.appInBackground) { _, background in
@@ -112,7 +144,7 @@ struct OCVoiceShortcutRoute: ViewModifier {
     }
 
     private func start(_ context: Context) {
-        guard context.active, context.canOpen, let connection = context.connection,
+        guard context.active, context.canOpen, !context.navigating, let connection = context.connection,
               let workspace = app.workspace, workspace.api.scopeID == app.server.api?.scopeID else { return }
         launch.start(in: connection) { request in
             await openVoice(request, on: connection)
@@ -124,27 +156,28 @@ struct OCVoiceShortcutRoute: ViewModifier {
         guard let workspace = app.workspace, workspace.profile == request.profile,
               app.server.api?.scopeID == workspace.api.scopeID, connection.scope == workspace.api.scopeID,
               !app.appInBackground, UIApplication.shared.applicationState == .active,
-              app.canOpenExternalDestination, let makePeer = app.makeVoicePeer else { return .finished }
-        if workspace.voice?.hasMicrophone == true {
+              app.canOpenExternalDestination, ContinuousClock.now < request.expires else { return .finished }
+        func reopenCall() -> OCVoiceShortcutLaunch.Result {
             guard app.prepareExternalNavigation(in: workspace) else { return .finished }
             app.closeArtifact()
             app.widgetChatRequest = .init(focus: nil)
-            app.openVoice(split: false)
+            app.openVoice(split: false, room: room)
             return .finished
         }
-        guard workspace.isOnline, workspace.hasDirectorySnapshot, workspace.connectionEpoch == connection.epoch else { return .awaitReconnect }
-        guard let navigation = workspace.navigationGeneration else { return .finished }
-        // The explicit tap wins over an artifact or task being restored at launch.
-        // That restore is not a newer navigation by the owner.
-        app.cancelArtifactReturn()
-        let tab = app.tab
+        if workspace.voice?.isOn == true { return reopenCall() }
+        if workspace.voice?.phase == .ending { return .waitForCall }
+        // An attempt to reopen a call is not a directory lookup. A new
+        // directory can become usable on this epoch after the call ends.
+        guard !connection.liveCall, workspace.isOnline, workspace.hasDirectorySnapshot,
+              workspace.connectionEpoch == connection.epoch else { return .awaitReconnect }
+        guard let makePeer = app.makeVoicePeer else { return .finished }
         let choice = workspace.voiceSettings?.startIn(api: workspace.api).flatMap(OCVoiceShortcutChoice.init(rawValue:))
             ?? OCVoiceShortcutChoice.saved()
         func stillWanted() -> Bool {
             !Task.isCancelled && ContinuousClock.now < request.expires && !app.appInBackground
                 && UIApplication.shared.applicationState == .active && app.canOpenExternalDestination
                 && app.workspace === workspace && app.server.api?.scopeID == workspace.api.scopeID
-                && workspace.navigationGeneration == navigation && app.tab == tab
+                && workspace.navigationGeneration != nil
         }
 
         let target: OCSession?
@@ -158,11 +191,13 @@ struct OCVoiceShortcutRoute: ViewModifier {
         } catch {
             return stillWanted() ? .awaitReconnect : .finished
         }
-        guard stillWanted(), workspace.voice?.hasMicrophone != true else { return .finished }
+        guard stillWanted() else { return .finished }
+        if workspace.voice?.isOn == true { return reopenCall() }
+        if workspace.voice?.phase == .ending { return .waitForCall }
         guard workspace.isOnline, workspace.hasDirectorySnapshot,
               workspace.connectionEpoch == connection.epoch else { return .awaitReconnect }
         guard let target, app.prepareExternalNavigation(in: workspace) else { return .finished }
-        workspace.select(target, clearingUnread: false)
+        workspace.select(target, clearingUnread: false, defersVoiceShortcut: true)
         guard let thread = workspace.thread, thread.id == target.id else { return .finished }
         app.closeArtifact()
         app.uncoverChat(in: room)

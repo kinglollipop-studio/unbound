@@ -665,7 +665,8 @@ final class OCWorkspace {
     private static let recentLimit = 8
     @ObservationIgnored private var shells: [String: OCTerminalShells] = [:]
     @ObservationIgnored private var openGeneration = UUID()
-    @ObservationIgnored private var pendingOpen: UUID?
+    private var pendingOpen: UUID?
+    @ObservationIgnored weak var voiceShortcutLaunch: OCVoiceShortcutLaunch?
     /// A shortcut must not replace a newer navigation, even before its chat has opened.
     var navigationGeneration: UUID? { pendingOpen == nil ? openGeneration : nil }
     @ObservationIgnored private var eventReader: (id: UUID, task: Task<Void, Never>)?
@@ -936,7 +937,8 @@ final class OCWorkspace {
     }
     #endif
 
-    func select(_ row: OCSession, clearingUnread: Bool = true) {
+    func select(_ row: OCSession, clearingUnread: Bool = true, defersVoiceShortcut: Bool = false) {
+        if !defersVoiceShortcut { voiceShortcutLaunch?.cancel(for: profile) }
         select(row, readMetadata: true)
         if clearingUnread { reopened(row) }
     }
@@ -955,8 +957,9 @@ final class OCWorkspace {
         reopened(current)
     }
 
-    func openTask(_ item: OCTaskRecord, fromBoard: Bool, clearingUnread: Bool = true) {
+    func openTask(_ item: OCTaskRecord, fromBoard: Bool, clearingUnread: Bool = true, restoringArtifact: Bool = false) {
         guard !deactivated, let current = thread, item.session.archivedAt == nil else { return }
+        if !restoringArtifact { voiceShortcutLaunch?.cancel(for: profile) }
         let origin = taskVisit?.origin ?? current
         taskVisit = TaskVisit(origin: origin, item: item, fromBoard: taskVisit?.fromBoard == true || fromBoard)
         select(item.session, readMetadata: true, keepingVisit: true)
@@ -1379,6 +1382,7 @@ final class OCWorkspace {
     }
 
     func open(_ id: String) async {
+        voiceShortcutLaunch?.cancel(for: profile)
         _ = await open(id, containingChannel: false, while: { true })
     }
 
