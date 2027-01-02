@@ -28,7 +28,12 @@ struct OCDictationButton: View {
 
     private var control: OCDictationControl { dictation.control }
 
+    // Dictation writes on the server, and the demo has none.
     var body: some View {
+        if !api.isDemo { button }
+    }
+
+    private var button: some View {
         Button {
             guard scenePhase == .active else { return }
             switch control.phase {

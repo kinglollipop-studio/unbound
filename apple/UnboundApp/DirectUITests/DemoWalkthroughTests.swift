@@ -30,6 +30,11 @@ final class DemoWalkthroughTests: XCTestCase {
             return XCTFail("Missing \(name)", file: file, line: line)
         }
         for _ in 0..<5 where !target.isHittable { app.swipeUp(velocity: .slow) }
+        // A tap on something covered would land on whatever covers it.
+        guard target.isHittable else {
+            look("covered " + name)
+            return XCTFail("Covered \(name)", file: file, line: line)
+        }
         target.tap()
     }
 
@@ -154,7 +159,18 @@ final class DemoWalkthroughTests: XCTestCase {
         if phone { tap("dock.tasks") } else { tap("sidebar.tasks") }
         look("43 Tasks", 2)
         let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tasks.row.'")).firstMatch
-        if row.waitForExistence(timeout: 5) { row.tap(); look("44 Task", 3); back() }
+        if row.waitForExistence(timeout: 5) {
+            row.tap()
+            look("44 Task", 3)
+            tap("tasks.progress.back")
+        }
+        let add = any("tasks.composer")
+        press(add, "tasks.composer")
+        Thread.sleep(forTimeInterval: 1)
+        add.typeText("Add a gift card")
+        tap("tasks.submit")
+        look("43b Adding a task", 3)
+        app.swipeDown(velocity: .fast)
         tap(phone ? "dock.make" : "sidebar.make")
         look("45 Artifacts", 2)
         if phone { tap("dock.computer"); look("46 Computer", 2); tap("dock.chat") }
@@ -175,8 +191,11 @@ final class DemoWalkthroughTests: XCTestCase {
     }
 
     private func back() {
-        for name in ["Back", "Settings", "Driftwood", "Tasks", "Close"] {
-            let way = app.buttons.matching(NSPredicate(format: "label ==[c] %@", name)).allElementsBoundByIndex.first { $0.isHittable && $0.frame.minY < 220 }
+        let bar = app.navigationBars.buttons.allElementsBoundByIndex.first { $0.isHittable && $0.frame.minX < 60 }
+        if let bar { return bar.tap() }
+        for name in ["Back", "Close", "Settings"] {
+            let way = app.buttons.matching(NSPredicate(format: "label ==[c] %@", name)).allElementsBoundByIndex
+                .first { $0.isHittable && $0.frame.minX < 60 }
             if let way { return way.tap() }
         }
         look("no way back")

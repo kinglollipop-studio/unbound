@@ -64,7 +64,7 @@ enum OCDemoContent {
 
     static func codeReply(_ link: Link) -> String {
         """
-        **Checkout.tsx** · One line added
+        Checkout.tsx · One line added
 
         ```tsx
         function Checkout({ items }: Props) {
