@@ -47,32 +47,22 @@ enum OCAlertSetupCopy {
     }
 }
 
-/// A tap can ask for its paired server once, but only that server can open it.
-struct OCPushTapSwitch {
+/// A pending tap only waits for a connection that is really under way.
+struct OCPushTapRoute {
     enum Route: Equatable {
         case open
         case connect(String)
         case waiting
+        case expired
     }
 
-    private var switching: (tap: UUID, destination: String)?
+    let destination: String?
+    let expires: ContinuousClock.Instant
 
-    mutating func route(tap: UUID, destination: String?, current: String?) -> Route {
-        if let switching {
-            // A connection belongs to its destination, not the tap that started it.
-            // Route the newest tap when that connection has actually replaced the old API.
-            guard switching.destination == current else { return .waiting }
-            self.switching = nil
-        }
+    func route(current: String?, connecting: Bool, now: ContinuousClock.Instant = .now) -> Route {
+        guard now < expires else { return .expired }
         guard let destination, destination != current else { return .open }
-        switching = (tap, destination)
-        return .connect(destination)
-    }
-
-    mutating func failed(_ owner: UUID) -> Bool {
-        guard switching?.tap == owner else { return false }
-        switching = nil
-        return true
+        return connecting ? .waiting : .connect(destination)
     }
 }
 
@@ -89,7 +79,9 @@ enum OCNotificationOpenResult: Equatable {
 
 @MainActor
 public final class OCNotificationDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
-    static var hasPendingNavigation: Bool { OCNotificationState.shared.tap != nil }
+    static var hasPendingNavigation: Bool { OCNotificationState.shared.tap?.isCurrent == true }
+
+    static func isCurrentTap(_ id: UUID) -> Bool { OCNotificationState.shared.isCurrentTap(id) }
     public override init() { super.init() }
 
     /// Turns alerts on for a workspace through the app's own enrollment path.
@@ -200,7 +192,7 @@ public final class OCNotificationDelegate: NSObject, UIApplicationDelegate, UNUs
     }
 
     @discardableResult
-    static func failedServerSwitch(for tap: UUID) -> Bool { OCNotificationState.shared.failedServerSwitch(for: tap) }
+    static func failedServerSwitch(for tap: UUID) -> Bool { OCNotificationState.shared.clearTap(if: tap) }
 }
 
 /// A decrypted routing hint, not proof that the request can still be answered.
@@ -210,7 +202,8 @@ struct OCNotificationDecisionHint: Equatable, Sendable {
     let request: OCPushRequest
     let receivedAt: Date
 
-    var isCurrent: Bool { Date().timeIntervalSince(receivedAt) < 300 }
+    let route: OCPushTapRoute
+        var isCurrent: Bool { ContinuousClock.now < route.expires }
 }
 
 /// Verify on the current connection. A failed read waits for a real refresh,
@@ -319,7 +312,8 @@ private final class OCNotificationState {
         let receivedAt = Date()
         let requestID: String
         let envelope: OCPushEnvelope
-        var isCurrent: Bool { Date().timeIntervalSince(receivedAt) < 300 }
+        let route: OCPushTapRoute
+        var isCurrent: Bool { ContinuousClock.now < route.expires }
     }
 
     /// The window that shows a request after its alert was answered.
@@ -339,9 +333,9 @@ private final class OCNotificationState {
     private var tokenTimeout: Task<Void, Never>?
     private var queuedClears: [OCPushEnvelope] = []
     private var openingTap: UUID?
-    // A tap may close a panel once and change servers once, even if it never opens.
+    // A tap may close a yielding panel once.
     private var roomMadeFor: UUID?
-    @ObservationIgnored private var tapSwitch = OCPushTapSwitch()
+    @ObservationIgnored private var tapExpiry: Task<Void, Never>?
     private let approvals = OCApprovalQueue()
     @ObservationIgnored private var unfinishedApprovals = 0
     @ObservationIgnored private var approvalWindow: ApprovalWindow?
@@ -529,7 +523,9 @@ private final class OCNotificationState {
     func receiveTap(_ envelope: OCPushEnvelope, requestID: String) {
         decisionHint = nil
         newestApproval = nil
-        tap = Tap(requestID: requestID, envelope: envelope)
+        let origin = try? OCPushKeychain().enrolledOrigin(deviceID: envelope.deviceID)
+        setTap(Tap(requestID: requestID, envelope: envelope,
+                   route: .init(destination: origin, expires: .now + .seconds(300))))
     }
 
     /// Sends the answer to the server the alert came from, over the saved pairing. It needs no window, and
@@ -537,7 +533,7 @@ private final class OCNotificationState {
     func receiveApprovalAction(target: OCApprovalTarget?, action: OCApprovalAction,
                                requestID: String, envelope: OCPushEnvelope?) {
         decisionHint = nil
-        tap = nil
+        setTap(nil)
         guard let target else {
             let unreadable = OCApprovalOutcome.failed(String(localized: "Couldn’t read the request in this alert."))
             Task { await OCApprovalNotifications.postOutcome(unreadable) }
@@ -595,12 +591,12 @@ private final class OCNotificationState {
     private func openTap(api: OCAPI, _ openSession: @MainActor (String, OCVisitorAlert?, OCPushRequest?) async -> OCNotificationOpenResult) async {
         guard !Task.isCancelled, let tap, openingTap != tap.id else { return }
         guard tap.isCurrent else {
-            self.tap = nil
+            clearTap(if: tap.id)
             return
         }
         guard let message = tap.envelope.open(api: api) else {
             // This tap can't be opened by the connected server (its key or device belongs elsewhere).
-            if self.tap?.id == tap.id { self.tap = nil }
+            clearTap(if: tap.id)
             return
         }
         openingTap = tap.id
@@ -613,18 +609,16 @@ private final class OCNotificationState {
         }
         if let sessionID = message.sessionID, !sessionID.isEmpty {
             let result = await openSession(sessionID, OCVisitorAlert(message), message.requestTarget)
-            guard !Task.isCancelled else { return }
-            guard result != .notReady else { return }
+            guard !Task.isCancelled, isCurrentTap(tap.id), result != .notReady else { return }
             guard result == .opened else {
                 // A failed or superseded navigation is done; don't leave it armed to fire again later.
                 remove([tap.requestID])
-                if self.tap?.id == tap.id { self.tap = nil }
+                clearTap(if: tap.id)
                 return
             }
         }
         remove([tap.requestID])
-        guard self.tap?.id == tap.id else { return }
-        self.tap = nil
+        guard clearTap(if: tap.id) else { return }
         if let request = message.requestTarget {
             decisionAttempts = OCPushRequestAttempts()
             decisionHint = OCNotificationDecisionHint(id: tap.id, scope: api.scopeID, request: request, receivedAt: tap.receivedAt)
@@ -661,31 +655,40 @@ private final class OCNotificationState {
         return true
     }
 
-    func routeTap(api: OCAPI, openServer: @MainActor (String, UUID) -> Bool,
-                  openSession: @MainActor (String, OCVisitorAlert?, OCPushRequest?) async -> OCNotificationOpenResult) async {
-        guard !Task.isCancelled, let tap else { return }
-        guard tap.isCurrent else { self.tap = nil; return }
-        let destination = try? OCPushKeychain().enrolledOrigin(deviceID: tap.envelope.deviceID)
-        switch tapSwitch.route(tap: tap.id, destination: destination, current: try? OCPushClient.origin(of: api.baseURL)) {
-        case .waiting: return
-        case .connect(let origin):
-            if !openServer(origin, tap.id) { failedServerSwitch(for: tap.id) }
-        case .open:
-            await openTap(api: api, openSession)
+    func isCurrentTap(_ id: UUID) -> Bool { tap?.id == id && tap?.isCurrent == true }
+
+    private func setTap(_ next: Tap?) {
+        tapExpiry?.cancel()
+        tapExpiry = nil
+        openingTap = nil
+        roomMadeFor = nil
+        tap = next
+        guard let next else { return }
+        tapExpiry = Task { [weak self] in
+            do { try await ContinuousClock().sleep(until: next.route.expires) }
+            catch { return }
+            self?.clearTap(if: next.id)
         }
     }
 
-    /// Leave the delivered alert in place so a fresh tap can retry. An older
-    /// connection failure must not discard a more recent tap.
     @discardableResult
-    func failedServerSwitch(for id: UUID) -> Bool {
-        guard tapSwitch.failed(id) else { return false }
-        if tap?.id == id {
-            tap = nil
-            return true
+    func clearTap(if id: UUID) -> Bool {
+        guard tap?.id == id else { return false }
+        setTap(nil)
+        return true
+    }
+
+    func routeTap(api: OCAPI, connecting: Bool, openServer: @MainActor (String, UUID) -> Bool,
+                  openSession: @MainActor (String, OCVisitorAlert?, OCPushRequest?) async -> OCNotificationOpenResult) async {
+        guard !Task.isCancelled, let tap else { return }
+        switch tap.route.route(current: try? OCPushClient.origin(of: api.baseURL), connecting: connecting) {
+        case .expired: clearTap(if: tap.id)
+        case .waiting: return
+        case .connect(let origin):
+            if !openServer(origin, tap.id) { clearTap(if: tap.id) }
+        case .open:
+            await openTap(api: api, openSession)
         }
-        if tap != nil { tapRetry &+= 1 }
-        return false
     }
 
     func present(_ envelope: OCPushEnvelope) async -> UNNotificationPresentationOptions {
@@ -844,6 +847,7 @@ private struct OCNotificationLifecycle: ViewModifier {
     let isOnline: Bool
     let conversationID: String?
     let canOpen: Bool
+    let connecting: Bool
     let makeRoom: @MainActor () -> Void
     let openServer: @MainActor (String, UUID) -> Bool
     let openSession: @MainActor (String, OCVisitorAlert?, OCPushRequest?) async -> OCNotificationOpenResult
@@ -856,6 +860,7 @@ private struct OCNotificationLifecycle: ViewModifier {
         let phase: ScenePhase
         let isOnline: Bool
         let canOpen: Bool
+        let connecting: Bool
         let tapID: UUID?
         let retry: Int
     }
@@ -888,7 +893,7 @@ private struct OCNotificationLifecycle: ViewModifier {
                 await state.renew(api)
             }
             .task(id: TapTask(scope: api.scopeID, phase: phase, isOnline: isOnline, canOpen: canOpen,
-                              tapID: state.tap?.id, retry: state.tapRetry)) {
+                              connecting: connecting, tapID: state.tap?.id, retry: state.tapRetry)) {
                 guard phase == .active, state.tap != nil else { return }
                 guard canOpen else {
                     if state.shouldMakeRoom() {
@@ -896,7 +901,7 @@ private struct OCNotificationLifecycle: ViewModifier {
                     }
                     return
                 }
-                await state.routeTap(api: api, openServer: openServer, openSession: openSession)
+                await state.routeTap(api: api, connecting: connecting, openServer: openServer, openSession: openSession)
             }
             .onChange(of: ApprovalRoute(scope: api.scopeID, canOpen: canOpen), initial: true) { _, _ in
                 state.attachApprovals(.init(id: window, api: api, canOpen: canOpen, openSession: openSession))
@@ -906,12 +911,12 @@ private struct OCNotificationLifecycle: ViewModifier {
 
 extension View {
     func ocNotificationLifecycle(
-        api: OCAPI, isOnline: Bool, conversationID: String?, canOpen: Bool, makeRoom: @escaping @MainActor () -> Void,
+        api: OCAPI, isOnline: Bool, conversationID: String?, canOpen: Bool, connecting: Bool, makeRoom: @escaping @MainActor () -> Void,
         openServer: @escaping @MainActor (String, UUID) -> Bool,
         openSession: @escaping @MainActor (String, OCVisitorAlert?, OCPushRequest?) async -> OCNotificationOpenResult
     ) -> some View {
         modifier(OCNotificationLifecycle(api: api, isOnline: isOnline, conversationID: conversationID,
-                                         canOpen: canOpen, makeRoom: makeRoom,
+                                         canOpen: canOpen, connecting: connecting, makeRoom: makeRoom,
                                          openServer: openServer, openSession: openSession))
     }
 
