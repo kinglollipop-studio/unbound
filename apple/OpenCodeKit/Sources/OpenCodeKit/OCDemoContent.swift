@@ -40,17 +40,24 @@ enum OCDemoContent {
         var plain: String { label.filter { !"<>&\"'`\\{}".contains($0) } }
     }
 
-    static func codeLine(_ link: Link) -> String {
-        "  if (!items.length) return <a href=\"\(link.path)\">\(link.plain)</a>;"
+    /// Short lines, so the change can be read whole on a phone.
+    static func addedLines(_ link: Link) -> [String] {
+        ["  if (!items.length) {",
+         "    return (",
+         "      <a href=\"\(link.path)\">",
+         "        \(link.plain)",
+         "      </a>",
+         "    );",
+         "  }"]
     }
 
     static func patch(_ link: Link) -> String {
         """
         --- a/src/Checkout.tsx
         +++ b/src/Checkout.tsx
-        @@ -1,9 +1,10 @@
+        @@ -1,9 +1,\(9 + addedLines(link).count) @@
          function Checkout({ items }: Props) {
-        +\(codeLine(link))
+        \(addedLines(link).map { "+" + $0 }.joined(separator: "\n"))
            const currency = items[0].currency;
            return (
              <PaymentForm
@@ -64,11 +71,11 @@ enum OCDemoContent {
 
     static func codeReply(_ link: Link) -> String {
         """
-        Checkout.tsx · One line added
+        Checkout.tsx · \(addedLines(link).count) lines added
 
         ```tsx
         function Checkout({ items }: Props) {
-        \(codeLine(link))
+        \(addedLines(link).joined(separator: "\n"))
           const currency = items[0].currency;
           return (
             <PaymentForm

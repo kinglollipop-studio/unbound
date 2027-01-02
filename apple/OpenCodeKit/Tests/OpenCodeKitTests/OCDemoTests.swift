@@ -94,6 +94,9 @@ struct OCDemoTests {
         #expect(run.thread.replyFollowUps()?.actions.map(\.label) == ["View code", "Run tests again", "Start over"])
         let changes = try await run.workspace.client.api.get("/api/session/\(run.root)/diff")
         #expect(changes["data"].array.first?["patch"].string?.contains("/shop") == true)
+        let added = changes["data"].array.first?["patch"].string?.split(separator: "\n").filter { $0.hasPrefix("+") && !$0.hasPrefix("+++") } ?? []
+        #expect(changes["data"].array.first?["additions"].int == added.count && added.allSatisfy { $0.count <= 38 },
+                "The change is counted right and fits a phone")
 
         // The approval was for one time, so running the tests again asks again.
         #expect(run.thread.submitTutorialMessage("Run tests again") != nil)

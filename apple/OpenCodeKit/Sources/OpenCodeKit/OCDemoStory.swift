@@ -125,7 +125,7 @@ struct OCDemoStory: Sendable {
 
     var diff: [OCValue] {
         guard let link, tasks[.fix]?.ended != nil else { return [] }
-        return [["file": "src/Checkout.tsx", "status": "modified", "additions": 1, "deletions": 0,
+        return [["file": "src/Checkout.tsx", "status": "modified", "additions": number(OCDemoContent.addedLines(link).count), "deletions": 0,
                  "patch": .string(OCDemoContent.patch(link))]]
     }
 
@@ -209,7 +209,7 @@ struct OCDemoStory: Sendable {
         switch work {
         case .fix:
             [tool("edit", id: "call_fix_edit", input: ["path": "src/Checkout.tsx", "oldString": "  const currency = items[0].currency;",
-                                                         "newString": .string(OCDemoContent.codeLine(link) + "\n  const currency = items[0].currency;")],
+                                                         "newString": .string(OCDemoContent.addedLines(link).joined(separator: "\n") + "\n  const currency = items[0].currency;")],
                   output: "Updated src/Checkout.tsx"),
              text(OCDemoContent.codeReply(link))]
         case .tests where tested:

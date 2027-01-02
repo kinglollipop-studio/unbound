@@ -101,7 +101,7 @@ final class DemoWalkthroughTests: XCTestCase {
         tap("message.artifact.art_demo_driftwood_dark")
         let page = app.webViews.firstMatch
         XCTAssertTrue(page.waitForExistence(timeout: 20))
-        look("07 Shop preview", 2)
+        look("07 Shop preview", 3)
         let dark = page.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'light' OR label CONTAINS[c] 'dark'")).firstMatch
         if dark.waitForExistence(timeout: 5) { dark.tap(); look("08 Shop preview switched", 2) }
         touch(any("artifacts.detail.comment"), "artifacts.detail.comment")
@@ -354,6 +354,53 @@ final class DemoWalkthroughTests: XCTestCase {
         look("91 Delete", 2)
         if let yes = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Delete'")).allElementsBoundByIndex.last(where: { $0.isHittable }) { yes.tap() }
         look("92 Deleted", 3)
+    }
+
+    /// What VoiceOver would meet on each step: every part has words, and nothing is too small to reach.
+    func testSpokenWords() throws {
+        var found: [String] = []
+        func audit(_ step: String) throws {
+            try app.performAccessibilityAudit(for: [.sufficientElementDescription, .hitRegion, .trait]) { issue in
+                found.append("\(step): \(issue.compactDescription) · \(issue.element?.debugDescription.prefix(160) ?? "no element")")
+                return true
+            }
+            let spoken = app.buttons.allElementsBoundByIndex.filter { $0.exists && $0.label.isEmpty }.map { "unnamed button \($0.identifier) \($0.frame)" }
+            found += spoken.map { step + ": " + $0 }
+        }
+        app.launchArguments = ["-unbound.openCode.origins", "()"]
+        app.launch()
+        XCTAssertTrue(any("learn.sample").waitForExistence(timeout: 30))
+        try audit("first screen")
+        tap("learn.sample")
+        XCTAssertTrue(any("demo.example").waitForExistence(timeout: 20))
+        try audit("empty chat")
+        tap("demo.example")
+        XCTAssertTrue(button("Browse the shop").waitForExistence(timeout: 30))
+        try audit("question")
+        answerQuestion("Browse the shop")
+        XCTAssertTrue(any("opencode.permission.once").waitForExistence(timeout: 30))
+        try audit("approval")
+        tap("opencode.permission.once")
+        waitForReport()
+        try audit("result")
+        tap("message.artifact.art_demo_driftwood_dark")
+        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 20))
+        Thread.sleep(forTimeInterval: 1)
+        try audit("page")
+        touch(any("artifacts.detail.close"), "artifacts.detail.close")
+        press(button("View code"), "View code")
+        XCTAssertTrue(app.staticTexts["Checkout.tsx"].firstMatch.waitForExistence(timeout: 20))
+        try audit("code")
+        finish()
+        if phone { tap("dock.tasks"); try audit("tasks"); tap("dock.chat") }
+        tap("conversation.settings")
+        XCTAssertTrue(any("settings.demo.again").waitForExistence(timeout: 20) || app.staticTexts["General"].exists)
+        try audit("settings")
+        let note = XCTAttachment(string: found.isEmpty ? "Nothing found" : found.joined(separator: "\n"))
+        note.name = "Spoken words"
+        note.lifetime = .keepAlways
+        add(note)
+        print("AUDIT " + found.joined(separator: "\nAUDIT "))
     }
 
     /// For a control that is on screen but that the test runner can't name as tappable.
