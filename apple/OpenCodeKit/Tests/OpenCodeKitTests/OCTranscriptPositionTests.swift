@@ -152,6 +152,37 @@ func transcriptBottomAccountsForBarsAndKeyboard(_ inset: CGFloat) {
     #expect(sample(at: 295).resumesFollowing(from: atEnd.tailContact, at: 295))
     #expect(!sample(at: 270).resumesFollowing(from: atEnd.tailContact, at: 270))
     #expect(!sample(at: 295).resumesFollowing(from: nil, at: 295))
+
+    // The page grew during the swipe. Reading on through what came isn't the end, but coming close to the new end is.
+    let grown = { (offset: CGFloat) in
+        OCTranscriptPosition(ScrollGeometry(contentOffset: CGPoint(x: 0, y: offset), contentSize: CGSize(width: 390, height: 2_000),
+                                            contentInsets: EdgeInsets(), containerSize: CGSize(width: 390, height: 700)), following: false)
+    }
+    var contact = atEnd.tailContact
+    #expect(grown(300).resumesFollowing(from: contact, at: 300))
+    contact?.furthest = 700
+    #expect(!grown(700).resumesFollowing(from: contact, at: 700))
+    contact?.furthest = 1_270
+    #expect(grown(1_270).resumesFollowing(from: contact, at: 1_270))
+}
+
+@Test func aMessageShownForAMomentDoesNotMakeTheOneBeforeItNew() throws {
+    let rows = try ["first", "long", "pending", "next"].map { try OCMessage(raw: ["id": .string($0), "type": "assistant"]) }
+    let mask = UUID()
+    func arrival(_ id: String) -> OCTranscriptArrival { .init(id: id, reply: true, loaded: true, active: true, maskVersion: mask) }
+
+    var state = OCTranscriptArrivalState()
+    #expect(state.receive(arrival("long"), in: Array(rows[..<2]), removed: []) == nil)
+    #expect(state.receive(arrival("pending"), in: Array(rows[..<3]), removed: [])?.id == "long")
+    #expect(state.receive(arrival("long"), in: Array(rows[..<2]), removed: []) == nil)
+    // What really is new still arrives, also in place of a message that was only shown for a moment.
+    #expect(state.receive(arrival("next"), in: [rows[0], rows[1], rows[3]], removed: [])?.id == "long")
+    #expect(state.receive(arrival("pending"), in: rows, removed: []) == nil)
+
+    var replaced = OCTranscriptArrivalState()
+    _ = replaced.receive(arrival("long"), in: Array(rows[..<2]), removed: [])
+    _ = replaced.receive(arrival("pending"), in: Array(rows[..<3]), removed: [])
+    #expect(replaced.receive(arrival("next"), in: [rows[0], rows[1], rows[3]], removed: [])?.id == "pending")
 }
 
 @Test func aSavedEndOnlyLeadsAReplyProvenNewer() throws {

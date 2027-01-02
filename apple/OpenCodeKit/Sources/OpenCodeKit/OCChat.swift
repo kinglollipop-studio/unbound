@@ -8,6 +8,8 @@ struct OCTranscriptPosition: Equatable {
     struct TailContact: Equatable {
         let viewport: CGFloat
         let bottomInset: CGFloat
+        /// Where the end was then.
+        let end: CGFloat
         var furthest: CGFloat
     }
 
@@ -43,9 +45,9 @@ struct OCTranscriptPosition: Equatable {
         nearBottom = !more && viewport > 0 && distance < 64 &&
             geometry.contentOffset.y + insets.top < max(0, content - viewport) + max(64, viewport / 2)
         isAway = viewport > 0 && (more || distance > max(64, viewport / 2))
+        let offset = Self.inBoundsOffset(geometry, contentHeight: realHeight)
         tailContact = !clipped && viewport > 0
-            ? TailContact(viewport: viewport, bottomInset: bottomInset,
-                          furthest: Self.inBoundsOffset(geometry, contentHeight: realHeight)) : nil
+            ? TailContact(viewport: viewport, bottomInset: bottomInset, end: offset, furthest: offset) : nil
         // Freeze the actual visible origin when a bubble expands between a
         // size update and the next scroll-to-bottom, without tracking every
         // pixel while the reader scrolls through earlier messages.
@@ -86,7 +88,9 @@ struct OCTranscriptPosition: Equatable {
         if !clipped { return true }
         guard let reached, reached.viewport == viewport, reached.bottomInset == bottomInset else { return false }
         // Ignore incidental motion only if this swipe actually touched the end.
-        return offset >= reached.furthest - Self.tailTouchSlop
+        guard offset >= reached.furthest - Self.tailTouchSlop else { return false }
+        // Whoever read on through what came after that end, and stopped before the new one, is reading.
+        return offset <= reached.end + Self.tailTouchSlop || nearBottom
     }
 
     /// Discard bounce. Don't reconstruct this from individually rounded layout sizes.
@@ -101,6 +105,12 @@ struct OCTranscriptPosition: Equatable {
 /// The transcript itself is always measured and placed at its natural size.
 struct OCTranscriptFoldTail: Layout {
     let minimum: CGFloat
+    /// What someone reads just above the end, as the page's height down to the bottom of their screen, at this width.
+    /// When something below goes away, like the working line, the page stays that tall so their text isn't pulled down.
+    var reading = CGSize.zero
+    /// The most empty space that may leave: a few lines of the text stay. Without them, as after an undo, there is
+    /// nothing to hold.
+    var spare: CGFloat = 0
 
     static func padding(before: CGSize, after: CGSize) -> CGFloat {
         before.width == after.width ? max(0, before.height - after.height) : 0
@@ -109,7 +119,8 @@ struct OCTranscriptFoldTail: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard let content = subviews.first else { return .zero }
         let size = content.sizeThatFits(.init(width: proposal.width, height: nil))
-        return .init(width: size.width, height: max(minimum, size.height))
+        let held = abs(size.width - reading.width) < 1 && reading.height - size.height <= spare ? reading.height : 0
+        return .init(width: size.width, height: max(minimum, held, size.height))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
@@ -188,8 +199,10 @@ struct OCTranscriptArrival: Equatable {
 }
 
 struct OCTranscriptArrivalState {
-    private var previous: OCTranscriptArrival?
+    private var previous: OCTranscriptArrival? { didSet { if previous?.id != oldValue?.id { earlier = nil } } }
     private var hidden: Set<String> = []
+    /// What came before the newest message when that was last here.
+    private var earlier: Set<String>?
 
     var latestID: String? { previous?.id }
 
@@ -198,12 +211,23 @@ struct OCTranscriptArrivalState {
         guard after.loaded else { return nil }
         let restored = after.id.map(hidden.contains) == true
         hidden = removed
+        defer {
+            if earlier == nil, let last = previous?.id, let index = rows.firstIndex(where: { $0.id == last }) {
+                earlier = Set(rows[..<index].map(\.id))
+            }
+        }
         if previous == nil, let savedEnd, !removed.contains(savedEnd), rows.contains(where: { $0.id == savedEnd }) {
             previous = OCTranscriptArrival(id: savedEnd, reply: false, loaded: true, active: false, maskVersion: after.maskVersion)
         }
         guard let before = previous else { previous = after; return nil }
         guard let id = after.id, before.id != id, !removed.contains(id) else {
             if before.id == after.id { previous = after }
+            return nil
+        }
+        // A message that was only here for a moment, such as one still being sent, leaves the one before it as the
+        // newest again. That one has been here all along, so it must not show itself from its first line.
+        if earlier?.contains(id) == true, before.id.map({ old in rows.contains { $0.id == old } }) != true {
+            previous = after
             return nil
         }
         // Keep the forward baseline when a row is folded or masked. Both the
@@ -262,7 +286,6 @@ final class OCTranscriptLayout {
     var draggedTranscript = false
     /// When the reader last moved the conversation themselves.
     var dragged: Date?
-    var readPastLead = false
     /// The leading reply while it is shown from its first line to its last, and since when.
     private var wholeReply: (id: String, since: ContinuousClock.Instant)?
     func showsWhole(_ reply: String?) {
@@ -316,6 +339,8 @@ final class OCTranscriptLayout {
     var replyWidth: CGFloat?
     /// A tap froze a conversation that was following its end, and the reader hasn't scrolled since.
     var paused = false
+    /// Until then the reader's own tap is opening or folding something, and the page takes the height that gives it.
+    var tapped = ContinuousClock.now
     /// Follows the end again after a tap that opened nothing.
     var tap: Task<Void, Never>?
     var gapFrame: (id: String, bottom: CGFloat)?
@@ -947,6 +972,7 @@ struct OCChat: View {
         refreshSuggestionTailPadding()
         layout.card = nil
         layout.resizingQuestion = nil
+        layout.tapped = .now.advanced(by: .milliseconds(500))
         let pauses = follow || layout.tap != nil
         layout.stopTap()
         if follow {
@@ -979,8 +1005,7 @@ struct OCChat: View {
         } while reading || choosesInMessage
         layout.tap = nil
         guard layout.paused, !follow, !typesInCard, layout.card == nil else { return }
-        // A long reply still shows from its first line, or from where it is being read.
-        if layout.readPastLead { layout.paused = false } else { leaveLine() }
+        leaveLine()
         follow = true
         viewport.revision &+= 1
     }
@@ -1101,12 +1126,18 @@ struct OCChat: View {
         withTransaction(Transaction(animation: animation)) { position.scrollTo(y: y) }
     }
 
+    /// SwiftUI repeats the last glide it was asked for when the page then moves without a finger, as with a scroll bar
+    /// or a key, and takes the reader back. So ask for the same place once more, without a glide.
+    private func endGlide() {
+        guard let y = position.y, abs(y - layout.top) <= 1 else { return }
+        withTransaction(Transaction(animation: nil)) { position.scrollTo(y: y) }
+    }
+
     /// Something changed its height or place, so the line that is being read goes back to where it was. Never call
     /// this for a scroll alone: the line decides where the page is then, not the other way around.
     private func keepLine() {
         guard !reading, layout.jumping <= .now, let current = layout.current, current.viewport > 0 else { return }
-        // Someone partway through the newest reply still follows what comes after it, but has a line of their own.
-        if follow, !layout.readPastLead {
+        if follow {
             // A conversation opens where its reader left it, as soon as that is here.
             guard !layout.placed, let place = thread.readingPlace, let row = place.row,
                   layout.rows.holds(row) || canReturn(to: place),
@@ -1120,6 +1151,8 @@ struct OCChat: View {
         let target = max(0, min(top, current.content - current.viewport))
         guard abs(target - layout.heading) > 1 else { return }
         scroll(to: target, animation: layout.glides ? .smooth(duration: 0.3) : nil)
+        // What was kept below the old place isn't needed below this one.
+        if !follow, unpaddedHeight != nil { relaid &+= 1 }
     }
 
     /// A message above the screen got taller. Move along with it, so the end doesn't glide.
@@ -1227,7 +1260,7 @@ struct OCChat: View {
         if let card = part.card {
             if case let .arrived(id) = card {
                 guard !focused, !typesInCard, !dictating, !layout.seenCards.contains(id), !part.fits(current.viewport),
-                      follow || layout.card == id else { return }
+                      followsEnd || layout.card == id else { return }
                 layout.card = id
                 if follow {
                     layout.paused = true
@@ -1239,7 +1272,7 @@ struct OCChat: View {
             place = part.cardOffset(top: top, viewport: current.viewport)
         } else if part.byItself {
             // At the end, the conversation follows anything that fits.
-            guard follow, let arrived = OCDailyBrief.arrived(in: workspace) else { return }
+            guard followsEnd, let arrived = OCDailyBrief.arrived(in: workspace) else { return }
             let pulls = part.mayPull(content: current.content, viewport: current.viewport, arrived: arrived,
                                      shown: Date(timeIntervalSinceReferenceDate: shownBrief))
             shownBrief = max(shownBrief, arrived.timeIntervalSinceReferenceDate)
@@ -1320,12 +1353,25 @@ struct OCChat: View {
         })?.id
     }
 
+    /// The page down to the bottom of the screen of someone who isn't at the end, never more than there is now.
+    private var readingRoom: CGSize {
+        guard !follow, layout.tapped <= .now, suggestionTail == nil, !layout.part.hidesBelow,
+              let current = layout.current, current.viewport > 0, let page = layout.foldPage else { return .zero }
+        return .init(width: page.size.width, height: min(current.content, max(0, layout.heading) + current.viewport + 1))
+    }
+
+    /// The height of what is really there, while the page is kept taller than that.
+    private var unpaddedHeight: CGFloat? {
+        guard let page = layout.foldPage else { return nil }
+        return suggestionTail != nil || layout.current.map { $0.content > page.size.height + 1 } == true ? page.size.height : nil
+    }
+
     /// Goes to the newest message from anywhere, also while the conversation still coasts from a swipe.
     private func returnToLatest() {
         thread.keepCurrentTranscriptPosition()
         layout.quoteLookup?.cancel()
         layout.resizingQuestion = nil
-        let realContent = suggestionTail == nil ? nil : layout.foldPage?.size.height
+        let realContent = unpaddedHeight
         let ready = leaveLine()
         let animate = !reduceMotion && !reading && layout.current?.isAway == false
         reading = false
@@ -1351,12 +1397,7 @@ struct OCChat: View {
     }
 
     private func clearReplyLead() {
-        if follow, layout.readPastLead {
-            layout.line = nil
-            thread.readingPlace = nil
-        }
         layout.leadingReply = nil
-        layout.readPastLead = false
         layout.freshArrival = false
         layout.arrivalMotionUntil = nil
         if viewport.atReplyStart { viewport.atReplyStart = false }
@@ -1476,6 +1517,8 @@ struct OCChat: View {
             scroll(to: offset)
         }
         clearReturnAnchor()
+        // Whoever watches from the first line of a long reply is reading it. Only the very bottom goes along.
+        if before.active, after.active { keepReplyStart() }
         clearReplyLead()
         if after.reply {
             layout.leadingReply = id
@@ -1546,9 +1589,8 @@ struct OCChat: View {
                 if swipe.offset - offset > OCTranscriptPosition.tailTouchSlop {
                     follow = false
                     thread.transcriptEndMessage = nil
-                } else if let reply = swipe.reply, reply == layout.leadingReply,
-                          offset - swipe.offset > OCTranscriptPosition.tailTouchSlop {
-                    layout.readPastLead = true
+                } else if swipe.reply != nil, offset - swipe.offset > OCTranscriptPosition.tailTouchSlop {
+                    follow = false
                 }
             }
         }
@@ -1557,45 +1599,40 @@ struct OCChat: View {
         layout.reachedTail = nil
         layout.draggedTranscript = false
         // The swipe ends here, wherever it got to.
-        if !follow || layout.readPastLead, dragged || layout.line == nil { stay() }
-        stayPartway()
+        if !follow {
+            if dragged || layout.line == nil { stay() }
+            clearReplyLead()
+        }
     }
 
-    /// New messages take someone partway through the newest reply along only while they watch. Leaving, turning
-    /// or folding makes that line a place like any other.
-    private func stayPartway() {
-        guard layout.readPastLead, layout.line != nil else { return }
+    /// The conversation rests at the first line of a long reply. That line stays, like any other that is being read.
+    private func keepReplyStart() {
+        guard viewport.atReplyStart, follow || layout.tap != nil else { return }
         layout.stopTap()
         layout.paused = false
+        stay()
         follow = false
-        thread.readingPlace = layout.line
-        clearReplyLead()
     }
 
-    /// A swipe by the reader came to rest.
-    private func swiped(to offset: CGFloat, atTail: Bool, clipped: Bool) {
-        let scrolledUp = layout.followingSwipe.map { $0.offset - offset > OCTranscriptPosition.tailTouchSlop }
-        let swipe = layout.followingSwipe
-        let reply = layout.leadingReply
-        let partway = layout.readPastLead
-        let wasFollowing = follow
-        let start = swipe?.offset ?? layout.swipeStart ?? offset
-        let further = offset - start > OCTranscriptPosition.tailTouchSlop
-        if atTail || scrolledUp == false {
+    /// The very bottom, and not the first line of a long reply with more below it.
+    private var followsEnd: Bool { follow && !viewport.atReplyStart }
+
+    /// A swipe by the reader came to rest. Only at the very bottom does the conversation go on with the agent.
+    /// Anywhere else the line that is being read stays, also partway through the newest reply.
+    private func swiped(to offset: CGFloat, atTail: Bool) {
+        let start = layout.followingSwipe?.offset ?? layout.swipeStart ?? offset
+        // A finger that only rested while the end moved on hasn't left it. The first line of a long reply isn't the end.
+        let rested = follow && abs(offset - start) <= (viewport.atReplyStart ? 0.5 : OCTranscriptPosition.tailTouchSlop)
+        // A bounce at the end doesn't count as returning to it, so a reply that is still short keeps its first-line limit.
+        let returned = atTail && (!follow || offset - start > OCTranscriptPosition.tailTouchSlop)
+        if atTail || rested {
             leaveLine()
             follow = true
+            if returned { clearReplyLead() }
         } else {
             stay(at: offset)
             follow = false
-        }
-        // Coming to rest at the real end restores following completely: drop the reply's first-line limit and any
-        // partway lead, even while an answer is streaming. A bounce that stays at the end does not count as returning.
-        if follow, !clipped, further || partway || !wasFollowing { clearReplyLead() }
-        guard let swipe, let target = swipe.reply, target == reply else { return }
-        // Before the end, do not pull a reader back to the first line.
-        if clipped, follow, further || partway {
-            layout.readPastLead = true
-            stay(at: offset)
+            clearReplyLead()
         }
     }
 
@@ -1614,7 +1651,7 @@ struct OCChat: View {
         }
         // Something above a long reply that shows from its first line. That line stays on the screen without a glide.
         // While the page takes another width, it is aligned below, in one move. A second one in the same frame can get lost.
-        if let before, viewport.atReplyStart, !turning, !layout.readPastLead, foldMotion == nil, !layout.glides,
+        if let before, viewport.atReplyStart, !turning, foldMotion == nil, !layout.glides,
            abs(bounds.minY - before.minY) > 1 {
             scroll(to: max(0, layout.heading + bounds.minY - before.minY))
         }
@@ -2432,7 +2469,8 @@ struct OCChat: View {
             .environment(\.ocOpenedParts, layout.parts)
             .environment(\.ocOpenChatSettingsLink, OCOpenChatSettingsLink(app: app, thread: thread, isVisible: isVisible, room: room))
             .environment(\.ocOutOfSight, !isVisible)
-            OCTranscriptFoldTail(minimum: max(suggestionTail?.minimum ?? 0, folds.isEmpty ? 0 : priorPage?.size.height ?? 0)) {
+            OCTranscriptFoldTail(minimum: max(suggestionTail?.minimum ?? 0, folds.isEmpty ? 0 : priorPage?.size.height ?? 0),
+                                 reading: readingRoom, spare: max(0, (layout.current?.viewport ?? 0) - 80)) {
                 VStack(spacing: 0) {
                     content.onGeometryChange(for: OCTranscriptFoldPage.self) { proxy in
                         OCTranscriptFoldPage(size: proxy.size, latest: newestReply, finishedReply: finishedReply,
@@ -2556,7 +2594,7 @@ struct OCChat: View {
             let unsolicited = isVisible && phase == .active && layout.scrollPhase == .idle
                 && !reading && !typesInCard && !restoring && foldMotion == nil
                 && .now >= layout.turning && .now >= layout.jumping && !layout.isSettling && !told
-                && origin.scrolled(from: old, following: follow)
+                && origin.scrolled(from: old, following: followsEnd)
             if unsolicited {
                 handleUnsolicitedScroll(origin)
             } else if suggestionTail != nil, layout.line == nil, !reading, origin.content != old.content {
@@ -2828,7 +2866,7 @@ struct OCChat: View {
         .onChange(of: delivery, initial: true) { _, delivery in
             if thread.session.parentID == nil { captureUnread(shown: shown) }
             newReply.arrived(delivery.ids, in: native,
-                             atEnd: (follow && !reading) || (!hasSuggestionTailPadding && layout.current?.clipped != true),
+                             atEnd: (followsEnd && !reading) || (!hasSuggestionTailPadding && layout.current?.clipped != true),
                              removed: removed)
         }
         .onChange(of: follow) { _, following in
@@ -2853,6 +2891,7 @@ struct OCChat: View {
         #endif
         .onScrollPhaseChange { old, current, context in
             layout.scrollPhase = current
+            if old == .animating, current == .idle { endGlide() }
             guard isVisible, phase == .active else { return }
             let wasReading = reading
             // A button can take over from a fling. A late phase from that fling isn't a new touch.
@@ -2871,7 +2910,7 @@ struct OCChat: View {
             if current != .idle, macLasso?.chat == thread.id { macLasso?.stop() }
             #endif
             if reading {
-                let unpadded = foldMotion == nil && suggestionTail == nil ? nil : layout.foldPage?.size.height
+                let unpadded = foldMotion == nil ? unpaddedHeight : layout.foldPage?.size.height
                 endFoldMotion()
                 layout.stopHeading(); layout.jumping = .now
                 dropPlace()
@@ -2892,14 +2931,14 @@ struct OCChat: View {
             if wasReading, !reading {
                 if old == .interacting || old == .decelerating {
                     let geometry = context.geometry
-                    let realContent = suggestionTail == nil ? nil : layout.foldPage?.size.height
+                    let realContent = unpaddedHeight
                     let sample = OCTranscriptPosition(geometry, following: false, more: layout.part.hidesBelow,
                                                       contentHeight: realContent)
                     let offset = OCTranscriptPosition.inBoundsOffset(geometry)
                     let unpadded = OCTranscriptPosition.inBoundsOffset(geometry, contentHeight: realContent)
                     let padded = OCTranscriptPosition(geometry, following: false, more: layout.part.hidesBelow)
                     let start = layout.swipeStart ?? offset
-                    let atPaddedTail = suggestionTail != nil && !padded.clipped
+                    let atPaddedTail = realContent != nil && !padded.clipped
                         && offset - start > OCTranscriptPosition.tailTouchSlop
                     // Dropping the reservation before an upward scroll reaches the real
                     // end would jump farther than the person scrolled.
@@ -2909,7 +2948,7 @@ struct OCChat: View {
                         refreshSuggestionTailPadding()
                     }
                     let atTail = !held && (atPaddedTail || sample.resumesFollowing(from: layout.reachedTail, at: unpadded))
-                    swiped(to: offset, atTail: atTail, clipped: held || sample.clipped)
+                    swiped(to: offset, atTail: atTail)
                     viewport.departure.wentAway = sample.isAway
                     if follow, sample.needsAlignment, isVisible { viewport.revision &+= 1 }
                 } else if old == .tracking, current == .idle, follow, isVisible {
@@ -2926,8 +2965,7 @@ struct OCChat: View {
             } else if current == .idle, !follow, .now < layout.jumping {
                 layout.jumping = .now
                 stay(chosen: layout.jumpChooses)
-            } else if current == .idle, follow, old == .animating || old == .interacting || old == .decelerating,
-                      !layout.readPastLead {
+            } else if current == .idle, follow, old == .animating || old == .interacting || old == .decelerating {
                 // A newer destination can arrive while the scroll view is still animating to an older one.
                 // Its content size may not change again once the animation stops.
                 let sample = OCTranscriptPosition(context.geometry, following: false)
@@ -2952,7 +2990,6 @@ struct OCChat: View {
             }
             if old.width > 0, old.width != next.width {
                 layout.turning = .now.advanced(by: .seconds(1))
-                if !reading { stayPartway() }
                 layout.awaitsReply = layout.leadingBounds.map { $0.width == layout.replyWidth } == true
             }
             layout.replyWidth = layout.leadingBounds?.width
@@ -3052,8 +3089,10 @@ struct OCChat: View {
             refreshSuggestionTailPadding()
         }
         layout.stopTap()
-        if !layout.part.hidesBelow, origin.top >= end - 2 {
-            guard !follow else { return }
+        // Empty space that only keeps the text in place isn't part of the conversation.
+        let last = suggestionTail == nil && unpaddedHeight != nil ? min(end, realEnd) : end
+        if !layout.part.hidesBelow, origin.top >= last - 2 {
+            guard !followsEnd else { return }
             leaveLine()
             follow = true
             clearReplyLead()
@@ -3112,13 +3151,18 @@ struct OCChat: View {
         let end = current.followingOffset(newestReply: nil)
         let target = current.followingOffset(newestReply: newestReply)
         let limited = target < end - 1
+        // The page isn't where it was put, and nothing is moving it, so a scroll went unnoticed. Never take it back.
+        if limited, viewport.atReplyStart, !atOnce, .now >= layout.turning, !layout.isSettling,
+           layout.heading == layout.top, layout.top - target > 1 {
+            keepReplyStart()
+            return clearReplyLead()
+        }
         layout.showsWhole(newestReply.map { $0.height <= current.viewport } == true ? layout.leadingReply : nil)
         if viewport.atReplyStart != limited { viewport.atReplyStart = limited }
         if limited { thread.transcriptEndMessage = nil } else { rememberTranscriptEnd() }
         if layout.placed || thread.readingPlace == nil {
             // The first line of a long reply is a place to come back to. The end is wherever it is then.
-            thread.readingPlace = !limited ? nil : layout.readPastLead ? layout.line
-                : layout.rows.line(at: target, viewport: current.viewport, width: current.width)
+            thread.readingPlace = !limited ? nil : layout.rows.line(at: target, viewport: current.viewport, width: current.width)
             layout.placed = layout.placed || limited
         }
         if viewport.measuringArrival { viewport.measuringArrival = false }
@@ -3126,7 +3170,6 @@ struct OCChat: View {
             layout.freshArrival = false
             layout.arrivalMotionUntil = ContinuousClock.now.advanced(by: .milliseconds(280))
         }
-        guard !limited || !layout.readPastLead else { return }
         guard abs(target - (atOnce || !layout.glides ? layout.heading : layout.top)) > 1 else {
             // The scroll view can miss a move that came together with another change. By now it would have been made.
             if !atOnce, !layout.glides, abs(target - layout.top) > 1 { scroll(to: target) }
