@@ -22,7 +22,10 @@ class DatabaseUpdateTests(unittest.TestCase):
         self.env = {**os.environ, "HOME": str(self.home)}
 
     def run_helper(self, action, data=None):
-        return subprocess.run(["python3", "-IB", SCRIPT, action], input=data, env=self.env,
+        return self.run_helper_args(action, data=data)
+
+    def run_helper_args(self, *arguments, data=None):
+        return subprocess.run(["python3", "-IB", SCRIPT, *arguments], input=data, env=self.env,
                               capture_output=True, timeout=10)
 
     def test_rollback_database_carries_committed_wal_frames_and_discards_candidate_schema(self):
@@ -58,6 +61,48 @@ class DatabaseUpdateTests(unittest.TestCase):
         with patch.object(db, "free_space", return_value=0):
             with self.assertRaisesRegex(db.DatabaseError, "enough free disk space"):
                 db.require_space(self.database, control_free=0, same_filesystem=True)
+
+    def test_backup_refuses_a_database_with_a_failed_quick_check(self):
+        with sqlite3.connect(self.database) as writer:
+            writer.execute("CREATE TABLE items (value TEXT)")
+            writer.execute("CREATE INDEX values_index ON items(value)")
+            writer.execute("INSERT INTO items VALUES ('keep')")
+            writer.execute("PRAGMA writable_schema=ON")
+            writer.execute("DELETE FROM sqlite_schema WHERE name='values_index'")
+        writer.close()
+        with sqlite3.connect(self.database) as database:
+            self.assertNotEqual(database.execute("PRAGMA quick_check").fetchone(), ("ok",))
+        database.close()
+        result = self.run_helper("backup")
+        self.assertNotEqual(result.returncode, 0, result.stdout[:16])
+        self.assertEqual(result.stdout, b"")
+        self.assertIn(b"database backup", result.stderr)
+
+    def test_preflight_reserves_room_for_migrations_on_the_data_filesystem(self):
+        with sqlite3.connect(self.database) as writer:
+            writer.execute("CREATE TABLE chat (text TEXT)")
+        writer.close()
+        spec = importlib.util.spec_from_file_location("update_database", SCRIPT)
+        db = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(db)
+        reserve = self.database.stat().st_size + 16 * 1024 * 1024
+        with patch.object(db, "free_space", return_value=reserve):
+            with self.assertRaisesRegex(db.DatabaseError, "enough free disk space"):
+                db.require_space(self.database, control_free=reserve, same_filesystem=False)
+
+    def test_preflight_removes_stale_copy_but_not_other_files(self):
+        with sqlite3.connect(self.database) as writer:
+            writer.execute("CREATE TABLE chat (text TEXT)")
+        writer.close()
+        partial = self.data / ".unbound-db-abcdef12"
+        partial.mkdir()
+        (partial / "backup").touch()
+        personal = self.data / "personal.db"
+        personal.touch()
+        result = self.run_helper_args("preflight", str(2**44), str(self.data.stat().st_dev))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(partial.exists())
+        self.assertTrue(personal.exists())
 
 
 if __name__ == "__main__":

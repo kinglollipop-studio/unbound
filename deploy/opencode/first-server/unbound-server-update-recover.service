@@ -6,5 +6,5 @@ After=unbound-opencode.service
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/unbound-server recover-signed-update
-TimeoutStartSec=600
+TimeoutStartSec=infinity
 UMask=0077

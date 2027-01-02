@@ -1002,7 +1002,7 @@ main() {
         install|pair|claude|update|update-pinned|remove|reset-sign-ins|apply-signed-update|recover-signed-update|recover-before-start) ;;
         *) fail 'Use install, pair, claude, update, remove, or reset-sign-ins with this command.' ;;
     esac
-    if [[ $action == recover-before-start && ! -e $control/update-backup ]]; then
+    if [[ $action == recover-before-start && ! -f $control/update-backup/settings ]]; then
         # A later distro upgrade must not make this dependency stop OpenCode.
         # This also avoids locking during the one-time migration.
         return 0

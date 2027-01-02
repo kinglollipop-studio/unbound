@@ -295,6 +295,24 @@ class Probe:
         require(any(row[1] == "queue" for row in inbox_before), "queued inbox item did not survive shutdown")
         require(before[6] == "succeeded" and before[2] is not None,
                 "shutdown unexpectedly rewrote the previous completed outcome/time.idle")
+        with (self.root / "database-backup").open("w+b") as backup:
+            database["backup"](self.db, backup)
+            connection = sqlite3.connect(self.db)
+            with connection:
+                connection.execute("CREATE TABLE fixture_migration (id INTEGER)")
+            connection.close()
+            backup.seek(0)
+            database["restore"](self.db, backup)
+        connection = sqlite3.connect(self.db)
+        try:
+            require(connection.execute("PRAGMA quick_check").fetchone() == ("ok",),
+                    "the restored stock database did not pass SQLite quick_check")
+            require(connection.execute(
+                "SELECT name FROM sqlite_schema WHERE name='fixture_migration'"
+            ).fetchone() is None, "the candidate's schema remained in the restored OpenCode database")
+        finally:
+            connection.close()
+        require(self.row(session) == (before, inbox_before), "the backup did not restore the session and queue")
         self.server.start(self.offline)
         self.wait_settled(session)
         rows = self.check_transcript(session, marked, queued=queued)
@@ -305,7 +323,7 @@ class Probe:
                 "resumed and queued replies missing")
         graceful = {"exit": code, "shutdownSeconds": elapsed, "peakRssKiB": peak_kib,
                     "claimAfterStop": before[3], "doorbellAfterStop": before[5],
-                    "previousOutcomeAfterStop": before[6], "identifiedSuspendedChat": True,
+                    "previousOutcomeAfterStop": before[6], "identifiedSuspendedChat": True, "databaseRestored": True,
                     "queuedDeliveredOnce": True, "restartNoticeOnce": True}
 
         # 3. A prompt whose POST returned 200 immediately before SIGTERM survives once.

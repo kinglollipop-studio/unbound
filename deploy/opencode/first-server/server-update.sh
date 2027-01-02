@@ -189,6 +189,7 @@ sys.exit(result.get("output", {}).get("managed") is not True)
 prepare_rollback() {
     local checkpoint=$control/update-backup tmp
     [[ ! -e $checkpoint && ! -L $checkpoint ]] || return 1
+    rm -rf -- "$control/update-backup-retired" || return 1
     tmp=$(mktemp -d "$control/.update-backup.XXXXXX") || return 1
     if ! (printf '%s\n' "$1" >"$tmp/previous" &&
         printf '%s\n' "$2" >"$tmp/sequence" &&
@@ -201,6 +202,16 @@ prepare_rollback() {
     fi
 }
 
+retire_rollback() {
+    local checkpoint=$control/update-backup retired=$control/update-backup-retired
+    # Detach the recovery marker atomically before deleting any of its
+    # contents. An interrupted cleanup must not leave a partial checkpoint.
+    [[ -d $checkpoint ]] || return 0
+    mv -T -- "$checkpoint" "$retired" &&
+        sync -f "$control" &&
+        rm -rf -- "$retired"
+}
+
 record_settings() {
     local checkpoint=$control/update-backup
     service_user /usr/bin/python3 -IB "${program%/*}/update_settings.py" snapshot >"$checkpoint/settings.tmp" &&
@@ -210,7 +221,9 @@ record_settings() {
 }
 
 database_update() {
-    service_user /usr/bin/timeout --kill-after=5s 240s /usr/bin/python3 -IB \
+    local -a limit=(/usr/bin/timeout --kill-after=5s 240s)
+    if [[ $1 == restore ]]; then limit=(); fi
+    service_user "${limit[@]}" /usr/bin/python3 -IB \
         "${program%/*}/update_database.py" "$@"
 }
 
@@ -296,10 +309,20 @@ recover_before_start() {
         status_update rolled_back 'The update was interrupted. OpenCode is starting on the previous version.' '' \
             "$(cat "$checkpoint/interrupted" 2>/dev/null || :)" || return 1
     fi
-    rm -rf -- "$checkpoint"
+    retire_rollback
 }
 
 recover_signed_update() {
+    if recover_signed_files; then return 0; fi
+    # Until restoration actually completes, don't let a manual service
+    # start bypass pre-start recovery and write into the candidate DB.
+    if [[ -f $control/update-backup/settings && ! -f $control/update-backup/ready ]]; then
+        systemctl stop unbound-server-update-boot.service || return 1
+    fi
+    return 1
+}
+
+recover_signed_files() {
     local checkpoint=$control/update-backup previous pending installed
     [[ -d $checkpoint && ! -L $checkpoint ]] || return 0
     previous=$(<"$checkpoint/previous")
@@ -311,13 +334,14 @@ recover_signed_update() {
     fi
     if [[ $installed == "$pending" ]]; then
         finish_phase installed 'The tested update is installed.' '' \
-            "$(cat "$checkpoint/interrupted" 2>/dev/null || :)" && rm -rf -- "$checkpoint"
+            "$(cat "$checkpoint/interrupted" 2>/dev/null || :)" && retire_rollback
         return $?
     fi
     # If settings weren't snapshotted, no files have been changed. A waiting
     # install must not stop the old server to recover an empty checkpoint.
     if [[ -f $checkpoint/settings ]]; then
         systemctl stop "$unit" >"$work/systemd.log" 2>&1 || return 1
+        systemctl stop unbound-server-update-boot.service || return 1
         restore_signed_files "$previous" || return 1
         systemctl reset-failed "$unit" >"$work/systemd.log" 2>&1 || return 1
     fi
@@ -325,7 +349,7 @@ recover_signed_update() {
         check_running_release "${previous#releases/}" || return 1
     finish_phase rolled_back "The update didn’t start. OpenCode is back on the previous version." '' \
         "$(cat "$checkpoint/interrupted" 2>/dev/null || :)" &&
-        rm -rf -- "$checkpoint"
+        retire_rollback
 }
 
 apply_signed_update() {
@@ -369,6 +393,8 @@ apply_signed_update() {
         fi
     fi
     verified_release "releases/$version" || return 1
+    # Finish interrupted cleanup before allocating another database backup.
+    rm -rf -- "$control/update-backup-retired" || return 1
     if [[ $current != "releases/$version" ]]; then
         engine_changes=yes
         if ! reason=$({ require_default_database && require_database_space; } 2>&1); then
@@ -381,12 +407,12 @@ apply_signed_update() {
     wait_and_stop 600 || result=$?
     if ((result)); then
         if ((result == 3)); then
-            rm -rf -- "$control/update-backup"
+            retire_rollback || return 1
             finish_phase idle 'The server update was canceled. No update was installed.'
             return
         fi
         if ((result == 1)); then
-            rm -rf -- "$control/update-backup"
+            retire_rollback || return 1
             finish_phase failed 'OpenCode did not become idle, or its work could not be checked. No update was installed.'
         fi
         return 1
@@ -400,7 +426,7 @@ apply_signed_update() {
         if [[ -n $backup_failure ]]; then
             systemctl start "$unit" >"$work/systemd.log" 2>&1 &&
                 check_running_release "${current#releases/}" || return 1
-            rm -rf -- "$checkpoint" || return 1
+            retire_rollback || return 1
             finish_phase failed "$backup_failure No update was installed."
             return 1
         fi
@@ -428,7 +454,7 @@ apply_signed_update() {
         finish_phase installed 'The update is installed. Unbound couldn’t check whether a chat was interrupted during the restart.' ||
             return 1
     fi
-    rm -rf -- "$control/update-backup"
+    retire_rollback
 }
 
 finish_signed_update() {
