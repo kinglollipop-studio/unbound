@@ -28,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 61d018fa24f8590472a6ca4e954813fe96dea0fe # exact #59 integrated head
+          ref: 2bf938ad93275511160fc53fb98a3b994ef2b3b0 # exact #59 integrated head
           persist-credentials: false
           fetch-depth: 0
       - name: Detect Apple-relevant changes
@@ -82,7 +82,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 61d018fa24f8590472a6ca4e954813fe96dea0fe # exact #59 integrated head
+          ref: 2bf938ad93275511160fc53fb98a3b994ef2b3b0 # exact #59 integrated head
           persist-credentials: false
       - name: Check the Xcode toolchain and host
         run: |
@@ -209,7 +209,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.changes.outputs.needed == 'true'
         with:
-          ref: 61d018fa24f8590472a6ca4e954813fe96dea0fe # exact #59 integrated head
+          ref: 2bf938ad93275511160fc53fb98a3b994ef2b3b0 # exact #59 integrated head
           persist-credentials: false
       - name: Install pinned XcodeGen
         if: needs.changes.outputs.needed == 'true'
