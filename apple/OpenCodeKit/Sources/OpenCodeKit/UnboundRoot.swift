@@ -73,7 +73,7 @@ public final class OpenCodeApplication {
         let visible = visibleTab(in: room)
         guard let presentation = windowPresentation(in: room), visible == .chat || visible == .tasks,
               presentation.artifact == nil,
-              workspace?.taskVisit == nil || presentation.paneOrigin != nil else { return nil }
+              workspace?.taskVisit == nil || presentation.paneOrigin != nil || presentation.readerChat != nil else { return nil }
         return presentation.pane
     }
     /// Counts what asked for the list of tasks, which then shows all of this chat's again.
@@ -582,9 +582,11 @@ public final class OpenCodeApplication {
         }
         closeArtifact(in: room)
         presentation.paneExpanded = false
-        presentation.paneOrigin = thread ?? (workspace?.taskVisit == nil ? nil : workspace?.thread)
-        presentation.paneChat = thread ?? workspace?.readerChat(in: room?.sceneID) ?? workspace?.thread
-        if tab == .chat, workspace?.taskVisit == nil {
+        let held = workspace?.readerChat(in: room?.sceneID)
+        let visiting = held == nil && workspace?.taskVisit != nil
+        presentation.paneOrigin = thread ?? (visiting ? workspace?.thread : nil)
+        presentation.paneChat = thread ?? held ?? workspace?.thread
+        if tab == .chat, !visiting {
             keepReaderChat(presentation.paneChat, in: room)
         }
         presentation.pane = next
@@ -826,7 +828,8 @@ public final class OpenCodeApplication {
     }
 
     func isPaneOpen(_ next: OCPane, in thread: OCThread?, room: OCWindowRoom? = nil) -> Bool {
-        shownPane(in: room) == next && paneThread(in: room)?.id == (thread ?? workspace?.thread)?.id
+        let chat = thread ?? workspace?.readerChat(in: room?.sceneID) ?? workspace?.thread
+        return shownPane(in: room) == next && paneThread(in: room)?.id == chat?.id
     }
 
     private var canPresentPanel: Bool { workspace != nil && queuedLink == nil }
@@ -842,7 +845,8 @@ public final class OpenCodeApplication {
             initialSettingsPage = settingsPage
             initialSettingsLink = settingsLink ?? settingsPage.map { .page($0) }
         }
-        let next = workspace?.thread == nil ? nil : OCPane(destination)
+        let chat = thread ?? workspace?.readerChat(in: room?.sceneID) ?? workspace?.thread
+        let next = chat == nil ? nil : OCPane(destination)
         let changesPresentation = next != nil || sheet?.coversPhone != destination.coversPhone
         if queuedPanel != nil || (sheet != nil && changesPresentation) {
             queuedPanel = (destination, thread, room)
