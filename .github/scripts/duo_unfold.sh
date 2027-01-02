@@ -17,30 +17,10 @@ xcrun -sdk iphonesimulator clang -fobjc-arc -O2 -arch "$ARCH" \
 codesign -f -s - "$HELPER"
 xcrun simctl spawn "$UDID" "$HELPER" 180 0 0.6
 
-cat > "$RUNNER_TEMP/duo_display.py" <<'PY'
-import json
-import sys
-
-data = json.load(open(sys.argv[1]))
-displays = [d for d in data.get("result", {}).get("displays", []) if d.get("name", "").startswith("LCD")]
-for d in displays:
-    print(f"display {d.get('name')} active={d.get('active')} primary={d.get('primary')} "
-          f"backlight={d.get('backlightState')} bounds={d.get('bounds')} "
-          f"scale={d.get('pointScale')} orientation={d.get('currentOrientation')}")
-panels = {d["name"]: d for d in displays}
-cover, inner = panels.get("LCD", {}), panels.get("LCD-1", {})
-# CoreDevice does not always include `active`; the explicit backlight state
-# still identifies which display is in use. Reject contradictory flags.
-if not (cover.get("primary") is True and cover.get("backlightState") == "off"
-        and cover.get("active") is not True and inner.get("primary") is False
-        and inner.get("backlightState") == "activeOn" and inner.get("active") is not False):
-    raise SystemExit(1)
-PY
-
 unfolded=false
 for attempt in $(seq 1 40); do
   if xcrun devicectl device info displays -d "$UDID" --json-output - > "$DISPLAYS" 2> "$DISPLAYS.err"; then
-    if python3 -I "$RUNNER_TEMP/duo_display.py" "$DISPLAYS"; then
+    if python3 -I "$HERE/duo_display.py" "$DISPLAYS"; then
       unfolded=true
       break
     fi

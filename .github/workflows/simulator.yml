@@ -220,8 +220,9 @@ jobs:
         run: |
           set -euo pipefail
           UDID=$(cat "$RUNNER_TEMP/device-id")
-          # Reach the unfolded inner display even if the continuity test failed mid-fold.
-          xcrun simctl spawn "$UDID" "$RUNNER_TEMP/duo_hinge" 180 0 0.6
+          # Reach and verify the unfolded inner display even if the continuity test failed mid-fold.
+          bash .github/scripts/duo_unfold.sh "$UDID" \
+            "$RUNNER_TEMP/duo-unfolded-record.png" "$RUNNER_TEMP/displays-record.json" "$RUNNER_TEMP/screenshot-record.txt"
           python3 -IB .github/scripts/run_simulator_flow.py \
             "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$UDID" \
             "$RUNNER_TEMP/artifact-compact" --hinge "$RUNNER_TEMP/duo_hinge" \
