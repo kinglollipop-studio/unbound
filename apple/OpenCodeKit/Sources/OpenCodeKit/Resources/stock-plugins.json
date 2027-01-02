@@ -368,14 +368,14 @@
   },
   {
     "id": "oh-my-opencode-slim",
-    "pin": "3.0.9",
+    "pin": "3.0.11",
     "title": "Oh My OpenCode Slim",
     "summary": "Add specialist agents and a coordinated development workflow.",
     "notice": "Introduces its own orchestration, prompts and model choices. Review it before combining with another coordinator.",
     "logo": null,
-    "target": "oh-my-opencode-slim@3.0.9",
-    "source": "https://www.npmjs.com/package/oh-my-opencode-slim/v/3.0.9",
-    "version": "3.0.9",
+    "target": "oh-my-opencode-slim@3.0.11",
+    "source": "https://www.npmjs.com/package/oh-my-opencode-slim/v/3.0.11",
+    "version": "3.0.11",
     "publisher": "Community"
   },
   {
