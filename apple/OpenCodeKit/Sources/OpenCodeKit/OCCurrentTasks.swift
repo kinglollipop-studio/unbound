@@ -81,7 +81,7 @@ struct OCTaskPill: View {
     }
 
     private var needs: [OCNeed] {
-        guard thread.session.appearance.primary, let workspace = app.workspace, workspace.isOnline else { return [] }
+        guard thread.session.appearance.primary, let workspace = app.workspace else { return [] }
         return OCNeed.visible(in: workspace)
     }
 

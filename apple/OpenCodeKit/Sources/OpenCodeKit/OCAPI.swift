@@ -300,9 +300,10 @@ struct OCAPI: Sendable {
 
     @discardableResult
     func send(_ method: String, _ path: String, body: OCValue? = nil, query: [String:String] = [:],
-              authSecrets: [String]? = nil) async throws -> OCValue {
+              authSecrets: [String]? = nil, timeout: TimeInterval? = nil) async throws -> OCValue {
         var req = try request(path, query: query)
         req.httpMethod = method
+        if let timeout { req.timeoutInterval = timeout }
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONEncoder().encode(body)
@@ -415,6 +416,10 @@ struct OCAPI: Sendable {
             if tag == "LocationNotFoundError" {
                 throw OCError("This folder isn’t on the server anymore.", status: 404, folderMissing: true,
                               promptRequestFailed: promptRequestFailed, sessionCreationRefused: sessionCreationRefused)
+            }
+            if tag == "PermissionNotFoundError", let request = body["requestID"].string,
+               req.url?.path.contains("/permission/" + segment(request)) == true {
+                throw OCError("This request no longer waits for an answer.", status: 404, permissionMissing: true)
             }
             if tag == "MessageNotFoundError", let session = body["sessionID"].string,
                let message = body["messageID"].string,

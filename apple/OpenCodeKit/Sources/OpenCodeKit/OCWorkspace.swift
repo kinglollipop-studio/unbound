@@ -411,6 +411,15 @@ final class OCWorkspace {
     var earlyTaskDecisions: [String: OCWaitingTask] = [:]
     @ObservationIgnored var visibleDecisionScan: Task<Void, Never>?
     @ObservationIgnored var visibleDecisionScanID: UUID?
+    /// A scan from before the event stream opened. It still shows what it finds.
+    @ObservationIgnored var earlierDecisionScan: Task<Void, Never>?
+    @ObservationIgnored var visibleDecisionRound: UInt64 = 0
+    @ObservationIgnored var visibleDecisionFolders: [String: UInt64] = [:]
+    /// Approvals this device knows of before the server has listed them.
+    var pendingApprovals: [String: OCPendingApproval] = [:]
+    @ObservationIgnored var settledApprovals = Set<String>()
+    @ObservationIgnored var approvalChecks: [String: Int] = [:]
+    @ObservationIgnored var approvalCheckRound: UInt64 = 0
     /// What still runs on the server, by the chat it belongs to.
     var taskJobs: [String: [OCTaskJob]] = [:]
     var cutOffTasks: Set<String> = []
@@ -450,6 +459,10 @@ final class OCWorkspace {
         permissionSlots[key] = slot
         return slot
     }
+    func hasAnswered(_ sessionID: String, requestID: String) -> Bool { permissionSlots[sessionID + "/" + requestID]?.answered == true }
+    func isAnswering(_ sessionID: String, requestID: String) -> Bool {
+        permissionSlots[sessionID + "/" + requestID]?.submission.isBusy == true
+    }
     /// Answers from this device, until OpenCode shows them in the same chat.
     var sentDecisions: [OCPlacedDecisions] = []
     private struct DecisionField: Hashable {
@@ -480,6 +493,8 @@ final class OCWorkspace {
     @ObservationIgnored private(set) var decisionEventRevision: UInt64 = 0
     @ObservationIgnored private var decisionOwnerChanges: [String: UInt64] = [:]
     @ObservationIgnored private var unnamedDecisionChange: UInt64 = 0
+    /// The last event that settled or asked something without naming its conversation.
+    @ObservationIgnored private var unnamedDecisionEvent: UInt64 = 0
     @ObservationIgnored var pendingDecisionRechecks = Set<String>()
     @ObservationIgnored var resolvedTaskDecisions = Set<ResolvedTaskDecision>()
     struct ResolvedTaskDecision: Hashable {
@@ -1897,6 +1912,7 @@ final class OCWorkspace {
 
     func synchronize(chat: OCThread? = nil, waitForDecisions: Bool = true) async {
         guard !Task.isCancelled, !deactivated else { return }
+        checkPendingApprovals()
         if let thread = chat ?? self.thread {
             async let directory: Void = refreshList()
             async let selection: Void = selectionOutsideList ? readSelectedSession() : ()
@@ -1997,6 +2013,7 @@ final class OCWorkspace {
                 shownOrigin?.refreshDecisionLists()
                 refreshVisibleWorkerDecisions()
             }
+            checkPendingApprovals()
         }
         returnToAppDictations()
         for chat in retainedThreads.values where chat.draftReadFailed { chat.retryOpeningDraft() }
@@ -2034,6 +2051,7 @@ final class OCWorkspace {
     }
 
     private func pauseReads() {
+        if !deactivated { keepApprovals() }
         connectionEpoch &+= 1
         rootUnread.reset()
         catalogs.invalidateClaudeModels()
@@ -2088,6 +2106,7 @@ final class OCWorkspace {
         decisionOwnerChanges.removeAll()
         pendingDecisionRechecks.removeAll()
         unnamedDecisionChange = 0
+        unnamedDecisionEvent = 0
         for thread in retainedThreads.values { thread.cancelSnapshot() }
     }
 
@@ -2210,7 +2229,12 @@ final class OCWorkspace {
     }
 
     func decisionChanged(for id: String, since revision: UInt64) -> Bool {
-        unnamedDecisionChange > revision || (decisionOwnerChanges[id] ?? 0) > revision
+        unnamedDecisionChange > revision || decisionEvent(for: id, since: revision)
+    }
+
+    /// Opening the event stream says nothing about one request, so a read on its way then still counts.
+    func decisionEvent(for id: String, since revision: UInt64) -> Bool {
+        unnamedDecisionEvent > revision || (decisionOwnerChanges[id] ?? 0) > revision
     }
 
     func refreshSecrets() async {
@@ -2331,6 +2355,7 @@ final class OCWorkspace {
                 if resolved, verifiedTaskDecisionOwners.contains(owner) { verifiedTaskDecisionOwners.remove(owner) }
             } else {
                 unnamedDecisionChange = decisionEventRevision
+                unnamedDecisionEvent = decisionEventRevision
                 if resolved, !verifiedTaskDecisionOwners.isEmpty { verifiedTaskDecisionOwners.removeAll() }
             }
             if currentStream, resolved || kind == "form.created" || kind == "permission.asked" {
@@ -2339,6 +2364,7 @@ final class OCWorkspace {
                     chat.nativeDecisionChanged(kind, closed: resolved ? request : nil)
                 }
                 if resolved {
+                    if kind == .permission { settleApprovals(request: request, owner: owner) }
                     forgetEarlyTaskDecisions { waiting in
                         (owner == nil || owner == waiting.task.id) &&
                             (request == nil || waiting.decisions.contains {
@@ -2390,8 +2416,8 @@ final class OCWorkspace {
             folderDecisionReads.removeAll()
             nativeDecisionChecks.removeAll()
             decisionCheck &+= 1
-            cancelVisibleDecisionScan()
-            OCAPI.$readTimeout.withValue(reconnectTimeout) { refreshVisibleWorkerDecisions() }
+            OCAPI.$readTimeout.withValue(reconnectTimeout) { refreshVisibleWorkerDecisions(again: true) }
+            checkPendingApprovals(again: true)
             reviewConnection &+= 1
         }
         let status = kind == "session.status" || kind == "session.idle" || kind == "session.busy"
@@ -2416,6 +2442,8 @@ final class OCWorkspace {
                 }
                 kinds.insert(.tasks)
             }
+            // OpenCode cancels what waited in a folder that it closes.
+            checkPendingApprovals(again: true)
         case "session.revert.committed":
             if let id = data["sessionID"].string {
                 announcedSteps.forget(id)

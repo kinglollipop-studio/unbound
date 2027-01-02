@@ -234,7 +234,8 @@ struct OCSessionClient: Sendable {
         var body: [String: OCValue] = ["decision": .string(decision.rawValue)]
         body["message"] = message.map(OCValue.string)
         let path = Self.path(sessionID) + "/permission/" + OCAPI.segment(requestID) + "/reply"
-        try await api.send("POST", path, body: .object(body))
+        // A busy server can take longer than usual, and giving up would leave it unclear what came of the answer.
+        try await api.send("POST", path, body: .object(body), timeout: 90)
     }
 
     func forms(_ sessionID: String) async throws -> [OCValue] {
