@@ -1725,7 +1725,7 @@ struct OCChat: View {
         app.workspace?.saveDrafts()
         withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
             let savesPreference = app.widgetActivityVisit == nil
-            if app.canReturnToTasks { app.toggleTasks(in: room) } else { app.openTasks() }
+            if app.canReturnToTasks { app.toggleTasks(in: room) } else { app.openTasks(room: room) }
             if savesPreference, split, UIDevice.current.userInterfaceIdiom == .pad { remembersTasks = true }
         }
     }

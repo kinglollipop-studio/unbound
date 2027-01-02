@@ -701,6 +701,7 @@ struct OCOpenedItem: View {
 }
 
 struct OCOpenedArtifact: View {
+    @Environment(\.ocWindowRoom) private var sceneRoom
     let app: OpenCodeApplication
     let workspace: OCWorkspace
     let item: OCArtifactItem
@@ -748,7 +749,7 @@ struct OCOpenedArtifact: View {
     }
 
     private func showChat() {
-        app.uncoverChat()
+        app.uncoverChat(in: sceneRoom)
         app.tab = .chat
         // A modal covers chat even when the window would have room for a side pane.
         if pane.expanded == nil { pane.close() }
