@@ -65,10 +65,14 @@ struct OCFullScreenFrame: View {
     }
 
     private func leaveFullScreen() {
-        if case .video(let player) = media {
-            wasPlaying = player.timeControlStatus == .playing || player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        var resume: AVPlayer?
+        if case .video(let player) = media,
+           player.timeControlStatus == .playing || player.timeControlStatus == .waitingToPlayAtSpecifiedRate {
+            wasPlaying = false
+            resume = player
         }
         close()
+        if let resume { resumePlaying(resume) }
     }
 
     /// Leaving a native player view can pause its shared AVPlayer; keep the playing state.
@@ -78,9 +82,16 @@ struct OCFullScreenFrame: View {
             wasPlaying = true
         }
         guard wasPlaying else { return }
+        wasPlaying = false
+        resumePlaying(player)
+    }
+
+    private func resumePlaying(_ player: AVPlayer) {
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(200))
-            if player.timeControlStatus == .paused { player.play() }
+            for _ in 0..<12 {
+                try? await Task.sleep(for: .milliseconds(150))
+                if player.timeControlStatus == .paused { player.play() }
+            }
         }
     }
 
