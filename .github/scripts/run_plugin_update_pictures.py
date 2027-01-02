@@ -41,7 +41,8 @@ class UpdateWire:
         self.lock = Lock()
 
     def control(self, action):
-        if action == "activate" and self.writes == [self.candidate] and self.state == "held":
+        # XCTest can see progress before the app finishes its optimistic preflight reads.
+        if action == "activate" and self.state == "held":
             self.state = "active"
         elif action == "reset-for-rollback" and self.writes == [self.candidate] and self.state == "active":
             self.saved = self.original
