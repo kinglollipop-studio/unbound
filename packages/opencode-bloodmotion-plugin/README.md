@@ -4,7 +4,7 @@
 
 Adds a Bloodmotion skill and a `bloodmotion_run` tool to stock OpenCode. It pins Bloodmotion 0.6.0 from GitHub Releases and, on first use, downloads and verifies the archive under `XDG_DATA_HOME/unbound/film-tools/bloodmotion/0.6.0`. It requires `ffmpeg` and `ffprobe` on the server for video clips and quality above draft; the server already provides them.
 
-The tool runs Bloodmotion headless in the project folder, confines page reads to that folder with `BM_INSIDE`, removes API keys and other secrets from the child environment, keeps caches and temporary files in the runtime folder, checks that the cached program is executable and repairs its permission bits if needed, cancels the process group when stopped, and recovers stale locks left by ended installs. It never opens a browser window, never updates itself and runs no installer script: the pinned archive is checked against its SHA-256 before unpacking.
+The tool runs Bloodmotion headless in the project folder, sets Bloodmotion’s project-read limit with `BM_INSIDE`, removes API keys and other secrets from the child environment, keeps caches and temporary files in the runtime folder, checks that the cached program is executable and repairs its permission bits if needed, cancels the process group when stopped, and recovers stale locks left by ended installs. It never opens a browser window, never updates itself and runs no installer script: the pinned archive is checked against its SHA-256 before unpacking.
 
 Agent workflow: write a HyperFrames-style `film/index.html`, run `check --json`, review `snapshot --review --json` pictures, fix, render `--quality draft` for previews and `--quality high` for the final MP4. After an edit, unchanged frames are reused from the private cache.
 

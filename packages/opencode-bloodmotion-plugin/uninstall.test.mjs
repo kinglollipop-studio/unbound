@@ -23,8 +23,8 @@ async function fixture(t) {
   await writeFile(path.join(runtime, ".ready"), "bloodmotion 0.6.0 from fixture\n");
   const pin = { plugins: ["file:/packages/unbound-opencode-bloodmotion-0.1.0.tgz"] };
   const config = (where, file, value) => writeFile(path.join(where, file), JSON.stringify(value));
-  const disposing = async () => {
-    return (await __test.registerRuntimeUse({ location: { directory: project } })).cleanup;
+  const disposing = async (list = async () => ({ data: [], cursor: {} })) => {
+    return (await __test.registerRuntimeUse({ location: { directory: project }, session: { list } })).cleanup;
   };
   return { dir, global, project, runtime, pin, config, disposing };
 }
@@ -34,6 +34,9 @@ test("JSON-only installs clean the owned runtime and interrupted temporary folde
   const scratch = runtime + ".tmp-2147483000-1700000000000";
   const unrelated = path.join(path.dirname(runtime), "notes");
   await mkdir(scratch);
+  await writeFile(path.join(scratch, ".unbound-film-download"), "bloodmotion 0.6.0\n");
+  const unmarked = runtime + ".tmp-2147483000-1700000000001";
+  await mkdir(unmarked);
   await mkdir(unrelated);
   await config(global, "opencode.json", pin);
   const cleanup = await disposing();
@@ -42,6 +45,7 @@ test("JSON-only installs clean the owned runtime and interrupted temporary folde
   await assert.rejects(stat(runtime), { code: "ENOENT" });
   await assert.rejects(stat(scratch), { code: "ENOENT" });
   assert.ok((await stat(unrelated)).isDirectory());
+  assert.ok((await stat(unmarked)).isDirectory());
 });
 
 for (const layer of ["the second global file", "the project settings"]) {
@@ -81,4 +85,34 @@ test("leaves a linked tool directory and its target untouched", async (t) => {
   await symlink(victim, path.dirname(runtime));
   assert.equal(await cleanup(), false);
   assert.ok((await stat(path.join(victim, "0.6.0"))).isDirectory());
+});
+test("keeps the runtime for a closed project discovered from native OpenCode sessions", async (t) => {
+  const { dir, global, runtime, pin, config, disposing } = await fixture(t);
+  const other = path.join(dir, "other-project");
+  await mkdir(other);
+  await config(global, "opencode.json", pin);
+  await config(other, "opencode.jsonc", pin);
+  const cleanup = await disposing(async () => ({ data: [{ location: { directory: other } }], cursor: {} }));
+  await config(global, "opencode.json", { plugins: [] });
+  assert.equal(await cleanup(), false);
+  assert.ok((await stat(runtime)).isDirectory());
+});
+
+test("keeps the runtime when the native project inventory is unavailable", async (t) => {
+  const { global, runtime, pin, config, disposing } = await fixture(t);
+  await config(global, "opencode.json", pin);
+  const cleanup = await disposing(async () => { throw new Error("inventory unavailable"); });
+  await config(global, "opencode.json", { plugins: [] });
+  assert.equal(await cleanup(), false);
+  assert.ok((await stat(runtime)).isDirectory());
+});
+
+test("does not remove the runtime if a dead parent might have left a detached render", async (t) => {
+  const { global, runtime, pin, config, disposing } = await fixture(t);
+  await config(global, "opencode.json", pin);
+  const cleanup = await disposing();
+  await writeFile(path.join(path.dirname(runtime), ".using-2147483000-abc"), os.hostname());
+  await config(global, "opencode.json", { plugins: [] });
+  assert.equal(await cleanup(), false);
+  assert.ok((await stat(runtime)).isDirectory());
 });

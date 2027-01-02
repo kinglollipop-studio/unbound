@@ -201,7 +201,8 @@ function parseArguments(args) {
     const boolean = flag.startsWith("--") && booleans.includes(name);
     const values = VALUE_OPTIONS[command];
     if (!boolean && (!(flag.startsWith("--") || ALIASES.has(flag)) || negative || !Object.hasOwn(values, name))) {
-      throw new Error(`Unsupported Bloodmotion option ${flag} for ${command}.`);
+      const supported = [...booleans, ...Object.keys(values)].map((name) => `--${name}`);
+      throw new Error(`Unsupported Bloodmotion option ${flag} for ${command}. Use: ${supported.join(", ")}.`);
     }
     if (options.has(name)) throw new Error(`Duplicate Bloodmotion option --${name}.`);
     let value = equal < 0 ? undefined : arg.slice(equal + 1);
@@ -507,7 +508,7 @@ export default {
     await ctx.tool.transform((tools) => {
       tools.add({
         name: "bloodmotion_run",
-        description: "Run the pinned Bloodmotion 0.6.0 HTML-to-video renderer on this server. It prepares the pinned runtime once, renders without opening a browser window, keeps the page confined to its project folder with keys removed from the environment, and isolates its cache. Write or edit a HyperFrames-style HTML page inside the project folder, then pass arguments relative to the project folder: [\"check\", \"film/\", \"--json\"], [\"snapshot\", \"film/\", \"--review\", \"--json\"], [\"render\", \"film/\", \"-o\", \"out/clip.mp4\", \"--quality\", \"draft\"], or [\"doctor\", \"--json\"]. Never opens a desktop app and never updates itself.",
+        description: "Run the pinned Bloodmotion 0.6.0 HTML-to-video renderer on this server. It prepares the pinned runtime once, renders without opening a browser window, checks command paths, removes keys from the environment, and isolates its cache. It is not a sandbox: only render films you made or read first. Write or edit a HyperFrames-style HTML page inside the project folder, then pass arguments relative to the project folder: [\"check\", \"film/\", \"--json\"], [\"snapshot\", \"film/\", \"--review\", \"--json\"], [\"render\", \"film/\", \"-o\", \"out/clip.mp4\", \"--quality\", \"draft\"], or [\"doctor\", \"--json\"]. Never opens a desktop app and never updates itself.",
         options: { codemode: false },
         input: {
           type: "object",
