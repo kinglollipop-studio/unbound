@@ -62,8 +62,8 @@
       "license": "AGPL-3.0-only",
       "approval": "approved",
       "imports": "settled",
-      "reviewedArchiveSHA256": "3d5c7c1f242c9065249d258afb0c094ec16c238d48a4e10f743a25715f4c62b9",
-      "bundleSHA256": "3d5c7c1f242c9065249d258afb0c094ec16c238d48a4e10f743a25715f4c62b9"
+      "reviewedArchiveSHA256": "3fccea97e799e4c41454bc53e242520b1f6bd96a88bdc40c5d60bebcfcb54f7f",
+      "bundleSHA256": "3fccea97e799e4c41454bc53e242520b1f6bd96a88bdc40c5d60bebcfcb54f7f"
     },
     "openfilm": {
       "version": "0.1.0",
