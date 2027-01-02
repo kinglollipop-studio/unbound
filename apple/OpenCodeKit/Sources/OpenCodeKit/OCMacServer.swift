@@ -191,6 +191,9 @@ final class OCMacServer {
         for directory in [work, stagedHome, config, profile] { try Self.privateDirectory(directory) }
         // Existing native documents and credentials remain where OpenCode saved them.
         guard !["opencode.json", "opencode.jsonc"].contains(where: { Self.entryExists(profile.appending(path: $0)) }) else {
+            // The updated app carries newer bundled archives. Move the owner's existing declarations to
+            // them, keeping their settings and choices. A config that can't be read stays untouched.
+            _ = try? OCNewWorkspace.upgradeBundledPlugins(in: profile, for: profile.path)
             return home
         }
         var settings = ["experimental": try OCNewWorkspace.experiments(fresh: isNewProfile)]
@@ -305,7 +308,7 @@ final class OCMacServer {
         }
     }
 
-    private static func privateDirectory(_ path: URL, parents: Bool = false, privateOnly: Bool = false) throws {
+    static func privateDirectory(_ path: URL, parents: Bool = false, privateOnly: Bool = false) throws {
         var metadata = stat()
         if lstat(path.path, &metadata) != 0 && errno == ENOENT {
             try FileManager.default.createDirectory(at: path, withIntermediateDirectories: parents,
