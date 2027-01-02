@@ -99,6 +99,22 @@ struct OCThreadTests {
         #expect(try writer.load() == restored)
     }
 
+    @Test @MainActor func reopeningAReadableOutboxChecksTheConnectionWithoutAnotherEvent() async throws {
+        let fixture = try makeFixture()
+        defer { cleanup(fixture) }
+        try FileManager.default.createDirectory(at: fixture.draftPath.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try Data("not readable yet".utf8).write(to: fixture.draftPath, options: .atomic)
+        let thread = OCThread(client: fixture.client, session: fixture.session, profile: fixture.profile)
+        defer { thread.deactivate() }
+        try #require(thread.draftReadFailed)
+        let head = OCOutgoing(id: "msg_readable_again", text: "Recovered outgoing words", files: [])
+        try OCDraftFile(pending: head).store(at: fixture.draftPath)
+        try #require(thread.retryOpeningDraft())
+        try await waitForDeliveryFixture { thread.pendingDelivery == nil && !thread.sending }
+        #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs } == [head.id])
+    }
+
     @Test @MainActor func aClosedChatsSaveFailureIsVisibleAndRetriedWhenTheAppLeavesTheForeground() throws {
         let fixture = try makeFixture()
         defer { cleanup(fixture) }

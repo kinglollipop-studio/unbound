@@ -798,7 +798,13 @@ final class OCThread: Identifiable {
     func retryOpeningDraft() -> Bool {
         guard !deactivated, draftReadFailed, openDraft() else { return false }
         transcribeRecordings()
-        scheduleRetry()
+        if waitsForConnection {
+            // The draft can become readable after the connection is already
+            // healthy. Do not wait for another event to check its receipt.
+            Task { [weak self] in await self?.synchronize(waitForDecisions: false) }
+        } else {
+            scheduleRetry()
+        }
         return true
     }
 
