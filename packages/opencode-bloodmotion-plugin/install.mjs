@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { filmEnvironment } from "./film-policy.mjs";
+import { downloadEnvironment, filmEnvironment } from "./film-policy.mjs";
 
 export const VERSION = "0.6.0";
 export const SOURCE_COMMIT = "6b0a691a2642b27ee34f1d291793a596b765de76";
@@ -98,7 +98,7 @@ async function fetchToFile(url, dest) {
 export async function download(url, dest, expected) {
   await fs.rm(dest, { force: true });
   try {
-    const result = await command("curl", ["-q", "-fsSL", "--retry", "3", "--connect-timeout", "30", "-o", dest, url], { timeoutMs: 1800000 });
+    const result = await command("curl", ["-q", "-fsSL", "--retry", "3", "--connect-timeout", "30", "-o", dest, url], { env: downloadEnvironment(), timeoutMs: 1800000 });
     if (result.code !== 0) throw Object.assign(new Error("curl exited " + result.code + ": " + result.stderr.trim()), { code: "CURL_FAILED" });
   } catch (error) {
     if (error.code !== "ENOENT") throw error;

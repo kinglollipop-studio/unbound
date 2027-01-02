@@ -474,7 +474,7 @@
     "pin": "0.1.0",
     "publisher": "Unbound",
     "notice": "A film is a program and runs with the same rights as OpenCode. Only run films you made or read first. A web address or redirect can still reach a local service; Bloodmotion does not return the local response. Adds a Bloodmotion skill and tool that writes, checks and renders HTML pages as videos and motion graphics. The first film takes longer because the app downloads Bloodmotion first: about 63 MB, usually a minute or two. No account is needed. Short clips render on the server; full-length or high-resolution renders are best on a Mac with room.",
-    "bundleSHA256": "d783b1c21d86f7a00ef91d5558808648b146b16ae6f1f57e9a14882c3c72baf3",
+    "bundleSHA256": "c5907ef61b4caf0ea2ef1b55616111a848434f52bc9f8cb52ec058ba544b9c01",
     "category": "Design & media"
   },
   {

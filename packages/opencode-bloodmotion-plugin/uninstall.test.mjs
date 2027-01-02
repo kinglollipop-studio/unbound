@@ -116,3 +116,31 @@ test("does not remove the runtime if a dead parent might have left a detached re
   assert.equal(await cleanup(), false);
   assert.ok((await stat(runtime)).isDirectory());
 });
+test("a deleted chat folder does not block cleanup, but its surviving parent settings still count", async (t) => {
+  const { global, project, runtime, pin, config, disposing } = await fixture(t);
+  await config(global, "opencode.json", pin);
+  const deleted = path.join(project, "old", "worktree");
+  const register = () => disposing(async () => ({ data: [{ location: { directory: deleted } }], cursor: {} }));
+  const first = await register();
+  const second = await register();
+  await config(global, "opencode.json", { plugins: [] });
+  await config(project, "opencode.jsonc", pin);
+  assert.equal(await first(), false);
+  assert.ok((await stat(runtime)).isDirectory());
+  await rm(path.join(project, "opencode.jsonc"));
+  assert.equal(await second(), true);
+  await assert.rejects(stat(runtime), { code: "ENOENT" });
+});
+
+test("a dangling project link remains uncertain and keeps the runtime", async (t) => {
+  const { global, project, runtime, pin, config, disposing } = await fixture(t);
+  await config(global, "opencode.json", pin);
+  const link = path.join(project, "unknown");
+  await symlink(path.join(project, "missing-target"), link);
+  const cleanup = await disposing(async () => ({
+    data: [{ location: { directory: path.join(link, "worktree") } }], cursor: {},
+  }));
+  await config(global, "opencode.json", { plugins: [] });
+  assert.equal(await cleanup(), false);
+  assert.ok((await stat(runtime)).isDirectory());
+});
