@@ -13,19 +13,19 @@ This inventory covers the exact packages and source in this export and the ready
 <!-- notice: coordinator | 0.1.3 | resolved -->
 [AGPL-3.0-only notice](packages/opencode-coordinator-plugin/LICENSE) and matching [manifest](packages/opencode-coordinator-plugin/package.json) are in the pinned archive. This applies to the included first-party role-selector source. The earlier 0.1.2 artifact's MIT declaration is unchanged in that artifact.
 
-<!-- notice: fallback | 0.2.16 | resolved -->
+<!-- notice: fallback | 0.2.18 | resolved -->
 [MIT notice](packages/opencode-fallback-plugin/LICENSE) and matching [manifest](packages/opencode-fallback-plugin/package.json) are in the pinned archive.
 
-<!-- notice: limits | 0.2.4 | resolved -->
+<!-- notice: limits | 0.2.6 | resolved -->
 [MIT notice](packages/opencode-limits-plugin/LICENSE) and matching [manifest](packages/opencode-limits-plugin/package.json) are in the pinned archive.
 
 <!-- notice: nanolize | 0.1.0 | resolved -->
 [Pinned source](https://github.com/NVlabs/nanolize/blob/b184db3dbd47c0a0b7ee6bf2fb9164c314239319/LICENSE). Original notices below; see the component inventory.
 
-<!-- notice: onscreen | 0.2.30 | resolved -->
+<!-- notice: onscreen | 0.2.31 | resolved -->
 [MIT notice](packages/opencode-onscreen-plugin/LICENSE) and matching [manifest](packages/opencode-onscreen-plugin/package.json) are in the pinned archive.
 
-<!-- notice: proactive | 0.7.10 | resolved -->
+<!-- notice: proactive | 0.7.13 | resolved -->
 [MIT notice](packages/opencode-proactive-plugin/LICENSE) and matching [manifest](packages/opencode-proactive-plugin/package.json) are in the pinned archive.
 
 <!-- notice: bloodshot | 0.1.0 | resolved -->
@@ -59,11 +59,11 @@ The prebuilt LiveKitWebRTC xcframework is pinned by `apple/UnboundApp/Package.re
 | `artifacts` | `0.3.11` | AGPL-3.0-only | **resolved** | `packages/opencode-artifacts-plugin/LICENSE` |
 | `chrome` | `0.1.0` | AGPL-3.0-only | **resolved** | `packages/opencode-chrome-plugin/LICENSE` |
 | `coordinator` | `0.1.3` | AGPL-3.0-only | **resolved** | `packages/opencode-coordinator-plugin/LICENSE` |
-| `fallback` | `0.2.16` | MIT | **resolved** | `packages/opencode-fallback-plugin/LICENSE` |
-| `limits` | `0.2.4` | MIT | **resolved** | `packages/opencode-limits-plugin/LICENSE` |
+| `fallback` | `0.2.18` | MIT | **resolved** | `packages/opencode-fallback-plugin/LICENSE` |
+| `limits` | `0.2.6` | MIT | **resolved** | `packages/opencode-limits-plugin/LICENSE` |
 | `nanolize` | `0.1.0` | Apache-2.0 | **resolved** | [Pinned upstream](https://github.com/NVlabs/nanolize/blob/b184db3dbd47c0a0b7ee6bf2fb9164c314239319/LICENSE) |
-| `onscreen` | `0.2.30` | MIT | **resolved** | `packages/opencode-onscreen-plugin/LICENSE` |
-| `proactive` | `0.7.10` | MIT | **resolved** | `packages/opencode-proactive-plugin/LICENSE` |
+| `onscreen` | `0.2.31` | MIT | **resolved** | `packages/opencode-onscreen-plugin/LICENSE` |
+| `proactive` | `0.7.13` | MIT | **resolved** | `packages/opencode-proactive-plugin/LICENSE` |
 | `bloodshot` | `0.1.0` | AGPL-3.0-only | **resolved** | `packages/opencode-bloodshot-plugin/LICENSE` |
 | `openfilm` | `0.1.0` | AGPL-3.0-only | **resolved** | `packages/opencode-openfilm-plugin/LICENSE` |
 | `bloodmotion` | `0.1.0` | AGPL-3.0-only | **resolved** | `packages/opencode-bloodmotion-plugin/LICENSE` |
