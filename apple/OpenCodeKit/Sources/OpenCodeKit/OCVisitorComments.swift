@@ -598,7 +598,10 @@ struct OCVisitorCommentsAPI: Sendable {
             shareRevision &+= 1
         default: break
         }
-        if event["type"] == "server.connected" { return refreshOpenInboxes() }
+        if event["type"] == "server.connected" {
+            connectionRevision &+= 1
+            return refreshOpenInboxes()
+        }
         for listener in listeners.values where listener.scope.matches(event) {
             listener.updates.yield(())
         }
