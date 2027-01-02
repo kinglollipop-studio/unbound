@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Run the manual Duo question choice check against an isolated stock OpenCode server."""
+"""Exercise Duo app flows against an isolated stock OpenCode server."""
 
 import argparse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from contextlib import contextmanager
 import json
 import os
@@ -16,7 +17,8 @@ ROOT = Path(__file__).resolve().parents[2]
 OFFLINE = runpy.run_path(str(ROOT / "scripts/test_opencode_offline.py"))
 STOCK = runpy.run_path(str(ROOT / "packages/opencode-artifacts-plugin/test_stock_opencode_2_6_7.py"))
 ARTIFACTS = "/api/experimental/artifacts"
-TEST = "testOnePreviewDoesNotReplaceTheChoices"
+QUESTION_TEST = "testOnePreviewDoesNotReplaceTheChoices"
+FOLD_TEST = "testOpenArtifactKeepsItsDraftAndPageThroughBothHingeMoves"
 
 
 class Fixture:
@@ -93,7 +95,67 @@ def seed_question(fixture):
     }, f"{path}/{form['id']}"
 
 
-def test_manifest(source, environment):
+def seed_fold(fixture):
+    project = fixture.session("Artifact fold fixture", project=True, order=1)
+    artifact = fixture.artifact(project, "Page with saved edits", """
+        <h1>A page with saved edits</h1>
+        <button id="save">Save a page edit</button>
+        <p>A paragraph for a comment.</p>
+        <p id="saved" role="status"></p>
+        <p id="live" role="status"></p>
+        <script>
+        const bridge = window.webkit?.messageHandlers?.unboundAnswers;
+        const load = () => bridge.postMessage({stateAction: "load"});
+        const saved = document.getElementById("saved");
+        const live = document.getElementById("live");
+        load().then(json => {
+          if (JSON.parse(json)?.edit === "draft page edit") {
+            saved.textContent = "Saved page edit restored";
+          }
+        });
+        document.getElementById("save").onclick = async () => {
+          await bridge.postMessage({stateAction: "save", json: JSON.stringify({edit: "draft page edit"})});
+          if (JSON.parse(await load())?.edit === "draft page edit") {
+            saved.textContent = "Saved edit verified";
+            live.textContent = "Original page still running";
+          }
+        };
+        </script>
+    """)
+    return {"OC_TEST_FOLD_PROJECT": project, "OC_TEST_FOLD_ARTIFACT": artifact}
+
+
+@contextmanager
+def hinge_control(helper, device):
+    class HingeHandler(BaseHTTPRequestHandler):
+        def log_message(self, _format, *_args):
+            pass
+
+        def do_GET(self):
+            angles = {"/fold": ("0", "180"), "/unfold": ("180", "0")}.get(self.path)
+            if angles is None:
+                self.send_error(404)
+                return
+            try:
+                subprocess.run(["xcrun", "simctl", "spawn", device, str(helper), *angles, "0.6"],
+                               check=True, timeout=15)
+            except (subprocess.SubprocessError, OSError):
+                self.send_error(500)
+                return
+            self.send_response(200)
+            self.end_headers()
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), HingeHandler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def test_manifest(source, environment, test):
     payload = plistlib.loads(source.read_bytes())
     if "TestConfigurations" in payload:
         targets = [target for config in payload["TestConfigurations"] for target in config["TestTargets"]]
@@ -103,19 +165,19 @@ def test_manifest(source, environment):
         raise RuntimeError("Expected only the Unbound UI test target.")
     targets[0].setdefault("EnvironmentVariables", {}).update(environment)
     # __TESTROOT__ must still resolve beside the build products.
-    target = source.with_name("question-choice.xctestrun")
+    target = source.with_name(test + ".xctestrun")
     fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "wb") as handle:
         plistlib.dump(payload, handle)
     return target
 
 
-def run_test(manifest, device, workspace, environment, invite):
-    manifest = test_manifest(manifest, environment)
+def run_test(manifest, device, workspace, environment, invite, test):
+    manifest = test_manifest(manifest, environment, test)
     result = workspace / "ui.xcresult"
     command = ["xcrun", "xcodebuild", "test-without-building", "-xctestrun", str(manifest),
                "-destination", f"platform=iOS Simulator,id={device}", "-parallel-testing-enabled", "NO",
-               f"-only-testing:UnboundUITests/DirectOpenCodeTests/{TEST}", "-resultBundlePath", str(result)]
+               f"-only-testing:UnboundUITests/DirectOpenCodeTests/{test}", "-resultBundlePath", str(result)]
     log = workspace / "ui.log"
     timed_out = False
     with log.open("w", encoding="utf-8") as output:
@@ -129,16 +191,16 @@ def run_test(manifest, device, workspace, environment, invite):
             OFFLINE["stop_child"](child)
     # Only diagnostics useful for these tests, never the raw XCTest log or fixture outputs.
     for line in log.read_text(errors="replace").splitlines():
-        if any(marker in line for marker in ("Unfolded Duo window:", "XCTAssert", "error:", "Test Case ",
+        if any(marker in line for marker in ("Folded Duo window:", "Unfolded Duo window:", "XCTAssert", "error:", "Test Case ",
                                              "** TEST ", "Could not scroll", "Couldn’t tap")):
             print(line.replace(invite, "[fixture invitation]"))
     if status:
-        raise RuntimeError(f"{TEST} timed out." if timed_out else f"{TEST} exited {status}.")
+        raise RuntimeError(f"{test} timed out." if timed_out else f"{test} exited {status}.")
     summary = json.loads(subprocess.check_output(
         ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(result)]))
     if [summary.get(key) for key in ("passedTests", "failedTests", "skippedTests")] != [1, 0, 0]:
-        raise RuntimeError(f"{TEST} did not pass without skips.")
-    print(f"{TEST} passed on the unfolded Duo (1 passed, 0 failed, 0 skipped).")
+        raise RuntimeError(f"{test} did not pass without skips.")
+    print(f"{test} passed on the unfolded Duo (1 passed, 0 failed, 0 skipped).")
 
 
 def main():
@@ -147,17 +209,26 @@ def main():
     parser.add_argument("manifest", type=Path)
     parser.add_argument("device")
     parser.add_argument("workspace", type=Path)
+    parser.add_argument("--hinge", type=Path, help="Exercise artifact continuity using this compiled hinge helper")
     args = parser.parse_args()
     os.umask(0o077)
     binary = STOCK["checked_binary"](args.binary)
     with stock_fixture(binary, args.workspace.resolve()) as fixture:
         fixture.session("Everything", primary=True, order=0)
+        if args.hinge:
+            environment = seed_fold(fixture)
+            invite = fixture.request("POST", "/api/pair")["code"]
+            environment["OC_TEST_FOLD_PAIR"] = f"http://127.0.0.1:{fixture.port}/auth/connect/{invite}"
+            with hinge_control(args.hinge.resolve(strict=True), args.device) as control:
+                environment["OC_TEST_ARTIFACT_HINGE"] = control
+                run_test(args.manifest, args.device, args.workspace, environment, invite, FOLD_TEST)
+            return
         environment, receipt = seed_question(fixture)
         print("Seeded stock OpenCode for question choice.", flush=True)
         invite = fixture.request("POST", "/api/pair")["code"]
         environment["OC_TEST_DECISION_PAIR"] = f"http://127.0.0.1:{fixture.port}/auth/connect/{invite}"
         environment["OC_TEST_DUO_UNFOLDED"] = "1"
-        run_test(args.manifest, args.device, args.workspace, environment, invite)
+        run_test(args.manifest, args.device, args.workspace, environment, invite, QUESTION_TEST)
         state = fixture.request("GET", receipt)["data"]["state"]
         if state.get("status") != "answered" or state.get("answer") != {
             "q0": "A custom first answer", "q1": "Change it"

@@ -266,6 +266,75 @@ final class DirectOpenCodeTests: XCTestCase {
         try simulatorTrial(unfolded: true)
     }
 
+    func testOpenArtifactKeepsItsDraftAndPageThroughBothHingeMoves() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        let control = try XCTUnwrap(environment["OC_TEST_ARTIFACT_HINGE"].flatMap(URL.init(string:)))
+        let artifact = try XCTUnwrap(environment["OC_TEST_FOLD_ARTIFACT"])
+        let project = try XCTUnwrap(environment["OC_TEST_FOLD_PROJECT"])
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeRight
+        defer { XCUIDevice.shared.orientation = .portrait }
+        try launchAndPair("OC_TEST_FOLD_PAIR", pauseTutorial: true)
+        try requireUnfoldedDuo()
+        try openSnapshotProject(project)
+        try tap(hasWideSidebar ? "sidebar.make" : "dock.make")
+        try tapVisibleButton("artifacts.item." + artifact)
+
+        let reader = app.descendants(matching: .any)["artifacts.detail"].firstMatch
+        let web = reader.webViews.firstMatch
+        let save = web.buttons["Save a page edit"].firstMatch
+        let live = web.staticTexts["Original page still running"].firstMatch
+        let draft = app.descendants(matching: .any)["artifacts.comments.text"].firstMatch
+        let divider = app.descendants(matching: .any)["artifact.divider"].firstMatch
+        let words = "This comment was not sent."
+
+        try waitForVisibleFrame(save, named: "artifact save action", timeout: 18)
+        XCTAssertTrue(divider.exists, "The original reader must be beside the workspace.")
+        save.tap()
+        try waitForVisibleFrame(web.staticTexts["Saved edit verified"].firstMatch, named: "saved page edit")
+        try waitForVisibleFrame(live, named: "ephemeral page state")
+        try tapVisibleButton("artifacts.detail.comment")
+        let target = web.staticTexts["A paragraph for a comment."].firstMatch
+        try waitForVisibleFrame(target, named: "comment target")
+        target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        try waitForControl(draft, named: "unsent comment editor")
+        draft.tap()
+        draft.typeText(words)
+        XCTAssertEqual(draft.value as? String, words)
+
+        func moveHinge(_ move: String, beside: Bool) async throws {
+            let (_, response) = try await URLSession.shared.data(from: control.appending(path: move))
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+            if beside {
+                try requireUnfoldedDuo()
+            } else {
+                let folded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                    let frame = self.app.windows.firstMatch.frame
+                    return min(frame.width, frame.height) > 0 && max(frame.width, frame.height) < 669
+                }, object: app)
+                let result = await XCTWaiter.fulfillment(of: [folded], timeout: 12)
+                XCTAssertEqual(result, .completed, "The simulator did not switch to its outer window.")
+                print("Folded Duo window: \(app.windows.firstMatch.frame)")
+            }
+            let changed = beside ? divider.waitForExistence(timeout: 8) : divider.waitForNonExistence(timeout: 8)
+            XCTAssertTrue(changed, "The hinge must move the reader across the side-pane threshold.")
+            XCTAssertTrue(live.waitForExistence(timeout: 8), "Moving the hinge must not reload the page.")
+            XCTAssertTrue(draft.waitForExistence(timeout: 8), "The comment editor must stay open.")
+            XCTAssertEqual(draft.value as? String, words, "Moving the hinge must not change the unsent comment.")
+        }
+
+        try await moveHinge("fold", beside: false)
+        try await moveHinge("unfold", beside: true)
+
+        // An actual close still removes the reader. Its saved change must be
+        // read back by a new page, unlike the ephemeral indicator above.
+        try tapVisibleButton("artifacts.detail.close")
+        XCTAssertTrue(reader.waitForNonExistence(timeout: 8))
+        try tapVisibleButton("artifacts.item." + artifact)
+        try waitForVisibleFrame(web.staticTexts["Saved page edit restored"].firstMatch, named: "stored page edit")
+        XCTAssertFalse(live.exists, "The close/reopen is a real new page, unlike the folding changes.")
+    }
+
     private func requireUnfoldedDuo() throws {
         let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             let frame = self.app.windows.firstMatch.frame
