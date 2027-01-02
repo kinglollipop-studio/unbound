@@ -499,7 +499,7 @@ struct OCLearnTests {
             identifier: OCApprovalNotifications.outcomeIdentifierPrefix + "1", pushTrigger: false))
         #expect(OCLearnAlerts.isReady(.ready))
         for status in [OCSetupChecklistStatus.Notifications.checking, .notEnabled, .notOnMac,
-                       .needsSecureConnection, .denied, .paused, .unavailable, .relayUnavailable] {
+                       .needsSecureConnection, .denied, .paused, .unavailable, .notAvailable(.server)] {
             #expect(!OCLearnAlerts.isReady(status))
         }
     }
@@ -1013,13 +1013,26 @@ struct OCLearnTests {
         #expect(list.failure?.isEmpty == false)
     }
 
-    @Test func alertFailureExplainsSelfBuiltBuildsAndServerRelay() {
-        let selfBuilt = OCLearnAlerts.failureMessage(for: .unavailable, pushTopic: nil, relayReady: nil)
-        #expect(selfBuilt.contains("Apple Developer account"))
-        let notEnabled = OCLearnAlerts.failureMessage(for: .notEnabled, pushTopic: nil, relayReady: nil)
-        #expect(notEnabled.contains("Apple Developer account"))
-        let relay = OCLearnAlerts.failureMessage(for: .unavailable, pushTopic: "com.example.app", relayReady: false)
-        #expect(relay.contains("couldn’t deliver alerts"))
+    @Test func alertFailureUsesPlainOutageSentenceWhenDeliveryUnavailable() {
+        #expect(OCLearnAlerts.failureMessage(for: .notAvailable(.build), delivery: .unavailable(.build))
+                == OCAlertSetupCopy.buildUnavailable)
+        #expect(OCLearnAlerts.failureMessage(for: .notAvailable(.server), delivery: .unavailable(.server))
+                == OCAlertSetupCopy.serverUnavailable)
+        #expect(OCLearnAlerts.failureMessage(for: .unavailable, delivery: .unavailable(.connection))
+                == OCAlertSetupCopy.connectionUnavailable)
+        #expect(OCLearnAlerts.failureMessage(for: .unavailable, delivery: .available)
+            .localizedCaseInsensitiveContains("Couldn’t turn on alerts"))
+        #expect(OCLearnAlerts.failureMessage(for: .denied, delivery: .available)
+            .localizedCaseInsensitiveContains("Notifications are off"))
+    }
+
+    @Test func helpFAQExplainsUnavailableAlertsWithTheSamePlainSentence() throws {
+        let unavailable = OCLearnHelpBuilder.faq(delivery: .unavailable(.server))
+        let unavailableAnswer = try #require(unavailable.first { $0.id == "alerts" }).answer
+        #expect(unavailableAnswer == OCAlertSetupCopy.serverUnavailable)
+        let available = OCLearnHelpBuilder.faq(delivery: .available)
+        let availableAnswer = try #require(available.first { $0.id == "alerts" }).answer
+        #expect(availableAnswer.localizedCaseInsensitiveContains("Settings → Notifications"))
     }
 
     @Test func offlineRelaunchNeverRestoresChooseYourAIWithoutAConnection() {

@@ -202,6 +202,32 @@ struct OCPushClientTests {
         #expect(store.load(wire.origin) == nil)
     }
 
+    @Test func relayStateDistinguishesCompatibleIncompatibleAndTemporaryFailures() async throws {
+        let compatibleWire = PushWire()
+        let compatible = try compatibleWire.client()
+        #expect(await compatible.relayState() == .compatible)
+
+        let wrongTopic = try PushWire(failure: .topic).client()
+        #expect(await wrongTopic.relayState() == .incompatible)
+
+        let forbidden = try PushWire(failure: .infoForbidden).client()
+        #expect(await forbidden.relayState() == .incompatible)
+
+        let redirect = try PushWire(failure: .redirect).client()
+        #expect(await redirect.relayState() == .incompatible)
+
+        let temporary = try PushWire { _, _ in (502, .null) }.client()
+        #expect(await temporary.relayState() == .unreachable)
+
+        let missing = try PushWire { _, _ in (404, .null) }.client()
+        #expect(await missing.relayState() == .incompatible)
+
+        let noTopicWire = PushWire()
+        let noTopic = try noTopicWire.client(topic: nil)
+        #expect(await noTopic.relayState() == .incompatible)
+        #expect(noTopicWire.events.isEmpty)
+    }
+
     @Test func opensStockNodeCryptoBoxesAndRejectsTheWrongDeviceOrAlteredBytes() throws {
         let wire = PushWire()
         let store = MemoryPushStore()

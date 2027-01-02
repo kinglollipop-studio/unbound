@@ -557,6 +557,20 @@ enum OCLearnHelpBuilder {
         }
     }
 
+    /// Delivery for the current server, or this build's own capability when
+    /// Help is opened before a server is paired.
+    static func alertDelivery(app: OpenCodeApplication) -> OCAlertDelivery {
+        #if os(iOS)
+        let build = OCAlertBuild.current
+        guard build.canDeliverAlerts else { return .unavailable(.build) }
+        if let api = app.server.api { return OCNotificationSummary.delivery(for: api) }
+        if let api = app.workspace?.api { return OCNotificationSummary.delivery(for: api) }
+        return .available
+        #else
+        return .available
+        #endif
+    }
+
     static func features(app: OpenCodeApplication, sockets: OCLearnRealState) -> [OCLearnHelpFeature] {
         let shared = OCLearnHelpData.load()
         return all(from: shared) { id, _ in
@@ -575,10 +589,12 @@ enum OCLearnHelpBuilder {
     private static func lookup(id: String, app: OpenCodeApplication,
                                sockets: OCLearnRealState) -> OCLearnHelpStatus {
         let connected = app.workspace?.isOnline == true && app.workspace?.api.scopeID == app.server.api?.scopeID
-        return status(for: id, connected: connected, local: app.server.local, sockets: sockets)
+        return status(for: id, connected: connected, local: app.server.local, sockets: sockets,
+                      delivery: alertDelivery(app: app))
     }
 
-    private static func status(for id: String, connected: Bool, local: Bool, sockets: OCLearnRealState) -> OCLearnHelpStatus {
+    private static func status(for id: String, connected: Bool, local: Bool, sockets: OCLearnRealState,
+                               delivery: OCAlertDelivery) -> OCLearnHelpStatus {
         // Show only a state the app can actually check, and don't make
         // an explanation of a feature look like a missing installation.
         switch id {
@@ -595,8 +611,15 @@ enum OCLearnHelpBuilder {
             return OCLearnHelpStatus(status: "", ready: false, action: String(localized: "Start"))
         case "notifications":
             #if os(iOS)
-            if sockets.notificationsAllowed { return OCLearnHelpStatus(status: String(localized: "Allowed on this device"), ready: false, action: String(localized: "Check delivery")) }
-            return OCLearnHelpStatus(status: String(localized: "Not allowed on this device"), ready: false, action: String(localized: "Start"))
+            switch delivery {
+            case .checking:
+                return OCLearnHelpStatus(status: String(localized: "Checking…"), ready: false, action: "")
+            case .unavailable(let reason):
+                return OCLearnHelpStatus(status: OCAlertSetupCopy.unavailableSentence(reason), ready: false, action: "")
+            case .available:
+                if sockets.notificationsAllowed { return OCLearnHelpStatus(status: String(localized: "Allowed on this device"), ready: false, action: String(localized: "Check delivery")) }
+                return OCLearnHelpStatus(status: String(localized: "Not allowed on this device"), ready: false, action: String(localized: "Start"))
+            }
             #else
             return OCLearnHelpStatus(status: String(localized: "Check in Settings"), ready: false, action: String(localized: "Start"))
             #endif
@@ -608,11 +631,13 @@ enum OCLearnHelpBuilder {
         }
     }
 
-    static func faq(from shared: [OCLearnHelpData.Feature] = OCLearnHelpData.load()) -> [OCLearnHelpFAQ] {
+    static func faq(from shared: [OCLearnHelpData.Feature] = OCLearnHelpData.load(),
+                    delivery: OCAlertDelivery = .available) -> [OCLearnHelpFAQ] {
         let ids = Set(shared.map(\.id))
         return faqTopics.map { topic in
             let routed = ids.contains(topic.featureID) || OCLearnHelpRouter.destinations[topic.featureID] != nil
-            return OCLearnHelpFAQ(id: topic.id, question: topic.question, answer: topic.answer,
+            let answer = topic.id == "alerts" ? (OCAlertSetupCopy.sentence(for: delivery) ?? topic.answer) : topic.answer
+            return OCLearnHelpFAQ(id: topic.id, question: topic.question, answer: answer,
                                   featureID: routed ? topic.featureID : "")
         }
     }

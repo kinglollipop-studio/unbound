@@ -108,7 +108,7 @@ struct OCSettingsHelpPage: View {
         OCLearnHelpScreen(
             features: OCLearnHelpBuilder.features(app: app, sockets: sockets),
             guides: OCLearnHelpBuilder.guides(app: app, sockets: sockets),
-            faq: OCLearnHelpBuilder.faq(),
+            faq: OCLearnHelpBuilder.faq(delivery: OCLearnHelpBuilder.alertDelivery(app: app)),
             canResume: visit.canResume,
             resumeLabel: visit.resumeLabel,
             onAsk: {
@@ -252,7 +252,7 @@ struct OCLearnHelpSheet: View {
         OCLearnHelpScreen(
             features: OCLearnHelpBuilder.features(app: app, sockets: sockets),
             guides: OCLearnHelpBuilder.guides(app: app, sockets: sockets),
-            faq: OCLearnHelpBuilder.faq(),
+            faq: OCLearnHelpBuilder.faq(delivery: OCLearnHelpBuilder.alertDelivery(app: app)),
             canResume: visit.canResume,
             resumeLabel: visit.resumeLabel,
             onAsk: {

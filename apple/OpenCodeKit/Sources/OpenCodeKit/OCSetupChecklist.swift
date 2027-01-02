@@ -50,7 +50,8 @@ struct OCSetupChecklistStatus {
         case checking, needsMicrophone, microphoneOff, ready, needsModel, needsAppleDownload, unavailable
     }
     enum Notifications: Equatable {
-        case checking, ready, notEnabled, notOnMac, needsSecureConnection, denied, paused, unavailable, relayUnavailable
+        case checking, ready, notEnabled, notOnMac, needsSecureConnection, denied, paused, unavailable
+        case notAvailable(OCAlertUnavailableReason)
     }
 
     var server: Server
@@ -60,7 +61,12 @@ struct OCSetupChecklistStatus {
 
     var canSkipOptional: Bool { server == .online && provider.ready }
     var complete: Bool {
-        canSkipOptional && dictation == .ready && (notifications == .ready || notifications == .notOnMac)
+        guard canSkipOptional && dictation == .ready else { return false }
+        switch notifications {
+        case .ready, .notOnMac: return true
+        case .notAvailable(_): return true
+        default: return false
+        }
     }
 
     static func provider(in entries: [OCProviderEntry]) -> Provider {
@@ -70,15 +76,7 @@ struct OCSetupChecklistStatus {
         return .notConnected
     }
 
-    /// A failed enable attempt on a server or build without alert delivery
-    /// reads as a relay limitation, not as a reason to check Notifications settings.
-    static func resolvedNotifications(_ current: Notifications, relayReady: Bool?) -> Notifications {
-        guard relayReady == false else { return current }
-        switch current {
-        case .notEnabled, .unavailable: return .relayUnavailable
-        default: return current
-        }
-    }
+
 }
 
 enum OCSetupChecklistRoute: String, Identifiable {
@@ -108,8 +106,7 @@ struct OCSetupChecklist<Destination: View>: View {
             else if let entries = checks.providers.value { OCSetupChecklistStatus.provider(in: entries) }
             else { .failed }
         #if os(iOS)
-        let current = OCNotificationSummary.checklistStatus(for: workspace.api)
-        let notifications = OCSetupChecklistStatus.resolvedNotifications(current, relayReady: checks.relayReady)
+        let notifications = OCNotificationSummary.checklistStatus(for: workspace.api)
         #else
         let notifications: OCSetupChecklistStatus.Notifications = .notOnMac
         #endif
@@ -316,18 +313,16 @@ struct OCSetupChecklist<Destination: View>: View {
             case .checking: detail("Checking notifications…")
             case .ready: badge("Ready")
             case .notEnabled:
-                ForEach(OCAlertSetupCopy.notEnabledDetails(pushTopic: OCBuildProfile.current.pushTopic, device: notificationDevice), id: \.self) { text in
+                ForEach(OCAlertSetupCopy.notEnabledDetails(device: notificationDevice), id: \.self) { text in
                     detail(verbatim: text)
                 }
+            case .notAvailable(let reason):
+                detail(verbatim: OCAlertSetupCopy.unavailableSentence(reason))
             case .notOnMac: detail(verbatim: OCAlertSetupCopy.notOnMac)
             case .needsSecureConnection: detail("Alerts need a secure server address; see Notifications settings.")
             case .denied: detail("Alerts are off for Unbound; turn them on in Notifications settings.")
             case .paused: detail("Alerts are paused; turn them back on in Notifications settings.")
             case .unavailable: detail("Alerts couldn’t connect; check Notifications settings.")
-            case .relayUnavailable:
-                ForEach(OCAlertSetupCopy.relayDetails(pushTopic: OCBuildProfile.current.pushTopic), id: \.self) { text in
-                    detail(verbatim: text)
-                }
             }
             action(status.notifications == .notEnabled ? "Set up alerts" : "Open Notifications settings",
                    id: "notifications", tint: actionInk) { open(.notifications) }
@@ -428,10 +423,6 @@ private final class OCSetupChecklistChecks {
     var checkedRead: Read?
     private(set) var providers: OCInventoryResult<[OCProviderEntry]> = .loading
     private(set) var dictation: OCSetupChecklistStatus.Dictation = .checking
-    #if os(iOS)
-    private(set) var relayReady: Bool?
-    #endif
-
     func refresh(_ read: Read, workspace: OCWorkspace) async {
         let api = workspace.api
         async let accounts: Void = readProviders(read, api: api)
@@ -459,8 +450,7 @@ private final class OCSetupChecklistChecks {
     #if os(iOS)
     private func readRelay(_ read: Read, api: OCAPI) async {
         guard read.online, api.baseURL.scheme == "https" else { return }
-        let info = try? await OCPushClient(api: api).info()
-        if !Task.isCancelled { relayReady = info?.topic == Bundle.main.bundleIdentifier && info != nil }
+        await OCNotificationSummary.refresh(for: api)
     }
     #endif
 
