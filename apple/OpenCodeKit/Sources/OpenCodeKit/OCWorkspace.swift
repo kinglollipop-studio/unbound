@@ -668,6 +668,7 @@ final class OCWorkspace {
     @ObservationIgnored private var pendingOpen: UUID?
     /// A shortcut must not replace a newer navigation, even before its chat has opened.
     var navigationGeneration: UUID? { pendingOpen == nil ? openGeneration : nil }
+    @ObservationIgnored private var eventReader: (id: UUID, task: Task<Void, Never>)?
     @ObservationIgnored private var streamOwner: UUID?
     @ObservationIgnored private var streamSentInitialSnapshot = false
     @ObservationIgnored private var backgroundStreamGreeting: OCValue?
@@ -688,6 +689,7 @@ final class OCWorkspace {
     // A conversation opened from the saved snapshot may since have been
     // archived or deleted on another device.
     @ObservationIgnored private var restoredIDs: Set<String> = []
+    @ObservationIgnored private var launchSelection: (id: String, generation: UUID)?
     @ObservationIgnored private var selectionKey: String { "unbound.selected." + profile }
     var lastSelectedRootID: String? { UserDefaults.standard.string(forKey: selectionKey) }
     #if os(macOS)
@@ -738,12 +740,18 @@ final class OCWorkspace {
 
     private func restore(_ snapshot: OCLaunchSnapshot) {
         let rows = snapshot.sessions.compactMap { try? OCSession(raw: $0) }
-        let last = lastSelectedRootID ?? snapshot.conversationID
-        guard let row = rows.first(where: { $0.id == last }) else { return }
+        // A newer selection may have been saved before its history and directory were read.
+        let preferred = lastSelectedRootID
+        guard let row = rows.first(where: { $0.id == preferred })
+            ?? rows.first(where: { $0.id == snapshot.conversationID })
+            ?? rows.first(where: { $0.appearance.primary })
+            ?? rows.first else { return }
         home = snapshot.home
         sessions = rows
         directoryArchived = false
-        select(row, readMetadata: true)
+        let missing = preferred.flatMap { $0 == row.id ? nil : $0 }
+        select(row, readMetadata: true, remembering: missing == nil)
+        if let missing { launchSelection = (missing, openGeneration) }
         restoredIDs = Set(rows.map(\.id))
         awaitingSessionRefresh.formUnion(restoredIDs)
         checking = false
@@ -1043,8 +1051,9 @@ final class OCWorkspace {
         replySpeech.stop()
         let call = OCLiveCall(workspace: self, thread: thread, visit: visit(to: thread), makePeer: makePeer)
         call.onEnded = { [weak self, weak call] in
-            guard let self, let call, voice === call, call.issue == nil else { return }
-            voice = nil
+            guard let self, let call, voice === call else { return }
+            if sceneInBackground { stopEventReader() }
+            if call.issue == nil { voice = nil }
         }
         voice = call
         // A dictation in any chat ends here and keeps its words, also one that hasn't reached the microphone yet.
@@ -1230,7 +1239,7 @@ final class OCWorkspace {
         if let draft = spokenDraft, !draft.isNewTask, draft.session.id == activeID, draft.state == .saved { spokenDraft = nil }
     }
 
-    private func select(_ row: OCSession, readMetadata: Bool, keepingVisit: Bool = false) {
+    private func select(_ row: OCSession, readMetadata: Bool, keepingVisit: Bool = false, remembering: Bool = true) {
         guard !deactivated else { return }
         let row = preservingConfirmedView(row)
         let previous = thread
@@ -1249,7 +1258,7 @@ final class OCWorkspace {
         defer { if readMetadata, isOnline, selectionOutsideList { changed([.selection]) } }
         openGeneration = UUID()
         pendingOpen = nil
-        if row.parentID == nil, row.archivedAt == nil {
+        if remembering, row.parentID == nil, row.archivedAt == nil {
             UserDefaults.standard.set(row.id, forKey: selectionKey)
         }
         if selected?.id == row.id, thread?.id == row.id {
@@ -1514,6 +1523,16 @@ final class OCWorkspace {
                         retainedThreads.removeValue(forKey: id)?.deactivate()
                     }
                     restoredIDs = []
+                }
+                if !archived, let saved = launchSelection {
+                    launchSelection = nil
+                    if saved.generation == openGeneration, pendingOpen == nil {
+                        if let row = list.first(where: { $0.id == saved.id }) {
+                            select(row, readMetadata: true)
+                        } else if let selected {
+                            UserDefaults.standard.set(selected.id, forKey: selectionKey)
+                        }
+                    }
                 }
                 if selected == nil, pendingOpen == nil, !archived,
                    let row = list.first(where: { $0.id == UserDefaults.standard.string(forKey: selectionKey) })
@@ -1929,7 +1948,7 @@ final class OCWorkspace {
         proposals.close()
         pullRequests.stop()
         watch.close()
-        streamOwner = nil
+        stopEventReader()
         pendingOpen = nil
         openGeneration = UUID()
         markDisconnected()
@@ -2029,7 +2048,7 @@ final class OCWorkspace {
     // snapshot intact until the next read succeeds or actually fails.
     func suspend() {
         saveSnapshot()
-        streamOwner = nil
+        stopEventReader()
         pauseReads()
     }
 
@@ -2619,8 +2638,28 @@ final class OCWorkspace {
         "session.revert.committed"
     ]
 
+    /// A scene can request a reader, but the workspace owns it. Another scene
+    /// mounting or disappearing must not replace or cancel this connection.
+    func startEventReader() {
+        guard eventReader == nil, !deactivated, !sceneInBackground || voice?.isOngoing == true else { return }
+        let id = UUID()
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await follow()
+            if eventReader?.id == id { eventReader = nil }
+        }
+        eventReader = (id, task)
+    }
+
+    private func stopEventReader() {
+        eventReader?.task.cancel()
+        eventReader = nil
+        streamOwner = nil
+    }
+
     func follow() async {
-        guard !deactivated, !Task.isCancelled, !sceneInBackground || voice?.isOngoing == true else { return }
+        guard streamOwner == nil, !deactivated, !Task.isCancelled,
+              !sceneInBackground || voice?.isOngoing == true else { return }
         let owner = UUID()
         streamOwner = owner
         streamSentInitialSnapshot = false

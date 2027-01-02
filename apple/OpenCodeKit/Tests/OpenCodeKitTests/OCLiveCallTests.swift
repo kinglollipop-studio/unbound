@@ -318,6 +318,16 @@ struct OCLiveCallTests {
         #expect(app.sheet == .settings && app.tab == .make)
         app.dismissPanel()
         app.openMicrophoneActivity(id)
+        #expect(app.pane == .connections && app.tab == .chat && app.workspace?.thread === fixture.thread)
+
+        let scene = UUID(), sibling = UUID()
+        app.updateWindowRoom(.init(), for: sibling)
+        app.updateWindowRoom(.init(hasSideRoom: true, hasPaneRoom: true, split: true), for: scene)
+        app.openMicrophoneActivity(id, room: app.windowRoom(in: scene))
+        #expect(app.pane == .connections)
+
+        app.updateWindowRoom(.init(), for: scene)
+        app.openMicrophoneActivity(id, room: app.windowRoom(in: scene))
         #expect(app.pane == nil && app.tab == .chat && app.workspace?.thread === fixture.thread)
 
         app.tab = .make
@@ -1207,6 +1217,32 @@ struct OCLiveCallTests {
         #expect(call.phase == .live)
         #expect(fixture.workspace.eventReaderID(sceneOutsideBackground: true) == initial)
         #expect(fixture.wire.state.withLock { $0.requests.filter { $0.path == "/api/event" }.count == 2 })
+    }
+
+    @Test func theForegroundReaderRestartsWhenTheBackgroundCallIsStillClosing() async throws {
+        let fixture = try LiveCallFixture()
+        defer { fixture.finish() }
+        let workspace = fixture.workspace
+        fixture.peer.earlyStart = true
+        await workspace.startVoice(in: fixture.thread) { fixture.peer }?.value
+        let call = try #require(workspace.voice)
+        try await eventually { call.phase == .live }
+        workspace.startEventReader()
+        try await eventually { fixture.wire.stream.withLock { $0 != nil } }
+        let stream = try #require(fixture.wire.stream.withLock { $0 })
+        workspace.enterBackground(requiresVoiceStopControl: false)
+        let epoch = workspace.connectionEpoch
+        call.end()
+        stream.finish()
+        try await eventually(within: .seconds(3)) { workspace.connectionEpoch > epoch }
+
+        try #require(call.phase == .ending)
+        workspace.enterForeground()
+        workspace.startEventReader()
+        try fixture.peer.emit(["type": "session.closed"])
+        try await eventually(within: .seconds(3)) {
+            fixture.wire.state.withLock { $0.requests.filter { $0.path == "/api/event" }.count == 2 }
+        }
     }
 
     @Test(arguments: [true, false])

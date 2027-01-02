@@ -173,26 +173,26 @@ extension View {
 
 extension OpenCodeApplication {
     /// Shows the message box the owner dictated into. `split` keeps the tasks beside the chat.
-    func openSpokenDraft(split: Bool) {
+    func openSpokenDraft(split: Bool, room: OCWindowRoom?) {
         guard let workspace, let draft = workspace.spokenDraft else { return }
         workspace.openSpokenDraft()
         if draft.isNewTask {
             taskPage = nil
-            openTasks()
+            openTasks(room: room)
         } else {
-            showOpenedChat(split: split)
+            showOpenedChat(split: split, room: room)
         }
     }
 
     /// Shows the conversation live voice talks with.
-    func openVoice(split: Bool) {
+    func openVoice(split: Bool, room: OCWindowRoom?) {
         guard let workspace, workspace.voice != nil else { return }
         workspace.openVoice()
-        showOpenedChat(split: split)
+        showOpenedChat(split: split, room: room)
     }
 
-    private func showOpenedChat(split: Bool) {
-        uncoverChat()
+    private func showOpenedChat(split: Bool, room: OCWindowRoom?) {
+        uncoverChat(in: room)
         if tab != .chat, !(split && tab == .tasks) { tab = .chat }
     }
 }

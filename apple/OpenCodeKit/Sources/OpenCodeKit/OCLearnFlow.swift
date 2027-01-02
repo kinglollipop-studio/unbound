@@ -38,6 +38,7 @@ struct OCLearnFlow: View {
     @State private var pendingProvider: OCProviderEntry?
     @State private var localBusy = false
     @State private var scanOwner = UUID()
+    @State private var sheetOwner = UUID()
 
     private struct LocalModelSetup: Identifiable {
         let id = UUID()
@@ -98,10 +99,6 @@ struct OCLearnFlow: View {
     var body: some View {
         content
             .background(palette.background.ignoresSafeArea())
-            .task(id: app.workspace?.api.scopeID) {
-                guard let workspace else { return }
-                await workspace.follow()
-            }
             .task(id: connectionKey) {
                 await connectionBecameReady()
             }
@@ -120,7 +117,7 @@ struct OCLearnFlow: View {
                 visit.update { $0.setupPage = value.rawValue }
             }
             .onChange(of: localSheetOpen, initial: true) { _, open in
-                app.learnSheetOpen = open
+                app.setLearnSheetOpen(open, by: sheetOwner)
             }
             .onChange(of: app.server.api?.scopeID) { previous, current in
                 guard OCLearnFlowDecision.clearsOpenProviderForm(shownOnServer: previous, currentServer: current) else { return }
@@ -140,7 +137,7 @@ struct OCLearnFlow: View {
             .onDisappear {
                 sendTask?.cancel()
                 providerList.cancel()
-                app.learnSheetOpen = false
+                app.setLearnSheetOpen(false, by: sheetOwner)
             }
             .confirmationDialog("Leave the tutorial?", isPresented: $showsLeave, titleVisibility: .visible) {
                 Button("Leave", role: .destructive) { pause() }
@@ -199,6 +196,7 @@ struct OCLearnFlow: View {
 
     private var localSheetOpen: Bool {
         scanning || showsHelp || signInEntry != nil || showOtherProviders || localSetup != nil
+            || pendingHelpDestination != nil || pendingProvider != nil || pickedLocalModel != nil
     }
 
     private var allProviderEntries: [OCProviderEntry] {
