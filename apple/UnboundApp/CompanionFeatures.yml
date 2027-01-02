@@ -33,6 +33,9 @@ targets:
       - path: HomeWidgets
         excludes:
           - "*.entitlements"
+          - PrivacyInfo.xcprivacy
+      - path: HomeWidgets/PrivacyInfo.xcprivacy
+        buildPhase: resources
       - path: Microphone
         includes:
           - StartUnboundVoice.swift
@@ -68,6 +71,10 @@ targets:
     deploymentTarget: "26.0"
     sources:
       - path: Watch
+        excludes:
+          - PrivacyInfo.xcprivacy
+      - path: Watch/PrivacyInfo.xcprivacy
+        buildPhase: resources
       - path: Resources/CallFeedback
         type: folder
         buildPhase: resources
@@ -156,6 +163,10 @@ targets:
     deploymentTarget: "26.0"
     sources:
       - path: WatchWidget
+        excludes:
+          - PrivacyInfo.xcprivacy
+      - path: WatchWidget/PrivacyInfo.xcprivacy
+        buildPhase: resources
       - path: Watch/WatchStyle.swift
       - path: ../OpenCodeKit/Sources/OpenCodeKit/OCWatchVoiceLaunch.swift
     info:
