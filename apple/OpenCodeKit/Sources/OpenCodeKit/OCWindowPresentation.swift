@@ -42,6 +42,7 @@ final class OCArtifactWindowPresentation {
     let id = UUID()
     let item: OCOpened
     let back = OCArtifactBack()
+    private(set) var finished = false
     let originID: String?
     let reading: OCArtifactReading?
     let visitorReview: OCVisitorReviewSession?
@@ -67,6 +68,8 @@ final class OCArtifactWindowPresentation {
     }
 
     func finish() {
+        guard !finished else { return }
+        finished = true
         visitorReview?.finish()
         changed = nil
         reading?.changed = nil

@@ -665,6 +665,7 @@ private struct OCArtifactTableGlance: View {
 struct OCArtifactPane {
     /// Only where there is room beside it. Without that, the artifact always has the whole window.
     var expanded: Binding<Bool>?
+    var showEmbeddedConversation: (() -> Void)? = nil
     let close: () -> Void
 
     /// Escape leaves the current presentation, not necessarily the artifact.
@@ -757,7 +758,8 @@ struct OCOpenedArtifact: View {
     }
 
     private func showChat() {
-        app.showConversation(for: opening, in: sceneRoom)
+        if let show = pane.showEmbeddedConversation { show() }
+        else { app.showConversation(for: opening, in: sceneRoom) }
         // A modal covers chat even when the window would have room for a side pane.
         if pane.expanded == nil { pane.close() }
     }

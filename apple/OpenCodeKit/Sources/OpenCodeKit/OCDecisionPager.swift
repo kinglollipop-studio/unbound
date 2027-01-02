@@ -665,11 +665,54 @@ struct OCDecisionPager: View {
     @ViewBuilder private func large(_ enlargement: Enlargement) -> some View {
         if let item = enlargement.artifact, let app, let workspace = app.workspace,
            workspace.api.scopeID == pictures?.api.scopeID {
-            OCOpenedArtifact(app: app, workspace: workspace, item: item, pane: OCArtifactPane { enlarged = nil })
-                .ocOnEscape { enlarged = nil }
+            OCDecisionArtifactView(app: app, workspace: workspace, item: item) { enlarged = nil }
         } else {
             OCLargeChoice(label: enlargement.label, picture: enlargement.picture) { enlarged = nil }
         }
+    }
+}
+
+/// The decision's own opening: separate from any reader in the window, with its
+/// own reading, back stack and visitor review, and nothing registered globally.
+private struct OCDecisionArtifactView: View {
+    let app: OpenCodeApplication
+    let workspace: OCWorkspace
+    let item: OCArtifactItem
+    let close: () -> Void
+    @State private var opening: OCArtifactWindowPresentation
+    @Environment(\.ocWindowRoom) private var room
+
+    init(app: OpenCodeApplication, workspace: OCWorkspace, item: OCArtifactItem,
+         close: @escaping () -> Void) {
+        self.app = app
+        self.workspace = workspace
+        self.item = item
+        self.close = close
+        _opening = State(initialValue: OCArtifactWindowPresentation(item: .artifact(item),
+                                                                    originID: workspace.activeID))
+    }
+
+    var body: some View {
+        OCOpenedArtifact(app: app, workspace: workspace, opening: opening, item: item,
+                         pane: OCArtifactPane(showEmbeddedConversation: showConversation, close: dismiss))
+            .environment(\.ocArtifactReading, opening.reading)
+            .environment(\.ocArtifactBack, opening.back)
+            .ocOnEscape {
+                if let layer = opening.back.top { opening.back.perform(ifTop: layer) }
+                else { dismiss() }
+            }
+            .onDisappear { opening.finish() }
+    }
+
+    private func showConversation() {
+        guard !opening.finished, app.workspace === workspace else { return }
+        app.showPreparedConversation(in: room)
+    }
+
+    private func dismiss() {
+        guard !opening.finished else { return }
+        opening.finish()
+        close()
     }
 }
 
