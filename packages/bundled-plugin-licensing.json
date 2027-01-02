@@ -26,36 +26,36 @@
       "bundleSHA256": "0c6070631d8039e4d8194763412c7b62f49478a268e46e648e916fc4f51aeb24"
     },
     "fallback": {
-      "version": "0.2.16",
+      "version": "0.2.18",
       "license": "MIT",
       "approval": "existing",
       "imports": "settled",
       "reviewedArchiveSHA256": "6c2f88f5125831ad36d33ebcf9ceb1a0def1769307748cc0cee1fed8ffa54eb2",
-      "bundleSHA256": "6c2f88f5125831ad36d33ebcf9ceb1a0def1769307748cc0cee1fed8ffa54eb2"
+      "bundleSHA256": "c11e1a65c25d4dd4fcd2f626c26f73f4c0c33a4276fd6a01c2c80a3886406045"
     },
     "limits": {
-      "version": "0.2.4",
+      "version": "0.2.6",
       "license": "MIT",
       "approval": "existing",
       "imports": "settled",
       "reviewedArchiveSHA256": "d3365fe38c25a2bbaf23aee82addf0342c75dd37e1b2dfbde56ae3b4a91e8171",
-      "bundleSHA256": "3bd06b1d3b3aa8d6fb3248a68e682ced5c8e016e25751c103b3338b58454ff33"
+      "bundleSHA256": "d2d822fbb93e1a62a4e36bcc1e8a54072a5d35709e019f8e2678c042b873e9fa"
     },
     "onscreen": {
-      "version": "0.2.30",
+      "version": "0.2.31",
       "license": "MIT",
       "approval": "existing",
       "imports": "settled",
       "reviewedArchiveSHA256": "4be823357af643f8185a392161f30773b1697ea3ed66b81ac3ed654f15491093",
-      "bundleSHA256": "009629f66626e2b9724b697033c593da44036407849ddc31f13479513563d89c"
+      "bundleSHA256": "ae6ea78a3a7be141385fda774fda71990a8ef36d74abf5cd2b123f2013c69998"
     },
     "proactive": {
-      "version": "0.7.10",
+      "version": "0.7.13",
       "license": "MIT",
       "approval": "existing",
       "imports": "settled",
       "reviewedArchiveSHA256": "23bdc51520c0c212c22016eb8b514258ecb48d252bd24cad98d23063c996692e",
-      "bundleSHA256": "23bdc51520c0c212c22016eb8b514258ecb48d252bd24cad98d23063c996692e"
+      "bundleSHA256": "c54badda10a45bb51093e904185c6c1d2909a962ab7dfd8cff3a65edfdabe39d"
     },
     "bloodshot": {
       "version": "0.1.0",
