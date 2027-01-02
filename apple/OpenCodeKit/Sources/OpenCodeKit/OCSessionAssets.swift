@@ -102,8 +102,18 @@ private extension Character {
 final class OCMediaFile: Equatable, Sendable {
     let directory: URL
     let url: URL
+    private let removesDirectory: Bool
+
+    /// A copy in a cache that outlives this value.
+    init(cachedURL: URL) {
+        directory = cachedURL.deletingLastPathComponent()
+        url = cachedURL
+        removesDirectory = false
+        OCDriveActiveFiles.retain(cachedURL)
+    }
 
     init(filename: String, bytes: Data? = nil, downloaded: URL? = nil) throws {
+        removesDirectory = true
         defer { if let downloaded { try? FileManager.default.removeItem(at: downloaded) } }
         try Task.checkCancellation()
         let fm = FileManager.default
@@ -120,7 +130,10 @@ final class OCMediaFile: Equatable, Sendable {
         }
     }
 
-    deinit { try? FileManager.default.removeItem(at: directory) }
+    deinit {
+        if removesDirectory { try? FileManager.default.removeItem(at: directory) }
+        else { OCDriveActiveFiles.release(url) }
+    }
 
     static func == (lhs: OCMediaFile, rhs: OCMediaFile) -> Bool { lhs === rhs }
 }
@@ -458,15 +471,9 @@ struct OCMediaPreview: View {
     }
 
     @ViewBuilder private func preview(_ file: OCMediaFile) -> some View {
-        if let player, let playing = player.currentItem {
-            VideoPlayer(player: player).frame(minHeight: 210).padding()
-                .onReceive(playing.publisher(for: \.status).receive(on: DispatchQueue.main)) { status in
-                    if status == .failed { playbackFailed(playing) }
-                }
-                .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification,
-                                                                 object: playing).receive(on: DispatchQueue.main)) { _ in
-                    playbackFailed(playing)
-                }
+        if let player, player.currentItem != nil {
+            OCVideoPlayerView(player: player, onFailure: playbackFailed)
+                .frame(minHeight: 210).padding()
         } else {
             switch content {
             case .pdf:

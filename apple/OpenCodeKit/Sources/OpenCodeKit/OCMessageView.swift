@@ -5,6 +5,7 @@ enum OCMessagePanel: Identifiable {
     case receipt(OCToolCard), attachment(OCMessageAttachment), details(OCMessage), pasted(OCOpenedPaste)
     case update(OCMessage, OCConversationUpdate)
     case file(directory: String, path: String)
+    case drive(directory: String, open: OCDriveOpen)
     case media(OCMediaItem)
     #if os(iOS)
     case shareText(String, String)
@@ -17,6 +18,7 @@ enum OCMessagePanel: Identifiable {
         case let .pasted(paste): "pasted-" + paste.text.id.uuidString
         case let .update(message, _): "update-" + message.id
         case let .file(_, path): "file-" + path
+        case let .drive(_, open): "drive-" + open.id
         case let .media(item): "media-" + item.id
         #if os(iOS)
         case let .shareText(key, _): "share-" + key
@@ -28,6 +30,7 @@ enum OCMessagePanel: Identifiable {
         case let .attachment(file): OCMediaPreview(api:api,item:.attachment(file))
         case let .pasted(paste): OCPastedTextView(paste: paste.text, insert: paste.insert, remove: paste.remove)
         case let .file(directory, path): OCLinkedFile(api: api, directory: directory, path: path)
+        case let .drive(directory, open): OCDrivePanel(drive: OCGoogleDrive(api: api, directory: directory), open: open)
         case let .media(item): OCMediaPreview(api: api, item: item)
         #if os(iOS)
         case let .shareText(_, text): OCTranscriptShare(text: text)
