@@ -581,6 +581,7 @@ struct OCChannelUsage: View {
         app.dismissPanel()
         // `openTask` leaves an archived task alone, so that one opens like any other chat.
         if let record = workspace.taskDirectory?.tasks.first(where: { $0.id == id && $0.session.archivedAt == nil }) {
+            app.releaseReaderChat(in: room)
             workspace.openTask(record, fromBoard: false)
             app.uncoverChat(in: room)
             if app.tab != .tasks { app.tab = .chat }
@@ -588,7 +589,8 @@ struct OCChannelUsage: View {
         }
         Task {
             await workspace.open(id)
-            guard workspace.activeID == id else { return }
+            guard !Task.isCancelled, app.workspace === workspace, workspace.activeID == id else { return }
+            app.releaseReaderChat(in: room)
             app.uncoverChat(in: room)
             app.tab = .chat
         }

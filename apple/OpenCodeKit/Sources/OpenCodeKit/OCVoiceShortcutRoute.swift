@@ -173,7 +173,10 @@ struct OCVoiceShortcutRoute: ViewModifier {
         func reopenCall() -> OCVoiceShortcutLaunch.Result {
             guard app.prepareExternalNavigation(in: workspace) else { return .finished }
             let room = app.windowRoom(in: sceneID)
-            if let room { app.closeArtifact(in: room) }
+            if let room {
+                app.closeArtifact(in: room)
+                app.releaseReaderChat(in: room)
+            }
             app.widgetChatRequest = .init(focus: nil, sceneID: room?.sceneID)
             app.openVoice(split: false, room: room, choosing: false)
             return .finished
@@ -214,7 +217,10 @@ struct OCVoiceShortcutRoute: ViewModifier {
         workspace.select(target, clearingUnread: false, choosing: false)
         guard let thread = workspace.thread, thread.id == target.id else { return .finished }
         let room = app.windowRoom(in: sceneID)
-        if let room { app.closeArtifact(in: room) }
+        if let room {
+            app.closeArtifact(in: room)
+            app.releaseReaderChat(in: room)
+        }
         app.uncoverChat(in: room)
         app.widgetChatRequest = .init(focus: nil, sceneID: room?.sceneID)
         app.showLatest()

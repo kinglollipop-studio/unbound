@@ -15,6 +15,7 @@ extension OCTaskDirectory {
 /// This is a view of current OpenCode data, never a manufactured chat turn.
 /// Recheck the owner on every render, including after an archive or move.
 struct OCDailyBrief: View {
+    let app: OpenCodeApplication
     let workspace: OCWorkspace
     let channel: OCSession
     let empty: Bool
@@ -23,6 +24,7 @@ struct OCDailyBrief: View {
     let reading: () -> Void
     let openProposal: (OCProposedTask) -> Void
     let collapseProposal: (OCProposedTask) -> Void
+    @Environment(\.ocWindowRoom) private var room
     @Environment(\.duetPalette) private var palette
     /// What someone chose here. Nil leaves it to whether the brief is new.
     @State private var expanded: Bool?
@@ -93,6 +95,7 @@ struct OCDailyBrief: View {
                             collapseProposal(proposal)
                         }, open: { task in
                             reading()
+                            app.releaseReaderChat(in: room)
                             workspace.openTask(task, fromBoard: false)
                         })
                 }

@@ -88,14 +88,14 @@ struct OCChatHeader: View {
     private var steps: OCStepPosition? { stepPosition.wrappedValue }
 
     var showsBack: Bool {
-        guard let workspace = app.workspace, workspace.activeID == thread.id else { return false }
-        return thread.session.parentID != nil || workspace.taskVisit != nil
+        guard app.visibleThread(in: room) === thread else { return false }
+        return thread.session.parentID != nil || app.visibleTaskVisit(in: room) != nil
     }
 
     var task: OCTaskRecord? {
         guard let workspace = app.workspace else { return nil }
         // A task that is sliding away isn't the open one anymore and keeps its title until it is gone.
-        let visit = workspace.activeID == thread.id ? workspace.taskVisit?.item : nil
+        let visit = app.visibleThread(in: room) === thread ? app.visibleTaskVisit(in: room)?.item : nil
         guard thread.session.parentID != nil || visit != nil,
               let marker = workspace.taskDirectory?.tasks.first(where: { $0.id == thread.id }) ?? visit else { return nil }
         let work = workspace.taskWork(thread.session).own(of: thread.session)
@@ -169,10 +169,9 @@ struct OCChatHeader: View {
     @ViewBuilder private var leadingControl: some View {
         if showsBack {
             Button {
-                guard let workspace = app.workspace, workspace.activeID == thread.id else { return }
-                if let visit = workspace.taskVisit {
-                    workspace.closeTask()
-                    if !split || app.tab != .tasks { app.tab = visit.fromBoard ? .tasks : .chat }
+                guard app.visibleThread(in: room) === thread, let workspace = app.workspace else { return }
+                if app.visibleTaskVisit(in: room) != nil {
+                    app.backFromTask(in: room, split: split)
                 } else if let parent = thread.session.parentID {
                     Task { await workspace.open(parent) }
                 }
@@ -183,7 +182,7 @@ struct OCChatHeader: View {
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .circle)
             .accessibilityActivationPoint(.center)
-            .accessibilityLabel(app.workspace?.taskVisit?.fromBoard == true ? "Back to tasks" : "Back to parent conversation")
+            .accessibilityLabel(app.visibleTaskVisit(in: room)?.fromBoard == true ? "Back to tasks" : "Back to parent conversation")
             .accessibilityIdentifier("chat.parent")
         } else if showMenu {
             Button(action:toggleSidebar) {

@@ -159,11 +159,13 @@ struct OCTaskPill: View {
                         thread.flushDraft()
                         quickView.isShown = false
                         // Beside the chat, or as a page of the list where there is no room for both.
+                        app.releaseReaderChat(in: room)
                         if room?.hasSideRoom == true { app.workspace?.openTask(task, fromBoard: false) }
                         else { app.showTask(task.id, room: room) }
                     } openChat: { channel in
                         thread.flushDraft()
                         quickView.isShown = false
+                        app.releaseReaderChat(in: room)
                         app.workspace?.select(channel)
                         app.uncoverChat(in: room)
                         if !wide || app.tab != .tasks { app.tab = .chat }

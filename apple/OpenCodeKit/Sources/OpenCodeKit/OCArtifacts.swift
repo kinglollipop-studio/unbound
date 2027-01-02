@@ -357,7 +357,7 @@ struct OCArtifacts: View {
     }
 
     private func actions(_ item: OCArtifactItem) -> OCArtifactActions {
-        OCArtifactActions(workspace: workspace, item: item, arrive: { app?.tab = .chat })
+        OCArtifactActions(workspace: workspace, item: item, arrive: { app?.showPreparedConversation(in: room) })
     }
 
     private func open(_ item: OCArtifactItem) {

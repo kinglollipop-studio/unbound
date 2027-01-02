@@ -414,6 +414,7 @@ struct OCChannelSidebar: View {
     }
 
     private func open(_ task: OCTaskRecord) {
+        app.releaseReaderChat(in: room)
         workspace.openTask(task, fromBoard: false)
         app.uncoverChat(in: room)
         openedTask()

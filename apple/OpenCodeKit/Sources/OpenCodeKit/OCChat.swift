@@ -826,6 +826,7 @@ struct OCChat: View {
         ForEach(rows ?? []) { row in
             OCStartedTaskRow(row: row, workspace: workspace, thread: thread, linked: linkedTasks.contains(row.id)) { task in
                 keepReading()
+                app.releaseReaderChat(in: room)
                 workspace.openLinkedTask(task)
             }
             .allowsHitTesting(isVisible).accessibilityHidden(!isVisible)
@@ -833,7 +834,7 @@ struct OCChat: View {
     }
 
     private func brief(empty: Bool) -> some View {
-        OCDailyBrief(workspace: workspace, channel: thread.session, empty: empty,
+        OCDailyBrief(app: app, workspace: workspace, channel: thread.session, empty: empty,
                      visible: isVisible, typing: answering, reading: keepReading,
                      openProposal: { proposal in
                          openSuggestionPosition(proposal, animation: nil) {
@@ -2280,6 +2281,7 @@ struct OCChat: View {
                             } : nil,
                             openChild: { child in
                                 keepReading()
+                                app.releaseReaderChat(in: room)
                                 workspace.openLinkedTask(child)
                             }, openQuote: show, handoffNotes: handoffNotes,
                             receivesLiveWords: message.id == liveTail && message.type == "assistant" && message.finish == nil)
@@ -2642,6 +2644,7 @@ struct OCChat: View {
         let title = OCInternalMessages.disclosureTitle(updates: taskCount == 0 ? max(1, count) : count, tasks: taskCount)
         let openTask: (OCSession) -> Void = { task in
             keepReading()
+            app.releaseReaderChat(in: room)
             workspace.openLinkedTask(task)
         }
         let scan: ([OCSession]) -> OCTranscriptTaskReading? = { tasks in
@@ -2744,6 +2747,7 @@ struct OCChat: View {
         writing: false, followUps: [], onFollowUp: { _ in },
         openChild: { child in
             keepReading()
+            app.releaseReaderChat(in: room)
             workspace.openLinkedTask(child)
         }, openQuote: show)
         .equatable()

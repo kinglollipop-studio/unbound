@@ -218,11 +218,36 @@ struct OCWindowArtifactIsolationTests {
         let first = try #require(fixture.workspace.thread)
         fixture.app.open(fixture.item, room: room, from: first)
         fixture.app.closeArtifact(in: room)
-        #expect(fixture.app.windowPresentation(in: room)?.readerChat === first)
+        #expect(fixture.app.windowPresentation(in: room)?.readerChat == nil)
+        #expect(fixture.workspace.readerChat(in: fixture.sceneA) == nil)
 
         fixture.app.changeChannel(by: 1, in: fixture.sceneA)
         #expect(fixture.workspace.activeID == fixture.secondSession.id)
         #expect(fixture.app.windowPresentation(in: room)?.readerChat == nil)
+    }
+
+    @Test func closingARedundantReaderInOneWindowKeepsTheOthersHold() throws {
+        let fixture = try TwoWindowFixture()
+        defer { fixture.finish() }
+        let roomA = try #require(fixture.roomA)
+        let roomB = try #require(fixture.roomB)
+        let first = try #require(fixture.workspace.thread)
+        fixture.app.open(fixture.item, publication: fixture.publication, room: roomA, from: first)
+        fixture.app.open(fixture.item, publication: fixture.publication, room: roomB, from: first)
+        #expect(fixture.workspace.readerChat(in: fixture.sceneA) === first)
+        #expect(fixture.workspace.readerChat(in: fixture.sceneB) === first)
+
+        fixture.app.closeArtifact(in: roomA)
+        #expect(fixture.app.windowPresentation(in: roomA)?.artifact == nil)
+        #expect(fixture.app.windowPresentation(in: roomA)?.readerChat == nil)
+        #expect(fixture.workspace.readerChat(in: fixture.sceneA) == nil)
+        #expect(fixture.app.windowPresentation(in: roomB)?.artifact != nil)
+        #expect(fixture.app.windowPresentation(in: roomB)?.readerChat === first)
+        #expect(fixture.workspace.readerChat(in: fixture.sceneB) === first)
+
+        fixture.app.closeArtifact(in: roomB)
+        #expect(fixture.app.windowPresentation(in: roomB)?.readerChat == nil)
+        #expect(fixture.workspace.readerChat(in: fixture.sceneB) == nil)
     }
 
     @Test func actionsWithoutAMeasuredSceneLeaveBothWindowsAlone() throws {

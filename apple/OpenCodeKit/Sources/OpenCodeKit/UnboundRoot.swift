@@ -136,6 +136,40 @@ public final class OpenCodeApplication {
         workspace?.keepReaderChat(chat, visit: visit, in: scene)
     }
 
+    /// The conversation this window is showing, including one retained while another window changes the workspace.
+    func visibleThread(in room: OCWindowRoom?) -> OCThread? {
+        workspace?.readerChat(in: room?.sceneID) ?? workspace?.thread
+    }
+
+    /// The task visit this window is showing, including one retained beneath an overlay.
+    func visibleTaskVisit(in room: OCWindowRoom?) -> OCWorkspace.TaskVisit? {
+        taskVisit(in: room)
+    }
+
+    private func sameVisit(_ first: OCWorkspace.TaskVisit?, _ second: OCWorkspace.TaskVisit?) -> Bool {
+        if first == nil || second == nil { return first == nil && second == nil }
+        guard let first, let second else { return false }
+        return first.origin === second.origin && first.item.id == second.item.id && first.fromBoard == second.fromBoard
+    }
+
+    /// Drops the retained reader chat for one window and gives its visible tab back to the app.
+    /// A close only drops it when no overlay remains and it merely repeats the workspace's own
+    /// chat and task visit; a distinct chat another window moved away from stays held until this
+    /// window navigates itself. Other windows' holds are never touched.
+    func releaseReaderChat(in room: OCWindowRoom?, whenRedundant: Bool = false) {
+        guard let scene = room?.sceneID, let workspace, let presentation = windowPresentation(in: room) else { return }
+        guard workspace.readerChat(in: scene) != nil || presentation.readerChat != nil else { return }
+        if whenRedundant {
+            guard presentation.artifact == nil, presentation.pane == nil,
+                  let held = workspace.readerChat(in: scene) ?? presentation.readerChat,
+                  held === workspace.thread,
+                  sameVisit(workspace.readerTaskVisit(in: scene), workspace.taskVisit) else { return }
+        }
+        let readerTab = presentation.readerTab
+        keepReaderChat(nil, in: room)
+        if tab != readerTab { tab = readerTab }
+    }
+
     private var presentations: [OCWindowPresentation] {
         [unattachedPresentation] + Array(windowPresentations.values)
     }
@@ -391,8 +425,9 @@ public final class OpenCodeApplication {
         tab = .tasks
     }
 
-    func presentChannelSettings(for session: OCSession) {
+    func presentChannelSettings(for session: OCSession, room: OCWindowRoom? = nil) {
         guard let workspace else { return }
+        releaseReaderChat(in: room)
         workspace.select(session, clearingUnread: false)
         guard let thread = workspace.openThread(session.id) else { return }
         present(.channel, in: thread)
@@ -401,7 +436,12 @@ public final class OpenCodeApplication {
     func toggleTasks(in room: OCWindowRoom? = nil) {
         voiceShortcutLaunch.userNavigated()
         if returnFromTask(in: room) { return }
-        if showsTasks(in: room) { tab = .chat } else { openTasks(room: room) }
+        if showsTasks(in: room) {
+            releaseReaderChat(in: room)
+            tab = .chat
+        } else {
+            openTasks(room: room)
+        }
     }
 
     var canReturnToTasks: Bool {
@@ -419,6 +459,7 @@ public final class OpenCodeApplication {
     private func returnFromTask(in room: OCWindowRoom?) -> Bool {
         guard let workspace, canReturnToTasks else { return false }
         if let room {
+            releaseReaderChat(in: room)
             hidePane(in: room)
             closeArtifact(in: room)
         }
@@ -510,7 +551,7 @@ public final class OpenCodeApplication {
                        keepsTasksOpen: Bool, split: Bool, room: OCWindowRoom? = nil) {
         guard self.workspace === workspace else { return }
         if openingSettings {
-            presentChannelSettings(for: session)
+            presentChannelSettings(for: session, room: room)
             return
         }
         let selected = (!tab.isSidebarPlace || !split) &&
@@ -551,6 +592,23 @@ public final class OpenCodeApplication {
             return !taskBeside
         }
         return tab == .tasks && !(split && workspace?.thread != nil && !showsTaskListWithoutChat)
+    }
+
+    /// Leaves the task visible in this window, returning to the conversation it came from.
+    /// Another window's selection stays where it is; this window keeps the origin if needed.
+    func backFromTask(in room: OCWindowRoom?, split: Bool) {
+        guard let workspace, let visit = taskVisit(in: room) else { return }
+        workspace.saveDrafts()
+        if workspace.taskVisit?.item.id == visit.item.id { workspace.closeTask() }
+        let destination: DuetTab = !split || tab != .tasks ? (visit.fromBoard ? .tasks : .chat) : .tasks
+        if workspace.readerChat(in: room?.sceneID) != nil {
+            if workspace.thread === visit.origin, workspace.taskVisit == nil {
+                releaseReaderChat(in: room)
+            } else {
+                keepReaderChat(visit.origin, on: destination, in: room)
+            }
+        }
+        if tab != destination { tab = destination }
     }
 
     /// Leaves what is open over or beside the conversation, using the same close paths as
@@ -613,14 +671,15 @@ public final class OpenCodeApplication {
         } else if visible != .tasks {
             tab = .chat
         }
-        closeArtifact(in: room)
+        closeArtifact(in: room, releasingReader: false)
         presentation.paneExpanded = false
         let held = workspace?.readerChat(in: room?.sceneID)
+        let heldVisit = workspace?.readerTaskVisit(in: room?.sceneID)
         let visiting = held == nil && workspace?.taskVisit != nil
         presentation.paneOrigin = thread ?? (visiting ? workspace?.thread : nil)
         presentation.paneChat = thread ?? held ?? workspace?.thread
         if tab == .chat, !visiting {
-            keepReaderChat(presentation.paneChat, in: room)
+            keepReaderChat(presentation.paneChat, visit: presentation.paneChat === held ? heldVisit : nil, in: room)
         }
         presentation.pane = next
     }
@@ -647,7 +706,7 @@ public final class OpenCodeApplication {
             growFrom = nil
         }
         cancelArtifactReturn()
-        if let room { hidePane(in: room) }
+        if let room { hidePane(in: room, releasingReader: false) }
         let visible = visibleTab(in: room)
         let displayed = workspace?.readerChat(in: room?.sceneID) ?? workspace?.thread
         let visit = taskVisit(in: room)
@@ -676,7 +735,7 @@ public final class OpenCodeApplication {
         else { closeArtifact(in: room) }
     }
 
-    func closeArtifact(in room: OCWindowRoom? = nil) {
+    func closeArtifact(in room: OCWindowRoom? = nil, releasingReader: Bool = true) {
         guard let presentation = windowPresentation(in: room) else { return }
         cancelArtifactReturn()
         guard let reader = presentation.artifact else { return }
@@ -686,6 +745,7 @@ public final class OpenCodeApplication {
             checkpointedReader = nil
             workspace?.saveArtifact(nil)
         }
+        if releasingReader { releaseReaderChat(in: room, whenRedundant: true) }
     }
 
     /// The artifact has just prepared or sent to a verified chat in this scene.
@@ -696,9 +756,10 @@ public final class OpenCodeApplication {
 
     func showPreparedConversation(in room: OCWindowRoom?) {
         guard windowPresentation(in: room) != nil else { return }
-        keepReaderChat(workspace?.thread, in: room)
+        keepReaderChat(workspace?.thread, visit: workspace?.taskVisit, in: room)
         uncoverChat(in: room)
         tab = .chat
+        releaseReaderChat(in: room, whenRedundant: true)
     }
 
     func artifactBelongs(to conversationID: String?, in room: OCWindowRoom?) -> Bool {
@@ -842,12 +903,14 @@ public final class OpenCodeApplication {
         }
     }
 
-    func hidePane(in room: OCWindowRoom? = nil) {
+    func hidePane(in room: OCWindowRoom? = nil, releasingReader: Bool = true) {
         guard let presentation = windowPresentation(in: room) else { return }
         presentation.pane = nil
         presentation.paneOrigin = nil
         presentation.paneChat = nil
         presentation.paneExpanded = false
+        // Restore the reader's tab first so a task panel behind the pane takes its place last.
+        if releasingReader { releaseReaderChat(in: room, whenRedundant: true) }
         // Turned upright since, the window would show the tasks in place of the chat.
         if presentation.tasksBehindPane, room?.hasPaneRoom == true, tab == .chat { tab = .tasks }
         presentation.tasksBehindPane = false

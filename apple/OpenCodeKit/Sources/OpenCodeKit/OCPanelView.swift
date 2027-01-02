@@ -21,7 +21,9 @@ struct OCPanelView: View {
             case .files: OCFiles(api:api,directory:directory,sessionID:thread?.id,
                                  projectTitle:thread?.session.sidebarTitle)
             case .project, .newChannel:
-                OCNewProject(workspace:workspace, project: panel == .project).id(panel.id)
+                OCNewProject(workspace: workspace, project: panel == .project) { created in
+                    if workspace.activeID == created { app.releaseReaderChat(in: room) }
+                }.id(panel.id)
             #if os(iOS)
             case .notifications:
                 NavigationStack {
@@ -166,6 +168,7 @@ private struct OCReloadStyle: ViewModifier {
 private struct OCNewProject: View {
     let workspace:OCWorkspace
     let project: Bool
+    let created: (String) -> Void
     @State private var form: Draft
     @State private var attempt: (form: Draft, creation: OCWorkspace.CreationAttempt)?
     @State private var creating = false
@@ -178,9 +181,10 @@ private struct OCNewProject: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.duetPalette) private var palette
 
-    init(workspace: OCWorkspace, project: Bool) {
+    init(workspace: OCWorkspace, project: Bool, created: @escaping (String) -> Void = { _ in }) {
         self.workspace = workspace
         self.project = project
+        self.created = created
         var look = OCSidebarPresentation(icon: project ? "folder" : "sparkles", color: project ? "orange" : "blue")
         look.project = project
         let empty = Draft(style: look)
@@ -323,6 +327,7 @@ private struct OCNewProject: View {
                 attempt = (form, creation)
                 try await workspace.create(title: form.title, instructions: form.instructions, appearance: form.style,
                                            repositories: form.repositories, attempt: creation)
+                if workspace.activeID == creation.id { created(creation.id) }
                 attempt = nil
                 keep(nil)
                 dismiss()
