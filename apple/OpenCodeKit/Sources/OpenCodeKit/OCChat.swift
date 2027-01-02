@@ -592,12 +592,43 @@ struct OCChat: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.ocSplitWorkbench) private var split
     @Environment(\.ocCompactChatEditing) private var compactEditing
+    @Environment(\.openURL) private var openURL
     #if os(macOS)
     @Environment(\.ocMacLasso) private var macLasso
-    @Environment(\.openURL) private var openURL
     #endif
     @AppStorage("unbound.appearance") private var appearance = 0
     private var forcedScheme: ColorScheme? { appearance == 0 ? nil : appearance == 2 ? .dark : .light }
+
+    private func showDrive(_ open: OCDriveOpen) {
+        messagePanel = .drive(directory: thread.directory, open: open)
+    }
+
+    private func openDriveLink(_ url: URL) -> Bool {
+        guard let link = OCDriveLink(url) else { return false }
+        let drive = OCGoogleDrive(api: workspace.api, directory: thread.directory)
+        keepReading()
+        guard let id = link.fileID else {
+            messagePanel = .drive(directory: thread.directory, open: .init(
+                url: url, name: nil, fileID: nil, info: nil,
+                failure: String(localized: "This Google Drive link can’t be shown here. Open it in Google Drive.")))
+            return true
+        }
+        Task {
+            do {
+                let info = try await drive.fileInfo(id)
+                messagePanel = .drive(directory: thread.directory, open: .init(
+                    url: url, name: info.name, fileID: id, info: info, failure: nil))
+            } catch let error as OCError where error.rpcMethodMissing {
+                openURL(url)
+            } catch {
+                messagePanel = .drive(directory: thread.directory, open: .init(
+                    url: url, name: nil, fileID: id, info: nil,
+                    failure: OCServerSelection.explain(error)))
+            }
+        }
+        return true
+    }
+
     @State private var panel = OCComposerPanel()
     /// Runs once the panel is gone, because two things can't open at the same time.
     @State private var afterPanel: OCComposerPanel.Action?
@@ -2249,9 +2280,7 @@ struct OCChat: View {
                             decisionLines(sentDecisions[anchor.id])
                             ForEach(driveFiles[anchor.id] ?? []) { file in
                                 OCDriveFileCard(file: file, drive: .init(api: workspace.api, directory: thread.directory),
-                                                isVisible: isVisible) { open in
-                                    messagePanel = .drive(directory: thread.directory, open: open)
-                                }
+                                                isVisible: isVisible, onOpen: showDrive)
                                 .allowsHitTesting(isVisible).accessibilityHidden(!isVisible)
                             }
                             if briefPlace == .after(anchor.id) { brief(empty: false) }
@@ -2417,31 +2446,7 @@ struct OCChat: View {
                 keepReading()
                 messagePanel = .file(directory: thread.directory, path: path)
             }
-            layout.parts.openDrive = { url in
-                guard let link = OCDriveLink(url) else { return false }
-                let drive = OCGoogleDrive(api: workspace.api, directory: thread.directory)
-                keepReading()
-                guard let id = link.fileID else {
-                    messagePanel = .drive(directory: thread.directory, open: .init(
-                        url: url, name: nil, fileID: nil, info: nil,
-                        failure: String(localized: "This Google Drive link can’t be shown here. Open it in Google Drive.")))
-                    return true
-                }
-                Task {
-                    do {
-                        let info = try await drive.fileInfo(id)
-                        messagePanel = .drive(directory: thread.directory, open: .init(
-                            url: url, name: info.name, fileID: id, info: info, failure: nil))
-                    } catch let error as OCError where error.rpcMethodMissing {
-                        openURL(url)
-                    } catch {
-                        messagePanel = .drive(directory: thread.directory, open: .init(
-                            url: url, name: nil, fileID: id, info: nil,
-                            failure: OCServerSelection.explain(error)))
-                    }
-                }
-                return true
-            }
+            layout.parts.openDrive = openDriveLink
         }
         .onDisappear {
             pendingProposalReveal = nil
