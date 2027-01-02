@@ -5,7 +5,7 @@
 // the home conversation. That agent posts through one tool, or stays silent.
 import { createHash, randomUUID } from "node:crypto"
 import { backupProblem } from "./backup.mjs"
-import { startModels } from "./models.mjs"
+import { modelName, startModels } from "./models.mjs"
 import { describeApps, legacyReadingCode, plainCode, readingCode, readingPlan, roomAfter, textReadingCode } from "./apps.mjs"
 import { isTest, OPEN } from "./open.mjs"
 import { LIMITS, ownerViewed, readOwnerViews, startWatch } from "./watch.mjs"
@@ -780,7 +780,7 @@ export async function registerBackground(ctx, { lock, sessionDirectory, emit, su
   // The last stop before a paid request: a run that started in time could still outlast the plan.
   await ctx.session.hook("model.request", async (event) => {
     if (event.agent !== AGENT) return
-    const cost = await models.blocked(`${event.model.providerID}/${event.model.id}`)
+    const cost = await models.blocked(modelName(event.model))
     if (cost) throw new Error(`Background run stopped: ${cost}`)
   })
 
