@@ -107,8 +107,13 @@ final class OCOpenedParts {
     /// Called just before a tap changes the height of something.
     var willChange: (() -> Void)?
     var changed: ((OCOpenedPart) -> Void)?
-    /// The full list of emoji is open for a message.
-    var choosing = false
+    /// A disappearing bubble releases its own hold, not another picker’s hold.
+    private var reactionPickers: Set<UUID> = []
+    var choosing: Bool { !reactionPickers.isEmpty }
+    func setReactionPicker(_ id: UUID, open: Bool) {
+        if open { reactionPickers.insert(id) }
+        else { reactionPickers.remove(id) }
+    }
     /// Move and fold together so the row needn't stay on screen to report its new geometry.
     var foldOutput: ((OCStepOutputFold, OCStepOutputFold.Control, () -> Void) -> Void)?
     /// Opens a file a reply links to, by the path the reply gave.
