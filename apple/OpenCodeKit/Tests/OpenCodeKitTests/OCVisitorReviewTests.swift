@@ -163,4 +163,77 @@ struct OCVisitorReviewTests {
         #expect(afterGap === session && afterGap.showing && afterGap.review.detail == "north")
         #expect(afterGap.review.selected == ["north"] && afterGap.review.note(.comment("north")) == "Keep my note")
     }
+
+    @Test func pruningSelectionKeepsOnlyLoadedRowsInTheChosenFilter() {
+        let review = OCVisitorReview()
+        review.toggle("open-kept")
+        review.toggle("open-done")
+        review.toggle("done-open")
+        review.filter(done: true)
+        review.toggle("done-kept")
+        review.toggle("done-open")
+        #expect(review.selected == ["done-kept", "done-open"])
+
+        review.pruneSelection([
+            .init(id: "done-kept", done: true),
+            .init(id: "done-open", done: false),
+            .init(id: "open-kept", done: false),
+            .init(id: "open-done", done: true)
+        ], loading: false, hasMore: false, failed: false, available: true, ready: true)
+        #expect(review.selected == ["done-kept"])
+
+        review.filter(done: false)
+        review.toggle("open-kept")
+        review.toggle("open-done")
+        review.pruneSelection([
+            .init(id: "open-kept", done: false),
+            .init(id: "open-done", done: true)
+        ], loading: false, hasMore: false, failed: false, available: true, ready: true)
+        #expect(review.selected == ["open-kept"])
+
+        // A loaded row that changes tab is known ineligible even while more pages load.
+        review.toggle("open-done")
+        review.pruneSelection([
+            .init(id: "open-kept", done: false),
+            .init(id: "open-done", done: true)
+        ], loading: true, hasMore: true, failed: false, available: true, ready: true)
+        #expect(review.selected == ["open-kept"])
+    }
+
+    @Test func pruningSelectionRetainsSelectedIdsThatMayStillBeUnloaded() {
+        let review = OCVisitorReview()
+        review.toggle("loaded")
+        review.toggle("unloaded")
+        review.editNote("Keep the selection note", in: .selection(["loaded", "unloaded"]))
+        let loaded: [OCVisitorReview.SelectionRow] = [.init(id: "loaded", done: false)]
+
+        for state in [(true, false, false, true, true),
+                      (false, true, false, true, true),
+                      (false, false, true, true, true),
+                      (false, false, false, false, true),
+                      (false, false, false, true, false)] {
+            let (loading, hasMore, failed, available, ready) = state
+            review.pruneSelection(loaded, loading: loading, hasMore: hasMore, failed: failed,
+                                  available: available, ready: ready)
+            #expect(review.selected == ["loaded", "unloaded"])
+            #expect(review.selectionNote == "Keep the selection note")
+        }
+
+        review.pruneSelection(loaded, loading: false, hasMore: false, failed: false, available: true, ready: true)
+        #expect(review.selected == ["loaded"])
+        #expect(review.selectionNote == "Keep the selection note")
+    }
+
+    @Test func dictationKeysSeparateWindowsOfTheSameArtifact() {
+        let review = OCVisitorReview()
+        let scene = UUID(), otherScene = UUID()
+        let key = OCVisitorReview.DictationKey(profile: "profile-a", artifact: "artifact-a", sceneID: scene)
+        let other = OCVisitorReview.DictationKey(profile: "profile-a", artifact: "artifact-a", sceneID: otherScene)
+        let legacy = OCVisitorReview.DictationKey(profile: "profile-a", artifact: "artifact-a")
+        review.retainDictation(key)
+        defer { OCUnsent.keep(nil as OCVisitorReview?, for: key) }
+        #expect(OCUnsent.value(key, as: OCVisitorReview.self) === review)
+        #expect(OCUnsent.value(other, as: OCVisitorReview.self) == nil)
+        #expect(OCUnsent.value(legacy, as: OCVisitorReview.self) == nil)
+    }
 }
