@@ -1124,7 +1124,7 @@ final class OCWorkspace {
                 destination = draft.dictationDestination(start: { try await self.start($0) })
             } else {
                 let thread = retainThread(session)
-                checkpoint = thread.composer.recordingCheckpoints?.first { $0.recording == recording.id }
+                checkpoint = thread.savedRecordingCheckpoint(recording.id)
                 guard thread.canRecoverDictation(for: place) || checkpoint?.finished == true else { continue }
                 dictation = thread.dictation
                 destination = dictationDestination(in: thread, origin: place.originID)
@@ -2825,6 +2825,8 @@ struct OCDraftFile: Codable, Equatable, Sendable {
     var selectedSkillHasDraft: Bool?
     var selectedCommand: String?
     var replyTo: OCReplyTo?
+    /// A reply chosen while Send is finishing belongs to the next draft.
+    var replyAfterSend: OCReplyTo?
     /// Kept until OpenCode confirms whether the owner took it back or the agent received it.
     var heldReturn: OCOutgoing?
     /// Uncertain admissions are recoverable, but neither drafts to send nor a reason to block the composer.
@@ -2913,6 +2915,10 @@ struct OCDraftFile: Codable, Equatable, Sendable {
                         admittedQuestionIDs: admittedQuestionIDs, heldReturn: heldReturn,
                         unconfirmedHolds: unconfirmedHolds, artifactDraft: artifactDraft)
         if let editing { rest.written = editing.draft }
+        if let replyAfterSend {
+            if rest.visitorFeedback == nil { rest.replyTo = replyAfterSend }
+            else { rest.replyAfterSend = replyAfterSend }
+        }
         return rest
     }
 
@@ -2920,15 +2926,6 @@ struct OCDraftFile: Codable, Equatable, Sendable {
         guard let editing else { return }
         self.editing = nil
         written = editing.draft
-    }
-
-    /// If the owner kept editing after Send, the quote belongs to the draft that returns after that edit.
-    mutating func quoteNext(_ quote: OCReplyTo) {
-        if let editing {
-            if editing.draft.visitorFeedback == nil { self.editing?.draft.replyTo = quote }
-        } else if visitorFeedback == nil {
-            replyTo = quote
-        }
     }
 
     /// A quote belongs to the answer being written, and an edit to its changes. Without any they would only be in the way later.

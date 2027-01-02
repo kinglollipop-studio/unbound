@@ -314,6 +314,30 @@ struct OCDictationTests {
         #expect(kept.read() == nil)
     }
 
+    @Test func aDelayedDraftSaveDoesNotAdvanceTheSamePreviewToANewerAudioBoundary() async throws {
+        draft.stores = false
+        let dictation = await startKept(liveInterval: .seconds(60))
+        defer {
+            dictation.cancel()
+            OCKeptRecording.removeAll(profile: profile)
+        }
+        dictation.shows(true, in: UUID())
+        let kept = try #require(recorder.kept)
+        let writer = try #require(kept.writer())
+        writer.append(OCDictationTestAudio.speech())
+        writer.close()
+
+        let earlier = OCDictationControl.LivePosition(end: 8_000, restart: 0, settled: "")
+        let later = OCDictationControl.LivePosition(end: 16_000, restart: 0, settled: "")
+        try #require(dictation.control.onLive?("call Dana", earlier) == true)
+        let saved = try #require(dictation.checkpoint(for: draft.text))
+        try #require(dictation.control.onLive?("call Dana", later) == true)
+        dictation.draftWasSaved(saved)
+
+        #expect(kept.read()?.shown == earlier.end)
+        #expect(dictation.checkpoint(for: draft.text)?.shown == later.end)
+    }
+
     @Test func aDraftThatCannotBeSavedKeepsTheRecording() async throws {
         draft.stores = false
         let dictation = await startKept()

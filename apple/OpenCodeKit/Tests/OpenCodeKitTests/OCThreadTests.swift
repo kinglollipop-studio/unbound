@@ -1145,7 +1145,7 @@ struct OCThreadTests {
         OCThreadProtocol.wire.withLock { $0.activeIDs = [OCThreadProtocol.sessionID] }
     }
 
-    @Test @MainActor func replyingDuringADictatedSendOnlyQuotesTheNextMessage() async throws {
+    @Test(arguments: [false, true]) @MainActor func replyingDuringADictatedSendOnlyQuotesTheNextMessage(_ interrupted: Bool) async throws {
         let fixture = try makeFixture()
         defer { cleanup(fixture) }
         let workspace = OCWorkspace(api: fixture.client.api, profile: fixture.profile)
@@ -1166,16 +1166,23 @@ struct OCThreadTests {
         thread.dictation.send()
         thread.reply(to: first)
         thread.reply(to: next)
+        if interrupted { thread.dictation.stopTranscribing() }
         let complete = try #require(recorder.completion)
         complete(.success(.init(pcm: OCDictationTestAudio.speech())))
         await thread.dictation.settled()
+        if interrupted {
+            // Stopping transcription doesn't lose the response the owner chose for the next draft.
+            #expect(thread.composer.text == "Use" && thread.composer.replyTo == first)
+            thread.dictation.discardRecording()
+            await thread.submit()
+        }
         try await waitForDeliveryFixture { !thread.sending }
         await workspace.refresh()
         #expect(thread.composer.isEmpty && thread.composer.replyTo == next)
         thread.composer.text = "Today."
         await thread.submit()
         let prompts = OCThreadProtocol.wire.withLock { $0.promptBodies }
-        #expect(prompts.map { $0["text"].string } == [first.prompt("Use blue."), next.prompt("Today.")])
+        #expect(prompts.map { $0["text"].string } == [first.prompt(interrupted ? "Use" : "Use blue."), next.prompt("Today.")])
     }
 
     @Test @MainActor func pastingAFileCannotInterruptADictatedSend() async throws {
@@ -4969,7 +4976,7 @@ struct OCThreadTests {
         #expect(shown["fields"].array[0]["description"].string?.hasSuffix("Pick one") == true)
     }
 
-    @Test @MainActor func sendingAManuallyCompletedMessageDropsTheKeptDictationRecording() async throws {
+    @Test @MainActor func aManuallyCompletedDraftDoesNotSilentlyDiscardTheKeptDictationRecording() async throws {
         let fixture = try makeFixture()
         defer {
             cleanup(fixture)
@@ -4996,9 +5003,13 @@ struct OCThreadTests {
         let kept = try #require(recorder.kept)
         #expect(kept.read() != nil)
 
-        // The owner chose Later, finished the message by hand and sent it.
+        // "Later" only dismisses the alert. Typing something else is not consent to delete audio.
         thread.dictation.dismissIssue()
         thread.composer.text = "Note: finished by hand"
+        #expect(!thread.submitDraft().saved)
+        #expect(thread.composer.text == "Note: finished by hand")
+        #expect(thread.dictation.control.canRetry && kept.read() != nil)
+        thread.dictation.discardRecording()
         #expect(thread.submitDraft().saved)
         #expect(!thread.dictation.control.canRetry)
         #expect(kept.read() == nil)
@@ -5038,7 +5049,7 @@ struct OCThreadTests {
         writer.close()
         control.stop(quietIfShort: true)
         #expect(control.phase == .idle && !control.canRetry)
-        #expect(kept.read() == nil)
+        #expect(kept.read() != nil, "A short recording can contain words that have not been saved.")
         recorder.completion?(.success(.init(pcm: pcm)))
         let background = control.operation
         let result = thread.submitDraft()
@@ -5052,6 +5063,7 @@ struct OCThreadTests {
         #expect(prompts.compactMap { $0["text"].string } == (text.isEmpty ? [] : [text]))
         #expect(thread.composer.text == "Next draft")
         #expect(thread.dictation.issue == nil)
+        #expect(OCKeptRecording.waiting(profile: fixture.profile).map(\.id) == [kept.id])
     }
 
     enum DictatedSendEdit: CaseIterable, Sendable { case typing, attachment, paste, quote }

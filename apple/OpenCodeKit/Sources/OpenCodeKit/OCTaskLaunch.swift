@@ -270,11 +270,12 @@ final class OCTaskDraftState {
     /// Publish one draft or one launch only after the file has that same owner.
     private func commit(_ next: OCTaskDraft, failure: String) -> Bool {
         var next = next
-        next.recordingCheckpoints = OCKeptRecording.checkpoints(next.recordingCheckpoints, adding: dictation.checkpoint(for: next.text))
+        let checkpoint = dictation.checkpoint(for: next.text)
+        next.recordingCheckpoints = OCKeptRecording.checkpoints(next.recordingCheckpoints, adding: checkpoint)
         do {
             try next.store(at: path)
             if draft != next { draft = next }
-            dictation.draftWasSaved(next.text)
+            dictation.draftWasSaved(checkpoint)
             saveFailed = false
             issue = nil
             Self.unsaved.removeValue(forKey: path)

@@ -319,7 +319,6 @@ final class OCThread: Identifiable {
     var dictation = OCDictation() { didSet { watchDictation() } }
     /// The kept recording needs its Retry and Discard bar while no issue alert is up.
     var showsKeptDictationBar: Bool { !deactivated && dictation.control.canRetry && dictation.issue == nil }
-    @ObservationIgnored private var replyAfterDictation: OCReplyTo?
     var error: String?
     private(set) var draftReadFailed = false
     private var draftBackupFailed = false
@@ -519,7 +518,11 @@ final class OCThread: Identifiable {
     }
 
     func canRecoverDictation(for place: OCKeptRecording.Place) -> Bool {
-        !importing && acceptsDictation(for: place)
+        !importing && !draftReopenedBeforeSave && acceptsDictation(for: place)
+    }
+    func savedRecordingCheckpoint(_ id: UUID) -> OCKeptRecording.Checkpoint? {
+        guard !draftReopenedBeforeSave else { return nil }
+        return composer.recordingCheckpoints?.first { $0.recording == id }
     }
     func waitingForTranscript(in draft: OCDraftFile) -> Bool {
         !transcribing.isEmpty && draft.files.contains { transcribing.contains($0.id) }
@@ -827,7 +830,6 @@ final class OCThread: Identifiable {
     private func watchDictation() {
         dictation.onSettled = { [weak self] in
             guard let self else { return }
-            replyAfterDictation = nil
             onDeliverySettled?(id)
         }
     }
@@ -930,8 +932,9 @@ final class OCThread: Identifiable {
             guard !dictation.busy, dictation.delivery == nil, !dictation.control.canRetry else { return false }
         }
         var next = next
-        next.recordingCheckpoints = OCKeptRecording.checkpoints(next.recordingCheckpoints, adding: dictation.checkpoint(for: next.text))
-        guard saveDraft(next) else { return false }
+        let checkpoint = dictation.checkpoint(for: next.text)
+        next.recordingCheckpoints = OCKeptRecording.checkpoints(next.recordingCheckpoints, adding: checkpoint)
+        guard saveDraft(next, checkpoint: checkpoint) else { return false }
         if composer != next { composer = next }
         return true
     }
@@ -959,25 +962,27 @@ final class OCThread: Identifiable {
         if beforeClosing, dictation.hasUnsavedPreview, saveDraft() { return }
         let generation = nextDraftSave()
         var draft = composer
-        draft.recordingCheckpoints = OCKeptRecording.checkpoints(draft.recordingCheckpoints, adding: dictation.checkpoint(for: draft.text))
-        if composer.recordingCheckpoints != draft.recordingCheckpoints { composer.recordingCheckpoints = draft.recordingCheckpoints }
-        let text = draft.text
+        let checkpoint = dictation.checkpoint(for: draft.text)
+        let checkpoints = OCKeptRecording.checkpoints(draft.recordingCheckpoints, adding: checkpoint)
+        draft.recordingCheckpoints = checkpoints
         draftWriter.enqueue(draft, recovery: parkedTakeBack(in: draft)) { [weak self] result in
             guard let self, self.draftSaveGeneration == generation else { return }
             if self.reportDraftSave(result, synchronous: false) {
-                self.dictation.draftWasSaved(text)
+                self.draftReopenedBeforeSave = false
+                if self.composer.recordingCheckpoints != checkpoints { self.composer.recordingCheckpoints = checkpoints }
+                self.dictation.draftWasSaved(checkpoint)
             }
         }
     }
 
     /// Delivery, dictation handoff and visitor acknowledgement depend on the write having succeeded.
-    private func saveDraft(_ draft: OCDraftFile) -> Bool {
+    private func saveDraft(_ draft: OCDraftFile, checkpoint: OCKeptRecording.Checkpoint?) -> Bool {
         guard !deactivated, !draftReadFailed else { return false }
         _ = nextDraftSave()
         let result = draftWriter.commit(draft, recovery: parkedTakeBack(in: draft))
         guard reportDraftSave(result) else { return false }
         draftReopenedBeforeSave = false
-        dictation.draftWasSaved(draft.text)
+        dictation.draftWasSaved(checkpoint)
         return true
     }
 
@@ -1083,17 +1088,20 @@ final class OCThread: Identifiable {
     }
 
     /// Answering another message puts an edit away first.
-    func reply(to quote: OCReplyTo) {
-        guard !draftReadFailed, composer.visitorFeedback == nil, composer.editing?.draft.visitorFeedback == nil else { return }
+    @discardableResult
+    func reply(to quote: OCReplyTo) -> Bool {
+        guard !deactivated, !draftReadFailed, composer.visitorFeedback == nil,
+              composer.editing?.draft.visitorFeedback == nil else { return false }
         // The message already chosen at Send owns its quote until the last words arrive.
-        if dictation.sending {
-            replyAfterDictation = quote
-            return
-        }
         var next = composer
+        if dictation.sending {
+            next.replyAfterSend = quote
+            return next == composer || commitDraft(next)
+        }
         next.endEditing()
         next.replyTo = quote
-        if next != composer { commitDraft(next, .replaceComposer) }
+        next.replyAfterSend = nil
+        return next == composer || commitDraft(next, .replaceComposer)
     }
 
     private func newest(_ message: OCMessage) -> OCMessage {
@@ -2176,9 +2184,7 @@ final class OCThread: Identifiable {
         var draft = composer
         draft.text = text
         // What the owner added to another draft, and the current queue, stays exactly once.
-        var remainder = draft.withoutMessage
-        if let replyAfterDictation { remainder.quoteNext(replyAfterDictation) }
-        return submit(draft, keeping: remainder).saved
+        return submit(draft, keeping: draft.withoutMessage).saved
     }
 
     /// A caller that kept the chosen draft still sends the live composer, so edits made while the

@@ -149,7 +149,7 @@ final class OCDictation {
         }
         self.control.onLive = { [weak self] in self?.show($0, at: $1) ?? true }
         self.control.onEnd = { [weak self] in self?.ended($0) }
-        self.control.onQuietStop = { [weak self] in self?.endKeeping(finished: true) }
+        self.control.onNoSpeech = { [weak self] in self?.endKeeping(finished: true) }
     }
 
     var busy: Bool { control.phase != .idle }
@@ -243,7 +243,7 @@ final class OCDictation {
         sending = true
         // Nothing was recorded yet, so the draft goes as it is.
         if control.send() {
-            endKeeping(finished: true)
+            endKeeping(finished: kept?.isKnownEmpty == true)
             deliver()
         }
     }
@@ -316,11 +316,11 @@ final class OCDictation {
     func cancel() {
         submission = nil
         canRetryWithApple = false
-        let recorded = recovering || delivery != nil || control.canRetry || finalWordsWaitingForSave
+        let recorded = recovering || delivery != nil || control.canRetry || finalWordsWaitingForSave || control.isQuietTake
             || [.recording, .finishing, .transcribing].contains(control.phase)
         // Closing the workspace can beat the composer’s deferred save.
         if hasUnsavedPreview { save() }
-        endKeeping(finished: !recorded)
+        endKeeping(finished: !recorded && kept?.isKnownEmpty == true)
         control.cancel()
         sending = false
         issue = nil
@@ -398,8 +398,8 @@ final class OCDictation {
 
     /// A saved draft can skip these words when recovering the recording.
     /// Never advance the disk checkpoint for a preview that only reached memory.
-    func draftWasSaved(_ text: String) {
-        guard let checkpoint = checkpoint(for: text) else { return }
+    func draftWasSaved(_ checkpoint: OCKeptRecording.Checkpoint?) {
+        guard let checkpoint, let kept, checkpoint.recording == kept.id else { return }
         if checkpoint.finished {
             if finalWordsWaitingForSave {
                 endKeeping(finished: true)
@@ -409,8 +409,10 @@ final class OCDictation {
             }
             return
         }
-        kept?.mark(shown: checkpoint.shown, replay: checkpoint.replay)
-        pendingPreview = nil
+        kept.mark(shown: checkpoint.shown, replay: checkpoint.replay)
+        if let destination, self.checkpoint(for: destination.text.wrappedValue) == checkpoint {
+            pendingPreview = nil
+        }
     }
 
     func checkpoint(for text: String) -> OCKeptRecording.Checkpoint? {
@@ -419,7 +421,7 @@ final class OCDictation {
             return .init(recording: kept.id, shown: 0, replay: nil, finished: true)
         }
         guard let position = pendingPreview, let destination, destination.acceptsWords(),
-              text == destination.text.wrappedValue else { return nil }
+              text.utf8.elementsEqual(destination.text.wrappedValue.utf8) else { return nil }
         let replay = position.restart < position.end
             ? OCKeptRecording.Replay(offset: position.restart, tail: words.replacingTail(after: position.settled))
             : nil
@@ -434,8 +436,10 @@ final class OCDictation {
 
     @discardableResult
     private func save() -> Bool {
-        guard let destination, destination.acceptsWords(), destination.save() else { return false }
-        draftWasSaved(destination.text.wrappedValue)
+        guard let destination, destination.acceptsWords() else { return false }
+        let checkpoint = checkpoint(for: destination.text.wrappedValue)
+        guard destination.save() else { return false }
+        draftWasSaved(checkpoint)
         return true
     }
 
@@ -460,15 +464,19 @@ final class OCDictation {
         canRetryWithApple = false
         if outcome?.send != true { submission = nil }
         guard let outcome, let destination else {
-            endKeeping(finished: !recovering)
+            endKeeping(finished: !recovering && !control.isReleasingMicrophone && kept?.isKnownEmpty == true)
             return settle()
         }
         if outcome.quiet {
+            storingFinalWords = true
             if onScreen, destination.acceptsQuietWords(), case let .transcript(transcript) = outcome.result,
                let text = words.apply(transcript, to: destination.text.wrappedValue), destination.write(text) {
                 arrivals += 1
-                save()
+                if save() { endKeeping(finished: true) } else { waitForDraftSave() }
+            } else {
+                endKeeping(finished: false)
             }
+            storingFinalWords = false
             return settle()
         }
         switch outcome.result {
