@@ -5,6 +5,7 @@ import net from "node:net"
 import { homedir } from "node:os"
 import { isAbsolute, join, resolve } from "node:path"
 import { blocksRequest, isNotOnPlan, isPlanLimit, MODES, NOWHERE, serialize, sessionRoot, setupPause } from "./pause.mjs"
+import { isPlacedWorker, OPENSCALE_HOME, OPENSCALE_BACKUP, setupWorkerPlacement, supportsWorkerPlacement, switchFallbackWorker } from "./worker-placement.mjs"
 
 const ID = "unbound.fallback"
 const SETTINGS = `${ID}.settings`
@@ -62,6 +63,10 @@ export function mergeSettings(current, patch = {}) {
     if (!MODES.includes(patch.planLimit)) throw new Error("invalid_setting:planLimit")
     next.planLimit = patch.planLimit
   }
+  if (Object.hasOwn(patch, "placeOpenScaleWorkers")) {
+    if (typeof patch.placeOpenScaleWorkers !== "boolean") throw new Error("invalid_setting:placeOpenScaleWorkers")
+    next.placeOpenScaleWorkers = patch.placeOpenScaleWorkers
+  }
   next.agents = mergeAgents(current.agents, patch.agents)
   return next
 }
@@ -111,13 +116,19 @@ async function providerKey(ctx, providerID) {
   return null
 }
 
-export async function isOpenScaleCapacity(ctx, { model, error }) {
-  if (!model?.id?.startsWith("deepseek/") ||
-      error?.type !== "provider.rate-limit" || error?.status !== 200) return false
-  let capacity = false
-  try { capacity = JSON.parse(error.response?.body ?? "")?.error?.code === "model_at_capacity" }
-  catch { return false }
-  if (!capacity) return false
+const pairedPlan = (providerID) => providerID === OPENSCALE_HOME || providerID === OPENSCALE_BACKUP
+function rateLimitCode(error) {
+  if (error?.type !== "provider.rate-limit") return null
+  try { return JSON.parse(error.response?.body ?? "")?.error?.code }
+  catch { return null }
+}
+
+export async function isOpenScaleCapacity(ctx, { model, error }, extraWorkerWait, code = rateLimitCode(error)) {
+  if (!model?.id || !code) return false
+  const capacity = error.status === 200 && code === "model_at_capacity"
+  const ordinary = capacity && model.id.startsWith("deepseek/")
+  if (!ordinary && (!(pairedPlan(model.providerID) && (capacity || (error.status === 429 && code === "plan_slots_busy"))) ||
+      !await extraWorkerWait?.())) return false
   if (model.providerID === "openscale-plan") return true
   return isOpenScalePlan(model.providerID, await providerKey(ctx, model.providerID))
 }
@@ -173,10 +184,13 @@ export function restFor({ error, decision }, provider, hosted = false) {
 // Shared by every folder this server has open. A model rests for everyone, or for one conversation.
 const restingUntil = new Map()
 const restKey = (ref, sessionID) => sessionID ? `${nameOf(ref)} ${sessionID}` : nameOf(ref)
-const isResting = (ref, sessionID) => [restKey(ref), restKey(ref, sessionID)].some((key) => (restingUntil.get(key) ?? 0) > Date.now())
-function rest(ref, sessionID, time) {
-  for (const [key, until] of restingUntil) if (until <= Date.now()) restingUntil.delete(key)
-  restingUntil.set(restKey(ref, sessionID), Date.now() + time)
+const isResting = (ref, sessionID, includeCapacity = true) => [restKey(ref), restKey(ref, sessionID)].some((key) => {
+  const rest = restingUntil.get(key)
+  return rest?.until > Date.now() && (includeCapacity || !rest.capacityBusy)
+})
+function rest(ref, sessionID, time, capacityBusy) {
+  for (const [key, { until }] of restingUntil) if (until <= Date.now()) restingUntil.delete(key)
+  restingUntil.set(restKey(ref, sessionID), { until: Date.now() + time, capacityBusy })
 }
 function wakeModel(ref, sessionID) {
   restingUntil.delete(restKey(ref))
@@ -198,9 +212,25 @@ export default {
       return session?.id === sessionID ? session : null
     }
 
-    async function readSettings() {
+    async function readStoredSettings() {
       const raw = await ctx.storage.get(SETTINGS)
-      return { revision: raw?.revision ?? 0, settings: { ...DEFAULTS, ...raw?.settings } }
+      return { revision: raw?.revision ?? 0, settings: raw?.settings ?? {} }
+    }
+
+    let placementReady = false
+    function effectiveSettings(raw) {
+      const settings = { ...DEFAULTS, ...raw.settings }
+      if (placementReady) {
+        const stored = raw.settings?.placeOpenScaleWorkers
+        settings.placeOpenScaleWorkers = typeof stored === "boolean" ? stored : ctx.options?.placeOpenScaleWorkers === true
+      } else {
+        delete settings.placeOpenScaleWorkers
+      }
+      return { revision: raw.revision, settings }
+    }
+
+    async function readSettings() {
+      return effectiveSettings(await readStoredSettings())
     }
 
     async function readProject(projectSessionID) {
@@ -280,7 +310,11 @@ export default {
       const key = SESSION + session.id
       const record = await ctx.storage.get(key)
       const from = record?.active && same(record.active.to, current) ? record.active.from : current
-      await ctx.session.switchModel({ sessionID: session.id, model: target })
+      if (session.parentID && placementReady) {
+        await switchFallbackWorker(ctx, session.id, current, target)
+      } else {
+        await ctx.session.switchModel({ sessionID: session.id, model: target })
+      }
       const change = { at: Date.now(), from: current, to: target, reason }
       await ctx.storage.set(key, {
         active: same(from, target) ? null : { from, to: target },
@@ -290,6 +324,78 @@ export default {
 
     const labelOf = async (ref) => rows(await ctx.model.list()).find((model) => same(model, ref))?.name ?? ref.id
     const pause = await setupPause(ctx, { readSettings, usableFallback, agentOf, move, nameOf, labelOf })
+
+    async function workerRoute(parentID, workerID, selected) {
+      if (!placementReady) return null
+      const explicit = refOf(selected)
+      if (selected != null && selected !== "" && explicit?.providerID !== OPENSCALE_HOME) return null
+      if ((await readSettings()).settings.placeOpenScaleWorkers !== true) return null
+      const parent = await getSession(parentID)
+      const root = await sessionRoot(parent, getSession, true)
+      if (!root) return null
+      if ((await modelOf(root))?.providerID === OPENSCALE_BACKUP) return null
+      const { projectAgents } = await readProject(root.id)
+      const configured = Object.hasOwn(projectAgents, workerID) ? projectAgents[workerID] : undefined
+      if (configured === OFF) return null
+      const worker = rows(await ctx.agent.list()).find((row) => row.id === workerID && row.mode !== "primary" && canOverride(row))
+      if (!worker) return null
+      const home = explicit ?? worker.model ?? (await modelOf(parent))
+      if (home?.providerID !== OPENSCALE_HOME) return null
+      const target = refOf(configured)
+      const backup = !explicit && target?.providerID === OPENSCALE_BACKUP && target.id === home.id
+        ? target
+        : { ...home, providerID: OPENSCALE_BACKUP }
+      const usable = async () => {
+        const model = rows(await ctx.model.list()).find((row) => same(row, backup) && row.enabled !== false)
+        if (!model || (backup.variant && backup.variant !== "default" && !model.variants?.some((v) => v.id === backup.variant))) return false
+        const keys = await Promise.all([home, backup].map((ref) => providerKey(ctx, ref.providerID)))
+        if (!keys.every((key) => key?.startsWith("sk-openscale-plan-")) || keys[0] === keys[1]) return false
+        const { settings } = await readSettings()
+        if (settings.placeOpenScaleWorkers !== true || isResting(backup) ||
+          (settings.planLimit !== "continue" && blocksRequest(await pause.limitOf(backup)))) return false
+        return (await readSettings()).settings.placeOpenScaleWorkers === true
+      }
+      return { home, backup, usable }
+    }
+
+    async function resumeWorker(parentID, childID, selected) {
+      const request = refOf(selected)
+      if (request?.providerID !== OPENSCALE_HOME) return null
+      const child = await getSession(childID)
+      if (child?.parentID !== parentID || child.model?.id !== request.id || !await isPlacedWorker(ctx, child)) return null
+      let variant = child.model.variant
+      if (request.variant && request.variant !== variant) {
+        const model = rows(await ctx.model.list()).find((row) => same(row, child.model))
+        if (request.variant === "default" || model?.variants?.some((item) => item.id === request.variant)) variant = request.variant
+      }
+      return `${nameOf(child.model)}${variant && variant !== "default" ? `#${variant}` : ""}`
+    }
+
+    async function pairedWorkerWait(event) {
+      if (!placementReady || !pairedPlan(event.model?.providerID)) return false
+      const session = await getSession(event.sessionID)
+      if (!session?.parentID) return false
+      const model = await modelOf(session)
+      if (!same(model, event.model)) return false
+      if (await isPlacedWorker(ctx, { ...session, model }, { awaitLaunch: true })) return true
+      const { settings } = await readSettings()
+      if (settings.placeOpenScaleWorkers !== true) return false
+      const root = await sessionRoot(session, getSession, true)
+      if (!root || (await modelOf(root))?.providerID === OPENSCALE_BACKUP) return false
+      const target = await fallbackIn(settings, event.agent, session)
+      const otherPlan = event.model.providerID === OPENSCALE_HOME ? OPENSCALE_BACKUP : OPENSCALE_HOME
+      return target?.providerID === otherPlan
+    }
+
+    let stopPlacement
+    if (supportsWorkerPlacement(ctx)) {
+      try {
+        stopPlacement = await setupWorkerPlacement(ctx, { candidate: workerRoute, resume: resumeWorker, quietly })
+        placementReady = true
+      } catch (error) {
+        console.error(ID + " worker placement setup:", error?.message ?? error)
+      }
+    }
 
     // Before a turn: go back to the chosen model when it had time to recover, or skip one known to fail.
     await ctx.session.hook("prompt", quietly("prompt", async (event) => {
@@ -311,7 +417,11 @@ export default {
         current = record.active.from
       }
 
-      const reason = isResting(current, session.id) && !await pause.tryWithoutCredits(current) ? "resting"
+      // Ordinary workers can rest a model after a capacity refusal. That isn't a reason to
+      // move a placed worker away on its next prompt, but real failures still apply.
+      const resting = isResting(current, session.id) &&
+        (isResting(current, session.id, false) || !placementReady || !await isPlacedWorker(ctx, session))
+      const reason = resting && !await pause.tryWithoutCredits(current) ? "resting"
         : await pause.leaves(session, current) ? "limit" : null
       if (!reason) return
       const target = await usableFallback(settings, (await agentOf(session))?.id, current, session)
@@ -322,7 +432,14 @@ export default {
     const watched = new Set()
     await ctx.session.hook("retry", quietly("retry", async (event) => {
       if (KEEP_MODEL.has(event.error.type) || await pause.onRetry(event)) return
-      if (ctx.options?.waitForOpenScaleCapacity === true && await isOpenScaleCapacity(ctx, event)) {
+      const code = rateLimitCode(event.error)
+      let pairWait
+      const extraWorkerWait = () => pairWait ??= pairedWorkerWait(event)
+      const optionWait = ctx.options?.waitForOpenScaleCapacity === true
+      const pairedError = placementReady && pairedPlan(event.model?.providerID) &&
+        ((event.error.status === 429 && code === "plan_slots_busy") || (event.error.status === 200 && code === "model_at_capacity"))
+      const placementWait = !optionWait && pairedError && await extraWorkerWait()
+      if ((optionWait || placementWait) && await isOpenScaleCapacity(ctx, event, extraWorkerWait, code)) {
         // Keep this turn on the plan. Stock keeps its ten-retry cap and owns the step's tool history.
         // 5, 10, 20, 40, 80, then five 150 second waits, plus a little jitter.
         if (event.decision.retry) {
@@ -336,7 +453,10 @@ export default {
       // Titles and summaries can use a model of their own. Their failure says nothing about the conversation's.
       if (!same(await modelOf(session), event.model) || event.agent !== (await agentOf(session))?.id) return
       const reason = reasonFor(event.error, event.model.providerID)
-      rest(event.model, isAboutConversation(event.error) ? session.id : undefined, restFor(event, event.model.providerID, !watched.has(event.model.providerID)))
+      const capacityBusy = pairedPlan(event.model.providerID) &&
+        (event.error.status === 429 && code === "plan_slots_busy" || event.error.status === 200 && code === "model_at_capacity")
+      rest(event.model, isAboutConversation(event.error) ? session.id : undefined,
+        restFor(event, event.model.providerID, !watched.has(event.model.providerID)), capacityBusy)
       const { settings } = await readSettings()
       const target = await usableFallback(settings, event.agent, event.model, session)
       if (!target) return
@@ -405,11 +525,12 @@ export default {
       getPauses: async () => ({ pauses: await pause.list() }),
       // RPC errors reach the app without their text, so return the reason instead.
       updateFallbacks: (input) => serialize(SETTINGS, async () => {
-        const current = await readSettings()
+        const current = await readStoredSettings()
         if (Number.isInteger(input?.expectedRevision) && input.expectedRevision !== current.revision) throw new Error("settings_conflict")
+        if (!placementReady && Object.hasOwn(input?.settings ?? {}, "placeOpenScaleWorkers")) throw new Error("invalid_setting:placeOpenScaleWorkers")
         const next = { revision: current.revision + 1, settings: mergeSettings(current.settings, input?.settings) }
         await ctx.storage.set(SETTINGS, next)
-        return { ok: true, ...next }
+        return { ok: true, ...effectiveSettings(next) }
       }).catch((error) => ({ ok: false, error: String(error?.message ?? error) })),
       getProjectFallbacks: async (input) => {
         try {
@@ -450,6 +571,7 @@ export default {
     pause.onChange((change) => registered.events.emit("pause", change))
     return () => {
       stop.abort()
+      stopPlacement?.()
       pause.stop()
     }
   },

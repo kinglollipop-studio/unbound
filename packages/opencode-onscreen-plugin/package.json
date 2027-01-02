@@ -1,6 +1,6 @@
 {
   "name": "@unbound/opencode-onscreen",
-  "version": "0.2.30",
+  "version": "0.2.31",
   "description": "Alerts the owner only for answers, questions and finished work, and not for a conversation on screen, on stock OpenCode.",
   "type": "module",
   "main": "./index.mjs",

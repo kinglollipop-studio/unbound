@@ -76,6 +76,13 @@ struct OCArtifactMicrophone: View {
     @Environment(\.scenePhase) private var phase
 
     private var reachable: Bool { enabled && viewEnabled && !covered && !windowCovered && phase != .background }
+    private var recording: Bool {
+        switch draft.recording.control.phase {
+        case .checking, .preparing, .recording: true
+        case .idle, .finishing, .transcribing: false
+        }
+    }
+
     var body: some View {
         if workspace.offersArtifactDictation {
             OCDictationButton(api: workspace.api, directory: directory, dictation: draft.recording,
@@ -85,6 +92,9 @@ struct OCArtifactMicrophone: View {
                               canRetry: { isCurrent() && reachable && ownsMic },
                               tracksEdits: false, onStart: { started() })
                 .accessibilityIdentifier("artifacts.comments.dictation")
+                .modifier(OCArtifactBackLayer(layer: .dictation, active: reachable && recording) {
+                    draft.recording.leave()
+                })
                 .onChange(of: reachable) { _, reachable in if !reachable { leave() } }
                 .onDisappear { leave() }
         }

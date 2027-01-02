@@ -5,6 +5,7 @@ enum OCMessagePanel: Identifiable {
     case receipt(OCToolCard), attachment(OCMessageAttachment), details(OCMessage), pasted(OCOpenedPaste)
     case update(OCMessage, OCConversationUpdate)
     case file(directory: String, path: String)
+    case drive(directory: String, open: OCDriveOpen)
     case media(OCMediaItem)
     #if os(iOS)
     case shareText(String, String)
@@ -17,6 +18,7 @@ enum OCMessagePanel: Identifiable {
         case let .pasted(paste): "pasted-" + paste.text.id.uuidString
         case let .update(message, _): "update-" + message.id
         case let .file(_, path): "file-" + path
+        case let .drive(_, open): "drive-" + open.id
         case let .media(item): "media-" + item.id
         #if os(iOS)
         case let .shareText(key, _): "share-" + key
@@ -28,6 +30,7 @@ enum OCMessagePanel: Identifiable {
         case let .attachment(file): OCMediaPreview(api:api,item:.attachment(file))
         case let .pasted(paste): OCPastedTextView(paste: paste.text, insert: paste.insert, remove: paste.remove)
         case let .file(directory, path): OCLinkedFile(api: api, directory: directory, path: path)
+        case let .drive(directory, open): OCDrivePanel(drive: OCGoogleDrive(api: api, directory: directory), open: open)
         case let .media(item): OCMediaPreview(api: api, item: item)
         #if os(iOS)
         case let .shareText(_, text): OCTranscriptShare(text: text)
@@ -461,8 +464,7 @@ struct OCMessageView: View {
     @discardableResult private func reply(_ text: String, key: String, mine: Bool) -> Bool {
         guard selecting != key else { return false }
         let target = OCReplyTo(messageID: message.id, partID: key, mine: mine, text: text, date: message.createdAt)
-        thread.reply(to: target)
-        return thread.composer.replyTo == target
+        return thread.reply(to: target)
     }
 
     private var canEdit: Bool {
@@ -561,13 +563,18 @@ struct OCMessageView: View {
                     .accessibilityIdentifier("message.earlier." + key)
                 }
                 if let quote {
-                    Button { openQuote(quote) } label: {
+                    if quote.isPlan {
                         OCReplyQuote(reply: quote, ink: palette.userBubbleInk, bar: palette.accent)
-                            .contentShape(Rectangle())
+                            .accessibilityIdentifier("message.quote." + key)
+                    } else {
+                        Button { openQuote(quote) } label: {
+                            OCReplyQuote(reply: quote, ink: palette.userBubbleInk, bar: palette.accent)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Shows the original message")
+                        .accessibilityIdentifier("message.quote." + key)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Shows the original message")
-                    .accessibilityIdentifier("message.quote." + key)
                 }
                 if choosing {
                     OCMessageSelection(text: updated?.text ?? text, verbatim: mine, ink: mine ? palette.userBubbleInk : palette.ink, press: press) {
@@ -863,10 +870,38 @@ private struct OCEarlierText: ViewModifier {
     }
 }
 
+extension OCMessageView {
+    /// The disclosure and selection keys that belong to this bubble alone, derived from the rows it shows.
+    private var ownKeys: Set<String> {
+        var bases = [message.id]
+        bases += message.parts.map(\.id)
+        for note in handoffNotes {
+            bases.append(note.id)
+            bases.append(note.sourceMessage)
+            if let handoff = note.handoff { bases.append(handoff) }
+        }
+        var keys = Set(bases)
+        for base in bases {
+            keys.insert("earlier-" + base)
+            keys.insert("handoff-" + base)
+        }
+        keys.insert("switch-" + message.id)
+        return keys
+    }
+}
+
 /// Most changes in a conversation touch one message. The others keep what they already drew.
 extension OCMessageView: @MainActor Equatable {
     static func == (one: Self, other: Self) -> Bool {
-        one.message == other.message && one.expandedKeys == other.expandedKeys && one.selectedKey == other.selectedKey
+        guard one.message == other.message else { return false }
+        let keysChanged = one.expandedKeys != other.expandedKeys || one.selectedKey != other.selectedKey
+        let keys = keysChanged ? one.ownKeys : []
+        let expansionMatches = one.expandedKeys == other.expandedKeys
+            || keys.allSatisfy { one.expandedKeys.contains($0) == other.expandedKeys.contains($0) }
+        let oneSelected = one.selectedKey.flatMap { keys.contains($0) ? $0 : nil }
+        let otherSelected = other.selectedKey.flatMap { keys.contains($0) ? $0 : nil }
+        let selectionMatches = one.selectedKey == other.selectedKey || oneSelected == otherSelected
+        return expansionMatches && selectionMatches
             && one.connected == other.connected && one.archived == other.archived && one.isVisible == other.isVisible && one.sender == other.sender
             && one.allowsReply == other.allowsReply && one.allowsEdit == other.allowsEdit && one.edited == other.edited
             && one.offersDelete == other.offersDelete

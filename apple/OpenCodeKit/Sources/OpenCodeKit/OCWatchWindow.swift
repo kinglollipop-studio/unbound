@@ -21,7 +21,7 @@ extension View {
         overlay {
             if let turn = workspace.watch.turn {
                 OCServerChromeScreen(turn: turn, serverName: app.server.name.isEmpty ? "Your server" : app.server.name) {
-                    workspace.watch.endTurn()
+                    workspace.watch.endTurn(turn)
                 }
                 .id(turn.id)
             }
@@ -46,6 +46,7 @@ private struct OCWatchWindow<Content: View>: View {
     let dockChatID: String?
     let content: Content
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.ocWindowRoom) private var room
     @Environment(\.ocWatchKeyboardVisible) private var keyboardVisible
     @State private var keyboardSpace = KeyboardSpace()
     @State private var previous = OCWatchRoster()
@@ -388,7 +389,7 @@ private struct OCWatchWindow<Content: View>: View {
         }) { picker(selected: $0.selected) }
         #if os(iOS)
         .fullScreenCover(item: Bindable(watch).shownTurn) { turn in
-            OCServerChromeScreen(turn: turn, serverName: serverName) { watch.endTurn() }
+            OCServerChromeScreen(turn: turn, serverName: serverName) { watch.endTurn(turn) }
         }
         #else
         .onChange(of: watch.turn?.id) { _, id in
@@ -998,7 +999,9 @@ private struct OCWatchWindow<Content: View>: View {
         watch.opened = nil
         Task {
             if workspace.activeID != id { await workspace.open(id) }
-            if workspace.activeID == id { app.showLatest() }
+            guard !Task.isCancelled, app.workspace === workspace, workspace.activeID == id else { return }
+            app.releaseReaderChat(in: room)
+            app.showLatest()
         }
     }
 
@@ -1010,7 +1013,9 @@ private struct OCWatchWindow<Content: View>: View {
         let id = root(of: use)
         Task {
             if !isShown(id) { await workspace.open(id) }
-            if isShown(id) { app.showLatest() }
+            guard !Task.isCancelled, app.workspace === workspace, isShown(id) else { return }
+            app.releaseReaderChat(in: room)
+            app.showLatest()
         }
     }
 }

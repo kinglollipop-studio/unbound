@@ -19,33 +19,32 @@ struct OCPaneTests {
         app.tab = .chat
     }
 
-    @Test(arguments: [true, false]) func theSameControlOpensAndCloses(_ room: Bool) {
-        app.hasPaneRoom = room
-        app.present(.connections)
-        #expect(app.pane == .connections && app.sheet == nil)
-        app.present(.terminal)
-        #expect(app.pane == .terminal)
-        app.present(.terminal)
-        #expect(app.pane == nil && app.tab == .chat)
+    @Test(arguments: [true, false]) func theSameControlOpensAndCloses(_ paneFits: Bool) {
+        let room = OCWindowRoom(hasPaneRoom: paneFits, split: paneFits)
+        app.present(.connections, room: room)
+        #expect(app.windowPresentation(in: room)?.pane == .connections && app.sheet == nil)
+        app.present(.terminal, room: room)
+        #expect(app.windowPresentation(in: room)?.pane == .terminal)
+        app.present(.terminal, room: room)
+        #expect(app.windowPresentation(in: room)?.pane == nil && app.tab == .chat)
     }
 
     @Test func tasksReturnOnceThePaneBesideTheChatCloses() {
-        app.hasPaneRoom = true
-        app.openTasks()
-        app.present(.terminal)
+        let wide = OCWindowRoom(hasPaneRoom: true, split: true)
+        app.openTasks(room: wide)
+        app.present(.terminal, room: wide)
         #expect(app.tab == .chat)
-        app.present(.connections)
-        app.hidePane()
-        #expect(app.tab == .tasks && app.pane == nil)
+        app.present(.connections, room: wide)
+        app.hidePane(in: wide)
+        #expect(app.tab == .tasks && app.windowPresentation(in: wide)?.pane == nil)
     }
 
     @Test func theChatStaysOnceTheWindowHasNoRoomForTheTasks() {
-        app.hasPaneRoom = true
-        app.openTasks()
-        app.present(.terminal)
-        app.hasPaneRoom = false
-        app.hidePane()
-        #expect(app.tab == .chat && app.pane == nil)
+        let wide = OCWindowRoom(hasPaneRoom: true, split: true)
+        app.openTasks(room: wide)
+        app.present(.terminal, room: wide)
+        app.hidePane(in: .init())
+        #expect(app.tab == .chat && app.windowPresentation(in: wide)?.pane == nil)
     }
 
     @Test func allTasksLeavesTheTaskThatWasOpen() {
@@ -116,7 +115,7 @@ struct OCPaneTests {
     }
 
     private func pressTasks(header: Bool) {
-        if header { app.toggleTasks() } else { app.choose(.tasks) }
+        if header { app.toggleTasks(in: .init()) } else { app.choose(.tasks, room: .init()) }
     }
 
     private func taskSessions(in workspace: OCWorkspace) throws -> (OCSession, OCSession) {
@@ -134,50 +133,50 @@ struct OCPaneTests {
     }
 
     @Test func tasksTakeThePlaceOfAPane() {
-        app.hasPaneRoom = false
         app.present(.terminal)
         let requests = app.taskRequests
-        app.openTasks()
-        #expect(app.pane == nil && app.tab == .tasks && app.taskRequests == requests + 1)
+        app.openTasks(room: .init())
+        #expect(app.windowPresentation(in: nil)?.pane == nil && app.tab == .tasks && app.taskRequests == requests + 1)
     }
 
     @Test func theTasksButtonShowsAndHidesThePanel() {
-        app.hasPaneRoom = true
-        app.toggleTasks()
-        #expect(app.showsTasks)
-        app.toggleTasks()
-        #expect(!app.showsTasks && app.tab == .chat)
+        let wide = OCWindowRoom(hasPaneRoom: true, split: true)
+        app.toggleTasks(in: wide)
+        #expect(app.showsTasks(in: wide))
+        app.toggleTasks(in: wide)
+        #expect(!app.showsTasks(in: wide) && app.tab == .chat)
         // A pane has the panel's place, so the button brings the tasks back.
-        app.present(.connections)
-        #expect(!app.showsTasks)
-        app.toggleTasks()
-        #expect(app.showsTasks && app.pane == nil)
-        app.toggleTasks()
-        #expect(!app.showsTasks && app.pane == nil)
+        app.present(.connections, room: wide)
+        #expect(!app.showsTasks(in: wide))
+        app.toggleTasks(in: wide)
+        #expect(app.showsTasks(in: wide) && app.windowPresentation(in: wide)?.pane == nil)
+        app.toggleTasks(in: wide)
+        #expect(!app.showsTasks(in: wide) && app.windowPresentation(in: wide)?.pane == nil)
     }
 
     @Test func openingSettingsFromChatKeepsTheArtifactReader() throws {
         let thread = try #require(app.workspace?.thread)
-        app.hasSideRoom = true
-        app.open(note)
-        let reader = try #require(app.artifactReading)
+        let wide = OCWindowRoom(hasSideRoom: true)
+        app.open(note, room: wide)
+        let presentation = try #require(app.windowPresentation(in: wide))
+        let reader = try #require(presentation.artifact?.reading)
         reader.place.scroll = 240
 
         let missing = try #require(URL(string: "unbound://settings/no-such-page"))
-        #expect(!app.openChatSettingsLink(missing, from: thread))
+        #expect(!app.openChatSettingsLink(missing, from: thread, room: wide))
         #expect(app.sheet == nil)
-        #expect(app.artifactReading === reader)
+        #expect(presentation.artifact?.reading === reader)
 
         app.present(.server)
-        #expect(!app.openChatSettingsLink(OCSettingsLink.page(.general).url, from: thread))
+        #expect(!app.openChatSettingsLink(OCSettingsLink.page(.general).url, from: thread, room: wide))
         #expect(app.sheet == .server)
-        #expect(app.artifactReading === reader)
+        #expect(presentation.artifact?.reading === reader)
         app.dismissPanel()
 
         let unmatched = OCSettingsLink.connection(.service("not-configured"))
-        #expect(app.openChatSettingsLink(unmatched.url, from: thread))
+        #expect(app.openChatSettingsLink(unmatched.url, from: thread, room: wide))
         #expect(app.sheet == .settings && app.initialSettingsLink == unmatched)
-        #expect(app.artifactReading === reader && reader.place.scroll == 240)
+        #expect(presentation.artifact?.reading === reader && reader.place.scroll == 240)
     }
 
     @Test func projectOnlySettingsStayClosedFromChildChat() throws {
@@ -211,47 +210,333 @@ struct OCPaneTests {
         #expect(app.sheet == nil)
         app.panelClosed()
         // It was open already, and asking for it from a sheet must not close it.
-        #expect(app.pane == .connections && app.sheet == nil)
+        #expect(app.windowPresentation(in: nil)?.pane == .connections && app.sheet == nil)
     }
 
     @Test func tasksReturnWhenTheArtifactFitsButTerminalDoesNot() {
-        app.hasPaneRoom = false
-        app.hasSideRoom = OCSidePane.hasRoom(880, sideStatus: false, isLow: false, largeText: false)
-        app.openTasks()
-        app.open(note)
-        #expect(!app.showsTasks)
-        app.toggleTasks()
-        #expect(app.showsTasks && app.artifact == nil)
+        let room = OCWindowRoom(hasSideRoom: OCSidePane.hasRoom(880, sideStatus: false, isLow: false, largeText: false))
+        app.openTasks(room: room)
+        app.open(note, room: room)
+        #expect(!app.showsTasks(in: room))
+        app.toggleTasks(in: room)
+        #expect(app.showsTasks(in: room) && app.windowPresentation(in: room)?.artifact == nil)
     }
 
     @Test func onlyAPaneOverTheChatGivesWayToIt() {
-        app.hasPaneRoom = true
+        let wide = OCWindowRoom(hasPaneRoom: true, split: true)
+        app.present(.terminal, room: wide)
+        app.uncoverChat(in: wide)
+        #expect(app.windowPresentation(in: wide)?.pane == .terminal)
+        app.uncoverChat(in: .init())
+        #expect(app.windowPresentation(in: wide)?.pane == nil)
+    }
+
+    @Test func uncoveringChatWithoutAWindowLeavesTheSharedPaneAlone() {
+        let wide = UUID(), compact = UUID()
+        app.updateWindowRoom(.init(hasSideRoom: true, hasPaneRoom: true, split: true), for: wide)
+        app.updateWindowRoom(.init(), for: compact)
+        app.present(.terminal, room: app.windowRoom(in: wide))
+        let presentation = app.windowPresentation(in: app.windowRoom(in: wide))
+        presentation?.paneExpanded = true
+
+        app.uncoverChat()
+
+        #expect(presentation?.pane == .terminal && presentation?.paneExpanded == true)
+    }
+
+    @Test func aTaskReturnsFromAClosedArtifactToItsOrigin() throws {
+        let workspace = try #require(app.workspace)
+        let (main, child) = try taskSessions(in: workspace)
+        let scene = UUID()
+        app.updateWindowRoom(.init(), for: scene)
+        let room = try #require(app.windowRoom(in: scene))
+        defer {
+            app.sceneClosed(scene)
+            cleanUpSelection(in: workspace)
+        }
+        workspace.openLinkedTask(child)
+        let taskChat = try #require(workspace.thread)
+        #expect(workspace.taskVisit?.item.id == child.id && taskChat.id == child.id)
+
+        app.open(note, room: room)
+        #expect(workspace.readerChat(in: scene) === taskChat)
+        #expect(workspace.readerTaskVisit(in: scene)?.item.id == child.id)
+
+        app.closeArtifact(in: room)
+        #expect(app.windowPresentation(in: room)?.artifact == nil)
+        #expect(workspace.readerChat(in: scene) == nil && workspace.readerTaskVisit(in: scene) == nil)
+        #expect(workspace.thread === taskChat && workspace.taskVisit?.item.id == child.id)
+
+        let header = OCChatHeader(app: app, thread: taskChat, showMenu: false, toggleSidebar: {})
+        #expect(header.showsBack)
+        app.backFromTask(in: room, split: false)
+        #expect(workspace.taskVisit == nil && workspace.activeID == main.id && workspace.thread?.id == main.id)
+        #expect(workspace.readerChat(in: scene) == nil)
+        #expect(!header.showsBack)
+    }
+
+    @Test func headerBackUsesTheVisibleTaskVisitAndPreservesItsOrigin() throws {
+        let workspace = try #require(app.workspace)
+        let (main, child) = try taskSessions(in: workspace)
+        let scene = UUID()
+        app.updateWindowRoom(.init(hasSideRoom: true, hasPaneRoom: true, split: true), for: scene)
+        let room = try #require(app.windowRoom(in: scene))
+        defer {
+            app.sceneClosed(scene)
+            cleanUpSelection(in: workspace)
+        }
+        workspace.openLinkedTask(child)
+        let origin = try #require(workspace.taskVisit?.origin)
+        let taskChat = try #require(workspace.thread)
+        app.open(note, room: room)
+        #expect(workspace.readerTaskVisit(in: scene)?.item.id == child.id)
+
+        let other = try OCSession(raw: ["id": "ses_other", "title": "Other", "location": ["directory": "/fixture/other"]])
+        workspace.select(other)
+        let otherThread = try #require(workspace.thread)
+        #expect(workspace.taskVisit == nil && otherThread.id == other.id)
+
+        #expect(app.canGoBack(from: taskChat, in: room))
+        let launch = app.voiceShortcutLaunch
+        launch.submit(profile: workspace.profile)
+        #expect(launch.pending != nil)
+        app.backFromTask(in: room, split: true)
+        #expect(launch.pending == nil)
+
+        #expect(workspace.activeID == other.id && workspace.thread === otherThread && workspace.taskVisit == nil)
+        #expect(workspace.readerChat(in: scene) === origin)
+        #expect(workspace.readerTaskVisit(in: scene) == nil)
+        #expect(workspace.openThread(main.id) === origin)
+        #expect(app.windowPresentation(in: room)?.artifact != nil)
+        #expect(app.visibleThread(in: room) === origin)
+        #expect(!app.canGoBack(from: taskChat, in: room))
+    }
+
+    @Test func backFromADirectChildReleasesItsHoldAfterOpeningTheParent() async throws {
+        let workspace = try #require(app.workspace)
+        let main = try #require(workspace.thread?.session)
+        let child = try OCSession(raw: ["id": "ses_direct_child", "parentID": .string(main.id),
+                                        "title": "Child", "location": ["directory": "/fixture/alpha"]])
+        let other = try OCSession(raw: ["id": "ses_other", "title": "Other", "location": ["directory": "/fixture/beta"]])
+        workspace.sessions = [main, child, other]
+        let scene = UUID()
+        app.updateWindowRoom(.init(), for: scene)
+        let room = try #require(app.windowRoom(in: scene))
+        defer {
+            app.sceneClosed(scene)
+            cleanUpSelection(in: workspace)
+        }
+        workspace.select(child)
+        let childThread = try #require(workspace.thread)
+        app.open(note, room: room)
+        #expect(workspace.readerChat(in: scene) === childThread)
+
+        workspace.select(other)
+        let otherThread = try #require(workspace.thread)
+        #expect(workspace.readerChat(in: scene) === childThread && workspace.thread === otherThread)
+        #expect(app.canGoBack(from: childThread, in: room))
+
+        await app.returnToParent(of: childThread, in: room)
+        #expect(workspace.activeID == main.id && workspace.thread?.id == main.id)
+        #expect(workspace.readerChat(in: scene) == nil)
+        #expect(app.visibleThread(in: room)?.id == main.id)
+        #expect(!app.canGoBack(from: childThread, in: room))
+    }
+
+    @Test func backFromTaskLeavesASharedTaskWithADifferentVisitAlone() throws {
+        let workspace = try #require(app.workspace)
+        let (main, child) = try taskSessions(in: workspace)
+        let scene = UUID()
+        app.updateWindowRoom(.init(hasSideRoom: true, hasPaneRoom: true, split: true), for: scene)
+        let room = try #require(app.windowRoom(in: scene))
+        defer {
+            app.sceneClosed(scene)
+            cleanUpSelection(in: workspace)
+        }
+        workspace.openLinkedTask(child)
+        let origin = try #require(workspace.taskVisit?.origin)
+        let taskChat = try #require(workspace.thread)
+        app.open(note, room: room)
+        #expect(workspace.readerTaskVisit(in: scene)?.fromBoard == false)
+
+        let sharedVisit = OCTaskRecord(session: child, channel: main, status: .idle, decision: nil)
+        workspace.openTask(sharedVisit, fromBoard: true)
+        #expect(workspace.taskVisit?.item.id == child.id && workspace.taskVisit?.fromBoard == true)
+
+        app.backFromTask(in: room, split: false)
+        #expect(workspace.taskVisit?.item.id == child.id && workspace.taskVisit?.fromBoard == true)
+        #expect(workspace.activeID == child.id && workspace.thread === taskChat)
+        #expect(workspace.readerChat(in: scene) === origin && workspace.readerTaskVisit(in: scene) == nil)
+        #expect(app.visibleThread(in: room) === origin)
+    }
+
+    @Test func returningToTasksKeepsALocalHeldTaskWhenAnotherWindowHasAnotherChat() throws {
+        let workspace = try #require(app.workspace)
+        let (main, child) = try taskSessions(in: workspace)
+        let scene = UUID()
+        app.updateWindowRoom(.init(hasSideRoom: true, hasPaneRoom: true, split: true), for: scene)
+        let room = try #require(app.windowRoom(in: scene))
+        defer {
+            app.sceneClosed(scene)
+            cleanUpSelection(in: workspace)
+        }
+        workspace.openLinkedTask(child)
+        let origin = try #require(workspace.taskVisit?.origin)
+        let taskChat = try #require(workspace.thread)
+        app.open(note, room: room)
+        #expect(workspace.readerChat(in: scene) === taskChat)
+
+        let other = try OCSession(raw: ["id": "ses_other", "title": "Other", "location": ["directory": "/fixture/other"]])
+        workspace.select(other)
+        let otherThread = try #require(workspace.thread)
+        #expect(workspace.activeID == other.id && workspace.taskVisit == nil)
+
+        app.choose(.tasks, room: room)
+        #expect(workspace.activeID == other.id && workspace.thread === otherThread && workspace.taskVisit == nil)
+        #expect(workspace.readerChat(in: scene) === origin && workspace.readerTaskVisit(in: scene) == nil)
+        #expect(workspace.openThread(main.id) === origin)
+        #expect(app.windowPresentation(in: room)?.artifact == nil)
+        #expect(app.tab == .tasks && app.visibleTab(in: room) == .tasks)
+        #expect(app.visibleThread(in: room) === origin && app.visibleTaskVisit(in: room) == nil)
+    }
+
+    @Test func returningToTasksLeavesAnotherWindowsTaskOpen() throws {
+        let workspace = try #require(app.workspace)
+        let (main, child) = try taskSessions(in: workspace)
+        let scene = UUID()
+        app.updateWindowRoom(.init(hasSideRoom: true, hasPaneRoom: true, split: true), for: scene)
+        let room = try #require(app.windowRoom(in: scene))
+        defer {
+            app.sceneClosed(scene)
+            cleanUpSelection(in: workspace)
+        }
+        workspace.openLinkedTask(child)
+        let origin = try #require(workspace.taskVisit?.origin)
+        let taskChat = try #require(workspace.thread)
+        app.open(note, room: room)
+        #expect(workspace.readerChat(in: scene) === taskChat)
+
+        let other = try OCSession(raw: ["id": "ses_other_task", "parentID": .string(main.id),
+                                        "title": "Other task", "location": ["directory": "/fixture/alpha"]])
+        let otherRecord = OCTaskRecord(session: other, channel: main, status: .idle, decision: nil)
+        workspace.openTask(otherRecord, fromBoard: true)
+        let otherThread = try #require(workspace.thread)
+        #expect(workspace.activeID == other.id && workspace.taskVisit?.item.id == other.id)
+
+        app.choose(.tasks, room: room)
+        #expect(workspace.activeID == other.id && workspace.thread === otherThread)
+        #expect(workspace.taskVisit?.item.id == other.id && workspace.taskVisit?.fromBoard == true)
+        #expect(workspace.readerChat(in: scene) === origin && workspace.readerTaskVisit(in: scene) == nil)
+        #expect(app.windowPresentation(in: room)?.artifact == nil)
+        #expect(app.tab == .tasks && app.visibleThread(in: room) === origin)
+        #expect(app.visibleTaskVisit(in: room) == nil)
+    }
+
+    @Test func closingAnArtifactLetsANewChatShow() throws {
+        let workspace = try #require(app.workspace)
+        let scene = UUID()
+        app.updateWindowRoom(.init(), for: scene)
+        let room = try #require(app.windowRoom(in: scene))
+        defer {
+            app.sceneClosed(scene)
+            cleanUpSelection(in: workspace)
+        }
+        let first = try #require(workspace.thread)
+        app.open(note, room: room)
+        #expect(workspace.readerChat(in: scene) === first)
+
+        app.closeArtifact(in: room)
+        #expect(workspace.readerChat(in: scene) == nil && app.windowPresentation(in: room)?.readerChat == nil)
+        let created = try OCSession(raw: ["id": "ses_created", "title": "Created", "location": ["directory": "/fixture/created"]])
+        workspace.select(created)
+        #expect(app.visibleThread(in: room)?.id == created.id)
+        #expect(workspace.readerChat(in: scene) == nil)
+    }
+
+    @Test func swappingAnArtifactForAPaneKeepsTheTaskUntilBothClose() throws {
+        let workspace = try #require(app.workspace)
+        let (main, child) = try taskSessions(in: workspace)
+        let scene = UUID()
+        app.updateWindowRoom(.init(hasSideRoom: true, hasPaneRoom: true, split: true), for: scene)
+        let room = try #require(app.windowRoom(in: scene))
+        defer {
+            app.sceneClosed(scene)
+            cleanUpSelection(in: workspace)
+        }
+        workspace.openLinkedTask(child)
+        let taskChat = try #require(workspace.thread)
+        app.open(note, room: room)
+        #expect(workspace.readerChat(in: scene) === taskChat)
+        #expect(workspace.readerTaskVisit(in: scene)?.item.id == child.id)
+
+        app.present(.terminal, room: room)
+        #expect(app.windowPresentation(in: room)?.artifact == nil && app.windowPresentation(in: room)?.pane == .terminal)
+        #expect(workspace.readerChat(in: scene) === taskChat)
+        #expect(workspace.readerTaskVisit(in: scene)?.item.id == child.id)
+
+        app.hidePane(in: room)
+        #expect(app.windowPresentation(in: room)?.pane == nil)
+        #expect(workspace.readerChat(in: scene) == nil && workspace.readerTaskVisit(in: scene) == nil)
+        #expect(workspace.thread === taskChat && workspace.taskVisit?.item.id == child.id)
+        workspace.closeTask()
+        #expect(workspace.activeID == main.id)
+    }
+
+    @Test func toggleTasksReleasesAStaleReaderWhileDocked() throws {
+        let workspace = try #require(app.workspace)
+        let (main, child) = try taskSessions(in: workspace)
+        let scene = UUID()
+        app.updateWindowRoom(.init(hasSideRoom: true, hasPaneRoom: true, split: true), for: scene)
+        let room = try #require(app.windowRoom(in: scene))
+        defer {
+            app.sceneClosed(scene)
+            cleanUpSelection(in: workspace)
+        }
+        workspace.openLinkedTask(child)
+        app.tab = .tasks
+        app.open(note, room: room)
+        #expect(workspace.readerTaskVisit(in: scene)?.item.id == child.id)
+        #expect(app.visibleTaskVisit(in: room)?.item.id == child.id)
+
+        app.toggleTasks(in: room)
+        #expect(workspace.taskVisit == nil && workspace.thread?.id == main.id)
+        #expect(workspace.readerChat(in: scene) == nil && workspace.readerTaskVisit(in: scene) == nil)
+        #expect(app.visibleThread(in: room)?.id == main.id)
+        #expect(app.windowPresentation(in: room)?.artifact == nil && app.tab == .tasks)
+    }
+
+    @Test func openingAnArtifactWithoutAWindowDoesNotCloseThePane() {
+        let wide = OCWindowRoom(hasSideRoom: true, hasPaneRoom: true, split: true)
         app.present(.terminal)
-        app.uncoverChat()
-        #expect(app.pane == .terminal)
-        app.hasPaneRoom = false
-        app.uncoverChat()
-        #expect(app.pane == nil)
+
+        app.open(note)
+
+        #expect(app.windowPresentation(in: wide)?.artifact?.item == note && app.windowPresentation(in: wide)?.pane == .terminal && app.shownPane(in: wide) == nil)
+        app.closeArtifact()
+        #expect(app.shownPane(in: wide) == .terminal)
+
+        app.open(note, room: wide)
+        #expect(app.windowPresentation(in: wide)?.artifact?.item == note && app.windowPresentation(in: wide)?.pane == nil)
     }
 
     @Test func goingToTheChatNarrowsWhatFillsTheWindow() {
-        app.hasPaneRoom = true
+        let presentation = app.windowPresentation(in: nil)
         app.present(.terminal)
-        app.paneExpanded = true
-        app.artifactExpanded = true
-        app.uncoverChat()
-        #expect(app.pane == .terminal && !app.paneExpanded && !app.artifactExpanded)
+        presentation?.paneExpanded = true
+        app.open(note)
+        presentation?.artifact?.expanded = true
+        app.uncoverChat(in: .init(hasPaneRoom: true, split: true))
+        #expect(presentation?.pane == .terminal && presentation?.paneExpanded == false && presentation?.artifact?.expanded == false)
     }
 
     @Test func aPaneThatGetsRoomTakesThePlaceOfTheTasks() {
-        app.hasPaneRoom = false
         app.openTasks()
-        app.present(.terminal)
+        app.present(.terminal, room: .init())
         #expect(app.tab == .tasks)
-        app.hasPaneRoom = true
-        #expect(!app.showsTasks)
-        app.toggleTasks()
-        #expect(app.showsTasks && app.pane == nil)
+        let wide = OCWindowRoom(hasPaneRoom: true, split: true)
+        #expect(!app.showsTasks(in: wide))
+        app.toggleTasks(in: wide)
+        #expect(app.showsTasks(in: wide) && app.windowPresentation(in: wide)?.pane == nil)
     }
 
     @Test func aShortcutLeavesTheOpenSheetAlone() {
@@ -317,16 +602,16 @@ struct OCPaneTests {
         app.openTasks()
         app.present(.terminal)
         app.presentBoardSettings()
-        #expect(app.tab == .tasks && app.pane == .terminal && app.sheet == .channel)
+        let compact = OCWindowRoom()
+        #expect(app.tab == .tasks && app.windowPresentation(in: compact)?.pane == .terminal && app.sheet == .channel)
 
-        app.openSearchResult(result, in: workspace)
-        #expect(workspace.thread?.id == result.id && app.tab == .chat && app.pane == nil && app.sheet == nil)
+        app.openSearchResult(result, in: workspace, room: compact)
+        #expect(workspace.thread?.id == result.id && app.tab == .chat && app.windowPresentation(in: compact)?.pane == nil && app.sheet == nil)
     }
 
     @Test func theChatShortcutsKeepTheirConversation() throws {
         let (chat, task) = try openTaskFromAnotherChannel()
         defer { app.workspace?.deactivate() }
-        app.hasPaneRoom = true
         app.present(.connections, in: task)
         app.presentBoardSettings()
         #expect(app.sheet == .channel && app.sheetThread === chat)
@@ -335,72 +620,70 @@ struct OCPaneTests {
             #expect(app.sheet == panel && app.sheetThread === chat)
         }
         app.present(.connections, in: chat)
-        #expect(app.paneThread === task)
+        #expect(app.paneThread(in: nil) === task)
         app.panelClosed()
         #expect(app.isPaneOpen(.connections, in: chat))
         app.present(.connections, in: task)
         #expect(app.isPaneOpen(.connections, in: task))
         app.present(.connections, in: task)
-        #expect(app.pane == nil)
+        #expect(app.windowPresentation(in: nil)?.pane == nil)
     }
 
     @Test func anOpenPaneFollowsTheChosenConversation() throws {
         let (chat, task) = try openTaskFromAnotherChannel()
         defer { app.workspace?.deactivate() }
-        app.hasPaneRoom = true
         app.present(.terminal, in: chat)
-        #expect(app.paneThread === chat)
-        app.paneFollowsChat()
-        #expect(app.pane == .terminal && app.paneThread === task)
+        #expect(app.paneThread(in: nil) === chat)
+        app.paneFollowsChat(in: nil)
+        #expect(app.windowPresentation(in: nil)?.pane == .terminal && app.paneThread(in: nil) === task)
     }
 
     @Test(arguments: [true, false]) func terminalOpensInTheChatDirectory(_ room: Bool) throws {
         let (chat, _) = try openTaskFromAnotherChannel()
         defer { app.workspace?.deactivate() }
-        app.hasPaneRoom = room
-        app.present(.terminal, in: chat)
-        #expect(app.pane == .terminal && app.paneThread?.directory == "/fixture/alpha")
+        let windowRoom = OCWindowRoom(hasPaneRoom: room, split: room)
+        app.present(.terminal, in: chat, room: windowRoom)
+        #expect(app.windowPresentation(in: windowRoom)?.pane == .terminal && app.paneThread(in: windowRoom)?.directory == "/fixture/alpha")
     }
 
     @Test func anArtifactHidesTheChatOnlyWithoutRoomBesideIt() {
-        app.hasSideRoom = true
+        let wide = OCWindowRoom(hasSideRoom: true)
         app.open(note)
-        #expect(!app.coversChat)
-        app.artifactExpanded = true
-        #expect(app.coversChat)
-        app.artifactExpanded = false
-        app.hasSideRoom = false
-        #expect(app.coversChat)
+        let presentation = app.windowPresentation(in: nil)
+        #expect(!app.coversChat(in: wide))
+        presentation?.artifact?.expanded = true
+        #expect(app.coversChat(in: wide))
+        presentation?.artifact?.expanded = false
+        #expect(app.coversChat(in: OCWindowRoom()))
         app.closeArtifact()
-        #expect(!app.coversChat)
+        #expect(!app.coversChat(in: OCWindowRoom()))
     }
 
     @Test func escapeNarrowsAnArtifactBeforeItCloses() {
-        app.hasSideRoom = true
+        let wide = OCWindowRoom(hasSideRoom: true)
         app.open(note)
-        app.artifactExpanded = true
-        app.leaveArtifact()
-        #expect(app.artifact != nil && !app.artifactExpanded)
-        app.leaveArtifact()
-        #expect(app.artifact == nil)
+        app.windowPresentation(in: wide)?.artifact?.expanded = true
+        app.leaveArtifact(in: wide)
+        #expect(app.windowPresentation(in: wide)?.artifact != nil && app.windowPresentation(in: wide)?.artifact?.expanded == false)
+        app.leaveArtifact(in: wide)
+        #expect(app.windowPresentation(in: wide)?.artifact == nil)
         // Without room beside it there is nothing to go back to.
         app.open(note)
-        app.artifactExpanded = true
-        app.hasSideRoom = false
-        app.leaveArtifact()
-        #expect(app.artifact == nil && !app.artifactExpanded)
+        app.windowPresentation(in: wide)?.artifact?.expanded = true
+        app.leaveArtifact(in: .init())
+        #expect(app.windowPresentation(in: wide)?.artifact == nil)
     }
 
     @Test func anArtifactOpensTheSameWayFromEveryPage() {
         for tab in [DuetTab.chat, .tasks, .make] {
             app.tab = tab
             app.open(note)
-            #expect(app.artifact == note && app.tab == tab && app.sheet == nil)
+            #expect(app.windowPresentation(in: nil)?.artifact?.item == note && app.tab == tab && app.sheet == nil)
             app.closeArtifact()
         }
         app.open(note)
-        app.choose(.tasks)
-        #expect(app.artifact == nil && app.tab == .tasks)
+        app.choose(.tasks, room: .init())
+        #expect(app.windowPresentation(in: nil)?.artifact == nil && app.tab == .tasks)
     }
 
     @Test func anArtifactOpensBesideTheChatWhereBothFit() {
@@ -448,6 +731,31 @@ struct OCPaneTests {
         UserDefaults.standard.removeObject(forKey: "unbound.selected." + workspace.profile)
     }
 
+    @Test(arguments: [true, false]) func goToTasksDoesNotInferRoomFromOtherWindows(_ hasCompactSibling: Bool) throws {
+        let workspace = try #require(app.workspace)
+        defer { cleanUpSelection(in: workspace) }
+        let (main, child) = try taskSessions(in: workspace)
+        workspace.openLinkedTask(child)
+        #expect(workspace.taskVisit != nil)
+
+        let wide = OCWindowRoom(hasSideRoom: true, hasPaneRoom: true, split: true)
+        let wideScene = UUID()
+        app.updateWindowRoom(wide, for: wideScene)
+        if hasCompactSibling { app.updateWindowRoom(.init(), for: UUID()) }
+        let wideRoom = app.windowRoom(in: wideScene)
+        app.present(.connections, in: workspace.thread, room: wideRoom)
+
+        app.show(.tasks)
+
+        #expect(app.tab == .tasks && workspace.activeID == child.id)
+        #expect(workspace.taskVisit?.item.channel.id == main.id)
+        #expect(app.windowPresentation(in: wideRoom)?.pane == .connections)
+
+        app.show(.tasks, in: wideScene)
+        #expect(app.tab == .tasks && workspace.activeID == main.id && workspace.taskVisit == nil)
+        #expect(app.windowPresentation(in: wideRoom)?.pane == nil)
+    }
+
     @Test func aLinkedTaskOpensAsItIsNow() throws {
         let workspace = try #require(app.workspace)
         defer {
@@ -483,12 +791,12 @@ struct OCPaneTests {
         workspace.taskDirectory = OCTaskDirectory(sessions: [main, one, two], active: [])
         workspace.select(main)
         let chat = try #require(workspace.thread)
-        app.hasPaneRoom = true
-        app.openTasks()
-        #expect(app.showsTasks)
+        let wide = OCWindowRoom(hasSideRoom: true, hasPaneRoom: true, split: true)
+        app.openTasks(room: wide)
+        #expect(app.showsTasks(in: wide))
         workspace.openLinkedTask(one)
         workspace.showsOrigin = true
-        #expect(workspace.shownOrigin === chat && workspace.activeID == one.id && !app.showsTasks)
+        #expect(workspace.shownOrigin === chat && workspace.activeID == one.id && !app.showsTasks(in: wide))
         #expect(workspace.isOpen(main.id) && workspace.isOpen(one.id) && !workspace.isOpen(two.id))
 
         // What opens from the left is about the conversation there.
@@ -507,8 +815,8 @@ struct OCPaneTests {
         #expect(workspace.activeID == two.id)
 
         // Asking for the tasks gives them back their place.
-        app.toggleTasks()
-        #expect(app.showsTasks && workspace.taskVisit == nil && workspace.thread === chat)
+        app.toggleTasks(in: wide)
+        #expect(app.showsTasks(in: wide) && workspace.taskVisit == nil && workspace.thread === chat)
     }
 
     @Test func onlyTheSelectedTaskHeaderShowsBack() throws {
@@ -535,7 +843,7 @@ struct OCPaneTests {
     @Test func withoutAChatConnectionsKeepsItsOwnPage() {
         app.workspace?.thread = nil
         app.present(.connections)
-        #expect(app.sheet == .connections && app.pane == nil)
+        #expect(app.sheet == .connections && app.windowPresentation(in: nil)?.pane == nil)
     }
 
     private func openTaskFromAnotherChannel() throws -> (OCThread, OCThread) {

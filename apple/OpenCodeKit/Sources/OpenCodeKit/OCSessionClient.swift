@@ -230,11 +230,12 @@ struct OCSessionClient: Sendable {
         try await Self.rows(api.get(Self.path(sessionID) + "/permission"))
     }
 
-    func answerPermission(_ sessionID: String, requestID: String, decision: OCPermissionDecision, message: String? = nil) async throws {
+    func answerPermission(_ sessionID: String, requestID: String, decision: OCPermissionDecision, message: String? = nil,
+                          timeout: TimeInterval? = nil) async throws {
         var body: [String: OCValue] = ["decision": .string(decision.rawValue)]
         body["message"] = message.map(OCValue.string)
         let path = Self.path(sessionID) + "/permission/" + OCAPI.segment(requestID) + "/reply"
-        try await api.send("POST", path, body: .object(body))
+        try await api.send("POST", path, body: .object(body), timeout: timeout)
     }
 
     func forms(_ sessionID: String) async throws -> [OCValue] {

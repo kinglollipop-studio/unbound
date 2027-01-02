@@ -260,6 +260,8 @@ final class OCTranscriptLayout {
     var arrivalMotionUntil: ContinuousClock.Instant?
     var followingSwipe: (reply: String?, offset: CGFloat)?
     var draggedTranscript = false
+    /// When the reader last moved the conversation themselves.
+    var dragged: Date?
     var readPastLead = false
     /// The leading reply while it is shown from its first line to its last, and since when.
     private var wholeReply: (id: String, since: ContinuousClock.Instant)?
@@ -574,6 +576,10 @@ struct OCInlineRequestIDs: PreferenceKey {
 }
 
 struct OCChat: View {
+    @Environment(\.ocWindowRoom) private var room
+    #if os(iOS)
+    @Environment(\.ocWorkbenchKeyboardTarget) private var keyboardTarget
+    #endif
     let app: OpenCodeApplication
     let workspace: OCWorkspace
     @Bindable var thread: OCThread
@@ -592,11 +598,41 @@ struct OCChat: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.ocSplitWorkbench) private var split
     @Environment(\.ocCompactChatEditing) private var compactEditing
+    @Environment(\.openURL) private var openURL
     #if os(macOS)
     @Environment(\.ocMacLasso) private var macLasso
     #endif
     @AppStorage("unbound.appearance") private var appearance = 0
     private var forcedScheme: ColorScheme? { appearance == 0 ? nil : appearance == 2 ? .dark : .light }
+
+    private func showDrive(_ open: OCDriveOpen) {
+        messagePanel = .drive(directory: thread.directory, open: open)
+    }
+
+    private func openDriveLink(_ url: URL) -> Bool {
+        guard let link = OCDriveLink(url) else { return false }
+        let drive = OCGoogleDrive(api: workspace.api, directory: thread.directory)
+        keepReading()
+        guard let id = link.fileID else {
+            openURL(url)
+            return true
+        }
+        Task {
+            do {
+                let info = try await drive.fileInfo(id)
+                messagePanel = .drive(directory: thread.directory, open: .init(
+                    url: url, name: info.name, fileID: id, info: info, failure: nil))
+            } catch let error as OCError where error.driveInlineUnavailable {
+                openURL(url)
+            } catch {
+                messagePanel = .drive(directory: thread.directory, open: .init(
+                    url: url, name: nil, fileID: id, info: nil,
+                    failure: OCServerSelection.explain(error)))
+            }
+        }
+        return true
+    }
+
     @State private var panel = OCComposerPanel()
     /// Runs once the panel is gone, because two things can't open at the same time.
     @State private var afterPanel: OCComposerPanel.Action?
@@ -664,6 +700,8 @@ struct OCChat: View {
         /// Set when a worker below this chat is asking.
         var task: String?
         var folder: String?
+        /// Set while only this device says that it waits.
+        var pending: OCPendingApproval.State?
 
         var anchor: OCPushRequest.Anchor {
             .init(sessionID: sessionID, requestID: id, kind: permission ? .permission : .form)
@@ -676,6 +714,8 @@ struct OCChat: View {
             rows.compactMap { row in
                 let owner = row["sessionID"].string == OCServiceQuestion.owner ? OCServiceQuestion.owner : thread.id
                 guard permission || workspace.showsMockupQuestion(row, in: owner) else { return nil }
+                // A list from before the answer can arrive after it.
+                if permission, let id = row["id"].string, workspace.isSettled(owner, id) { return nil }
                 return row["id"].string.map { OCDecision(id: $0, row: row, permission: permission, sessionID: owner) }
             }
         }
@@ -684,6 +724,11 @@ struct OCChat: View {
             guard ask.kind == .permission || workspace.showsMockupQuestion(ask.raw, in: ask.sessionID) else { return nil }
             return OCDecision(id: ask.requestID, row: ask.raw, permission: ask.kind == .permission,
                               sessionID: ask.sessionID, task: task.title, folder: task.session.directory)
+        }
+        guard !workspace.pendingApprovals.isEmpty, thread.session.archivedAt == nil else { return result }
+        result += workspace.pendingApprovals(in: thread.id, except: Set(result.map(\.anchor))).map { approval in
+            OCDecision(id: approval.request.requestID, row: approval.raw, permission: true, sessionID: approval.request.sessionID,
+                       task: workspace.askerTitle(approval, in: thread.id), pending: approval.state)
         }
         return result
     }
@@ -698,8 +743,8 @@ struct OCChat: View {
         Group {
             if ask.permission {
                 OCPermissionCard(workspace: workspace, sessionID: ask.sessionID, item: ask.row, place: thread.id,
-                                 after: thread.timelineRows.last?.id, asking: ask.task, reading: keepReading,
-                                 typing: answering, onComplete: finished)
+                                 after: thread.timelineRows.last?.id, asking: ask.task, pending: ask.pending,
+                                 reading: keepReading, typing: answering, onComplete: finished)
             } else {
                 let folder = decisionFolder(ask)
                 OCFormCard(client: thread.client, sessionID: ask.sessionID, item: ask.row, asking: ask.task,
@@ -781,6 +826,7 @@ struct OCChat: View {
         ForEach(rows ?? []) { row in
             OCStartedTaskRow(row: row, workspace: workspace, thread: thread, linked: linkedTasks.contains(row.id)) { task in
                 keepReading()
+                app.releaseReaderChat(in: room)
                 workspace.openLinkedTask(task)
             }
             .allowsHitTesting(isVisible).accessibilityHidden(!isVisible)
@@ -788,7 +834,7 @@ struct OCChat: View {
     }
 
     private func brief(empty: Bool) -> some View {
-        OCDailyBrief(workspace: workspace, channel: thread.session, empty: empty,
+        OCDailyBrief(app: app, workspace: workspace, channel: thread.session, empty: empty,
                      visible: isVisible, typing: answering, reading: keepReading,
                      openProposal: { proposal in
                          openSuggestionPosition(proposal, animation: nil) {
@@ -824,8 +870,11 @@ struct OCChat: View {
     }
     private var dictating: Bool { thread.dictation.busy }
     private var importing: Bool { thread.importing }
+    private var canUseComposer: Bool {
+        OCReadPresentation.composerReachable(visible: isVisible, underArtifact: underArtifact)
+    }
     private var canSubmit: Bool {
-        (thread.canSend || dictating && thread.dictation.canSend && !thread.waitingForTranscript(in: thread.composer))
+        canUseComposer && (thread.canSend || dictating && thread.dictation.canSend && !thread.waitingForTranscript(in: thread.composer))
             && !importing && !thread.dictation.sending && !thread.dictation.control.stopAfterCapture
     }
 
@@ -1526,6 +1575,12 @@ struct OCChat: View {
     /// A swipe by the reader came to rest.
     private func swiped(to offset: CGFloat, atTail: Bool, clipped: Bool) {
         let scrolledUp = layout.followingSwipe.map { $0.offset - offset > OCTranscriptPosition.tailTouchSlop }
+        let swipe = layout.followingSwipe
+        let reply = layout.leadingReply
+        let partway = layout.readPastLead
+        let wasFollowing = follow
+        let start = swipe?.offset ?? layout.swipeStart ?? offset
+        let further = offset - start > OCTranscriptPosition.tailTouchSlop
         if atTail || scrolledUp == false {
             leaveLine()
             follow = true
@@ -1533,12 +1588,12 @@ struct OCChat: View {
             stay(at: offset)
             follow = false
         }
-        guard let swipe = layout.followingSwipe, let reply = swipe.reply, reply == layout.leadingReply else { return }
-        let further = offset - swipe.offset > OCTranscriptPosition.tailTouchSlop
-        // At the real end, follow the end again. Before it, do not pull a reader back to the first line.
-        if !clipped {
-            if further { clearReplyLead() }
-        } else if follow, further || layout.readPastLead {
+        // Coming to rest at the real end restores following completely: drop the reply's first-line limit and any
+        // partway lead, even while an answer is streaming. A bounce that stays at the end does not count as returning.
+        if follow, !clipped, further || partway || !wasFollowing { clearReplyLead() }
+        guard let swipe, let target = swipe.reply, target == reply else { return }
+        // Before the end, do not pull a reader back to the first line.
+        if clipped, follow, further || partway {
             layout.readPastLead = true
             stay(at: offset)
         }
@@ -1583,7 +1638,7 @@ struct OCChat: View {
 
     private var transcriptExposed: Bool {
         OCReadPresentation.transcriptExposed(visible: isVisible,
-            covered: chatCovered || windowCovered || app.coversChat || messagePanel != nil)
+            covered: chatCovered || windowCovered || app.coversChat(in: room) || messagePanel != nil)
     }
 
     private var transcriptRests: Bool {
@@ -1633,9 +1688,9 @@ struct OCChat: View {
         #if os(iOS)
         return canvas.modifier(OCChatSwipes(
             enabled: transcriptExposed && phase == .active && selectingText == nil,
-            canOpenTasks: app.canReturnToTasks || !app.showsTasks,
+            canOpenTasks: app.canReturnToTasks(in: room) || !app.showsTasks(in: room),
             openTasks: { openTasksBySwipe() },
-            focusReply: { if isVisible && !typesInCard { focused = true } }
+            focusReply: { if canUseComposer && !typesInCard { focused = true } }
         ))
         #else
         return canvas
@@ -1651,14 +1706,22 @@ struct OCChat: View {
                                    headerHeightChanged: { layout.header = $0; fitMessage() }))
             .scrollEdgeEffectStyle(.soft,for:.top)
             .onChange(of: isVisible) { _, visible in if !visible { focused = false; leaveQuote() } }
-            .task(id: workspace.typing == thread.id && isVisible) {
+            .onChange(of: underArtifact, initial: true) { _, covered in
+                // The reader has the keyboard now; keep the chat's draft and quote behind it.
+                if covered { focused = false }
+            }
+            .task(id: workspace.typing == thread.id && canUseComposer) {
                 // "Reply to task" on a task's page opens its chat ready to type.
-                guard workspace.typing == thread.id, isVisible else { return }
+                guard workspace.typing == thread.id, canUseComposer else { return }
                 do { try await Task.sleep(for: .milliseconds(reduceMotion ? 50 : 250)) } catch { return }
                 workspace.typing = nil
-                if thread.session.archivedAt == nil { focused = true }
+                if canUseComposer && thread.session.archivedAt == nil { focused = true }
             }
             .onChange(of:focused) { _, value in
+                if value && !canUseComposer {
+                    focused = false
+                    return
+                }
                 editorFocused = value
                 layout.settle(for: .milliseconds(350))
                 if value { dropPlace() }
@@ -1700,8 +1763,8 @@ struct OCChat: View {
                 OCOwnBody {
                     Color.clear.accessibilityHidden(true)
                         .onChange(of: thread.composer.text) { _, _ in thread.saveDraftSoon() }
-                        .onChange(of: thread.composer.replyTo) { _, reply in if reply != nil, isVisible { focused = true } }
-                        .onChange(of: thread.composer.editing?.correction) { _, message in if message != nil, isVisible { focused = true } }
+                        .onChange(of: thread.composer.replyTo) { _, reply in if reply != nil, canUseComposer { focused = true } }
+                        .onChange(of: thread.composer.editing?.correction) { _, message in if message != nil, canUseComposer { focused = true } }
                 }
             }
             .sheet(item:$messagePanel) { $0.content(api:workspace.api).environment(\.ocDecisionApp, app).preferredColorScheme(forcedScheme) }
@@ -1724,7 +1787,7 @@ struct OCChat: View {
         app.workspace?.saveDrafts()
         withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
             let savesPreference = app.widgetActivityVisit == nil
-            if app.canReturnToTasks { app.toggleTasks() } else { app.openTasks() }
+            if app.canReturnToTasks(in: room) { app.toggleTasks(in: room) } else { app.openTasks(room: room) }
             if savesPreference, split, UIDevice.current.userInterfaceIdiom == .pad { remembersTasks = true }
         }
     }
@@ -1817,7 +1880,7 @@ struct OCChat: View {
     private func open(_ item: OCOpened) {
         focused = false
         keepReading()
-        app.open(item)
+        app.open(item, room: room, from: thread)
     }
 
     private func leaveQuote() {
@@ -1827,6 +1890,7 @@ struct OCChat: View {
 
     /// Finds the message an answer quotes, reading earlier pages when it isn't on screen yet.
     private func show(_ reply: OCReplyTo) {
+        guard !reply.isPlan else { return }
         keepReading()
         layout.quoteLookup?.cancel()
         layout.quoteLookup = Task {
@@ -1889,24 +1953,30 @@ struct OCChat: View {
                 }
                 #if os(iOS)
                 .modifier(OCRevealNotificationDecision(
-                    hint: notificationDecision, cards: decisions.map(\.anchor), client: thread.client,
+                    hint: notificationDecision, cards: decisions.map(\.anchor), shown: cardsInView, client: thread.client,
                     connection: connection, refresh: OCNotificationDelegate.decisionRefresh, timeout: workspace.reconnectTimeout,
                     stillHere: { connection == workspace.decisionConnection && canRevealNotificationDecision },
+                    moved: { layout.dragged },
                     decisionRevision: { workspace.decisionEventRevision },
                     decisionChanged: { workspace.decisionChanged(for: $0, since: $1) },
                     refreshCards: { request, rows, revision in
                         let hint = notificationDecision
-                        await workspace.showVerifiedDecision(request, rows: rows, in: thread, revision: revision) {
+                        return await workspace.showVerifiedDecision(request, rows: rows, in: thread, revision: revision) {
                             hint != nil && hint == notificationDecision
                         }
                     }, reveal: { anchor in
                         guard canRevealNotificationDecision, decisions.contains(where: { $0.anchor == anchor }) else { return false }
+                        leaveEarlierPlace()
                         let ready = !layout.part.hidesBelow
                         if !ready { lay(.init(end: true)) }
+                        let dragged = layout.dragged
                         go(when: ready) {
+                            guard layout.dragged == dragged else { return }
                             jump(chosen: false)
                             layout.paused = true
                             withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) { proxy.scrollTo(anchor, anchor: .top) }
+                            // Without an animation nothing tells that the page has arrived.
+                            if reduceMotion { stayWhereItLands() }
                         }
                         return true
                     }))
@@ -1916,7 +1986,7 @@ struct OCChat: View {
 
     #if os(iOS)
     private var canRevealNotificationDecision: Bool {
-        isVisible && phase == .active && !app.coversChat && messagePanel == nil && app.tab == .chat
+        isVisible && phase == .active && !app.coversChat(in: room) && messagePanel == nil && app.tab == .chat
             && app.workspace === workspace && workspace.activeID == thread.id
     }
 
@@ -2008,6 +2078,22 @@ struct OCChat: View {
         suggestionTail = nil
         refreshSuggestionTailPadding()
         follow = false
+    }
+
+    /// Where the reader was before can hide the end, or take them back there afterwards.
+    private func leaveEarlierPlace() {
+        layout.placed = true
+        layout.line = nil
+        if layout.part.searches { endSearch() }
+    }
+
+    private func stayWhereItLands() {
+        Task {
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !follow, .now < layout.jumping else { return }
+            layout.jumping = .now
+            stay(at: layout.top, chosen: layout.jumpChooses)
+        }
     }
 
     /// Which rows are laid out this time. They stay the same ones until the reader needs others.
@@ -2195,6 +2281,7 @@ struct OCChat: View {
                             } : nil,
                             openChild: { child in
                                 keepReading()
+                                app.releaseReaderChat(in: room)
                                 workspace.openLinkedTask(child)
                             }, openQuote: show, handoffNotes: handoffNotes,
                             receivesLiveWords: message.id == liveTail && message.type == "assistant" && message.finish == nil)
@@ -2231,8 +2318,9 @@ struct OCChat: View {
                             }
                         }
                         ForEach(artifacts[anchor.id] ?? []) { artifact in
-                            OCArtifactCard(artifact: artifact, workspace: workspace, isVisible: isVisible) {
-                                let item = $0.shown(in: thread.id).delivered(in: thread.id, by: anchor.id)
+                            let delivery = OCArtifactItem.Delivery(session: thread.id, message: anchor.id)
+                            OCArtifactCard(artifact: artifact, workspace: workspace, delivery: delivery, isVisible: isVisible) {
+                                let item = $0.shown(in: thread.id).delivered(in: delivery.session, by: delivery.message)
                                 if workspace.showsArtifactDelivery(item.delivery) { open(.artifact(item)) }
                             }
                             .ocReadingRow([anchor.id + " " + artifact.id], in: layout.rows)
@@ -2242,8 +2330,9 @@ struct OCChat: View {
                             receiptRows(receipts[anchor.id])
                             decisionLines(sentDecisions[anchor.id])
                             ForEach(driveFiles[anchor.id] ?? []) { file in
-                                OCDriveFileCard(file: file, drive: .init(api: workspace.api, directory: thread.directory), isVisible: isVisible)
-                                    .allowsHitTesting(isVisible).accessibilityHidden(!isVisible)
+                                OCDriveFileCard(file: file, drive: .init(api: workspace.api, directory: thread.directory),
+                                                isVisible: isVisible, onOpen: showDrive)
+                                .allowsHitTesting(isVisible).accessibilityHidden(!isVisible)
                             }
                             if briefPlace == .after(anchor.id) { brief(empty: false) }
                             suggestions(suggested[.after(anchor.id)])
@@ -2341,7 +2430,7 @@ struct OCChat: View {
             .frame(maxWidth:760).frame(maxWidth:.infinity)
             .coordinateSpace(.named(OCOpenedPart.space))
             .environment(\.ocOpenedParts, layout.parts)
-            .environment(\.ocOpenChatSettingsLink, OCOpenChatSettingsLink(app: app, thread: thread, isVisible: isVisible))
+            .environment(\.ocOpenChatSettingsLink, OCOpenChatSettingsLink(app: app, thread: thread, isVisible: isVisible, room: room))
             .environment(\.ocOutOfSight, !isVisible)
             OCTranscriptFoldTail(minimum: max(suggestionTail?.minimum ?? 0, folds.isEmpty ? 0 : priorPage?.size.height ?? 0)) {
                 VStack(spacing: 0) {
@@ -2408,6 +2497,7 @@ struct OCChat: View {
                 keepReading()
                 messagePanel = .file(directory: thread.directory, path: path)
             }
+            layout.parts.openDrive = openDriveLink
         }
         .onDisappear {
             pendingProposalReveal = nil
@@ -2426,6 +2516,7 @@ struct OCChat: View {
             layout.parts.changed = nil
             layout.parts.revealProposal = nil
             layout.parts.openFile = nil
+            layout.parts.openDrive = nil
             layout.parts.openArtifact = nil
             layout.parts.openMockup = nil
             layout.foldPage = nil
@@ -2553,6 +2644,7 @@ struct OCChat: View {
         let title = OCInternalMessages.disclosureTitle(updates: taskCount == 0 ? max(1, count) : count, tasks: taskCount)
         let openTask: (OCSession) -> Void = { task in
             keepReading()
+            app.releaseReaderChat(in: room)
             workspace.openLinkedTask(task)
         }
         let scan: ([OCSession]) -> OCTranscriptTaskReading? = { tasks in
@@ -2655,6 +2747,7 @@ struct OCChat: View {
         writing: false, followUps: [], onFollowUp: { _ in },
         openChild: { child in
             keepReading()
+            app.releaseReaderChat(in: room)
             workspace.openLinkedTask(child)
         }, openQuote: show)
         .equatable()
@@ -2754,7 +2847,7 @@ struct OCChat: View {
         .gesture(TapGesture().onEnded {
             if focused { focused = false }
             else if typesInCard || neighborTypes {
-                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                keyboardTarget?.window?.endEditing(true)
             }
         })
         #endif
@@ -2772,6 +2865,7 @@ struct OCChat: View {
             if current == .interacting {
                 clearReturnAnchor()
                 layout.draggedTranscript = true
+                layout.dragged = Date()
             }
             #if os(macOS)
             if current != .idle, macLasso?.chat == thread.id { macLasso?.stop() }
@@ -3098,12 +3192,12 @@ struct OCChat: View {
 
     private var replyingToTask: Bool { thread.session.parentID != nil || workspace.taskVisit?.item.id == thread.id }
 
-    var composerPrompt: String {
+    func composerPrompt(in room: OCWindowRoom?) -> String {
         if thread.composer.visitorFeedback != nil { return String(localized: "Add a note for the chat") }
         if thread.forms.contains(where: OCSessionClient.isAgentQuestion) { return String(localized: "Or answer in words") }
         guard replyingToTask else { return String(localized: "Message") }
         // Where a task can sit beside the main chat there are two message boxes, so a worker's says who it writes to.
-        return thread.session.parentID != nil && app.hasSideRoom
+        return thread.session.parentID != nil && room?.hasSideRoom == true
             ? String(localized: "Message this task") : String(localized: "Add a reply")
     }
 
@@ -3128,9 +3222,9 @@ struct OCChat: View {
 
     private func microphoneBar(chat: OCThread?) -> OCMicrophoneBar {
         OCMicrophoneBar(workspace: workspace, chat: chat?.session.archivedAt == nil ? chat : nil,
-                        openDraft: { app.openSpokenDraft(split: split) },
-                        openVoice: { app.openVoice(split: split) },
-                        openConnections: { app.openConnections() })
+                        openDraft: { app.openSpokenDraft(split: split, room: room) },
+                        openVoice: { app.openVoice(split: split, room: room) },
+                        openConnections: { app.openConnections(in: room) })
     }
 
     private var dictationOffComposer: Bool {
@@ -3182,7 +3276,7 @@ struct OCChat: View {
         case .commands: app.present(.commands, in: thread)
         case .catchUp: Task { await thread.askForCatchUp() }
         case .projectFiles: app.present(.files, in: thread)
-        case .terminal: app.present(.terminal, in: thread)
+        case .terminal: app.present(.terminal, in: thread, room: room)
         }
     }
 
@@ -3215,12 +3309,15 @@ struct OCChat: View {
 
     private var messageField: some View {
         let fieldType = type
-        return TextField(composerPrompt, text: Binding(get: { thread.composer.text }, set: { words in
+        let prompt = composerPrompt(in: room)
+        return TextField(prompt, text: Binding(get: { thread.composer.text }, set: { words in
+            guard canUseComposer else { return }
             if words != thread.composer.text { thread.pressedComposerKey() }
             thread.composer.text = words
         }),
-                  prompt:palette.composerPrompt(composerPrompt), axis:.vertical)
+                  prompt:palette.composerPrompt(prompt), axis:.vertical)
             .focused($focused).lineLimit(1...fittedComposer.lines).textFieldStyle(.plain)
+            .disabled(!canUseComposer)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { layout.setMessage($0, type: fieldType); fitMessage() }
             .onDisappear { layout.clearMessage(type: fieldType); fitMessage() }
             // Before the paste view goes behind the field, which would get the name too.
@@ -3255,7 +3352,8 @@ struct OCChat: View {
                 .accessibilityHint(dictating && !thread.dictation.sending ? "Finishes dictation, then sends." : "")
                 .accessibilityIdentifier("conversation.send")
                 // With two conversations side by side, the keys belong to the one being written in.
-                .keyboardShortcut(focused || workspace.shownOrigin == nil ? KeyboardShortcut(.return, modifiers:.command) : nil)
+                .keyboardShortcut(canUseComposer && (focused || workspace.shownOrigin == nil)
+                                  ? KeyboardShortcut(.return, modifiers: .command) : nil)
         }
     }
 
@@ -3283,6 +3381,7 @@ struct OCChat: View {
             || (isVisible && thread.artifactDraftNotice != nil) || thread.pendingDelivery?.isCommand == true
             || thread.waitingDeliveries.contains(where: \.isCommand)
             || thread.dictation.isSlow || thread.dictation.sending
+            || thread.showsKeptDictationBar
             || (isVisible && (thread.messageDeletions.undo != nil || thread.messageDeletions.issue != nil))
     }
 
@@ -3397,7 +3496,7 @@ struct OCChat: View {
             if thread.dictation.isSlow || thread.dictation.sending {
                 OCSlowDictation(sending: thread.dictation.sending).padding(.horizontal, 9).padding(.top, 5)
             }
-            if thread.dictation.control.canRetry, thread.dictation.issue == nil {
+            if thread.showsKeptDictationBar {
                 OCDictationKeptBar(dictation: thread.dictation, enabled: isVisible, retry: {
                     guard isVisible, !workspace.editorHoldsMicrophone else { return }
                     thread.dictation.retry()
@@ -3409,8 +3508,10 @@ struct OCChat: View {
     }
 
     private func deliveryStatus(_ pending: OCOutgoing, showsWords: Bool) -> some View {
-        OCUnsentMessage(pending: pending, sending: thread.awaitingReceipt, slow: thread.sending && slowSend, problem: thread.deliveryError,
-                        retry: thread.canRestoreUnsent && !pending.isCommand ? { Task { await thread.retry(messageID: pending.id) } } : nil,
+        let retrying = thread.showsDeliveryRetry
+        return OCUnsentMessage(pending: pending, sending: thread.awaitingReceipt && !retrying, slow: thread.sending && slowSend,
+                        retrying: retrying, manualSend: thread.requiresManualSend, problem: thread.deliveryStatusReason,
+                        retry: !retrying && thread.canRestoreUnsent && !pending.isCommand ? { Task { await thread.retry(messageID: pending.id) } } : nil,
                         stop: thread.canStopTrying ? { Task { await thread.stopTrying(messageID: pending.id) } } : nil,
                         edit: thread.canEditUnsent ? { thread.restoreUnsent(messageID: pending.id) } : nil,
                         showsWords: showsWords, announcesFailure: !showsWords && isVisible && phase == .active)
@@ -3573,8 +3674,7 @@ struct OCChat: View {
                     }
                     .accessibilityIdentifier("conversation.visitor-feedback.preview")
                     Button {
-                        thread.composer.visitorFeedback = nil
-                        thread.saveDraft()
+                        thread.removeVisitorFeedback()
                     } label: {
                         Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(palette.muted)
                             .frame(width: 44, height: 44).contentShape(Rectangle())
@@ -3590,8 +3690,7 @@ struct OCChat: View {
                                  lines: type.isAccessibilitySize ? 1 : 2, announces: true)
                     Spacer(minLength: 0)
                     Button {
-                        thread.composer.replyTo = nil
-                        thread.flushDraft()
+                        thread.removeQuote()
                     } label: {
                         Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(palette.muted)
                             .ocIconSize().frame(width: 44, height: 44).contentShape(Rectangle())
@@ -3670,6 +3769,7 @@ struct OCChat: View {
 
     private func open(_ paste: OCPastedText) {
         messagePanel = .pasted(.init(text: paste, insert: {
+            guard canUseComposer else { return }
             thread.composer.insertPaste(paste.id)
             thread.flushDraft()
             focused = true
@@ -3706,6 +3806,7 @@ struct OCChat: View {
     }
 
     private func submit() {
+        guard canUseComposer else { return }
         thread.dictation.discardQuietTake()
         guard canSubmit else { return }
         OCTap.light()

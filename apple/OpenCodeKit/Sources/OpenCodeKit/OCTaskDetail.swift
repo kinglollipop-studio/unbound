@@ -56,6 +56,8 @@ struct OCTaskDetail: View {
 
     @Environment(\.duetPalette) private var palette
     @Environment(\.scenePhase) private var phase
+    @Environment(\.ocDecisionApp) private var app
+    @Environment(\.ocWindowRoom) private var room
     /// A chat or another tab covers this page, which stays as it was behind it.
     @Environment(\.ocOutOfSight) private var outOfSight
     private var follows: Bool { !outOfSight && OCWorkspaceTaskReader.canRead(phase: phase, online: workspace.isOnline) }
@@ -470,7 +472,7 @@ struct OCTaskDetail: View {
                                 OCArtifactThumbnail(library: library, item: artifact, updated: nil,
                                                     revision: Int(truncatingIfNeeded: workspace.artifactRevision))
                                     .frame(height: 92)
-                                    .ocZoomSource(OCOpened.artifact(artifact).id)
+                                    .ocArtifactGrowSource(artifact.growSourceID)
                                 Text(verbatim: artifact.title).font(.footnote.weight(.medium)).lineLimit(1)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.horizontal, 10).padding(.vertical, 8)
@@ -765,6 +767,7 @@ struct OCTaskDetail: View {
 
     private func openChat(typing: Bool, status: OCTaskStatus, work: OCTaskWork) {
         if typing { workspace.typing = item.id }
+        app?.releaseReaderChat(in: room)
         workspace.openTask(OCTaskRecord(session: current, channel: item.channel, status: status,
                                         decision: (decisions ?? initialDecisions).first, work: work), fromBoard: true)
     }

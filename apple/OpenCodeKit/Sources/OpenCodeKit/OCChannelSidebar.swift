@@ -16,6 +16,7 @@ private enum SidebarSize {
 }
 
 struct OCChannelSidebar: View {
+    @Environment(\.ocWindowRoom) private var room
     let app: OpenCodeApplication
     @Bindable var workspace: OCWorkspace
     /// Without the bar under the conversation, the sidebar leads to Artifacts and Computer.
@@ -82,83 +83,81 @@ struct OCChannelSidebar: View {
         let channelOrder = canReorder ? channels : []
         let underMain = browsing && groups.primary != nil
         let searchesTasks = snapshot != nil && !searchTerm.isEmpty && !workspace.showArchived
-        VStack(alignment: .leading, spacing: 0) {
-            if showSearch { searchField } else { controls }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    if workspace.showArchived {
-                        actionRow("Back to channels", icon: "chevron.backward") { showArchive(false) }
-                    }
-                    if let primary = groups.primary {
-                        row(primary, main: true)
-                    }
-                    if !channels.isEmpty {
-                        if !underMain { heading("Channels") }
-                        ForEach(channels) { row($0, nested: underMain, reorderIn: channelOrder) }
-                            .reorderable(collectionID: RowGroup.channels)
-                    }
-                    if !projects.isEmpty || browsing {
-                        projectSection(projects, canReorder: canReorder)
-                    }
-                    if !groups.others.isEmpty {
-                        sectionTitle("Other chats", icon: "tray", total: groups.others.count, rows: groups.others, expanded: $showOthers)
-                        if showOthers || !searchTerm.isEmpty { ForEach(groups.others) { row($0, nested: true) } }
-                    }
-                    let tasks = searchesTasks ? (workspace.taskDirectory?.sidebarMatches(searchTerm) ?? []) : []
-                    let archivedTasks = workspace.showArchived ? groups.archivedTasks : []
-                    let taskSearchIssue = searchesTasks ? workspace.taskIssue : nil
-                    if !tasks.isEmpty || !archivedTasks.isEmpty {
-                        heading("Tasks")
-                        ForEach(tasks) { taskRow($0) }
-                        ForEach(archivedTasks) { row($0) }
-                    }
-                    if snapshot == nil {
-                        if workspace.error == nil { ProgressView().padding(SidebarSize.inset) }
-                    } else if let taskSearchIssue {
-                        Label(taskSearchIssue, systemImage: "exclamationmark.circle")
-                            .font(.callout).foregroundStyle(palette.warn).padding(SidebarSize.inset)
-                    } else if groups.primary == nil && groups.channels.isEmpty && groups.others.isEmpty
-                                && tasks.isEmpty && archivedTasks.isEmpty && !workspace.checking {
-                        Text(!searchTerm.isEmpty ? "No matching conversations" :
-                                workspace.showArchived ? "No archived conversations" : "No channels yet")
-                            .font(.callout).foregroundStyle(palette.muted).padding(SidebarSize.inset)
-                    }
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if workspace.showArchived {
+                    actionRow("Back to channels", icon: "chevron.backward") { showArchive(false) }
                 }
-                .padding(.horizontal, SidebarSize.side).padding(.bottom, 12)
-                // Held and moved, a row goes where it is dropped. Held still, it shows its menu.
-                .reorderContainer(for: OCSession.self, in: RowGroup.self, isEnabled: canReorder) { change in
-                    let section = change.destination.collectionID == .projects ? projects : channels
-                    guard let id = change.sources.first, section.contains(where: { $0.id == id }) else { return }
-                    if case .before(let next) = change.destination.position { move(id, before: next, in: section) }
-                    else { move(id, before: nil, in: section) }
+                if let primary = groups.primary {
+                    row(primary, main: true)
+                }
+                if !channels.isEmpty {
+                    if !underMain { heading("Channels") }
+                    ForEach(channels) { row($0, nested: underMain, reorderIn: channelOrder) }
+                        .reorderable(collectionID: RowGroup.channels)
+                }
+                if !projects.isEmpty || browsing {
+                    projectSection(projects, canReorder: canReorder)
+                }
+                if !groups.others.isEmpty {
+                    sectionTitle("Other chats", icon: "tray", total: groups.others.count, rows: groups.others, expanded: $showOthers)
+                    if showOthers || !searchTerm.isEmpty { ForEach(groups.others) { row($0, nested: true) } }
+                }
+                let tasks = searchesTasks ? (workspace.taskDirectory?.sidebarMatches(searchTerm) ?? []) : []
+                let archivedTasks = workspace.showArchived ? groups.archivedTasks : []
+                let taskSearchIssue = searchesTasks ? workspace.taskIssue : nil
+                if !tasks.isEmpty || !archivedTasks.isEmpty {
+                    heading("Tasks")
+                    ForEach(tasks) { taskRow($0) }
+                    ForEach(archivedTasks) { row($0) }
+                }
+                if snapshot == nil {
+                    if workspace.error == nil { ProgressView().padding(SidebarSize.inset) }
+                } else if let taskSearchIssue {
+                    Label(taskSearchIssue, systemImage: "exclamationmark.circle")
+                        .font(.callout).foregroundStyle(palette.warn).padding(SidebarSize.inset)
+                } else if groups.primary == nil && groups.channels.isEmpty && groups.others.isEmpty
+                            && tasks.isEmpty && archivedTasks.isEmpty && !workspace.checking {
+                    Text(!searchTerm.isEmpty ? "No matching conversations" :
+                            workspace.showArchived ? "No archived conversations" : "No channels yet")
+                        .font(.callout).foregroundStyle(palette.muted).padding(SidebarSize.inset)
+                }
+                if !workspace.showArchived, snapshot != nil {
+                    actionRow("Archived", icon: "archivebox") { showArchive(true) }
+                        .accessibilityIdentifier("sidebar.archive.row")
+                        .padding(.top, SidebarSize.titleGap)
                 }
             }
-            .scrollDismissesKeyboard(.immediately)
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollEdgeEffectStyle(.soft, for: .bottom)
-            .refreshable {
-                async let catalog: Void = readProjects()
-                await workspace.refreshSidebar()
-                await catalog
+            .padding(.horizontal, SidebarSize.side).padding(.bottom, 12)
+            // Held and moved, a row goes where it is dropped. Held still, it shows its menu.
+            .reorderContainer(for: OCSession.self, in: RowGroup.self, isEnabled: canReorder) { change in
+                let section = change.destination.collectionID == .projects ? projects : channels
+                guard let id = change.sources.first, section.contains(where: { $0.id == id }) else { return }
+                if case .before(let next) = change.destination.position { move(id, before: next, in: section) }
+                else { move(id, before: nil, in: section) }
             }
-            .onChange(of: groups.others.first { $0.id == selectedID }?.id, initial: true) { _, key in
-                if key != nil { showOthers = true }
-            }
-            // A channel opened from somewhere else shows where it lives. A section folded over the open one stays folded.
-            .onChange(of: selectedID) { _, key in
-                if projects.contains(where: { $0.id == key }) { showProjects = true }
-            }
-            if let error = problem ?? workspace.error {
-                Button {
-                    problem = nil
-                    Task { await workspace.refresh() }
-                } label: {
-                    Label(error, systemImage: "arrow.clockwise").font(.footnote).foregroundStyle(palette.warn)
-                }
-                .padding(14).buttonStyle(.plain)
-            }
-            if showsPlaces && !showSearch && !workspace.showArchived { places }
         }
+        .scrollDismissesKeyboard(.immediately)
+        .scrollBounceBehavior(.basedOnSize)
+        .refreshable {
+            async let catalog: Void = readProjects()
+            await workspace.refreshSidebar()
+            await catalog
+        }
+        .onChange(of: groups.others.first { $0.id == selectedID }?.id, initial: true) { _, key in
+            if key != nil { showOthers = true }
+        }
+        // A channel opened from somewhere else shows where it lives. A section folded over the open one stays folded.
+        .onChange(of: selectedID) { _, key in
+            if projects.contains(where: { $0.id == key }) { showProjects = true }
+        }
+        // The list runs under the buttons and fades there, like the chat's header and message box.
+        .safeAreaBar(edge: .top, spacing: 0) { topBar }
+        .safeAreaBar(edge: .bottom, spacing: 0) {
+            if showsBottomBar { bottomBar }
+        }
+        .scrollEdgeEffectStyle(.soft, for: .top)
+        .scrollEdgeEffectStyle(.soft, for: .bottom)
         // Writing in the conversation must not lift the bar at the bottom.
         .ignoresSafeArea(.keyboard, edges: showSearch ? [] : .bottom)
         .foregroundStyle(palette.ink)
@@ -197,6 +196,46 @@ struct OCChannelSidebar: View {
             #endif
         }
         .ocRename($renaming, in: workspace) { problem = $0 }
+    }
+
+    @ViewBuilder private var topBar: some View {
+        Group {
+            if showSearch { searchField } else { controls }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.sidebar.opacity(0.65)
+            .mask(LinearGradient(colors: [.black, .black, .clear], startPoint: .top, endPoint: .bottom))
+            .allowsHitTesting(false))
+    }
+
+    private var showsBottomBar: Bool {
+        problem != nil || workspace.error != nil || (showsPlaces && !showSearch && !workspace.showArchived)
+    }
+
+    @ViewBuilder private var bottomBar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let error = problem ?? workspace.error {
+                Button {
+                    problem = nil
+                    Task { await workspace.refresh() }
+                } label: {
+                    Label(error, systemImage: "arrow.clockwise").font(.footnote).foregroundStyle(palette.warn)
+                }
+                .padding(14).buttonStyle(.plain)
+            }
+            if showsPlaces && !showSearch && !workspace.showArchived { places }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [palette.sidebar.opacity(0), palette.sidebar], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 28)
+                palette.sidebar
+            }
+            .padding(.top, -20)
+            .ignoresSafeArea(edges: .bottom)
+            .allowsHitTesting(false)
+        }
     }
 
     @ViewBuilder private var controls: some View {
@@ -256,27 +295,35 @@ struct OCChannelSidebar: View {
     }
 
     private var listMenu: some View {
+        #if os(iOS)
         Menu {
-            Button("Settings", systemImage: "gearshape") { app.settings() }
-                .accessibilityIdentifier("sidebar.account")
-            Button("Servers", systemImage: "server.rack") { app.present(.server) }
-            Divider()
-            Button(workspace.showArchived ? "Show channels" : "Archived",
-                   systemImage: workspace.showArchived ? "arrow.uturn.backward" : "archivebox") {
-                showArchive(!workspace.showArchived)
-            }
-            .accessibilityIdentifier("sidebar.archive")
-            #if os(iOS)
-            if widthClass != .compact {
-                Divider()
-                Button("Hide sidebar", systemImage: "sidebar.left", action: close)
-                    .accessibilityIdentifier("sidebar.close")
-            }
-            #endif
+            sidebarMenuItems
+        } label: { toolbarIcon("line.3.horizontal", round: true) }
+            primaryAction: { close() }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            .accessibilityLabel("Hide sidebar")
+            .accessibilityHint("Touch and hold for Settings, Servers and Archived")
+            .accessibilityIdentifier("sidebar.close")
+        #else
+        Menu {
+            sidebarMenuItems
         } label: { toolbarIcon("line.3.horizontal", round: true) }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
             .accessibilityLabel("Sidebar menu, \(app.server.name)")
             .accessibilityIdentifier("sidebar.menu")
+        #endif
+    }
+
+    @ViewBuilder private var sidebarMenuItems: some View {
+        Button("Settings", systemImage: "gearshape") { app.settings() }
+            .accessibilityIdentifier("sidebar.account")
+        Button("Servers", systemImage: "server.rack") { app.present(.server) }
+        Divider()
+        Button(workspace.showArchived ? "Show channels" : "Archived",
+               systemImage: workspace.showArchived ? "arrow.uturn.backward" : "archivebox") {
+            showArchive(!workspace.showArchived)
+        }
+        .accessibilityIdentifier("sidebar.archive")
     }
 
     private func toolbarIcon(_ symbol: String, round: Bool = false) -> some View {
@@ -367,8 +414,9 @@ struct OCChannelSidebar: View {
     }
 
     private func open(_ task: OCTaskRecord) {
+        app.releaseReaderChat(in: room)
         workspace.openTask(task, fromBoard: false)
-        app.uncoverChat()
+        app.uncoverChat(in: room)
         openedTask()
         if app.tab != .tasks { app.tab = .chat }
     }
@@ -462,7 +510,7 @@ struct OCChannelSidebar: View {
         let current = app.tab == tab
         return Button {
             workspace.saveDrafts()
-            app.tab = tab
+            app.chooseTab(tab)
         } label: {
             HStack(spacing: 9) {
                 // The same symbols as the bar under the conversation.
@@ -539,7 +587,7 @@ struct OCChannelSidebar: View {
         ), titleVisibility: .visible) {
             Button("Archive") { setArchived(true, for: item) }
         } message: {
-            Text("\(item.sidebarTitle) moves to Archived. You can restore it from the sidebar menu.")
+            Text("\(item.sidebarTitle) moves to Archived. You can restore it from Archived at the bottom of the sidebar.")
         }
     }
 

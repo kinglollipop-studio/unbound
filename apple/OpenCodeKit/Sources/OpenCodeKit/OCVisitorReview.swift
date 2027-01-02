@@ -7,9 +7,19 @@ import SwiftUI
         case selection(Set<String>)
     }
 
+    struct SelectionRow: Equatable {
+        let id: String
+        let done: Bool
+    }
+
     struct DictationKey: Hashable {
         let profile: String
         let artifact: String
+        let sceneID: UUID?
+
+        init(profile: String, artifact: String, sceneID: UUID? = nil) {
+            (self.profile, self.artifact, self.sceneID) = (profile, artifact, sceneID)
+        }
     }
 
     private(set) var detail: String? {
@@ -152,6 +162,27 @@ import SwiftUI
         selected = kept
     }
 
+    /// Prunes selected comments whose loaded row left the active filter, and
+    /// removes absent IDs once the complete list proves they were deleted.
+    /// While more pages may load, an absent ID stays selected because its page
+    /// may simply not have arrived yet.
+    func pruneSelection(_ rows: [SelectionRow], loading: Bool, hasMore: Bool,
+                        failed: Bool, available: Bool, ready: Bool) {
+        guard ready else { return }
+        var loaded: [String: Bool] = [:]
+        for row in rows { loaded[row.id] = row.done }
+        let complete = available && !loading && !hasMore && !failed
+        var kept = Set<String>()
+        for id in selected {
+            if let done = loaded[id] {
+                if done == showsDone { kept.insert(id) }
+            } else if !complete {
+                kept.insert(id)
+            }
+        }
+        retainSelection(kept)
+    }
+
     func sent(_ keys: [String], isSelection: Bool) {
         if isSelection {
             let target = NoteTarget.selection(selected)
@@ -176,7 +207,7 @@ import SwiftUI
 }
 
 
-/// Review state kept across the folded and unfolded reader presentations.
+/// The visitor inbox and review state for one open reader.
 @MainActor @Observable final class OCVisitorReviewSession {
     var review: OCVisitorReview
     var showing = false
@@ -188,28 +219,41 @@ import SwiftUI
     var inbox = OCVisitorInbox()
     var namedInbox = OCVisitorInbox()
     @ObservationIgnored private var owner: UUID?
+    @ObservationIgnored private var dictationKey: OCVisitorReview.DictationKey?
     @ObservationIgnored private var leaveTask: Task<Void, Never>?
 
     init(review: OCVisitorReview = OCVisitorReview()) { self.review = review }
 
-    func attach(_ id: UUID) {
+    func attach(_ id: UUID, key: OCVisitorReview.DictationKey? = nil) {
         owner = id
+        if let key { dictationKey = key }
         leaveTask?.cancel()
         leaveTask = nil
     }
 
-    func isOwner(_ id: UUID) -> Bool { owner == id }
-
     func detach(_ id: UUID, key: OCVisitorReview.DictationKey) {
         guard owner == id else { return }
         owner = nil
-        if review.retainedDrafts { review.retainDictation(key) }
-        leaveTask?.cancel()
+        dictationKey = key
+        let departingReview = review
+        if departingReview.retainedDrafts { departingReview.retainDictation(key) }
         leaveTask = Task { @MainActor [weak self] in
+            // A hosting view can disappear briefly without closing the artifact.
             try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled, let self, self.owner == nil else { return }
-            self.review.leaveNote()
-            self.review.releaseDictation(key)
+            guard !Task.isCancelled, self?.owner == nil else { return }
+            departingReview.leaveNote()
+            departingReview.releaseDictation(key)
         }
+    }
+
+    func finish() {
+        leaveTask?.cancel()
+        leaveTask = nil
+        owner = nil
+        guard let key = dictationKey else { return }
+        dictationKey = nil
+        if review.retainedDrafts { review.retainDictation(key) }
+        review.leaveNote()
+        review.releaseDictation(key)
     }
 }

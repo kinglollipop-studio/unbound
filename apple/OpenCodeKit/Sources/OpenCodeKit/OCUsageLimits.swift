@@ -336,33 +336,106 @@ struct OCProviderBalance: Sendable, Equatable, Identifiable {
             }
         }
 
-        let counted: String
-        let timeZone: String?
-        let today: Totals
-        let last7Days: Totals
-        let wait: Wait?
+        /// Agents answering now, requests waiting for their first word, and the day's peak.
+        /// Older limits plugins send none, which reads as unknown and leaves this part out.
+        struct Live: Sendable, Equatable {
+            let limit: Int
+            let answering: Int
+            let waiting: Int
+            let peak: Int
+            let peakSince: Date?
 
-        init?(_ native: OCValue) {
-            guard case .object = native, let counted = native["counted"].string, counted == "server",
-                  let today = Totals(native["today"]),
-                  let week = Totals(native["last7Days"]) else { return nil }
-            self.counted = counted
-            timeZone = native["timeZone"].string
-            self.today = today
-            last7Days = week
-            wait = Wait(native["wait"])
+            init?(_ native: OCValue) {
+                guard case .object = native, let limit = native["limit"].int, limit > 0,
+                      let answering = native["answering"].int, answering >= 0,
+                      let waiting = native["waiting"].int, waiting >= 0,
+                      let peak = native["peak"].int, peak >= 0 else { return nil }
+                self.limit = limit
+                self.answering = answering
+                self.waiting = waiting
+                self.peak = peak
+                if let since = native["peakSince"].decimal {
+                    let value = Double(truncating: since as NSDecimalNumber)
+                    peakSince = value.isFinite ? Date(timeIntervalSince1970: value / 1_000) : nil
+                } else {
+                    peakSince = nil
+                }
+            }
+
+            func answeringText() -> String {
+                String(localized: "\(answering) of \(limit)")
+            }
+
+            func waitingText(locale: Locale = .current) -> String {
+                waiting.formatted(.number.locale(locale))
+            }
+
+            func peakText(locale: Locale = .current) -> String {
+                peak.formatted(.number.locale(locale))
+            }
+
+            /// When today's peak started being counted, if the server only began watching after midnight.
+            func peakSinceText(timeZone: String? = nil, locale: Locale = .current) -> String? {
+                guard let peakSince else { return nil }
+                var calendar = Calendar(identifier: .gregorian)
+                if let timeZone, let zone = TimeZone(identifier: timeZone) { calendar.timeZone = zone }
+                let style = Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+                return peakSince.formatted(style)
+            }
+
+            fileprivate var native: OCValue {
+                var values: OCValue = [
+                    "limit": .number(Decimal(limit)), "answering": .number(Decimal(answering)),
+                    "waiting": .number(Decimal(waiting)), "peak": .number(Decimal(peak)),
+                ]
+                if let peakSince {
+                    // Round to whole milliseconds so an offline copy reads back the same instant.
+                    values["peakSince"] = .number(Decimal(Int64((peakSince.timeIntervalSince1970 * 1_000).rounded())))
+                }
+                return values
+            }
         }
 
-        fileprivate var native: OCValue {
-            var values: OCValue = ["counted": .string(counted), "today": today.native, "last7Days": last7Days.native]
+        let counted: String
+        let timeZone: String?
+        let today: Totals?
+        let last7Days: Totals?
+        let wait: Wait?
+        let live: Live?
+
+        init?(_ native: OCValue) {
+            guard case .object = native, let counted = native["counted"].string, counted == "server" else { return nil }
+            let today = Totals(native["today"])
+            let week = Totals(native["last7Days"])
+            let live = Live(native["live"])
+            let hasTotals = today != nil && week != nil
+            guard hasTotals || live != nil else { return nil }
+            self.counted = counted
+            timeZone = native["timeZone"].string
+            self.today = hasTotals ? today : nil
+            last7Days = hasTotals ? week : nil
+            wait = Wait(native["wait"])
+            self.live = live
+        }
+
+        fileprivate func native(includeLive: Bool = true) -> OCValue {
+            guard today != nil || (includeLive && live != nil) else { return .null }
+            var values: OCValue = ["counted": .string(counted)]
+            if let today, let last7Days {
+                values["today"] = today.native
+                values["last7Days"] = last7Days.native
+            }
             if let timeZone { values["timeZone"] = .string(timeZone) }
             if let wait { values["wait"] = wait.native }
+            if includeLive, let live { values["live"] = live.native }
             return values
         }
     }
 
     let id: String
     let name: String
+    /// Provider identity shared by plans and keys of one provider; older plugins send none.
+    let group: String?
     let kind: Kind
     let state: State
     let balance: Money?
@@ -377,9 +450,11 @@ struct OCProviderBalance: Sendable, Equatable, Identifiable {
         self.id = id
         let name = native["name"].string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.name = name.isEmpty ? id : name
+        let group = native["group"].string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.group = group.isEmpty ? nil : group
         kind = native["kind"].string.flatMap(Kind.init(rawValue:)) ?? .unknown
         state = native["state"].string.flatMap(State.init(rawValue:)) ?? .unknown
-        if kind == .credit, let left = native["balance"]["left"].decimal {
+        if kind == .credit || kind == .plan, let left = native["balance"]["left"].decimal {
             let value = Double(truncating: left as NSDecimalNumber)
             let code = native["balance"]["currency"].string?
                 .trimmingCharacters(in: .whitespacesAndNewlines).uppercased() ?? ""
@@ -431,6 +506,28 @@ struct OCProviderBalance: Sendable, Equatable, Identifiable {
         return planName ?? String(localized: "Plan")
     }
 
+    /// The plan tier line only when it says something beyond the generic "Plan".
+    var planSubtitle: String? {
+        guard kind == .plan, let planName, planName != String(localized: "Plan") else { return nil }
+        return planName
+    }
+
+    /// A flat plan's own account wallet, shown plainly without a low-balance warning.
+    func planBalanceText(locale: Locale = .current) -> String? {
+        guard kind == .plan, let balance, balance.left.isFinite else { return nil }
+        return max(0, balance.left).formatted(
+            .currency(code: balance.currency).precision(.fractionLength(2)).locale(locale)
+        )
+    }
+
+    /// Prefer the server's group and billing host; older OpenScale rows may have neither.
+    var providerGroupKey: String {
+        if let group { return group }
+        if let host = billingURL?.host?.lowercased(), !host.isEmpty { return host }
+        if isOpenScalePlan { return "app.openscale.so" }
+        return id
+    }
+
     var displayNote: String? {
         switch kind {
         case .plan:
@@ -446,6 +543,13 @@ struct OCProviderBalance: Sendable, Equatable, Identifiable {
 
     var showsBillingLink: Bool {
         billingURL != nil && (kind == .notOffered || kind == .unknown)
+    }
+
+    /// OpenScale flat plans are the pair worker placement moves between.
+    var isOpenScalePlan: Bool {
+        guard kind == .plan else { return false }
+        if billingURL?.host?.lowercased() == "app.openscale.so" { return true }
+        return id == "openscale-plan" || id.hasPrefix("openscale-plan-")
     }
 }
 
@@ -466,9 +570,90 @@ struct OCUsageLimits: Sendable, Equatable {
         plans.first { $0.id == "claude-agent" }?.accounts ?? []
     }
 
+    struct ProviderGroup: Sendable, Equatable, Identifiable {
+        let id: String
+        let name: String
+        let rows: [OCProviderBalance]
+
+        var plans: [OCProviderBalance] { rows.filter { $0.kind == .plan } }
+        var credits: [OCProviderBalance] { rows.filter { $0.kind != .plan } }
+        var planRows: Int { plans.count }
+    }
+
+    /// Flat plans and credits grouped by provider, in the server's row order.
+    var providerGroups: [ProviderGroup] {
+        var order: [String] = []
+        var buckets: [String: [OCProviderBalance]] = [:]
+        for row in balances {
+            let key = row.providerGroupKey
+            if buckets[key] == nil {
+                order.append(key)
+                buckets[key] = []
+            }
+            buckets[key]?.append(row)
+        }
+        return order.map { key in
+            let rows = buckets[key] ?? []
+            return ProviderGroup(id: key, name: Self.groupTitle(rows, key: key), rows: rows)
+        }
+    }
+
+    var planGroups: [ProviderGroup] { providerGroups.filter { $0.rows.contains { $0.kind == .plan } } }
+    var creditOnlyGroups: [ProviderGroup] { providerGroups.filter { !$0.rows.contains { $0.kind == .plan } } }
+
+    /// The one entry name when several plans/keys belong to a provider, for the settings summary.
+    var flatPlanGroupTitles: [String] {
+        planGroups.filter { $0.rows.count > 1 }.map(\.name)
+    }
+
+    static func groupTitle(_ rows: [OCProviderBalance], key: String) -> String {
+        let plans = rows.filter { $0.kind == .plan }
+        if plans.count > 1 {
+            let common = commonTitle(plans.map(\.name))
+            if let common { return common }
+        }
+        if let credit = rows.first(where: { $0.kind == .credit }) {
+            let name = credit.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let open = name.firstIndex(of: "("), name[..<open].trimmingCharacters(in: .whitespaces).isEmpty == false {
+                return String(name[..<open]).trimmingCharacters(in: .whitespaces)
+            }
+            if !name.isEmpty { return name }
+        }
+        if plans.count == 1 { return plans[0].name }
+        if let first = rows.first?.name, !first.isEmpty { return first }
+        return key
+    }
+
+    private static func commonTitle(_ names: [String]) -> String? {
+        guard let first = names.first else { return nil }
+        var prefix = first
+        for name in names.dropFirst() {
+            let a = Array(prefix), b = Array(name)
+            var i = 0
+            while i < a.count, i < b.count, a[i] == b[i] { i += 1 }
+            prefix = String(a[..<i])
+        }
+        let trimmed = prefix.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.count == prefix.count { return trimmed }
+        // Keep whole words when the common text ends inside a word.
+        if let space = prefix.lastIndex(where: { $0.isWhitespace }) {
+            let word = String(prefix[..<space]).trimmingCharacters(in: .whitespacesAndNewlines)
+            return word.isEmpty ? nil : word
+        }
+        return trimmed
+    }
+
+    /// The closest known window for each independent allowance. Equal readings keep the first in detail order.
     /// Flat plans (kind "plan") belong with the subscriptions, not with pay-as-you-go credits.
     var flatPlans: [OCProviderBalance] { balances.filter { $0.kind == .plan } }
+    var openScalePlans: [OCProviderBalance] { flatPlans.filter(\.isOpenScalePlan) }
     var credits: [OCProviderBalance] { balances.filter { $0.kind != .plan } }
+
+    /// The worker placement switch appears only when the fallback plugin exposes the setting and two OpenScale plans are connected.
+    func offersWorkerPlacement(fallbacks: OCFallbackSettings?, fresh: Bool) -> Bool {
+        fresh && fallbacks?.placeOpenScaleWorkers != nil && openScalePlans.count >= 2
+    }
 
     /// The closest known window for each independent allowance. Equal readings keep the first in detail order.
     func summary(accountNames: OCClaudeAccountNames? = nil, now: Date = .now, remaining: Bool = false) -> String? {
@@ -530,9 +715,10 @@ struct OCUsageDisplayCopy: OCSettingsDisplaySnapshot {
                 "balance": balance.balance.map { money -> OCValue in
                     ["left": .number(Decimal(money.left)), "currency": .string(money.currency)]
                 } ?? .null,
+                "group": balance.group.map(OCValue.string) ?? .null,
                 "plan": balance.planName.map { name -> OCValue in ["name": .string(name)] } ?? .null,
                 "note": balance.note.map(OCValue.string) ?? .null,
-                "usage": balance.usage?.native ?? .null,
+                "usage": balance.usage?.native(includeLive: false) ?? .null,
                 "billingUrl": balance.billingURL.map { .string($0.absoluteString) } ?? .null,
                 "checkedAt": Self.timestamp(balance.checkedAt),
             ]

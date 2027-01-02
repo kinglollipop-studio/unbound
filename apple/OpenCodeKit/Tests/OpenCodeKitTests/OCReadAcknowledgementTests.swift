@@ -197,6 +197,12 @@ struct OCReadAcknowledgementTests {
         }
     }
 
+    @Test func aFullscreenArtifactTakesTheKeyboardFromTheConversationBehindIt() {
+        #expect(!OCReadPresentation.composerReachable(visible: true, underArtifact: true))
+        #expect(!OCReadPresentation.composerReachable(visible: false, underArtifact: false))
+        #expect(OCReadPresentation.composerReachable(visible: true, underArtifact: false))
+    }
+
     @Test @MainActor func aChildReceiptDoesNotReadTheParentOrSibling() throws {
         try fixture { workspace in
             let parent = try chat("ses_parent", idle: 20)

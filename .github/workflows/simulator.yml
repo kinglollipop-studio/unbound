@@ -16,6 +16,34 @@ on:
         description: Check the emoji grid on a long message on each simulator
         type: boolean
         default: false
+      sidebar_edge:
+        description: Check the sidebar scrolls under its buttons and fades on each simulator
+        type: boolean
+        default: false
+      sidebar_close:
+        description: Check the sidebar hides, reopens and finds Archived on each simulator
+        type: boolean
+        default: false
+      artifact_fold:
+        description: Also exercise artifact continuity across both Duo hinge moves
+        type: boolean
+        default: false
+      artifact_fold_record:
+        description: Record the folded compact artifact open and swipe-back on the Duo
+        type: boolean
+        default: false
+      chrome_fold:
+        description: Also exercise server Chrome takeover hold across both Duo hinge moves and rotation
+        type: boolean
+        default: false
+      media_playback:
+        description: Check the real audio session on iPhone and iPad
+        type: boolean
+        default: false
+      plans:
+        description: Check flat plan usage and live agent counts on iPhone and the unfolded Duo
+        type: boolean
+        default: false
   pull_request:
     types: [labeled]
 
@@ -43,10 +71,14 @@ jobs:
     timeout-minutes: 2
     outputs:
       commit: ${{ steps.revision.outputs.commit }}
+      devices: ${{ steps.revision.outputs.devices }}
+      fold_only: ${{ steps.revision.outputs.fold_only }}
     steps:
       - id: revision
         env:
           PR: ${{ inputs.pr }}
+          # A hinge-only dispatch needs one simulator; combined fixtures still need the full matrix.
+          FOLD_ONLY: ${{ (inputs.artifact_fold || inputs.artifact_fold_record || inputs.chrome_fold) && !(inputs.emoji_grid || inputs.sidebar_edge || inputs.sidebar_close || inputs.plans || inputs.media_playback) }}
         run: |
           set -euo pipefail
           commit=$GITHUB_SHA
@@ -56,10 +88,17 @@ jobs:
           fi
           [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
           printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
+          printf 'fold_only=%s\n' "$FOLD_ONLY" >> "$GITHUB_OUTPUT"
+          if [[ "$FOLD_ONLY" == true ]]; then
+            printf '%s\n' 'devices=[{"kind":"Duo","prefix":"iPhone Duo"}]' >> "$GITHUB_OUTPUT"
+          else
+            printf '%s\n' 'devices=[{"kind":"iPhone","prefix":"iPhone"},{"kind":"iPad","prefix":"iPad"},{"kind":"Duo","prefix":"iPhone Duo"}]' >> "$GITHUB_OUTPUT"
+          fi
 
   unfold-duo:
     name: Prove iPhone Duo unfolds
     needs: select-revision
+    if: needs.select-revision.outputs.fold_only != 'true'
     runs-on: xcode-27
     timeout-minutes: 20
     steps:
@@ -96,13 +135,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - kind: iPhone
-            prefix: iPhone
-          - kind: iPad
-            prefix: iPad
-          - kind: Duo
-            prefix: iPhone Duo
+        include: ${{ fromJSON(needs.select-revision.outputs.devices) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -175,6 +208,7 @@ jobs:
           bash .github/scripts/duo_unfold.sh "$UDID" \
             "$RUNNER_TEMP/duo-unfolded-app.png" "$RUNNER_TEMP/displays-app.json" "$RUNNER_TEMP/screenshot-app.txt"
       - name: Run simulator smoke test
+        if: needs.select-revision.outputs.fold_only != 'true'
         env:
           SMOKE_TEST: ${{ matrix.kind == 'Duo' && 'testSimulatorTrialLaunchesUnfoldedDuo' || 'testSimulatorTrialLaunchesApp' }}
         run: |
@@ -184,9 +218,9 @@ jobs:
             -destination "platform=iOS Simulator,id=$UDID" \
             -parallel-testing-enabled NO \
             "-only-testing:UnboundUITests/DirectOpenCodeTests/$SMOKE_TEST"
-      - name: Fetch pinned stock OpenCode for the Duo fixtures
+      - name: Fetch pinned stock OpenCode for the fixture checks
         id: stock
-        if: github.event_name == 'workflow_dispatch' && (inputs.emoji_grid || (inputs.question_choice && matrix.kind == 'Duo'))
+        if: github.event_name == 'workflow_dispatch' && (inputs.emoji_grid || inputs.sidebar_edge || inputs.sidebar_close || (inputs.plans && (matrix.kind == 'iPhone' || matrix.kind == 'Duo')) || ((inputs.question_choice || inputs.artifact_fold || inputs.artifact_fold_record || inputs.chrome_fold) && matrix.kind == 'Duo'))
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/opencode-darwin-arm64.zip"
@@ -216,3 +250,109 @@ jobs:
           path: ${{ runner.temp }}/emoji-grid/screenshots
           retention-days: 14
           if-no-files-found: warn
+      - name: Run the sidebar scroll-edge check
+        if: github.event_name == 'workflow_dispatch' && inputs.sidebar_edge && steps.stock.outcome == 'success'
+        run: |
+          kind="$(printf '%s' "${{ matrix.kind }}" | tr '[:upper:]' '[:lower:]')"
+          python3 -IB .github/scripts/run_sidebar_flow.py \
+            "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$(cat "$RUNNER_TEMP/device-id")" \
+            "$RUNNER_TEMP/sidebar-edge" "$kind"
+      - name: Keep the sidebar scroll-edge pictures
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.sidebar_edge
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sidebar-edge-${{ matrix.kind }}
+          path: ${{ runner.temp }}/sidebar-edge/screenshots
+          retention-days: 14
+          if-no-files-found: warn
+      - name: Run the sidebar hide and archived check
+        if: github.event_name == 'workflow_dispatch' && inputs.sidebar_close && steps.stock.outcome == 'success'
+        run: |
+          kind="$(printf '%s' "${{ matrix.kind }}" | tr '[:upper:]' '[:lower:]')"
+          python3 -IB .github/scripts/run_sidebar_flow.py \
+            "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$(cat "$RUNNER_TEMP/device-id")" \
+            "$RUNNER_TEMP/sidebar-close" "$kind" --test testSidebarCloseHidesAndFindsArchived
+      - name: Keep the sidebar hide and archived pictures
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.sidebar_close
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sidebar-close-${{ matrix.kind }}
+          path: ${{ runner.temp }}/sidebar-close/screenshots
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Run flat plan usage and live agent pictures
+        if: github.event_name == 'workflow_dispatch' && inputs.plans && (matrix.kind == 'iPhone' || matrix.kind == 'Duo') && steps.stock.outcome == 'success'
+        run: |
+          extra=()
+          if [[ "${{ matrix.kind }}" == "Duo" ]]; then extra+=(--duo); fi
+          python3 -IB .github/scripts/run_plans_flow.py \
+            "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$(cat "$RUNNER_TEMP/device-id")" \
+            "$RUNNER_TEMP/plans-flow" "${extra[@]}"
+      - name: Keep the flat plan pictures
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.plans && (matrix.kind == 'iPhone' || matrix.kind == 'Duo')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plans-flow-${{ matrix.kind }}
+          path: ${{ runner.temp }}/plans-flow/screenshots
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Fold and unfold the Duo with an artifact open
+        if: github.event_name == 'workflow_dispatch' && inputs.artifact_fold && matrix.kind == 'Duo' && steps.stock.outcome == 'success'
+        run: |
+          python3 -IB .github/scripts/run_simulator_flow.py \
+            "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$(cat "$RUNNER_TEMP/device-id")" \
+            "$RUNNER_TEMP/artifact-fold" --hinge "$RUNNER_TEMP/duo_hinge"
+      - name: Open the compact artifact and swipe back on the folded Duo
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.artifact_fold_record && matrix.kind == 'Duo' && steps.stock.outcome == 'success'
+        run: |
+          set -euo pipefail
+          UDID=$(cat "$RUNNER_TEMP/device-id")
+          # Reach and verify the unfolded inner display even if the continuity test failed mid-fold.
+          bash .github/scripts/duo_unfold.sh "$UDID" \
+            "$RUNNER_TEMP/duo-unfolded-record.png" "$RUNNER_TEMP/displays-record.json" "$RUNNER_TEMP/screenshot-record.txt"
+          python3 -IB .github/scripts/run_simulator_flow.py \
+            "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$UDID" \
+            "$RUNNER_TEMP/artifact-compact" --hinge "$RUNNER_TEMP/duo_hinge" \
+            --test testFoldedArtifactOpensFromCardAndSwipesBack \
+            --record "$RUNNER_TEMP/artifact-compact/folded-compact.mov"
+      - name: Keep the folded compact artifact recording
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.artifact_fold_record && matrix.kind == 'Duo'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: duo-folded-artifact-recording
+          path: ${{ runner.temp }}/artifact-compact/folded-compact.mov
+          retention-days: 14
+          if-no-files-found: warn
+      - name: Hold server Chrome through Duo folding, unfolding and rotation
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.chrome_fold && matrix.kind == 'Duo' && steps.stock.outcome == 'success'
+        run: |
+          set -euo pipefail
+          UDID=$(cat "$RUNNER_TEMP/device-id")
+          # Reach and verify the unfolded inner display even if an earlier fixture failed mid-fold.
+          bash .github/scripts/duo_unfold.sh "$UDID" \
+            "$RUNNER_TEMP/duo-unfolded-chrome.png" "$RUNNER_TEMP/displays-chrome.json" "$RUNNER_TEMP/screenshot-chrome.txt"
+          python3 -IB .github/scripts/run_simulator_flow.py \
+            "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$UDID" \
+            "$RUNNER_TEMP/chrome-fold" --hinge "$RUNNER_TEMP/duo_hinge" \
+            --test testChromeTakeoverHoldsAcrossDuoLayouts
+
+      - name: Test the real playback audio session
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.media_playback && (matrix.kind == 'iPhone' || matrix.kind == 'iPad') && steps.build.outcome == 'success' }}
+        working-directory: apple/OpenCodeKit
+        run: |
+          set -euo pipefail
+          UDID=$(cat "$RUNNER_TEMP/device-id")
+          scheme=$(xcodebuild -list -json | jq -er '
+            [(.workspace.schemes // .project.schemes // [])[]
+              | select(. == "OpenCodeKit-Package" or . == "OpenCodeKit")]
+            | (sort | last) // error("OpenCodeKit package scheme not found")
+          ')
+          xcodebuild test -scheme "$scheme" -destination "platform=iOS Simulator,id=$UDID" \
+            -derivedDataPath "$RUNNER_TEMP/OpenCodeKit-iOS" -jobs 3 \
+            -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- \
+            "-only-testing:OpenCodeKitTests/OCDevicePlaybackSessionTests" \
+            2>&1 | tee "$RUNNER_TEMP/playback-session.log"
+          grep -F "Test playbackTakesTheRealPlaybackCategoryAndRestoresTheEarlierOne() passed" "$RUNNER_TEMP/playback-session.log"
+          grep -F "Test realPlayAndRecordSessionRefusesPlaybackAsMicrophoneInUse() passed" "$RUNNER_TEMP/playback-session.log"

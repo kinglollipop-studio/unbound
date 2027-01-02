@@ -693,3 +693,39 @@ test("a display-none target is reported unavailable", { skip: !dependency }, asy
     } finally { await page.close() }
   } finally { await browser.close() }
 })
+test("a legacy label pin stays drawn when its element meets or passes a clip edge", { skip: !dependency }, async () => {
+  const { chromium } = createRequire(import.meta.url)(dependency)
+  const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {})
+  const cases = [
+    { name: "flush with the clipped card", pins: 1,
+      html: "<style>body{margin:0}.card{width:200px;margin:20px;overflow:hidden}</style>" +
+        "<div class='card'><img id='target' alt='Full width photo' width='200' height='80' style='display:block;width:200px' src='" + pixel + "'></div>" },
+    { name: "wider than the clipped card", pins: 1,
+      html: "<style>body{margin:0}.card{width:120px;margin:20px;overflow:hidden}</style>" +
+        "<div class='card'><img id='target' alt='Full width photo' width='240' height='80' style='display:block;width:240px' src='" + pixel + "'></div>" },
+    { name: "entirely outside the clipped card", pins: 0,
+      html: "<style>body{margin:0}.card{position:relative;width:120px;height:120px;margin:20px;overflow:hidden}</style>" +
+        "<div class='card'><img id='target' alt='Full width photo' width='40' height='40' style='position:absolute;left:160px;top:10px;width:40px' src='" + pixel + "'></div>" }
+  ]
+  const failures = []
+  try {
+    for (const item of cases) {
+      const page = await openPage(browser, { width: 390, height: 400 }, "<!doctype html>" + item.html)
+      try {
+        await loadMarks(page)
+        await page.evaluate(() => {
+          unboundMark({ picking: false, marks: [], line: "#b4552f", ink: "#fff", visitors: [{
+            key: "fixture", path: "index.html", number: 1, name: "Mira", label: "Guest comment 1 from Mira",
+            nearby: "Full width photo", chosen: false
+          }] })
+        })
+        await page.waitForTimeout(100)
+        const observed = await state(page)
+        const placed = observed.messages.flatMap((m) => m.visitorPlacements ? [m.visitorPlacements.fixture] : [])
+        if (placed.at(-1) !== true) failures.push(item.name + " must stay located: " + JSON.stringify(observed))
+        if (observed.pins.length !== item.pins) failures.push(item.name + " expected " + item.pins + " pins: " + JSON.stringify(observed))
+      } finally { await page.close() }
+    }
+    assert.deepEqual(failures, [])
+  } finally { await browser.close() }
+})

@@ -32,6 +32,7 @@ struct OCPopUpChevron: View {
 /// What this chat has going on, in a small pill under its name. Under Everything it also shows
 /// requests from every project, and says when some projects couldn’t be checked for them.
 struct OCTaskPill: View {
+    @Environment(\.ocWindowRoom) private var room
     let app: OpenCodeApplication
     let thread: OCThread
     let step: OCStepPosition?
@@ -81,7 +82,7 @@ struct OCTaskPill: View {
     }
 
     private var needs: [OCNeed] {
-        guard thread.session.appearance.primary, let workspace = app.workspace, workspace.isOnline else { return [] }
+        guard thread.session.appearance.primary, let workspace = app.workspace else { return [] }
         return OCNeed.visible(in: workspace)
     }
 
@@ -113,7 +114,7 @@ struct OCTaskPill: View {
                     } else if ownStep != nil {
                         OCTaskRing(status: .working, size: 18)
                     }
-                    if !isOnline {
+                    if !isOnline, needs.isEmpty {
                         Text("Offline").foregroundStyle(palette.muted)
                     } else if !needs.isEmpty {
                         Text(verbatim: OCNeed.count(needs.count)).fontWeight(.semibold).lineLimit(titleLines)
@@ -158,12 +159,15 @@ struct OCTaskPill: View {
                         thread.flushDraft()
                         quickView.isShown = false
                         // Beside the chat, or as a page of the list where there is no room for both.
-                        if app.hasSideRoom { app.workspace?.openTask(task, fromBoard: false) } else { app.showTask(task.id) }
+                        app.releaseReaderChat(in: room)
+                        if room?.hasSideRoom == true { app.workspace?.openTask(task, fromBoard: false) }
+                        else { app.showTask(task.id, room: room) }
                     } openChat: { channel in
                         thread.flushDraft()
                         quickView.isShown = false
+                        app.releaseReaderChat(in: room)
                         app.workspace?.select(channel)
-                        app.uncoverChat()
+                        app.uncoverChat(in: room)
                         if !wide || app.tab != .tasks { app.tab = .chat }
                     }
                     .presentationCompactAdaptation(.popover)

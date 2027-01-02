@@ -142,6 +142,13 @@ import Testing
     #expect(OCSettingsSearch.hits("when a plan runs out", usage: true).isEmpty)
 }
 
+@Test func planLimitStaysInlineOnlyWhenNoPlansPageShowsIt() {
+    #expect(OCModelSettings.showsPlanLimitInline(hasLimits: false, hasSharedLimits: false, offersPlanLimit: true))
+    #expect(!OCModelSettings.showsPlanLimitInline(hasLimits: true, hasSharedLimits: false, offersPlanLimit: true))
+    #expect(!OCModelSettings.showsPlanLimitInline(hasLimits: false, hasSharedLimits: true, offersPlanLimit: true))
+    #expect(!OCModelSettings.showsPlanLimitInline(hasLimits: false, hasSharedLimits: false, offersPlanLimit: false))
+}
+
 @Test func quietHourExceptionsAreFoundInProactiveSettings() {
     for query in ["quiet hours questions", "allow approval requests", "quiet hours approvals"] {
         let hits = OCSettingsSearch.hits(query, usage: true)

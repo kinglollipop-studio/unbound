@@ -13,19 +13,19 @@ This inventory covers the exact packages and source in this export and the ready
 <!-- notice: coordinator | 0.1.3 | resolved -->
 [AGPL-3.0-only notice](packages/opencode-coordinator-plugin/LICENSE) and matching [manifest](packages/opencode-coordinator-plugin/package.json) are in the pinned archive. This applies to the included first-party role-selector source. The earlier 0.1.2 artifact's MIT declaration is unchanged in that artifact.
 
-<!-- notice: fallback | 0.2.16 | resolved -->
+<!-- notice: fallback | 0.2.18 | resolved -->
 [MIT notice](packages/opencode-fallback-plugin/LICENSE) and matching [manifest](packages/opencode-fallback-plugin/package.json) are in the pinned archive.
 
-<!-- notice: limits | 0.2.4 | resolved -->
+<!-- notice: limits | 0.2.6 | resolved -->
 [MIT notice](packages/opencode-limits-plugin/LICENSE) and matching [manifest](packages/opencode-limits-plugin/package.json) are in the pinned archive.
 
 <!-- notice: nanolize | 0.1.0 | resolved -->
 [Pinned source](https://github.com/NVlabs/nanolize/blob/b184db3dbd47c0a0b7ee6bf2fb9164c314239319/LICENSE). Original notices below; see the component inventory.
 
-<!-- notice: onscreen | 0.2.30 | resolved -->
+<!-- notice: onscreen | 0.2.31 | resolved -->
 [MIT notice](packages/opencode-onscreen-plugin/LICENSE) and matching [manifest](packages/opencode-onscreen-plugin/package.json) are in the pinned archive.
 
-<!-- notice: proactive | 0.7.10 | resolved -->
+<!-- notice: proactive | 0.7.13 | resolved -->
 [MIT notice](packages/opencode-proactive-plugin/LICENSE) and matching [manifest](packages/opencode-proactive-plugin/package.json) are in the pinned archive.
 
 <!-- notice: bloodshot | 0.1.0 | resolved -->
@@ -34,7 +34,10 @@ This inventory covers the exact packages and source in this export and the ready
 <!-- notice: openfilm | 0.1.0 | resolved -->
 [AGPL-3.0-only notice](packages/opencode-openfilm-plugin/LICENSE) and matching [manifest](packages/opencode-openfilm-plugin/package.json) are in the pinned archive. OpenFilm itself is downloaded from npm by the plugin and keeps its MIT license.
 
-<!-- notice: help | 0.1.16 | resolved -->
+<!-- notice: bloodmotion | 0.1.0 | resolved -->
+[AGPL-3.0-only notice](packages/opencode-bloodmotion-plugin/LICENSE) and matching [manifest](packages/opencode-bloodmotion-plugin/package.json) are in the pinned archive. Bloodmotion itself is downloaded from its GitHub Release by the plugin and keeps its Apache-2.0 license and bundled third-party notices.
+
+<!-- notice: help | 0.1.17 | resolved -->
 [AGPL-3.0-only notice](packages/opencode-help-plugin/LICENSE) and matching [manifest](packages/opencode-help-plugin/package.json) are in the pinned archive.
 
 <!-- notice: livekit-webrtc | 150.7871.10 | resolved -->
@@ -56,14 +59,15 @@ The prebuilt LiveKitWebRTC xcframework is pinned by `apple/UnboundApp/Package.re
 | `artifacts` | `0.3.11` | AGPL-3.0-only | **resolved** | `packages/opencode-artifacts-plugin/LICENSE` |
 | `chrome` | `0.1.0` | AGPL-3.0-only | **resolved** | `packages/opencode-chrome-plugin/LICENSE` |
 | `coordinator` | `0.1.3` | AGPL-3.0-only | **resolved** | `packages/opencode-coordinator-plugin/LICENSE` |
-| `fallback` | `0.2.16` | MIT | **resolved** | `packages/opencode-fallback-plugin/LICENSE` |
-| `limits` | `0.2.4` | MIT | **resolved** | `packages/opencode-limits-plugin/LICENSE` |
+| `fallback` | `0.2.18` | MIT | **resolved** | `packages/opencode-fallback-plugin/LICENSE` |
+| `limits` | `0.2.6` | MIT | **resolved** | `packages/opencode-limits-plugin/LICENSE` |
 | `nanolize` | `0.1.0` | Apache-2.0 | **resolved** | [Pinned upstream](https://github.com/NVlabs/nanolize/blob/b184db3dbd47c0a0b7ee6bf2fb9164c314239319/LICENSE) |
-| `onscreen` | `0.2.30` | MIT | **resolved** | `packages/opencode-onscreen-plugin/LICENSE` |
-| `proactive` | `0.7.10` | MIT | **resolved** | `packages/opencode-proactive-plugin/LICENSE` |
+| `onscreen` | `0.2.31` | MIT | **resolved** | `packages/opencode-onscreen-plugin/LICENSE` |
+| `proactive` | `0.7.13` | MIT | **resolved** | `packages/opencode-proactive-plugin/LICENSE` |
 | `bloodshot` | `0.1.0` | AGPL-3.0-only | **resolved** | `packages/opencode-bloodshot-plugin/LICENSE` |
 | `openfilm` | `0.1.0` | AGPL-3.0-only | **resolved** | `packages/opencode-openfilm-plugin/LICENSE` |
-| `help` | `0.1.16` | AGPL-3.0-only | **resolved** | `packages/opencode-help-plugin/LICENSE` |
+| `bloodmotion` | `0.1.0` | AGPL-3.0-only | **resolved** | `packages/opencode-bloodmotion-plugin/LICENSE` |
+| `help` | `0.1.17` | AGPL-3.0-only | **resolved** | `packages/opencode-help-plugin/LICENSE` |
 | `livekit-webrtc` | `150.7871.10` | MIT (package) plus WebRTC BSD-3-Clause and linked third-party notices | **resolved** | `apple/UnboundApp/Resources/LiveKitWebRTC-THIRD_PARTY_NOTICES.txt` |
 | `tldts` | `7.6.10` | MIT | **resolved** | [npm package](https://www.npmjs.com/package/tldts/v/7.6.10) |
 | `xterm` | `6.0.0` | MIT | **resolved** | [Pinned upstream](https://github.com/xtermjs/xterm.js/blob/f447274f430fd22513f6adbf9862d19524471c04/LICENSE) |
@@ -71,7 +75,7 @@ The prebuilt LiveKitWebRTC xcframework is pinned by `apple/UnboundApp/Package.re
 | `opencode` (ready-made Mac app helper) | `2.7.0` | MIT | **resolved** | [OpenCode v2.7.0 LICENSE](https://github.com/anomalyco/opencode/blob/v2.7.0/LICENSE), bundled as `Contents/Resources/OpenCode-LICENSE.txt` |
 | `sparkle` (ready-made Mac app updates) | `2.11.0` | MIT with external licenses in LICENSE | **resolved** | [Sparkle 2.11.0 LICENSE](https://github.com/sparkle-project/Sparkle/blob/2.11.0/LICENSE), bundled as `Contents/Resources/Sparkle-LICENSE.txt` |
 
-All ten included archives are checked against their exact source. Connection and provider icons are openly licensed artwork from Simple Icons 16.42.0 (CC0 1.0) and LobeHub Icons 1.107.0 (MIT); per-icon sources and notes are in the ConnectionMarks.txt and ConnectionIcons-Catalog.json files under apple/OpenCodeKit/Sources/OpenCodeKit/Resources/, and a few connections use monograms where no licensed icon exists. Only the role-selector modules built into Coordinator are included. The app icon, watch icon and painted scenes are Unbound's own artwork; the scene images are generated by `scripts/paint_scenes.py`.
+All eleven included archives are checked against their exact source. Connection and provider icons are openly licensed artwork from Simple Icons 16.42.0 (CC0 1.0) and LobeHub Icons 1.107.0 (MIT); per-icon sources and notes are in the ConnectionMarks.txt and ConnectionIcons-Catalog.json files under apple/OpenCodeKit/Sources/OpenCodeKit/Resources/, and a few connections use monograms where no licensed icon exists. Only the role-selector modules built into Coordinator are included. The app icon, watch icon and painted scenes are Unbound's own artwork; the scene images are generated by `scripts/paint_scenes.py`.
 
 NanoLize's archived `LICENSE` matches the original at [`b184db3dbd47c0a0b7ee6bf2fb9164c314239319`](https://github.com/NVlabs/nanolize/blob/b184db3dbd47c0a0b7ee6bf2fb9164c314239319/LICENSE). No root `NOTICE` was present at the upstream pin; no `NOTICE` was bundled with the included skill files. Its Apache-2.0 notice applies to the identified upstream files; preserve it and the package's vendored-file manifest. This finding does not cover unrelated optional dependencies or outputs.
 

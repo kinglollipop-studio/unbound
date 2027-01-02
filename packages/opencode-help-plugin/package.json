@@ -1,6 +1,6 @@
 {
   "name": "@unbound/opencode-help",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "description": "Unbound help skill: answers setup and feature questions using the same guides as the app and web tutorial.",
   "private": true,
   "license": "AGPL-3.0-only",

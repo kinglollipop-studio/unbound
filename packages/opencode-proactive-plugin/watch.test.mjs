@@ -573,3 +573,44 @@ test("a cached question keeps its reminder count but is not announced when a lat
   assert.deepEqual((await watch.open(now)).ids, [])
   assert.deepEqual(data.get("unbound.proactive.open").items, [])
 })
+
+test("a watch tick leaves a sleeping folder asleep when checking requests and schedules", async () => {
+  const key = Symbol.for("unbound.proactive.watch")
+  delete globalThis[key]
+  const start = Date.now()
+  const sleeping = { id: "sleeping", title: "Elsewhere", location: { directory: "/b" }, time: { created: start - 2000, updated: start - 100, busy: start - 200, idle: start - 100 }, outcome: "succeeded" }
+  let ticks = 0
+  const forms = [], automations = []
+  const stored = {}
+  const ctx = {
+    location: { directory: "/a" },
+    session: {
+      hook: async () => {},
+      list: async () => { ticks += 1; return [sleeping] },
+      get: async () => sleeping,
+      context: async () => [],
+      form: { list: async (input) => { forms.push(input.sessionID); return [] } },
+    },
+    permission: { list: async () => [] },
+    experimental: {
+      automation: { list: async (input) => { automations.push(input); return [] } },
+      push: { send: async () => {} },
+    },
+    storage: { get: async (name) => stored[name], set: async (name, value) => { stored[name] = value } },
+  }
+  const limits = { ...LIMITS, quiet: 10, tool: 10, certain: 10, promised: 10, failed: 10, old: 600_000 }
+  const watch = await startWatch(ctx, {
+    active: async () => ({}),
+    models: { ask: async () => "FINE", blockedFor: async () => null },
+    coordinator: { getLookAhead: async () => null, getOpenUpdates: async () => ({ items: [] }), markLookAhead: async () => {} },
+  }, limits, 20)
+  try {
+    for (let i = 0; i < 100 && !(automations.length && !globalThis[key]?.busy); i++) await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.ok(ticks > 0)
+    assert.deepEqual(forms, [], "reading forms in another folder boots it")
+    assert.deepEqual(automations.filter((input) => input?.sessionID || input?.directory !== "/a"), [], "reading sessions or schedules in another folder boots it")
+  } finally {
+    watch.stop()
+    delete globalThis[key]
+  }
+})

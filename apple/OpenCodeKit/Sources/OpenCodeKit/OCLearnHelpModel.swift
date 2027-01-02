@@ -374,7 +374,8 @@ enum OCLearnHelpRouter {
 
     @MainActor
     static func open(_ destination: OCLearnHelpDestination, app: OpenCodeApplication,
-                     workspace: OCWorkspace?, visit: OCLearnVisit) {
+                     workspace: OCWorkspace?, visit: OCLearnVisit, room: OCWindowRoom? = nil, choosing: Bool = true) {
+        if choosing { app.voiceShortcutLaunch.userNavigated() }
         switch destination {
         case .guide(let guide):
             launchGuide(guide, visit: visit)
@@ -382,23 +383,24 @@ enum OCLearnHelpRouter {
             break
         case .connections:
             if app.server.isSettingUp || workspace?.thread == nil {
-                app.present(.settings, settingsPage: .connections)
+                app.present(.settings, settingsPage: .connections, choosing: false)
             } else {
-                app.openConnections()
+                app.openConnections(in: room, choosing: false)
             }
         case .settings(let page):
-            app.present(.settings, settingsPage: page)
+            app.present(.settings, settingsPage: page, choosing: false)
         case .schedules:
-            app.present(.schedules)
+            app.present(.schedules, choosing: false)
         case .terminal:
-            app.present(.terminal)
+            app.present(.terminal, room: room, choosing: false)
         case .chat, .make:
             if visit.active, [.goals, .guide, .done].contains(visit.progress.phase) {
                 visit.pause(label: destination == .chat ? String(localized: "Your chat") : String(localized: "Make"))
             }
             app.cancelArtifactReturn()
-            app.closeArtifact()
-            app.uncoverChat()
+            app.closeArtifact(in: room)
+            if destination == .make { app.keepReaderChat(nil, in: room) }
+            app.uncoverChat(in: room)
             app.tab = destination == .chat ? .chat : .make
         }
     }

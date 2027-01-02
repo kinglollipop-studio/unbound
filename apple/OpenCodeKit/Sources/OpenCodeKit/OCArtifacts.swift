@@ -2,6 +2,7 @@ import Combine
 import SwiftUI
 
 struct OCArtifacts: View {
+    @Environment(\.ocWindowRoom) private var room
     let workspace: OCWorkspace
     var app: OpenCodeApplication? = nil
     let directory: String
@@ -202,7 +203,7 @@ struct OCArtifacts: View {
 
     private var libraryWatch: LoadedScope? {
         guard phase == .active, workspace.isOnline, activeSelection != nil, files == nil,
-              app?.coversChat != true else { return nil }
+              app?.coversChat(in: room) != true else { return nil }
         return LoadedScope(readKey)
     }
 
@@ -347,18 +348,21 @@ struct OCArtifacts: View {
             workspace.artifactsChanged(deleting: item)
             pins.remove(item.pinID)
             result.items.removeAll { $0.id == item.id }
-            if app?.artifact?.id == OCOpened.artifact(item).id { app?.closeArtifact() }
+            if let app, let current = app.windowPresentation(in: room)?.artifact?.item,
+               current.id == OCOpened.artifact(item).id {
+                app.closeArtifact(in: room)
+            }
         }
         refreshArtifacts()
     }
 
     private func actions(_ item: OCArtifactItem) -> OCArtifactActions {
-        OCArtifactActions(workspace: workspace, item: item, arrive: { app?.tab = .chat })
+        OCArtifactActions(workspace: workspace, item: item, arrive: { app?.showPreparedConversation(in: room) })
     }
 
     private func open(_ item: OCArtifactItem) {
         focus = nil
-        app?.open(.artifact(item))
+        app?.open(.artifact(item), room: room, from: workspace.readerChat(in: room?.sceneID) ?? workspace.thread)
     }
 
     private func libraryView(compact: Bool) -> some View {
@@ -895,7 +899,7 @@ struct OCArtifacts: View {
             if tile {
                 VStack(alignment: .leading, spacing: 0) {
                     cover(item).frame(height: changed ? 103 : 110)
-                        .ocZoomSource(OCOpened.artifact(item).id)
+                        .ocArtifactGrowSource(item.growSourceID)
                     itemLabel(item, compact: changed)
                         .padding(.horizontal, 9).padding(.vertical, 7)
                 }
@@ -905,7 +909,10 @@ struct OCArtifacts: View {
                 .contentShape(Rectangle())
             } else {
                 HStack(spacing: 12) {
-                    if !textSize.isAccessibilitySize { thumbnail(item).frame(width: 89, height: 47).ocZoomSource(OCOpened.artifact(item).id) }
+                    if !textSize.isAccessibilitySize {
+                        thumbnail(item).frame(width: 89, height: 47)
+                            .ocArtifactGrowSource(item.growSourceID)
+                    }
                     itemLabel(item, compact: false)
                 }
                 .frame(minHeight: 54)

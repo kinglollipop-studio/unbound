@@ -765,14 +765,16 @@ private final class UsageLimitsWire: URLProtocol {
                   "wait": ["averageMs": 2_100, "samples": 38, "minutes": 15]],
     ]))
     let usage = try #require(plan.usage)
+    let today = try #require(usage.today)
+    let week = try #require(usage.last7Days)
     #expect(usage.counted == "server" && usage.timeZone == "America/New_York")
-    #expect(usage.today.answers == 42 && usage.today.tokens == 231_000_000)
-    #expect(usage.today.answersText(locale: enUS) == "42")
-    #expect(usage.today.tokensText(locale: enUS) == "231M")
-    #expect(usage.today.costText(locale: enUS) == "$12.10")
-    #expect(usage.last7Days.answersText(locale: enUS) == "1,204")
-    #expect(usage.last7Days.tokensText(locale: enUS) == "9.2B")
-    #expect(usage.last7Days.costText(locale: enUS) == "$176.30")
+    #expect(today.answers == 42 && today.tokens == 231_000_000)
+    #expect(today.answersText(locale: enUS) == "42")
+    #expect(today.tokensText(locale: enUS) == "231M")
+    #expect(today.costText(locale: enUS) == "$12.10")
+    #expect(week.answersText(locale: enUS) == "1,204")
+    #expect(week.tokensText(locale: enUS) == "9.2B")
+    #expect(week.costText(locale: enUS) == "$176.30")
     #expect(usage.wait?.waitText(locale: enUS) == "2.1 s")
 }
 
@@ -786,10 +788,12 @@ private final class UsageLimitsWire: URLProtocol {
                   "last7Days": ["answers": 0, "tokens": 0]],
     ]))
     let usage = try #require(plan.usage)
-    #expect(usage.today.answersText(locale: enUS) == "0")
-    #expect(usage.today.tokensText(locale: enUS) == "0")
-    #expect(usage.today.costText(locale: enUS) == "$0.00")
-    #expect(usage.last7Days.costText(locale: enUS) == nil)
+    let today = try #require(usage.today)
+    let week = try #require(usage.last7Days)
+    #expect(today.answersText(locale: enUS) == "0")
+    #expect(today.tokensText(locale: enUS) == "0")
+    #expect(today.costText(locale: enUS) == "$0.00")
+    #expect(week.costText(locale: enUS) == nil)
     #expect(usage.wait == nil)
 }
 
@@ -832,7 +836,7 @@ private final class UsageLimitsWire: URLProtocol {
     #expect(restored.flatPlans.map(\.id) == ["openscale-plan", "openscale-plan-2"])
     #expect(restored.flatPlans.first?.usage == limits.flatPlans.first?.usage)
     #expect(restored.flatPlans.last?.usage == limits.flatPlans.last?.usage)
-    #expect(restored.flatPlans.first?.usage?.today.costText(locale: Locale(identifier: "en_US")) == "$12.10")
+    #expect(restored.flatPlans.first?.usage?.today?.costText(locale: Locale(identifier: "en_US")) == "$12.10")
 }
 
 @MainActor @Test func settingsRowNamesFlatPlansInsteadOfSayingNoSubscriptions() throws {
@@ -843,8 +847,170 @@ private final class UsageLimitsWire: URLProtocol {
     ]]))
     let snapshot = OCSettingsFacts.Usage(server: server, directory: "/orchard", limits: limits)
     #expect(OCSettingsFacts.Usage.rings(snapshot, online: true, expected: .waiting(4)) == nil)
-    #expect(OCSettingsFacts.Usage.label(snapshot, online: true) == "OpenScale Unlimited and OpenScale 2")
-    #expect(OCSettingsFacts.Usage.label(limits) == "OpenScale Unlimited and OpenScale 2")
+    #expect(OCSettingsFacts.Usage.label(snapshot, online: true) == "OpenScale")
+    #expect(OCSettingsFacts.Usage.label(limits) == "OpenScale")
+    #expect(limits.planGroups.first?.plans.map(\.id) == ["openscale-plan", "openscale-plan-2"])
+    let separate = try #require(OCUsageLimits(["providers": [], "balances": [
+        ["provider": "example-plan", "name": "Example One", "kind": "plan", "state": "ok"],
+        ["provider": "example-plan-2", "name": "Example Two", "kind": "plan", "state": "ok"],
+    ]]))
+    #expect(separate.planGroups.count == 2, "Names alone do not establish a shared provider.")
     let none = try #require(OCUsageLimits(["providers": [], "balances": []]))
     #expect(OCSettingsFacts.Usage.label(none) == "No subscriptions")
+}
+@Test func flatPlanLiveShowsAgentsAnsweringWaitingPeakAndWhenCountingBegan() throws {
+    let enUS = Locale(identifier: "en_US")
+    let plan = try #require(OCProviderBalance([
+        "provider": "example-plan", "name": "Example Plan", "kind": "plan", "state": "ok",
+        "plan": ["name": "Plan"], "note": .null,
+        "usage": ["counted": "server", "timeZone": "America/New_York",
+                  "today": ["answers": 42, "tokens": 231_000_000],
+                  "last7Days": ["answers": 1_204, "tokens": 9_200_000_000],
+                  "live": ["limit": 16, "answering": 3, "waiting": 2, "peak": 12,
+                           "peakSince": .number(Decimal(1_798_054_190_000))]],
+    ]))
+    let usage = try #require(plan.usage)
+    let live = try #require(usage.live)
+    #expect(live.limit == 16 && live.answering == 3 && live.waiting == 2 && live.peak == 12)
+    #expect(live.answeringText() == "3 of 16")
+    #expect(live.waitingText(locale: enUS) == "2")
+    #expect(live.peakText(locale: enUS) == "12")
+    let since = try #require(live.peakSinceText(timeZone: usage.timeZone, locale: enUS))
+    #expect(since.replacingOccurrences(of: "\u{202F}", with: " ") == "2:29 PM")
+    let utc = try #require(live.peakSinceText(timeZone: "UTC", locale: enUS))
+    #expect(utc.replacingOccurrences(of: "\u{202F}", with: " ") == "7:29 PM")
+}
+
+@Test func flatPlanLiveKeepsZerosAndLeavesOutUnknownPeakStart() throws {
+    let enUS = Locale(identifier: "en_US")
+    let plan = try #require(OCProviderBalance([
+        "provider": "example-plan-2", "name": "Example Plan Two", "kind": "plan", "state": "ok",
+        "plan": ["name": "Plan"], "note": .null,
+        "usage": ["counted": "server",
+                  "today": ["answers": 0, "tokens": 0],
+                  "last7Days": ["answers": 0, "tokens": 0],
+                  "live": ["limit": 16, "answering": 0, "waiting": 0, "peak": 0]],
+    ]))
+    let live = try #require(plan.usage?.live)
+    #expect(live.answeringText() == "0 of 16")
+    #expect(live.waitingText(locale: enUS) == "0")
+    #expect(live.peakText(locale: enUS) == "0")
+    #expect(live.peakSince == nil && live.peakSinceText(locale: enUS) == nil)
+
+    func liveValue(_ live: OCValue) throws -> OCProviderBalance.Usage.Live? {
+        try #require(OCProviderBalance([
+            "provider": "example-plan", "name": "Example Plan", "kind": "plan", "state": "ok",
+            "usage": ["counted": "server",
+                      "today": ["answers": 1, "tokens": 10],
+                      "last7Days": ["answers": 1, "tokens": 10],
+                      "live": live],
+        ])).usage?.live
+    }
+    #expect(try liveValue(["limit": 16, "answering": 1, "waiting": 0]) == nil, "Missing peak is unknown.")
+    #expect(try liveValue(["limit": 0, "answering": 1, "waiting": 0, "peak": 1]) == nil)
+    #expect(try liveValue(["limit": 16, "answering": -1, "waiting": 0, "peak": 1]) == nil)
+    let malformed = try #require(OCProviderBalance([
+        "provider": "example-plan", "name": "Example Plan", "kind": "plan", "state": "ok",
+        "usage": ["counted": "server",
+                  "today": ["answers": 1, "tokens": 10],
+                  "last7Days": ["answers": 1, "tokens": 10],
+                  "live": ["limit": 16, "answering": "bad", "waiting": 0, "peak": 1]],
+    ]))
+    #expect(malformed.usage != nil && malformed.usage?.live == nil, "Bad live counts don't hide counted usage.")
+}
+
+@Test func aPublicPlanShowsLiveCountsWithoutInventingHistoricalTotals() throws {
+    let limits = try #require(OCUsageLimits(["providers": [], "balances": [
+        ["provider": "openscale-plan", "name": "OpenScale Unlimited", "kind": "plan", "state": "ok",
+         "usage": ["counted": "server", "timeZone": "America/New_York",
+                   "live": ["limit": 16, "answering": 3, "waiting": 2, "peak": 12]]],
+    ]]))
+    let usage = try #require(limits.flatPlans.first?.usage)
+    #expect(usage.live?.answering == 3)
+    #expect(usage.today == nil)
+    #expect(usage.last7Days == nil)
+    let data = try JSONEncoder().encode(OCUsageDisplayCopy(limits))
+    let restored = try #require(try JSONDecoder().decode(OCUsageDisplayCopy.self, from: data).limits)
+    #expect(restored.flatPlans.first?.usage == nil, "There are no totals to show offline.")
+}
+
+@Test func savedDisplayCopyLeavesOutLiveAgentCounts() throws {
+    let limits = try #require(OCUsageLimits(["providers": [], "balances": [
+        ["provider": "example-plan", "name": "Example Plan", "kind": "plan", "state": "ok",
+         "balance": .null, "plan": ["name": "Plan"], "note": .null,
+         "usage": ["counted": "server", "timeZone": "America/New_York",
+                   "today": ["answers": 42, "tokens": 231_000_000, "costUsd": .number(Decimal(12.10))],
+                   "last7Days": ["answers": 1_204, "tokens": 9_200_000_000, "costUsd": .number(Decimal(176.30))],
+                   "live": ["limit": 16, "answering": 3, "waiting": 2, "peak": 12,
+                            "peakSince": .number(Decimal(1_798_054_190_000))]],
+         "billingUrl": "https://billing.example.com/credits", "checkedAt": 1_798_054_190_000],
+    ]]))
+    #expect(limits.flatPlans.first?.usage?.live?.answeringText() == "3 of 16")
+    let data = try JSONEncoder().encode(OCUsageDisplayCopy(limits))
+    let restored = try #require(try JSONDecoder().decode(OCUsageDisplayCopy.self, from: data).limits)
+    #expect(restored.flatPlans.first?.usage?.live == nil, "Live counts must not come from an offline saved copy.")
+    #expect(restored.flatPlans.first?.usage?.today?.answersText(locale: Locale(identifier: "en_US")) == "42")
+    #expect(restored.flatPlans.first?.usage?.last7Days?.tokensText(locale: Locale(identifier: "en_US")) == "9.2B")
+}
+
+@Test func plansOfOneProviderShareAnEntryWithTheirOwnBalances() throws {
+    let enUS = Locale(identifier: "en_US")
+    let limits = try #require(OCUsageLimits(["providers": [], "balances": [
+        ["provider": "example-plan", "name": "Example 1", "group": "example", "kind": "plan", "state": "ok",
+         "balance": ["left": .number(0.99), "currency": "USD"], "plan": ["name": "Plan"]],
+        ["provider": "example-plan-2", "name": "Example 2", "group": "example", "kind": "plan", "state": "ok",
+         "balance": ["left": 1, "currency": "USD"], "plan": ["name": "Crew"]],
+        ["provider": "example-paygo", "name": "Example (pay as you go)", "group": "example", "kind": "credit", "state": "ok",
+         "balance": ["left": .number(0.99), "currency": "USD"]],
+        ["provider": "other", "name": "Other Credit", "group": "other", "kind": "credit", "state": "ok",
+         "balance": ["left": .number(8.42), "currency": "USD"]],
+    ]]))
+    #expect(limits.planGroups.count == 1)
+    let group = try #require(limits.planGroups.first)
+    #expect(group.id == "example" && group.name == "Example")
+    #expect(group.plans.map(\.id) == ["example-plan", "example-plan-2"])
+    #expect(group.credits.map(\.id) == ["example-paygo"], "Pay-as-you-go for the same provider joins its entry.")
+    #expect(limits.creditOnlyGroups.map(\.id) == ["other"])
+    let one = try #require(group.plans.first)
+    let two = try #require(group.plans.dropFirst().first)
+    #expect(one.planSubtitle == nil, "The generic Plan line is left out.")
+    #expect(two.planSubtitle == "Crew")
+    #expect(one.planBalanceText(locale: enUS) == "$0.99" && two.planBalanceText(locale: enUS) == "$1.00")
+    #expect(one.state == .ok && one.tone == .muted, "A small wallet on a flat plan is plain, not a warning.")
+}
+
+@Test func oldPluginsWithoutGroupStillGroupByBillingHost() throws {
+    let limits = try #require(OCUsageLimits(["providers": [], "balances": [
+        ["provider": "example-plan", "name": "Example 1", "kind": "plan", "state": "ok",
+         "billingUrl": "https://app.example.com/credits"],
+        ["provider": "example-plan-2", "name": "Example 2", "kind": "plan", "state": "ok",
+         "billingUrl": "https://app.example.com/credits"],
+        ["provider": "example-paygo", "name": "Example (pay as you go)", "kind": "credit", "state": "ok",
+         "balance": ["left": 1, "currency": "USD"], "billingUrl": "https://app.example.com/credits"],
+    ]]))
+    #expect(limits.planGroups.count == 1)
+    #expect(limits.planGroups.first?.name == "Example")
+    #expect(limits.planGroups.first?.credits.map(\.id) == ["example-paygo"])
+}
+@Test func workerPlacementNeedsTwoOpenScalePlansAndAFreshFallbackSetting() throws {
+    let openScale: OCValue = ["provider": "example-plan", "name": "Example Plan", "kind": "plan", "state": "ok",
+                              "billingUrl": "https://app.openscale.so/credits"]
+    let openScale2: OCValue = ["provider": "example-plan-2", "name": "Example Plan Two", "kind": "plan", "state": "ok",
+                               "billingUrl": "https://app.openscale.so/credits"]
+    let gateway: OCValue = ["provider": "example-gateway", "name": "Example Gateway", "kind": "plan", "state": "ok",
+                            "plan": ["name": "Gateway Plan"], "note": "No token limit"]
+    let pair = try #require(OCUsageLimits(["providers": [], "balances": [openScale, openScale2, gateway]]))
+    let single = try #require(OCUsageLimits(["providers": [], "balances": [openScale, gateway]]))
+    #expect(pair.openScalePlans.map(\.id) == ["example-plan", "example-plan-2"])
+    #expect(single.openScalePlans.map(\.id) == ["example-plan"])
+
+    let on = try #require(OCFallbackSettings(["revision": 3, "settings": ["placeOpenScaleWorkers": true]]))
+    let off = try #require(OCFallbackSettings(["revision": 3, "settings": ["placeOpenScaleWorkers": false]]))
+    let old = try #require(OCFallbackSettings(["revision": 3, "settings": [:]]))
+    #expect(pair.offersWorkerPlacement(fallbacks: on, fresh: true))
+    #expect(pair.offersWorkerPlacement(fallbacks: off, fresh: true))
+    #expect(!pair.offersWorkerPlacement(fallbacks: old, fresh: true))
+    #expect(!pair.offersWorkerPlacement(fallbacks: on, fresh: false))
+    #expect(!pair.offersWorkerPlacement(fallbacks: nil, fresh: true))
+    #expect(!single.offersWorkerPlacement(fallbacks: on, fresh: true))
 }

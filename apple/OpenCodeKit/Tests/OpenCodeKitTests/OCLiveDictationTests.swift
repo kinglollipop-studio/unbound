@@ -243,6 +243,46 @@ struct OCLiveDictationTests {
         #expect(updated == "Let’s meet at noon\ntoday")
     }
 
+    @Test func anEditPressedAgainstTheLiveWordsIsAnOwnerCorrection() {
+        var draft = OCLiveDraft()
+        _ = draft.apply("Let’s meet", to: "Plan")
+        #expect(draft.apply("Let’s meet at noon", to: "Plan Let’s meetx") == nil)
+    }
+
+    @Test func simultaneousEditsOnBothSidesPreserveTheSingleLiveSpan() {
+        var draft = OCLiveDraft()
+        _ = draft.apply("call Dana", to: "Note")
+        let finished = draft.apply("call Dana tomorrow", to: "Reminder: call Dana before leaving")
+        #expect(finished == "Reminder: call Dana tomorrow before leaving")
+    }
+
+    @Test(arguments: ["Check ok now fine", "Check ok"])
+    func aCorrectionCannotMoveThePreviewToAnOlderIdenticalWord(_ edit: String) {
+        var draft = OCLiveDraft()
+        #expect(draft.apply("ok", to: "Check ok now") == "Check ok now ok")
+        let unchanged = draft.follow(edit)
+        #expect(!unchanged)
+        #expect(draft.apply("OK.", to: edit) == nil)
+    }
+
+    @Test func editsBeforeAndAfterKeepThePositionOfARepeatedPreview() {
+        var draft = OCLiveDraft()
+        #expect(draft.apply("ok", to: "Check ok now") == "Check ok now ok")
+        #expect(draft.apply("OK.", to: "Please check ok now ok tomorrow") == "Please check ok now OK. tomorrow")
+    }
+
+    @Test func deletingTheTypedCopyDoesNotSettleTheLaterDictatedCopy() {
+        var draft = OCLiveDraft()
+        #expect(draft.apply("ok", to: "Check ok now") == "Check ok now ok")
+        #expect(draft.apply("OK.", to: "Check now ok") == "Check now OK.")
+    }
+
+    @Test func aCanonicallyEquivalentOwnerEditStillKeepsItsExactSpelling() {
+        var draft = OCLiveDraft()
+        #expect(draft.apply("café", to: "Go to") == "Go to café")
+        #expect(draft.apply("Café.", to: "Go to cafe\u{301}") == nil)
+    }
+
     @Test func wordsReturnToTheirPlaceAfterAnEmptyUpdate() {
         var draft = OCLiveDraft()
         _ = draft.apply("Hello", to: "Plan")

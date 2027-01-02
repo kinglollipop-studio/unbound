@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreGraphics
+import CoreTransferable
 import Foundation
 import Synchronization
 
@@ -32,6 +33,31 @@ import UniformTypeIdentifiers
     #expect(OCFileOriginal.Preview.text("Notes", lines: 1, truncated: false).findTitle == "Find in file")
     #expect(OCFileOriginal.Preview.text("", lines: 0, truncated: false).findTitle == nil)
     #expect(OCFileOriginal.Preview.binary.findTitle == nil)
+}
+
+@Test func driveShareKeepsOriginalBytesAndFilenameAfterPreviewReleasesIt() async throws {
+    let bytes = Data("Synthetic Drive share fixture".utf8)
+    let filename = "Drive fixture note.txt"
+    var preview: OCFileOriginal? = OCFileOriginal(
+        file: try OCMediaFile(filename: filename, bytes: bytes), byteCount: bytes.count, kind: .plainText)
+    let previewURL = try #require(preview?.file.url)
+    var share: OCFileOriginalShare? = OCFileOriginalShare(original: try #require(preview))
+    preview = nil
+    #expect(FileManager.default.fileExists(atPath: previewURL.path))
+
+    let destination = FileManager.default.temporaryDirectory
+        .appending(path: "drive-share-destination-" + UUID().uuidString, directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: destination) }
+    let exported: URL
+    do {
+        let item = try #require(share)
+        exported = try await item.export(to: destination, contentType: .data)
+    }
+    share = nil
+    #expect(!FileManager.default.fileExists(atPath: previewURL.path))
+    #expect(exported.lastPathComponent == filename)
+    #expect(try Data(contentsOf: exported) == bytes)
 }
 
 @Test func nonTextFilesKeepTheirOriginalBytesForExport() throws {

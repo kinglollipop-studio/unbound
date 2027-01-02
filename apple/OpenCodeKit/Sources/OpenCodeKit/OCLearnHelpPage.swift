@@ -35,14 +35,15 @@ enum OCLearnChat {
     /// Sends the question as a normal message in General and shows the chat.
     @MainActor
     static func ask(_ question: String, in workspace: OCWorkspace, visit: OCLearnVisit,
-                    app: OpenCodeApplication? = nil) async -> Bool {
+                    app: OpenCodeApplication? = nil, room: OCWindowRoom? = nil) async -> Bool {
         guard canAsk(hasWorkspace: true, visit: visit, setupRunning: app?.server.isSettingUp ?? false),
               let thread = await general(in: workspace) else { return false }
         guard submit(question, to: thread) else { return false }
         if let app {
             app.cancelArtifactReturn()
-            app.closeArtifact()
-            app.uncoverChat()
+            app.closeArtifact(in: room)
+            app.releaseReaderChat(in: room)
+            app.uncoverChat(in: room)
             app.tab = .chat
         }
         if visit.active, [.goals, .guide, .done].contains(visit.progress.phase) {
@@ -90,6 +91,7 @@ struct OCSettingsHelpPage: View {
     let onOpen: (OCLearnHelpDestination) -> Void
 
     @Environment(\.duetPalette) private var palette
+    @Environment(\.ocWindowRoom) private var room
     @State private var sockets = OCLearnRealState()
     @State private var ask = false
     @State private var question = ""
@@ -159,7 +161,7 @@ struct OCSettingsHelpPage: View {
         guard let text = pendingAsk else { return }
         pendingAsk = nil
         Task {
-            if await OCLearnChat.ask(text, in: workspace, visit: visit, app: app) {
+            if await OCLearnChat.ask(text, in: workspace, visit: visit, app: app, room: room) {
                 leave()
             } else {
                 note = String(localized: "Couldn’t send your question. Another message is still sending. Try again in a moment.")
@@ -234,6 +236,7 @@ struct OCLearnHelpSheet: View {
     let onClose: () -> Void
 
     @Environment(\.duetPalette) private var palette
+    @Environment(\.ocWindowRoom) private var room
     @State private var sockets = OCLearnRealState()
     @State private var ask = false
     @State private var question = ""
@@ -290,7 +293,7 @@ struct OCLearnHelpSheet: View {
         guard let text = pendingAsk else { return }
         pendingAsk = nil
         Task {
-            if let workspace, await OCLearnChat.ask(text, in: workspace, visit: visit, app: app) {
+            if let workspace, await OCLearnChat.ask(text, in: workspace, visit: visit, app: app, room: room) {
                 onClose()
             } else {
                 note = String(localized: "Couldn’t send your question. Another message is still sending. Try again in a moment.")

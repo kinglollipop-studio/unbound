@@ -2,6 +2,7 @@ import SwiftUI
 import Observation
 
 struct OCPanelView: View {
+    @Environment(\.ocWindowRoom) private var room
     let app: OpenCodeApplication
     let workspace: OCWorkspace
     let panel: OCPanel
@@ -20,7 +21,9 @@ struct OCPanelView: View {
             case .files: OCFiles(api:api,directory:directory,sessionID:thread?.id,
                                  projectTitle:thread?.session.sidebarTitle)
             case .project, .newChannel:
-                OCNewProject(workspace:workspace, project: panel == .project).id(panel.id)
+                OCNewProject(workspace: workspace, project: panel == .project) { created in
+                    if workspace.activeID == created { app.releaseReaderChat(in: room) }
+                }.id(panel.id)
             #if os(iOS)
             case .notifications:
                 NavigationStack {
@@ -42,7 +45,7 @@ struct OCPanelView: View {
                                         #endif
                                         .accessibilityIdentifier("channel.settings.back")
                                 }
-                            } else {
+                            } else if panel != .schedules {
                                 OCFinishToolbarItem {
                                     if panel == .terminal {
                                         // Closing the screen leaves the shell running.
@@ -61,7 +64,7 @@ struct OCPanelView: View {
                             }
                         }
                 }
-                .environment(\.ocProjectSettingsPanel, panel == .channel ? app : nil)
+                .environment(\.ocProjectSettingsPanel, panel == .channel || panel == .schedules ? app : nil)
             }
         }
         .environment(\.ocDecisionApp, app)
@@ -85,7 +88,7 @@ struct OCPanelView: View {
                 }.disabled(thread.draftReadFailed).navigationTitle("Commands & skills")
             case .schedules: OCSchedules(api:api,session:thread.session,changed:workspace.reloadTaskSchedules)
             case .search:
-                OCFindInProject(workspace: workspace, thread: thread) { app.openSearchResult($0, in: workspace) }
+                OCFindInProject(workspace: workspace, thread: thread) { app.openSearchResult($0, in: workspace, room: room) }
                     .navigationTitle("Search messages")
             case .changes: OCSessionChanges(api:api,sessionID:thread.id).navigationTitle("Changes")
             default: OCChannelSettings(app:app,workspace:workspace,thread:thread)
@@ -165,6 +168,7 @@ private struct OCReloadStyle: ViewModifier {
 private struct OCNewProject: View {
     let workspace:OCWorkspace
     let project: Bool
+    let created: (String) -> Void
     @State private var form: Draft
     @State private var attempt: (form: Draft, creation: OCWorkspace.CreationAttempt)?
     @State private var creating = false
@@ -177,9 +181,10 @@ private struct OCNewProject: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.duetPalette) private var palette
 
-    init(workspace: OCWorkspace, project: Bool) {
+    init(workspace: OCWorkspace, project: Bool, created: @escaping (String) -> Void = { _ in }) {
         self.workspace = workspace
         self.project = project
+        self.created = created
         var look = OCSidebarPresentation(icon: project ? "folder" : "sparkles", color: project ? "orange" : "blue")
         look.project = project
         let empty = Draft(style: look)
@@ -322,6 +327,7 @@ private struct OCNewProject: View {
                 attempt = (form, creation)
                 try await workspace.create(title: form.title, instructions: form.instructions, appearance: form.style,
                                            repositories: form.repositories, attempt: creation)
+                if workspace.activeID == creation.id { created(creation.id) }
                 attempt = nil
                 keep(nil)
                 dismiss()

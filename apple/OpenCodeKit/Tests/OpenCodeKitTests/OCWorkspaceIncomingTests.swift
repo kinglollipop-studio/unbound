@@ -774,6 +774,176 @@ struct OCWorkspaceIncomingTests {
     }
     #endif
 
+    #if os(macOS)
+    @Test(arguments: [false, true])
+    func sharedChatSelectionKeepsThePaneAndFollowsTheNewChat(opensDrawing: Bool) async throws {
+        let (workspace, original, profile) = try await readyWorkspace(.init())
+        let app = OpenCodeApplication()
+        app.workspace = workspace
+        let wide = UUID(), compact = UUID()
+        app.updateWindowRoom(.init(hasPaneRoom: true), for: compact)
+
+        func mount(_ id: UUID, width: CGFloat) -> NSWindow {
+            let bounds = CGRect(x: -6_000, y: 0, width: width, height: 620)
+            let window = NSWindow(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(rootView: OCWorkbench(app: app, workspace: workspace, sceneID: id)
+                .environment(workspace)
+                .environment(workspace.catalogs)
+                .environment(\.ocDecisionApp, app)
+                .environment(\.scenePhase, .active))
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            window.orderFrontRegardless()
+            return window
+        }
+        let wideWindow = mount(wide, width: 1_160)
+        let compactWindow = mount(compact, width: 700)
+        defer {
+            for window in [wideWindow, compactWindow] {
+                window.contentView = nil
+                window.close()
+            }
+            workspace.deactivate()
+            workspace.api.transport.retire()
+            cleanUp(profile)
+        }
+        try await eventually("both workbenches have reported room") {
+            app.windowRoom(in: wide)?.hasPaneRoom == true && app.windowRoom(in: compact)?.hasPaneRoom == false
+        }
+        let wideRoom = app.windowRoom(in: wide)
+        let compactRoom = app.windowRoom(in: compact)
+        app.present(.connections, in: original, room: wideRoom)
+        app.present(.connections, in: original, room: compactRoom)
+        try #require(app.paneThread(in: wideRoom) === original)
+        try #require(app.paneThread(in: compactRoom) === original)
+
+        let drawing = OCOpened.drawing(.init(source: "<svg viewBox='0 0 40 40'></svg>", runs: false))
+        if opensDrawing {
+            app.open(drawing, room: compactRoom)
+            #expect(app.windowPresentation(in: compactRoom)?.artifact?.item == drawing)
+            #expect(app.shownPane(in: compactRoom) == nil)
+            #expect(app.windowPresentation(in: wideRoom)?.pane == .connections && app.paneThread(in: wideRoom) === original)
+        }
+
+        let next = try OCSession(raw: ["id": "ses_next", "title": "Next", "location": ["directory": "/fixture/next"]])
+        workspace.select(next)
+        #expect(app.paneThread(in: wideRoom)?.id == original.id)
+        if !opensDrawing { #expect(app.paneThread(in: compactRoom)?.id == original.id) }
+        workspace.select(original.session)
+
+        app.chooseSession(next, in: workspace, openingSettings: false, keepsTasksOpen: false, split: true, room: wideRoom)
+
+        try await eventually("the open pane follows the new chat without closing") {
+            app.windowPresentation(in: wideRoom)?.pane == .connections && app.paneThread(in: wideRoom)?.id == next.id
+        }
+        if opensDrawing {
+            #expect(app.windowPresentation(in: compactRoom)?.artifact?.item == drawing && app.shownPane(in: compactRoom) == nil)
+        } else {
+            #expect(app.windowPresentation(in: compactRoom)?.pane == .connections && app.paneThread(in: compactRoom)?.id == original.id)
+        }
+        #expect(app.windowPresentation(in: wideRoom)?.artifact == nil)
+    }
+
+    @Test func closingTheSecondWindowDoesNotInterruptTheFirstWindowsStream() async throws {
+        let (workspace, thread, profile) = try await readyWorkspace(.init(
+            active: ["ses_1": ["status": "running"]],
+            recent: [assistant("msg_2", ""), user("msg_1", "Start")], keepEventStreamOpen: true))
+        let selection = OCServerSelection(loadToken: { _ in nil }, transport: nil, defaults: nil)
+        let app = OpenCodeApplication(server: selection)
+        selection.resume(workspace.api, snapshot: nil)
+        selection.learn.finish()
+        app.workspace = workspace
+
+        var mounted = Set<Int>()
+        var unmounted = Set<Int>()
+        func mount(_ id: Int) -> NSWindow {
+            let bounds = CGRect(x: -6_000, y: 0, width: 820, height: 560)
+            let window = NSWindow(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let host = NSHostingView(rootView: UnboundRoot(app: app).environment(\.scenePhase, .active)
+                .onAppear { _ = mounted.insert(id) }
+                .onDisappear { _ = unmounted.insert(id) })
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            window.orderFrontRegardless()
+            return window
+        }
+        let first = mount(1)
+        defer {
+            first.contentView = nil
+            first.close()
+            workspace.deactivate()
+            workspace.api.transport.retire()
+            cleanUp(profile)
+        }
+        try await eventually("first window starts the event stream", within: .seconds(8)) {
+            FixtureProtocol.eventStream.withLock { $0 != nil }
+        }
+        let firstStream = try #require(FixtureProtocol.eventStream.withLock { $0 })
+        let second = mount(2)
+        defer { second.contentView = nil; second.close() }
+        try await eventually { mounted.contains(2) }
+        second.contentView = nil
+        second.close()
+        try await eventually { unmounted.contains(2) }
+
+        let start: OCValue = ["sessionID": "ses_1", "assistantMessageID": "msg_2", "ordinal": 0]
+        var delta = start
+        delta["delta"] = "Still live"
+        let frames: [OCValue] = [
+            ["type": "session.text.started", "data": start],
+            ["type": "session.text.delta", "data": delta],
+        ]
+        for frame in frames { firstStream.send("data: " + (try frame.json()) + "\n\n") }
+        try await eventually("the original stream still delivers text", within: .seconds(8)) {
+            thread.transcriptRows.last?.parts.first?.text == "Still live"
+        }
+        #expect(FixtureProtocol.state.withLock { $0.streamReads } == 1)
+    }
+
+    @Test func leavingTheSetupTutorialForTheBackgroundSuspendsAndWakesTheWorkspace() async throws {
+        let (workspace, _, profile) = try await readyWorkspace(.init(keepEventStreamOpen: true))
+        let selection = OCServerSelection(loadToken: { _ in nil }, transport: nil, defaults: nil)
+        let app = OpenCodeApplication(server: selection)
+        selection.resume(workspace.api, snapshot: nil)
+        selection.learn.update { $0.setupPage = "provider" }
+        app.workspace = workspace
+        try #require(app.learnSetupScreen == .tutorial)
+
+        func content(_ phase: ScenePhase) -> some View {
+            UnboundRoot(app: app).environment(\.scenePhase, phase)
+        }
+        let host = NSHostingView(rootView: content(.active))
+        let bounds = CGRect(x: -6_000, y: 0, width: 820, height: 560)
+        let window = NSWindow(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        window.orderFrontRegardless()
+        defer {
+            window.contentView = nil
+            window.close()
+            workspace.deactivate()
+            workspace.api.transport.retire()
+            cleanUp(profile)
+        }
+        try await eventually("tutorial has a live connection", within: .seconds(8)) {
+            FixtureProtocol.eventStream.withLock { $0 != nil }
+        }
+        let initialEpoch = workspace.connectionEpoch
+
+        host.rootView = content(.background)
+        try await eventually("tutorial suspends the workspace", within: .seconds(8)) {
+            workspace.sceneInBackground && workspace.connectionEpoch > initialEpoch
+        }
+        host.rootView = content(.active)
+        try await eventually("tutorial reconnects the workspace", within: .seconds(8)) {
+            !workspace.sceneInBackground && FixtureProtocol.state.withLock { $0.streamReads } == 2
+        }
+    }
+    #endif
+
     @Test func closingOneWindowLeavesAnotherWindowKeepingTheWorkspaceLive() throws {
         FixtureProtocol.state.withLock { $0 = .init() }
         let profile = "fixture-" + UUID().uuidString
@@ -2015,19 +2185,19 @@ struct OCWorkspaceIncomingTests {
         app.dismissPanel()
         app.panelClosed(in: workspace.api.scopeID)
         #expect(app.incomingLink == nil)
-        #expect(app.learnSetupScreen == .app && !app.coversChat)
+        #expect(app.learnSetupScreen == .app && !app.coversChat(in: nil))
 
         // The empty server's first finished read decides the tutorial once.
         await workspace.synchronize()
         #expect(workspace.hasDirectorySnapshot && workspace.isOnline && !workspace.hasChats)
         #expect(app.learnSetupScreen == .tutorial)
-        #expect(app.coversChat)
+        #expect(app.coversChat(in: nil))
 
         // A dropped connection resets transient read state, but not the choice.
         workspace.markDisconnected(reason: "fixture dropped")
         #expect(!workspace.hasDirectorySnapshot && !workspace.isOnline)
         #expect(app.learnSetupScreen == .tutorial)
-        #expect(app.coversChat)
+        #expect(app.coversChat(in: nil))
 
         await workspace.synchronize()
         #expect(workspace.hasDirectorySnapshot && workspace.isOnline)
@@ -2047,13 +2217,13 @@ struct OCWorkspaceIncomingTests {
         await workspace.synchronize()
         #expect(workspace.hasDirectorySnapshot && workspace.thread != nil && workspace.hasChats)
         #expect(app.learnSetupScreen == .finishOutsideTutorial)
-        #expect(!app.coversChat)
+        #expect(!app.coversChat(in: nil))
 
         // The decision found chats and stays held across a dropped connection.
         workspace.markDisconnected(reason: "fixture dropped")
         #expect(!workspace.hasDirectorySnapshot)
         #expect(app.learnSetupScreen == .finishOutsideTutorial)
-        #expect(!app.coversChat)
+        #expect(!app.coversChat(in: nil))
 
         await workspace.synchronize()
         #expect(app.learnSetupScreen == .finishOutsideTutorial)
@@ -2062,7 +2232,7 @@ struct OCWorkspaceIncomingTests {
         #expect(app.learnSetupScreen == .app)
         workspace.markDisconnected(reason: "fixture dropped")
         #expect(app.learnSetupScreen == .app)
-        #expect(!app.coversChat)
+        #expect(!app.coversChat(in: nil))
     }
 
     @Test func launchShowsTheSavedConversationBeforeOpenCodeAnswers() async throws {
@@ -2109,22 +2279,23 @@ struct OCWorkspaceIncomingTests {
         let file = try #require(OCArtifactItem(link: "Artifacts/Plan.md", directory: "/fixture/home/Projects/alpha", title: "Alpha"))
         let item = presentedInAnotherChat ? file.shown(in: "ses_other") : file
         app.open(.artifact(item))
-        app.artifactExpanded = true
-        let reading = try #require(app.artifactReading)
+        let presentation = try #require(app.windowPresentation(in: nil))
+        presentation.artifact?.expanded = true
+        let reading = try #require(presentation.artifact?.reading)
         reading.select("Artifacts/Versions/Plan - 123456789a/Revision 1.md")
         reading.source = true
         reading.place.sourceScroll = 740
 
         workspace.suspend()
         await workspace.synchronize()
-        #expect(app.artifact == .artifact(item) && app.artifactExpanded)
+        #expect(presentation.artifact?.item == .artifact(item) && presentation.artifact?.expanded == true)
         workspace.suspend()
         FixtureProtocol.state.withLock { $0.offline = true }
         await workspace.synchronize()
-        #expect(!workspace.isOnline && app.artifact == .artifact(item))
+        #expect(!workspace.isOnline && presentation.artifact?.item == .artifact(item))
         FixtureProtocol.state.withLock { $0.offline = false }
         await workspace.synchronize()
-        #expect(workspace.isOnline && app.artifact == .artifact(item))
+        #expect(workspace.isOnline && presentation.artifact?.item == .artifact(item))
 
         // End the original workspace. Only the snapshot is available to the next process.
         app.stop()
@@ -2135,17 +2306,18 @@ struct OCWorkspaceIncomingTests {
         next.synchronizeWorkspace(api: newAPI, profile: profile, restoredScope: newAPI.scopeID, snapshot: saved)
         let reconnected = try #require(next.workspace)
         defer { reconnected.deactivate() }
-        #expect(reconnected.thread != nil && next.artifact == nil, "The saved chat must be available before the server answers.")
+        let reconnectedPresentation = next.windowPresentation(in: nil)
+        #expect(reconnected.thread != nil && reconnectedPresentation?.artifact == nil, "The saved chat must be available before the server answers.")
         #expect(reconnected.thread?.loaded == false)
 
         await reconnected.synchronize()
         await next.restoreArtifact(in: reconnected)
-        #expect(next.artifact == .artifact(item) && next.artifactExpanded && next.tab == tab)
-        if presentedInAnotherChat, case .artifact(let restored)? = next.artifact {
+        #expect(reconnectedPresentation?.artifact?.item == .artifact(item) && reconnectedPresentation?.artifact?.expanded == true && next.tab == tab)
+        if presentedInAnotherChat, case .artifact(let restored)? = reconnectedPresentation?.artifact?.item {
             #expect(try await reconnected.chat(of: restored, presentedIn: restored.presentingChat) == "ses_other")
         }
-        #expect(next.artifactReading?.saved == .init(path: "Artifacts/Versions/Plan - 123456789a/Revision 1.md",
-                                                     source: true, sourceScroll: 740))
+        #expect(reconnectedPresentation?.artifact?.reading?.saved == .init(path: "Artifacts/Versions/Plan - 123456789a/Revision 1.md",
+                                                                           source: true, sourceScroll: 740))
         next.closeArtifact()
         #expect(next.tab == tab)
         #expect(await OCLaunchSnapshot.load(profile: profile)?.artifact == nil)
@@ -2175,9 +2347,33 @@ struct OCWorkspaceIncomingTests {
         if scenario == "new destination" { app.cancelArtifactReturn() }
         await workspace.synchronize()
         await app.restoreArtifact(in: workspace)
-        #expect(app.artifact == nil && !app.artifactExpanded && app.tab == .chat)
+        #expect(app.windowPresentation(in: nil)?.artifact == nil && app.tab == .chat)
         #expect(workspace.activeID == "ses_1")
         #expect(workspace.artifactCheckpoint == nil)
+    }
+
+    @Test func aWaitingVoiceTapDoesNotOpenOrDiscardTheSavedArtifact() async throws {
+        let (fixture, thread, profile) = try await readyWorkspace()
+        defer { fixture.deactivate(); cleanUp(profile) }
+        let item = try #require(OCArtifactItem(link: "Artifacts/Plan.md", directory: "/fixture/home/Projects/alpha", title: "Alpha"))
+        var snapshot = OCLaunchSnapshot(home: fixture.home, sessions: fixture.sessions, conversationID: thread.id,
+                                        messages: thread.rows, children: [])
+        snapshot.artifact = OCArtifactReturn(item: .init(item), originID: thread.id, tab: "chat", task: nil, taskPage: nil)
+        let launch = OCVoiceShortcutLaunch()
+        let app = OpenCodeApplication(server: OCServerSelection(), voiceShortcutLaunch: launch)
+        app.synchronizeWorkspace(api: fixture.api, profile: profile, restoredScope: fixture.api.scopeID, snapshot: snapshot)
+        let workspace = try #require(app.workspace)
+        defer { workspace.deactivate() }
+        await workspace.synchronize()
+
+        launch.submit(profile: profile)
+        await app.restoreArtifact(in: workspace)
+        #expect(app.windowPresentation(in: nil)?.artifact == nil)
+        #expect(workspace.artifactCheckpoint == snapshot.artifact)
+
+        launch.cancel()
+        await app.restoreArtifact(in: workspace)
+        #expect(app.windowPresentation(in: nil)?.artifact?.item == .artifact(item))
     }
 
     @Test func artifactReturnKeepsTheBoardBehindATaskFromAnotherChannel() async throws {
@@ -2205,7 +2401,7 @@ struct OCWorkspaceIncomingTests {
         #expect(workspace.activeID == other.id)
         await workspace.synchronize()
         await next.restoreArtifact(in: workspace)
-        #expect(next.artifact == .artifact(item) && next.tab == .tasks && next.taskPage == other.id)
+        #expect(next.windowPresentation(in: nil)?.artifact?.item == .artifact(item) && next.tab == .tasks && next.taskPage == other.id)
         next.closeArtifact()
         #expect(workspace.taskVisit?.item.id == other.id && workspace.taskVisit?.fromBoard == true)
         #expect(workspace.boardThread?.id == thread.id)
@@ -2303,6 +2499,49 @@ struct OCWorkspaceIncomingTests {
         #expect(thread.rows.map(\.id) == savedIDs + (100..<160).map { "msg_\($0)" })
         #expect(thread.historyGaps.map(\.before) == ["msg_100"] && thread.older == "earlier")
         #expect(FixtureProtocol.state.withLock { $0.olderReads } == 0)
+    }
+
+    @Test func offlineLaunchKeepsTheSavedChatWhenTheNewSelectionWasNotSaved() async throws {
+        let (first, _, profile) = try await readyWorkspace()
+        defer { cleanUp(profile) }
+        first.saveSnapshot(waiting: true)
+        let newlyOpened = try OCSession(raw: ["id": "ses_new", "title": "New chat"])
+        first.select(newlyOpened)
+        #expect(first.lastSelectedRootID == newlyOpened.id)
+        first.deactivate()
+
+        let saved = try #require(await OCLaunchSnapshot.load(profile: profile))
+        FixtureProtocol.state.withLock { $0 = .init(offline: true) }
+        let workspace = try makeWorkspace(profile: profile, snapshot: saved)
+        defer { workspace.deactivate() }
+        await workspace.synchronize()
+
+        #expect(!workspace.isOnline)
+        #expect(workspace.sessions.map(\.id).contains("ses_1"))
+        #expect(workspace.activeID == "ses_1")
+        #expect(workspace.thread?.rows.last?.id == "msg_2")
+    }
+
+    @Test(arguments: [false, true])
+    func theLiveDirectoryFindsTheLastSelectionUnlessTheOwnerChoosesTheFallback(choosesFallback: Bool) async throws {
+        let (first, _, profile) = try await readyWorkspace()
+        defer { cleanUp(profile) }
+        first.saveSnapshot(waiting: true)
+        let newer = try OCSession(raw: ["id": "ses_new", "title": "New chat"])
+        first.select(newer)
+        first.deactivate()
+
+        let saved = try #require(await OCLaunchSnapshot.load(profile: profile))
+        let workspace = try makeWorkspace(profile: profile, snapshot: saved)
+        defer { workspace.deactivate() }
+        let fallback = try #require(workspace.sessions.first { $0.id == "ses_1" })
+        #expect(workspace.activeID == fallback.id)
+        #expect(workspace.lastSelectedRootID == newer.id)
+        if choosesFallback { workspace.select(fallback) }
+
+        FixtureProtocol.state.withLock { $0 = .init(additionalRoots: [newer.raw]) }
+        await workspace.synchronize()
+        #expect(workspace.activeID == (choosesFallback ? fallback.id : newer.id))
     }
 
     @Test func launchLeavesASavedConversationThatNoLongerExists() async throws {

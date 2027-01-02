@@ -52,6 +52,7 @@ struct OCVisitorFeedback: ViewModifier {
     @State private var publicSupportsState = false
     @State private var activeReleases: (read: ReleaseRead, values: [Publication: OCVisitorCommentsAPI.ActiveRelease])?
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.ocWindowRoom) private var room
 
     private struct Visit: Equatable {
         let server: UUID
@@ -63,9 +64,22 @@ struct OCVisitorFeedback: ViewModifier {
         let ready: Bool
     }
 
+    private struct SelectionPruneRead: Equatable {
+        let rows: [OCVisitorReview.SelectionRow]
+        let showsDone: Bool
+        let loading: Bool
+        let hasMore: Bool
+        let failed: Bool
+        let available: Bool
+        let ready: Bool
+    }
+
     private struct Read: Equatable {
         let visit: Visit
         let retry: Int
+        let online: Bool
+        let connection: UInt64
+        let greeting: UInt64
     }
 
     private struct ReleaseRead: Equatable {
@@ -96,7 +110,9 @@ struct OCVisitorFeedback: ViewModifier {
 
     private var seenKey: String { "unbound.visitor-comments.seen.\(workspace.profile).\(item.pinID)" }
 
-    private var dictationKey: OCVisitorReview.DictationKey { .init(profile: workspace.profile, artifact: item.pinID) }
+    private var dictationKey: OCVisitorReview.DictationKey {
+        .init(profile: workspace.profile, artifact: item.pinID, sceneID: room?.sceneID)
+    }
 
     private var releaseRead: ReleaseRead {
         .init(scope: workspace.isOnline ? currentClient?.scope : nil,
@@ -111,6 +127,9 @@ struct OCVisitorFeedback: ViewModifier {
     func body(content: Content) -> some View {
         let rows = displayedRows
         let pins = pagePins(rows)
+        let prune = SelectionPruneRead(rows: rows.map { .init(id: $0.id, done: $0.done) },
+                                       showsDone: review.showsDone, loading: loading, hasMore: hasMore,
+                                       failed: failed, available: available, ready: currentClient != nil)
         content
             .environment(workspace.visitorChanges)
             .environment(\.ocArtifactCommentCovered, showing)
@@ -138,22 +157,26 @@ struct OCVisitorFeedback: ViewModifier {
             .onChange(of: review.seen) { _, seen in
                 UserDefaults.standard.set(Array(seen.sorted().suffix(2_048)), forKey: seenKey)
             }
-            .onChange(of: rows.map(\.id)) { _, _ in pruneSelection() }
-            .onChange(of: rows.filter(\.done).map(\.id)) { _, _ in pruneSelection() }
-            .onAppear { session.attach(instanceID) }
-            .task(id: Read(visit: visit, retry: retry)) { session.attach(instanceID); await follow(visit) }
+            .onChange(of: prune, initial: true) { _, read in
+                review.pruneSelection(read.rows, loading: read.loading, hasMore: read.hasMore,
+                                      failed: read.failed, available: read.available, ready: read.ready)
+            }
+            .onAppear { session.attach(instanceID, key: dictationKey) }
+            .task(id: Read(visit: visit, retry: retry, online: workspace.isOnline, connection: workspace.connectionEpoch,
+                           greeting: workspace.visitorChanges.connectionRevision)) {
+                session.attach(instanceID, key: dictationKey)
+                await follow(visit)
+            }
             .task(id: releaseRead) { await readReleases(releaseRead) }
             .task(id: FocusRead(id: focus.wrappedValue?.id, ready: currentClient != nil)) { show(focus.wrappedValue) }
             .onChange(of: visit) { _, next in
                 if watching != next { handoff.end(); close() }
             }
             .onDisappear {
-                let wasOwner = session.isOwner(instanceID)
                 session.detach(instanceID, key: dictationKey)
-                if wasOwner {
-                    handoff.end()
-                    attempt?.end()
-                }
+                handoff.end()
+                attempt?.end()
+                selectingAll?.end()
                 watching = nil
             }
     }
@@ -247,12 +270,6 @@ struct OCVisitorFeedback: ViewModifier {
         review.showList()
     }
 
-    private func pruneSelection() {
-        guard !failed, !loading, !hasMore else { return }
-        let eligible = displayedRows.lazy.filter { $0.done == review.showsDone }.map(\.id)
-        review.retainSelection(Set(eligible))
-    }
-
     private func follow(_ next: Visit) async {
         let visitTag = "\(next.server.uuidString)|\(workspace.profile)|\(item.pinID)"
         if watching != next {
@@ -262,6 +279,8 @@ struct OCVisitorFeedback: ViewModifier {
                 if session.loadedVisit != nil { close() }
                 let seen = Set(UserDefaults.standard.stringArray(forKey: seenKey) ?? [])
                 review = OCUnsent.value(dictationKey, as: OCVisitorReview.self) ?? OCVisitorReview(seen: seen)
+                // A saved note can be offered again, but the old reader's detail is closed.
+                review.showList()
                 session.loadedVisit = visitTag
                 problem = nil
                 moving = nil
@@ -278,13 +297,15 @@ struct OCVisitorFeedback: ViewModifier {
             publicSupportsState = false
         }
         let result = source, publicInbox = inbox, invitedInbox = namedInbox
-        if let knownScope, case .published(let id) = item.source, id == knownScope.artifactID,
-           !knownScope.directory.isEmpty {
-            result.seed(OCVisitorCommentsAPI(api: workspace.api,
-                scope: OCVisitorScope(artifactID: knownScope.artifactID, directory: knownScope.directory)))
-        } else {
-            await result.load {
-                try await OCVisitorCommentsAPI.forArtifact(item, library: OCArtifactLibrary(api: workspace.api))
+        if result.client == nil {
+            if let knownScope, case .published(let id) = item.source, id == knownScope.artifactID,
+               !knownScope.directory.isEmpty {
+                result.seed(OCVisitorCommentsAPI(api: workspace.api,
+                    scope: OCVisitorScope(artifactID: knownScope.artifactID, directory: knownScope.directory)))
+            } else {
+                await result.load {
+                    try await OCVisitorCommentsAPI.forArtifact(item, library: OCArtifactLibrary(api: workspace.api))
+                }
             }
         }
         guard let client = result.client, !Task.isCancelled else { return }
@@ -376,10 +397,26 @@ struct OCVisitorFeedback: ViewModifier {
         activeReleases.flatMap { $0.read == releaseRead ? $0.values : nil } ?? [:]
     }
 
+    private struct CommentKey: Hashable {
+        let id: String
+        let publicationID: String
+        let release: String?
+
+        init(_ comment: OCVisitorComment) {
+            id = comment.id
+            publicationID = comment.publicationID
+            release = comment.release
+        }
+    }
+
     private var displayedRows: [OCVisitorReviewRow] {
         guard let client = currentClient else { return [] }
         let current = releases
         let resolvedPublications = activeReleases?.read == releaseRead
+        let publicClient = client.scoped(to: .publicLinks)
+        let namedClient = client.scoped(to: .namedLinks)
+        let publicLoaded = Set(inbox.comments.map(CommentKey.init))
+        let namedLoaded = Set(namedInbox.comments.map(CommentKey.init))
         let combined = inbox.listed.map { (key($0, in: .publicLinks), OCVisitorScope.Namespace.publicLinks, $0, $0.date) }
             + namedInbox.listed.map { (key($0, in: .namedLinks), OCVisitorScope.Namespace.namedLinks, $0, $0.date) }
         let ordered = combined.sorted {
@@ -390,7 +427,9 @@ struct OCVisitorFeedback: ViewModifier {
         return ordered.enumerated().map { index, record in
             let (key, namespace, comment, _) = record
             let list = namespace == .namedLinks ? namedInbox : inbox
-            let unavailable = list.isUnavailable(client.scoped(to: namespace).scope.identity(for: comment))
+            let scoped = namespace == .namedLinks ? namedClient : publicClient
+            let loaded = namespace == .namedLinks ? namedLoaded : publicLoaded
+            let unavailable = list.isUnavailable(scoped.scope.identity(for: comment))
             let status = pinState.locations[key]
             let release = current[.init(namespace: namespace, id: comment.publicationID)]
             let earlier = comment.isFromEarlierRelease(than: release?.release)
@@ -404,9 +443,7 @@ struct OCVisitorFeedback: ViewModifier {
                          earlier: earlier,
                          // An alert's comment from a later page can't change status until that page loads.
                          canSetState: !unavailable && comment.releaseID != nil && (namespace == .namedLinks || publicSupportsState)
-                             && list.comments.contains {
-                                 $0.id == comment.id && $0.publicationID == comment.publicationID && $0.release == comment.release
-                             }, unavailable: unavailable,
+                             && loaded.contains(CommentKey(comment)), unavailable: unavailable,
                          pinMissing: canLocate && (cannotLocate || status == false),
                          pinLocated: canLocate && !cannotLocate && release != nil && status == true)
         }
@@ -455,13 +492,38 @@ struct OCVisitorFeedback: ViewModifier {
     }
 
     private func send(_ rows: [OCVisitorReviewRow], _ group: Bool) {
-        guard attempt == nil, moving == nil, selectingAll == nil, !rows.isEmpty, !rows.contains(where: \.unavailable),
-              let client = currentClient else { return }
-        let ids = Set(rows.map(\.id))
+        guard attempt == nil, moving == nil, selectingAll == nil else { return }
+        guard !rows.isEmpty else {
+            problem = String(localized: "No selected visitor comments are ready to send.")
+            return
+        }
+        guard let client = currentClient else {
+            problem = String(localized: "Visitor comments are still loading. Try again in a moment.")
+            return
+        }
+        guard !rows.contains(where: \.unavailable) else {
+            problem = String(localized: "Refresh the selected comments before sending.")
+            return
+        }
+        let ids = rows.map(\.id)
         if group {
-            guard ids == review.selected, !ids.contains(where: review.blocksGroupSend) else { return }
+            let ready = Set(displayedRows.lazy.filter { row in
+                row.done == review.showsDone && !row.unavailable && review.selected.contains(row.id)
+            }.map(\.id))
+            // Do not silently turn a stale tap into a smaller batch after a refresh.
+            guard Set(ids).isSubset(of: ready) else {
+                problem = String(localized: "The selection changed. Review the selected comments and try again.")
+                return
+            }
+            guard !ids.contains(where: review.blocksGroupSend) else {
+                problem = String(localized: "Finish the note for each selected comment before sending.")
+                return
+            }
         } else {
-            guard rows.count == 1, rows.first?.id == review.detail else { return }
+            guard rows.count == 1, rows.first?.id == review.detail else {
+                problem = String(localized: "Open the comment again before sending.")
+                return
+            }
         }
         let sheetVisit = OCVisitorVisit()
         let artifactVisit = handoff
@@ -480,7 +542,8 @@ struct OCVisitorFeedback: ViewModifier {
                 }
                 try artifactVisit.check()
                 try sheetVisit.check()
-                review.sent(rows.map(\.id), isSelection: group)
+                review.sent(ids, isSelection: group)
+                if group { review.retainSelection([]) }
                 review.releaseDictation(dictationKey)
                 close()
                 workspace.select(chat)
@@ -532,23 +595,24 @@ struct OCVisitorReaderDock<Dock: View>: ViewModifier {
             OCVisitorReaderStack(dockLimit: limit) {
                 content.frame(maxWidth: .infinity, maxHeight: .infinity)
                 VStack(spacing: 0) {
-                    if floats {
-                        dock()
-                            .environment(\.ocVisitorComposeRoom,
-                                         CGSize(width: max(0, min(560, reader.size.width - 20)), height: reader.size.height))
-                            .frame(maxWidth: 560)
-                            .padding(.horizontal, 10)
-                            .padding(.top, 3)
-                            .padding(.bottom, composing ? 6 : Self.bottomPadding)
-                            .frame(maxWidth: .infinity)
-                            .background((paper().map { Color(duetHex: $0) } ?? palette.background)
-                                .ignoresSafeArea(.container, edges: .bottom))
-                    } else if isOpen {
-                        dock().environment(\.ocVisitorComposeRoom, reader.size)
-                    } else {
-                        // The closed strip must never take the open card's height.
-                        dock().fixedSize(horizontal: false, vertical: true)
-                    }
+                    let size = floats
+                        ? CGSize(width: max(0, min(560, reader.size.width - 20)), height: reader.size.height)
+                        : reader.size
+                    // Changing posture changes the layout, not the editor mounted in it.
+                    dock()
+                        .environment(\.ocVisitorComposeRoom, isOpen ? size : nil)
+                        .fixedSize(horizontal: false, vertical: !isOpen)
+                        .frame(maxWidth: floats ? 560 : .infinity)
+                        .padding(.horizontal, floats ? 10 : 0)
+                        .padding(.top, floats ? 3 : 0)
+                        .padding(.bottom, floats ? (composing ? 6 : Self.bottomPadding) : 0)
+                        .frame(maxWidth: .infinity)
+                        .background {
+                            if floats {
+                                (paper().map { Color(duetHex: $0) } ?? palette.background)
+                                    .ignoresSafeArea(.container, edges: .bottom)
+                            }
+                        }
                 }
             }
         }

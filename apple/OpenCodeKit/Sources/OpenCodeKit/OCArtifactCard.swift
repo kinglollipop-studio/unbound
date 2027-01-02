@@ -236,6 +236,7 @@ struct OCArtifactGlance {
 struct OCArtifactCard: View {
     let artifact: OCTranscriptArtifact
     let workspace: OCWorkspace
+    let delivery: OCArtifactItem.Delivery
     let isVisible: Bool
     let open: (OCArtifactItem) -> Void
     @Environment(\.duetPalette) private var palette
@@ -284,6 +285,9 @@ struct OCArtifactCard: View {
     }
 
     private var title: String { glance?.item.title ?? artifact.title ?? "Artifact" }
+    private var cardItem: OCArtifactItem {
+        glance?.item ?? .init(publication: artifact.publication, linkTitle: title)
+    }
     private var shownReview: OCMockupReview.Version? {
         guard !gone, review?.updated == reviewLocation?.updated else { return nil }
         return review
@@ -328,7 +332,7 @@ struct OCArtifactCard: View {
             if pictureFailed { retriedPicture = pictureFailure?.name }
             attempt += 1
         } else {
-            open(glance?.item ?? .init(publication: artifact.publication, linkTitle: title))
+            open(cardItem)
         }
     }
 
@@ -342,7 +346,8 @@ struct OCArtifactCard: View {
                         .background(palette.subtle)
                         .clipped()
                         // Behind another page the card stays, and that page can have a picture of the same artifact.
-                        .ocZoomSource(isVisible ? glance.map { OCOpened.artifact($0.item).id } ?? artifact.id : "hidden." + artifact.id)
+                        .ocArtifactGrowSource(cardItem.delivered(in: delivery.session, by: delivery.message).growSourceID,
+                                              visible: isVisible)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                     Rectangle().fill(palette.border).frame(height: 1)
@@ -660,6 +665,7 @@ private struct OCArtifactTableGlance: View {
 struct OCArtifactPane {
     /// Only where there is room beside it. Without that, the artifact always has the whole window.
     var expanded: Binding<Bool>?
+    var showEmbeddedConversation: (() -> Void)? = nil
     let close: () -> Void
 
     /// Escape leaves the current presentation, not necessarily the artifact.
@@ -671,43 +677,49 @@ struct OCArtifactPane {
 
 /// Whatever is open on the right.
 struct OCOpenedItem: View {
+    @Environment(\.ocWindowRoom) private var room
     let app: OpenCodeApplication
     let workspace: OCWorkspace
-    let item: OCOpened
+    let opening: OCArtifactWindowPresentation
     let beside: Bool
 
     var body: some View {
-        let pane = OCArtifactPane(expanded: beside ? Bindable(app).artifactExpanded : nil) { [id = item.id, opening = app.artifactOpening] in
-            // A delete can finish after another one was opened, and that one stays.
-            if app.workspace === workspace, app.artifact?.id == id, app.artifactOpening == opening { app.closeArtifact() }
+        let pane = OCArtifactPane(expanded: beside ? Bindable(opening).expanded : nil) {
+            // A delete can finish after another one was opened in this window.
+            if app.workspace === workspace, app.windowPresentation(in: room)?.artifact === opening {
+                app.closeArtifact(in: room)
+            }
         }
         Group {
-            switch item {
+            switch opening.item {
             case .artifact(let item):
-                OCOpenedArtifact(app: app, workspace: workspace, item: item, pane: pane)
-                    .id(app.artifactOpening)
-                    .ocOnEscape { app.leaveArtifact() }
+                OCOpenedArtifact(app: app, workspace: workspace, opening: opening, item: item, pane: pane)
+                    .ocOnEscape { app.leaveArtifact(in: room) }
             case .pictures(let items, let start):
                 NavigationStack { OCOpenedPictures(api: workspace.api, items: items, start: start, pane: pane) }
             case .drawing(let drawing):
                 NavigationStack { OCOpenedDrawing(drawing: drawing, pane: pane) }
-                    .ocOnEscape { app.leaveArtifact() }
+                    .ocOnEscape { app.leaveArtifact(in: room) }
             }
         }
-        .environment(\.ocArtifactReading, app.artifactReading)
+        .environment(\.ocArtifactReading, opening.reading)
+        .environment(\.ocArtifactBack, opening.back)
     }
 }
 
 struct OCOpenedArtifact: View {
+    @Environment(\.ocWindowRoom) private var sceneRoom
     let app: OpenCodeApplication
     let workspace: OCWorkspace
+    let opening: OCArtifactWindowPresentation
     let item: OCArtifactItem
     let pane: OCArtifactPane
     @State private var pinned: Bool
     @State private var publication: OCArtifactItem?
 
-    init(app: OpenCodeApplication, workspace: OCWorkspace, item: OCArtifactItem, pane: OCArtifactPane) {
-        (self.app, self.workspace, self.item, self.pane) = (app, workspace, item, pane)
+    init(app: OpenCodeApplication, workspace: OCWorkspace, opening: OCArtifactWindowPresentation,
+         item: OCArtifactItem, pane: OCArtifactPane) {
+        (self.app, self.workspace, self.opening, self.item, self.pane) = (app, workspace, opening, item, pane)
         _pinned = State(initialValue: OCArtifactPins.contains(item, profile: workspace.profile))
     }
 
@@ -729,8 +741,8 @@ struct OCOpenedArtifact: View {
                              pane: pane)
                 .id(item.reviewFromQuestion)
                 .modifier(OCVisitorFeedback(workspace: workspace, item: current, showChat: showChat,
-                                            focus: Bindable(app).visitorFocus, knownScope: app.visitorScope, folded: folded,
-                                            sharedSession: app.visitorReviewSession(for: workspace, item: current)))
+                                            focus: Bindable(opening).visitorFocus, knownScope: opening.visitorScope, folded: folded,
+                                            sharedSession: opening.visitorReview))
                 #if os(iOS)
                 .modifier(OCArtifactKeyboardSpace())
                 #endif
@@ -739,15 +751,15 @@ struct OCOpenedArtifact: View {
 
     private var folded: Bool {
         #if os(iOS)
-        UIDevice.current.userInterfaceIdiom == .phone && pane.expanded == nil
+        pane.expanded == nil
         #else
         false
         #endif
     }
 
     private func showChat() {
-        app.uncoverChat()
-        app.tab = .chat
+        if let show = pane.showEmbeddedConversation { show() }
+        else { app.showConversation(for: opening, in: sceneRoom) }
         // A modal covers chat even when the window would have room for a side pane.
         if pane.expanded == nil { pane.close() }
     }

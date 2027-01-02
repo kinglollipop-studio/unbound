@@ -96,6 +96,7 @@ targets:
         product: OpenCodeKit
       - package: LiveKitWebRTC
         product: LiveKitWebRTC
+      - sdk: AVKit.framework
       - target: UnboundNotifications
         platformFilter: iOS
       - target: UnboundShare
@@ -279,6 +280,19 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(UNBOUND_APP_BUNDLE_ID).uitests
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGNING_ALLOWED: NO
+  UnboundMacUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    deploymentTarget: "27.0"
+    sources:
+      - path: MacUITests
+    dependencies:
+      - target: Unbound
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        PRODUCT_BUNDLE_IDENTIFIER: $(UNBOUND_APP_BUNDLE_ID).macuitests
+        GENERATE_INFOPLIST_FILE: YES
 schemes:
   Unbound:
     build:
@@ -288,3 +302,11 @@ schemes:
     test:
       targets:
         - UnboundUITests
+  UnboundMac:
+    build:
+      targets:
+        Unbound: all
+        UnboundMacUITests: [test]
+    test:
+      targets:
+        - UnboundMacUITests

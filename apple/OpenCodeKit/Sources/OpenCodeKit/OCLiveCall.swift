@@ -523,6 +523,9 @@ final class OCLiveCall {
             switch http.providerRequest?.status {
             case 401, 403: return "Check your OpenAI connection in OpenCode."
             case 429: return "GPT Live reached its usage limit."
+            case let status? where http.providerRefusal:
+                return String(localized: "The provider refused the voice request (HTTP \(status)).")
+            case nil where http.providerRefusal: return "The provider refused the voice request."
             default: return http.errorDescription ?? "OpenCode couldn’t start GPT Live."
             }
         }

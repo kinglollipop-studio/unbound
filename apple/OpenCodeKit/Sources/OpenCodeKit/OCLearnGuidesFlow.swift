@@ -93,6 +93,8 @@ struct OCLearnGuidesFlow: View {
     let workspace: OCWorkspace
 
     @Environment(\.duetPalette) private var palette
+    @Environment(\.ocWindowRoom) private var room
+    @State private var sheetOwner = UUID()
     @State private var action = OCLearnGuideActionState()
     @State private var actionTask: Task<Void, Never>?
     @State private var issue: String?
@@ -118,7 +120,9 @@ struct OCLearnGuidesFlow: View {
 
     private var busy: Bool { action.busy }
 
-    private var localSheetOpen: Bool { showsHelp || showsAsk || showsSample }
+    private var localSheetOpen: Bool {
+        showsHelp || showsAsk || showsSample || pendingHelp != nil || pendingAsk != nil || sampleConnectPending
+    }
 
     private var yields: Bool { app.learnGuideYields || yieldingForChat }
 
@@ -165,12 +169,12 @@ struct OCLearnGuidesFlow: View {
             if yieldingForChat { yieldingForChat = false }
         }
         .onChange(of: localSheetOpen, initial: true) { _, open in
-            app.learnSheetOpen = open
+            app.setLearnSheetOpen(open, by: sheetOwner)
         }
         .onDisappear {
             cancelGuideAction()
             app.learnGuideYieldingForChat = false
-            app.learnSheetOpen = false
+            app.setLearnSheetOpen(false, by: sheetOwner)
         }
         .onChange(of: workspace.voice?.phase) { _, phase in voiceChanged(phase) }
         .onChange(of: workspace.voice?.transcript.revision) { _, _ in
@@ -216,7 +220,7 @@ struct OCLearnGuidesFlow: View {
         guard let text = pendingAsk else { return }
         pendingAsk = nil
         Task {
-            if await OCLearnChat.ask(text, in: workspace, visit: visit, app: app) {
+            if await OCLearnChat.ask(text, in: workspace, visit: visit, app: app, room: room) {
                 cancelGuideAction()
                 fail(nil)
             } else {
@@ -233,7 +237,7 @@ struct OCLearnGuidesFlow: View {
     private func runPendingSampleConnect() {
         guard sampleConnectPending else { return }
         sampleConnectPending = false
-        OCLearnHelpRouter.open(.settings(.server), app: app, workspace: workspace, visit: visit)
+        OCLearnHelpRouter.open(.settings(.server), app: app, workspace: workspace, visit: visit, room: room)
     }
 
     // MARK: Goals
@@ -453,7 +457,7 @@ struct OCLearnGuidesFlow: View {
             app.present(.settings, settingsPage: .permissions)
             fail(String(localized: "This step is done on your Mac. Come back to Unbound when it is on."))
         case "share", "call", "film":
-            app.openConnections()
+            app.openConnections(in: room)
             fail(String(localized: "You can finish setting it up now or come back from Help."))
         case "time":
             app.present(.schedules)
@@ -601,7 +605,7 @@ struct OCLearnGuidesFlow: View {
             fail(String(localized: "Couldn’t find the packing list. Open Make to look for it."))
             return
         }
-        app.open(.artifact(item))
+        app.open(.artifact(item), room: room)
     }
 
     private func checkOpenAI(_ ticket: OCLearnGuideActionTicket) async {
@@ -791,7 +795,7 @@ struct OCLearnGuidesFlow: View {
             // the draft, then come back by ourselves with the result.
             yieldingForChat = true
             app.tab = .chat
-            app.uncoverChat()
+            app.uncoverChat(in: room)
             fail(nil)
         }
     }
@@ -832,7 +836,7 @@ struct OCLearnGuidesFlow: View {
         case "phone": app.present(.settings, settingsPage: .server)
         case "mac": app.present(.settings, settingsPage: .permissions)
         case "time": app.present(.schedules)
-        case "share", "call", "film": app.openConnections()
+        case "share", "call", "film": app.openConnections(in: room)
         default: goToChat()
         }
     }
@@ -854,15 +858,18 @@ struct OCLearnGuidesFlow: View {
             faq: OCLearnHelpBuilder.faq(),
             canResume: visit.canResume,
             resumeLabel: visit.resumeLabel,
-            onAsk: { pendingHelp = .ask; showsHelp = false },
-            onResume: { pendingHelp = .resume; showsHelp = false },
-            onReplay: { pendingHelp = .replay; showsHelp = false },
-            onStart: { id in
-                pendingHelp = .destination(OCLearnHelpRouter.destination(for: id))
-                showsHelp = false
-            },
+            onAsk: { queueHelp(.ask) },
+            onResume: { queueHelp(.resume) },
+            onReplay: { queueHelp(.replay) },
+            onStart: { id in queueHelp(.destination(OCLearnHelpRouter.destination(for: id))) },
             onClose: { showsHelp = false })
         .environment(\.duetPalette, palette)
+    }
+
+    private func queueHelp(_ action: PendingHelp) {
+        app.voiceShortcutLaunch.userNavigated()
+        pendingHelp = action
+        showsHelp = false
     }
 
     private func runPendingHelp() {
@@ -894,7 +901,7 @@ struct OCLearnGuidesFlow: View {
             fail(nil)
             OCLearnHelpRouter.launchGuide(guide, visit: visit)
         default:
-            OCLearnHelpRouter.open(destination, app: app, workspace: workspace, visit: visit)
+            OCLearnHelpRouter.open(destination, app: app, workspace: workspace, visit: visit, room: room, choosing: false)
         }
     }
 }

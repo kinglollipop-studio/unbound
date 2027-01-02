@@ -28,48 +28,48 @@
     "title": "Unbound Proactive",
     "summary": "Get a morning brief, catch up on changes and decide which suggestions to start.",
     "source": "Bundled with Unbound",
-    "version": "0.7.10",
-    "target": "@unbound/opencode-proactive@0.7.10",
-    "pin": "0.7.10",
+    "version": "0.7.13",
+    "target": "@unbound/opencode-proactive@0.7.13",
+    "pin": "0.7.13",
     "publisher": "Unbound",
     "notice": "Adds project check-ins to Tasks. Automatic checks use OpenCode schedules you create. Summaries and tasks can use paid models. A dedicated text inbox is off until you set it up.",
-    "bundleSHA256": "23bdc51520c0c212c22016eb8b514258ecb48d252bd24cad98d23063c996692e"
+    "bundleSHA256": "c54badda10a45bb51093e904185c6c1d2909a962ab7dfd8cff3a65edfdabe39d"
   },
   {
     "id": "unbound.fallback",
     "title": "Unbound Fallback",
     "summary": "Move to another model when one fails, and ask before using credits when a plan runs out.",
     "source": "Bundled with Unbound",
-    "version": "0.2.16",
-    "target": "@unbound/opencode-fallback@0.2.16",
-    "pin": "0.2.16",
+    "version": "0.2.18",
+    "target": "@unbound/opencode-fallback@0.2.18",
+    "pin": "0.2.18",
     "publisher": "Unbound",
     "notice": "Changes models only after you choose a fallback. The fallback model can cost money or run at another provider.",
-    "bundleSHA256": "6c2f88f5125831ad36d33ebcf9ceb1a0def1769307748cc0cee1fed8ffa54eb2"
+    "bundleSHA256": "cea459300503be04af4e795090dffd798eb43a8df84bada66fb74ecc78ef8ceb"
   },
   {
     "id": "unbound.limits",
     "title": "Unbound Limits",
     "summary": "See how much of each subscription is used, and hear before a plan runs out.",
     "source": "Bundled with Unbound",
-    "version": "0.2.4",
-    "target": "@unbound/opencode-limits@0.2.4",
-    "pin": "0.2.4",
+    "version": "0.2.6",
+    "target": "@unbound/opencode-limits@0.2.6",
+    "pin": "0.2.6",
     "publisher": "Unbound",
     "notice": "Reads plan usage from services you signed in to. It never changes a model, a request or a reply.",
-    "bundleSHA256": "3bd06b1d3b3aa8d6fb3248a68e682ced5c8e016e25751c103b3338b58454ff33"
+    "bundleSHA256": "fb840187d47c573dec0fda78b8a1d365812375d6a3bab4624f7d3c4cf8f98ca7"
   },
   {
     "id": "unbound.onscreen",
     "title": "Unbound Quiet Alerts",
     "summary": "Skip alerts for the conversation you already have open.",
     "source": "Bundled with Unbound",
-    "version": "0.2.30",
-    "target": "@unbound/opencode-onscreen@0.2.30",
-    "pin": "0.2.30",
+    "version": "0.2.31",
+    "target": "@unbound/opencode-onscreen@0.2.31",
+    "pin": "0.2.31",
     "publisher": "Unbound",
     "notice": "Holds back only alerts for a conversation that is open on one of your devices. Other conversations alert as usual.",
-    "bundleSHA256": "009629f66626e2b9724b697033c593da44036407849ddc31f13479513563d89c"
+    "bundleSHA256": "ae6ea78a3a7be141385fda774fda71990a8ef36d74abf5cd2b123f2013c69998"
   },
   {
     "id": "unbound.nanolize",
@@ -447,8 +447,8 @@
     "target": "@unbound/opencode-bloodshot@0.1.0",
     "pin": "0.1.0",
     "publisher": "Unbound",
-    "notice": "Adds a Bloodshot skill and tool that writes, checks and renders your own films. The first film takes longer because the app downloads the tool and the compiler it needs first: about 1.1 GB, usually a few minutes. No account is needed. Short previews render here; full-size 3D renders are best on a Mac with Apple Silicon.",
-    "bundleSHA256": "3d5c7c1f242c9065249d258afb0c094ec16c238d48a4e10f743a25715f4c62b9",
+    "notice": "A film is a program and runs with the same rights as OpenCode. Only run films you made or read first. Adds a Bloodshot skill and tool that writes, checks and renders your own films. The first film takes longer because the app downloads the tool and the compiler it needs first: about 1.1 GB, usually a few minutes. No account is needed. Short previews render here; full-size 3D renders are best on a Mac with Apple Silicon.",
+    "bundleSHA256": "3fccea97e799e4c41454bc53e242520b1f6bd96a88bdc40c5d60bebcfcb54f7f",
     "category": "Design & media"
   },
   {
@@ -460,8 +460,21 @@
     "target": "@unbound/opencode-openfilm@0.1.0",
     "pin": "0.1.0",
     "publisher": "Unbound",
-    "notice": "Adds an OpenFilm skill and tool that writes, checks and renders your own films and motion graphics. The first film takes longer because the app downloads the tool and the files it needs first: about 600 MB, usually a few minutes. No account is needed. Short previews render here; full-length or high-resolution films are best on a Mac with room.",
-    "bundleSHA256": "a9a8169fd0fc96495812f57d63b88cee37f5d2f1debc44ec85bb797b65910a17",
+    "notice": "A film is a program and runs with the same rights as OpenCode. Only run films you made or read first. Adds an OpenFilm skill and tool that writes, checks and renders your own films and motion graphics. The first film takes longer because the app downloads the tool and the files it needs first: about 600 MB, usually a few minutes. No account is needed. Short previews render here; full-length or high-resolution films are best on a Mac with room. OpenFilm supports macOS 14 or newer and Ubuntu 22.04, 24.04 or 26.04 or Debian 12 or 13 on x64 and arm64. OpenFilm’s browser and FFmpeg downloads need direct access; the connection does not pass custom proxy or certificate settings to those two downloads.",
+    "bundleSHA256": "3340238403d711b4aaa50652b36f6ae1a669059cd98b9edbe79defc4bbed1d6d",
+    "category": "Design & media"
+  },
+  {
+    "id": "unbound.bloodmotion",
+    "title": "Bloodmotion",
+    "summary": "Make fast HTML motion graphics and short videos with Bloodmotion: titles, product clips and animated pages, with still pictures to check the look.",
+    "source": "Bundled with Unbound",
+    "version": "0.1.0",
+    "target": "@unbound/opencode-bloodmotion@0.1.0",
+    "pin": "0.1.0",
+    "publisher": "Unbound",
+    "notice": "A film is a program and runs with the same rights as OpenCode. Only run films you made or read first. A web address or redirect can still reach a local service; Bloodmotion does not return the local response. Adds a Bloodmotion skill and tool that writes, checks and renders HTML pages as videos and motion graphics. The first film takes longer because the app downloads Bloodmotion first: about 63 MB, usually a minute or two. No account is needed. Short clips render on the server; full-length or high-resolution renders are best on a Mac with room.",
+    "bundleSHA256": "c5907ef61b4caf0ea2ef1b55616111a848434f52bc9f8cb52ec058ba544b9c01",
     "category": "Design & media"
   },
   {
@@ -469,11 +482,11 @@
     "title": "Unbound Help",
     "summary": "Answer questions about setting up and using Unbound from the same guides as the app and web tutorial.",
     "source": "Bundled with Unbound",
-    "version": "0.1.16",
-    "target": "@unbound/opencode-help@0.1.16",
-    "pin": "0.1.16",
+    "version": "0.1.17",
+    "target": "@unbound/opencode-help@0.1.17",
+    "pin": "0.1.17",
     "publisher": "Unbound",
     "notice": "Adds the Unbound help skill. When you ask how to set up or use Unbound, the agent reads the matching guide, checks what it can read-only, and points to the exact settings page. It has no account, tool or extra cost.",
-    "bundleSHA256": "74a420f4e7d0c3a909b156795104875621f4e3595c86e34e7efd298696e8432a"
+    "bundleSHA256": "fb62a83fd95b05cf9906604823864abb4b636f20aac3cbad441d599d40749833"
   }
 ]

@@ -131,7 +131,13 @@ enum OCKeychain {
             kSecAttrSynchronizable as String:false
         ]
         #if os(macOS)
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["OC_TEST_FILE_KEYCHAIN"] == nil {
+            attributes[kSecUseDataProtectionKeychain as String] = true
+        }
+        #else
         attributes[kSecUseDataProtectionKeychain as String] = true
+        #endif
         #endif
         return attributes
     }
@@ -192,7 +198,11 @@ final class OCServerSelection {
     private var reported = ""
     var name: String { local ? reported : api.flatMap { known[$0.baseURL.absoluteString]?.given } ?? reported }
     private(set) var local = false
-    private(set) var loading = false
+    /// A fast failure can end a connection before a window observes loading.
+    private(set) var connectionEnds: UInt64 = 0
+    private(set) var loading = false {
+        didSet { if oldValue && !loading { connectionEnds &+= 1 } }
+    }
     /// The server being opened. Leaving the list gives it up.
     @ObservationIgnored private var attempt = UUID()
     @ObservationIgnored private var pairingOwner: UUID?
@@ -462,7 +472,14 @@ final class OCServerSelection {
                     // The server would go on sending this device notifications that it can't open anymore.
                     Task { try? await OCPushClient(api: api).unregister() }
                 }
-                try? OCPushKeychain().forget(origin)
+                #if os(iOS)
+                let forgottenAt = Date()
+                if let deviceID = try? OCPushKeychain().forget(origin) {
+                    OCNotificationDelegate.forgetAlerts(deviceID: deviceID, through: forgottenAt)
+                }
+                #else
+                _ = try? OCPushKeychain().forget(origin)
+                #endif
             }
             try removeToken(server)
             #if os(iOS)

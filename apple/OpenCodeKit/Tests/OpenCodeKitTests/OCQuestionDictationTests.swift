@@ -69,6 +69,35 @@ struct OCQuestionDictationTests {
         #expect(draft.submission.error == "Fixture request failed")
     }
 
+    @Test func anAcknowledgedAgentAnswerStaysSealedWhenItsEditorIsReopened() async throws {
+        let api = try makeAPI()
+        let raw = question(id: "stale-row-after-agent-answer")
+        let target = OCDecisionTarget(api: api, sessionID: "fixture-chat", item: raw)
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        let cardSend = OCFormSend.shared(for: target)
+        weak var oldDraft: OCQuestionAnswerDraft?
+        let operation: Task<Void, Never>
+        do {
+            let first = try #require(open(raw, api: api))
+            oldDraft = first
+            let pending = first.startSubmission(.answer, operation: {
+                for await _ in gate.stream {}
+            }, onSuccess: {})
+            operation = try #require(pending)
+        }
+        #expect(open(raw, api: api)?.startSubmission(.answer, operation: {}, onSuccess: {}) == nil)
+        gate.continuation.finish()
+        await operation.value
+        #expect(oldDraft == nil)
+        #expect(cardSend.completed)
+        // A stale inbox callback can still hold the pending row after the editor is gone.
+        let reopened = open(raw, api: api)
+        #expect(reopened?.startSubmission(.answer, operation: {
+            Issue.record("An already-acknowledged question was sent again")
+        }, onSuccess: {}) == nil)
+    }
+
     @Test func nextWhileRecordingKeepsTheOriginalFieldAndAdvancesOnce() async throws {
         let api = try makeAPI()
         let raw = question(id: "next-while-recording")
@@ -218,6 +247,49 @@ struct OCQuestionDictationTests {
         #expect(!anotherCard.blocksEdit(for: field))
         #expect(draft.answers.multiDraft[field.key] == (retry ? "Partial final words" : "Partial"))
         #expect(draft.answers.multi[field.key] == nil)
+    }
+
+    @Test func aFormSendOutlivesItsCardAndStaysLocked() async throws {
+        let api = try makeAPI()
+        var raw = question(id: "plugin-form")
+        raw["metadata"] = ["kind": "question"] // A plugin form, not an agent question.
+        let target = OCDecisionTarget(api: api, sessionID: "fixture-chat", item: raw)
+        let first = OCFormSend.shared(for: target)
+        let second = OCFormSend.shared(for: target)
+        #expect(first === second)
+        let hold = AsyncStream<Void>.makeStream()
+        var finished = 0
+        let task = first.start(.answer, operation: { for await _ in hold.stream {} }, onSuccess: { finished += 1 })
+        #expect(task != nil && first.submission.isBusy && !first.completed)
+        // Reopening the form while the first answer is on its way shares the same send lock.
+        #expect(second.submission.isBusy)
+        #expect(second.start(.answer, operation: {}, onSuccess: { Issue.record("Sent twice") }) == nil)
+        hold.continuation.finish()
+        await task?.value
+        #expect(!first.submission.isBusy && finished == 1 && first.completed)
+        #expect(OCFormSend.shared(for: target).completed)
+    }
+
+    @Test func aFormRefusalStaysVisibleOnReopeningWithoutRetainingTheOldCard() async throws {
+        let api = try makeAPI()
+        let target = OCDecisionTarget(api: api, sessionID: "fixture-chat", item: question(id: "form-refusal"))
+        weak var old: OCFormSend?
+        do {
+            let first = OCFormSend.shared(for: target)
+            old = first
+            let pending = first.start(.answer, operation: {
+                throw OCError("The fixture refused this answer.")
+            }, onSuccess: { Issue.record("A refusal must not seal the request") })
+            let attempt = try #require(pending)
+            await attempt.value
+        }
+        #expect(old == nil)
+        let reopened = OCFormSend.shared(for: target)
+        #expect(!reopened.completed && reopened.submission.error == "The fixture refused this answer.")
+        let pendingRetry = reopened.start(.answer, operation: {}, onSuccess: {})
+        let retry = try #require(pendingRetry)
+        await retry.value
+        #expect(OCFormSend.shared(for: target).completed)
     }
 
     @Test func duplicateCardsShareTheSendLock() async throws {

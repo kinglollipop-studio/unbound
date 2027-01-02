@@ -30,22 +30,23 @@ struct OCPluginTests {
     @Test("Catalog has 41 unique sorted pins with aligned targets and sources")
     func catalogIntegrity() {
         let catalog = OCPlugin.catalog
-        #expect(catalog.count == 41)
+        #expect(catalog.count == 42)
         #expect(Set(catalog.map(\.id)).count == catalog.count)
         #expect(Set(catalog.map(\.target)).count == catalog.count)
         let bundledPins = Dictionary(uniqueKeysWithValues: catalog.filter(\.isBundled).map { ($0.id, $0.target) })
         #expect(bundledPins == [
             "unbound.artifacts": "@unbound/opencode-artifacts@0.3.11",
             "unbound.coordinator": "@unbound/opencode-coordinator@0.1.3",
-            "unbound.proactive": "@unbound/opencode-proactive@0.7.10",
-            "unbound.fallback": "@unbound/opencode-fallback@0.2.16",
-            "unbound.limits": "@unbound/opencode-limits@0.2.4",
-            "unbound.onscreen": "@unbound/opencode-onscreen@0.2.30",
+            "unbound.proactive": "@unbound/opencode-proactive@0.7.13",
+            "unbound.fallback": "@unbound/opencode-fallback@0.2.18",
+            "unbound.limits": "@unbound/opencode-limits@0.2.6",
+            "unbound.onscreen": "@unbound/opencode-onscreen@0.2.31",
             "unbound.chrome": "@unbound/opencode-chrome@0.1.0",
             "unbound.nanolize": "@unbound/opencode-nanolize@0.1.0",
             "unbound.bloodshot": "@unbound/opencode-bloodshot@0.1.0",
             "unbound.openfilm": "@unbound/opencode-openfilm@0.1.0",
-            "unbound.help": "@unbound/opencode-help@0.1.16",
+            "unbound.bloodmotion": "@unbound/opencode-bloodmotion@0.1.0",
+            "unbound.help": "@unbound/opencode-help@0.1.17",
         ])
         #expect(zip(catalog, catalog.dropFirst()).allSatisfy {
             $0.title.localizedStandardCompare($1.title) != .orderedDescending
@@ -65,7 +66,7 @@ struct OCPluginTests {
 
     @Test func everyPinnedCatalogEntryHasAGuide() throws {
         let catalog = OCPlugin.catalog
-        #expect(OCPluginGuide.all.count == 41)
+        #expect(OCPluginGuide.all.count == 42)
         #expect(Set(OCPluginGuide.all.keys) == Set(catalog.map(\.id)))
         for item in catalog {
             let guide = try #require(item.guide)
@@ -79,6 +80,8 @@ struct OCPluginTests {
                     #expect(guide.link?.absoluteString == "https://github.com/anomalyco/bloodshot")
                 } else if item.id == "unbound.openfilm" {
                     #expect(guide.link?.absoluteString == "https://github.com/openfilm/openfilm")
+                } else if item.id == "unbound.bloodmotion" {
+                    #expect(guide.link?.absoluteString == "https://github.com/bikinmotion/bloodmotion")
                 } else {
                     #expect(guide.link == nil)
                 }
@@ -97,7 +100,7 @@ struct OCPluginTests {
     @Test("Catalog pins do not collide across declared forms or runtime rows")
     func catalogPinsNeverCollide() {
         let catalog = OCPlugin.catalog
-        #expect(catalog.count == 41)
+        #expect(catalog.count == 42)
         let directory = "/fixture/.config/opencode"
         let allTargets = catalog.map { $0.declaration(in: directory) ?? .null }
         let allRows = zip(catalog, allTargets).map { runtimeRow(for: $0.0, target: $0.1.string) }

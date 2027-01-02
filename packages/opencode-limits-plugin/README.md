@@ -1,4 +1,4 @@
-# `@unbound/opencode-limits` 0.2.4
+# `@unbound/opencode-limits` 0.2.6
 
 A plugin for stock OpenCode 2.6.7. It knows how much of each connected subscription is used, shows the API credit balance of connected pay-as-you-go providers, and alerts the owner's devices at 95% and at 100%. It never changes a model, a request or a reply. The pause at 100% belongs to [Unbound Fallback](../opencode-fallback-plugin/README.md), which asks this plugin.
 
@@ -47,18 +47,32 @@ The OpenRouter and DeepSeek response shapes were learned from the installed MIT 
 
 The New API/One API probes recognise a key quota or site wallet from `data.object = "token_usage"` and convert quota points with `quota_per_unit` (default `500000`), including a CNY display type. A key with `unlimited_quota` and no node/wallet quota becomes a flat plan row. A flat plan row has `kind: "plan"`, `plan.name` and no balance meter; the app can choose whether to display it. When the provider tells us its plan name and that there is no token limit, `plan.name` says the plan name and `note` says `"No token limit"`. Otherwise the row just says `"Plan"` with no note. OpenScale's `planCovered: true` arrives this way because its endpoint gives no plan name or token limit; a New API unlimited key gets a name and `"No token limit"` only when its response includes one (`planName` / `plan_name`). An OpenScale Unlimited provider (`openscale-plan` or a key starting `sk-openscale-plan-`) is always a flat `Plan` row: the live balance endpoint reports its small pay-as-you-go wallet with `planCovered: false`, so plan identity comes from the provider id or key prefix and the plan key is never read as a credit balance or sent to the balance endpoint.
 
-Flat plans also carry a `usage` object for use counted on this server, across all projects and by provider id, so use of the same key elsewhere is not counted. The totals come from [`@unbound/opencode-usage`](../opencode-usage-plugin/README.md) through its supported `unbound.usage/getUsage` RPC (which reads the app's optional `timeZone`, or Proactive's time zone, or UTC); this plugin never opens OpenCode's database files. When that plugin isn't available or the report is malformed, `usage` is left out of the row. Each `kind: "plan"` row then gets `{ counted: "server", timeZone, today: { answers, tokens, costUsd? }, last7Days: { answers, tokens, costUsd? }, wait?: { averageMs, samples, minutes } }`. `answers` counts finished steps; `tokens` is input, output (including reasoning) and cache read/write together; `costUsd` prices those tokens at the model prices in the OpenCode settings and is left out when a used model has no price; `wait` is the average time before the first token over the last 15 minutes, measured from OpenCode's `session.step.started` and `session.step.first-token` events (stock OpenCode 2.7.0+) and kept in plugin storage; older builds without the first-token event fall back to reading the conversation at most once per provider every 30 seconds. It is left out when there are no samples. "Today" and "last 7 days" are the local calendar days the usage plugin reports for the time zone. Flat-plan providers are recognized from provider identity and from balance rows, and learned IDs are kept across the background refreshes; a finished step whose provider hasn't been classified yet waits for that provider's balance probe, so wait tracking doesn't depend on opening the limits page.
+Flat plans also carry a `usage` object for use counted on this server, across all projects and by provider id, so use of the same key elsewhere is not counted. The totals come from [`@unbound/opencode-usage`](../opencode-usage-plugin/README.md) through its supported `unbound.usage/getUsage` RPC (which reads the app's optional `timeZone`, or Proactive's time zone, or UTC); this plugin never opens OpenCode's database files. When that plugin isn't available or the report is malformed, the totals are omitted. OpenScale plans on OpenCode 2.7.0 or later still report live agent counts. Each `kind: "plan"` row then gets `{ counted: "server", timeZone, today: { answers, tokens, costUsd? }, last7Days: { answers, tokens, costUsd? }, wait?: { averageMs, samples, minutes } }`; identified OpenScale Unlimited plans also get `live: { limit, answering, waiting, peak, peakSince? }` when OpenCode reports step first-token events (2.7.0+); on engines without them, such as 2.6.6 and 2.6.7, `live` is left out rather than shown as zero. `answers` counts finished steps; `tokens` is input, output (including reasoning) and cache read/write together; `costUsd` prices those tokens at the model prices in the OpenCode settings and is left out when a used model has no price; `wait` is the average time before the first token over the last 15 minutes, measured from OpenCode's `session.step.started` and `session.step.first-token` events (stock OpenCode 2.7.0+) and kept in plugin storage; older builds without the first-token event fall back to reading the conversation at most once per provider every 30 seconds. It is left out when there are no samples. "Today" and "last 7 days" are the local calendar days the usage plugin reports for the time zone. Flat-plan providers are recognized from provider identity and from balance rows, and learned IDs are kept across the background refreshes; a finished step whose provider hasn't been classified yet waits for that provider's balance probe, so wait tracking doesn't depend on opening the limits page.
+
+`live` is only for identified OpenScale Unlimited plans (provider id or `sk-openscale-plan-` key); other flat plans such as New API unlimited gateways keep their counted `usage` without an OpenScale agent limit. It counts agents from the events OpenCode already sends, in memory, without asking OpenScale, reading the database or reading conversations. `model.request` (primary requests only) marks a request waiting for its first word; `session.step.first-token` moves it to answering; `session.step.streamed` ends the answer before any tools run. `session.step.ended` and `session.step.failed` only clear leftovers, and tool time is not counted as answering. The peak is updated before an answer is cleared at its completion time, so answers that carry across local midnight count toward the new day's peak. `answering` is how many agents are answering now, `waiting` is how many primary requests have not produced their first word yet, `limit` is the plan's agents at once, learned from OpenScale or set in `openScaleAgents` (16 by default; see [OpenScale agent limits](#openscale-agent-limits)), and `peak` is the most agents seen answering at once today in the usage time zone. The tracker starts in the saved app usage time zone, else the owner's Proactive time zone, else UTC, so a UTC date change before the first page read cannot discard part of the local day's peak; a page read updates and saves the zone the app asks for. `peakSince` is the time counting began when the plugin first saw that plan after midnight; it is omitted when the plugin watched continuously from midnight. Only the day's peak per OpenScale provider is stored (at most once every 3 seconds), never active requests. Entries whose end event went missing are dropped after 30 minutes waiting or 2 hours answering. Older Limits versions don't send `live`; older apps ignore it.
 
 Because the usage plugin keeps the totals incrementally, this plugin only asks for its cached report (briefly cached per time zone) and keeps the recent waits; `usage` is omitted until the usage plugin has a report for the requested time zone.
 
 `fresh: true` on `listLimits` bypasses the five-minute balance cache so reopening the page shows a refill at once. Ordinary polling uses the cached reading. The cache is per provider, configured address and a SHA-256 fingerprint of the API key, so two projects with different keys for one provider never share a balance; the key itself is never used as an identity or stored in a row. A failed refresh keeps the last good reading; with no earlier reading it shows `kind: "unknown"` ("Couldn't check balance"), not "not offered". A generic probe is only "not offered" when no probe hit a network failure, auth refusal or server error; a mix of 404 and a network failure stays unknown. If a New API gateway's unit lookup (`/api/status`) fails temporarily, the previous good reading is kept rather than converting with default units. A negative generic probe is retried after 30 minutes. Unavailability reported by a provider reader (such as an OpenRouter key without a budget) is not cached permanently and is checked again on refresh; a temporary OpenRouter credits endpoint failure keeps the last good balance. A credential change forgets that provider's cached balances. A balance at or below 5 currency units (and above 0) is `state: "near"` for an amber display; 0 is `state: "reached"`.
+
+## OpenScale agent limits
+
+OpenScale Unlimited plans differ in how many agents run at once: Lite 2, Plus 4, Pro 8, Crew 16. `GET /api/cli/limits` with the plan key reports the plan tier in its `plan` field, so the plugin learns each plan's number by itself on every balance refresh and uses it for the Agents card and Fallback worker placement. `GET /api/cli/balance` with the same plan key gives that plan account's pay-as-you-go wallet; plan rows carry it as `balance` and leave `state` at `ok` even when the wallet is small, because the plan does not need it.
+
+If a plan has an unrecognized tier name, or the limits call is unavailable, the optional `openScaleAgents` option supplies its number, keyed by provider id:
+
+```jsonc
+{ "package": "file:/absolute/path/unbound-opencode-limits-0.2.6.tgz", "options": { "openScaleAgents": { "openscale-plan": 16, "openscale-plan-2": 8 } } }
+```
+
+Values must be positive whole numbers; unlisted plans use 16. The plugin exposes the combined map through `getPlanAgents` so Fallback does not need a second setting.
 
 ## RouterPlus Pass
 
 A pass is a monthly allowance behind an ordinary API key, so name it in the plugin entry. It applies to a provider called `routerplus` whose `baseURL` is at `https://api.routerplus.com/`, and the key is only sent there.
 
 ```jsonc
-{ "package": "@unbound/opencode-limits@0.2.4", "options": { "routerplus": { "pass": 5, "renews": "2027-01-29" } } }
+{ "package": "file:/absolute/path/unbound-opencode-limits-0.2.6.tgz", "options": { "routerplus": { "pass": 5, "renews": "2027-01-29" } } }
 ```
 
 - `pass` is the monthly price: `5`, `10` or `50` dollars, for an allowance of $125, $260 or $1,500.
@@ -81,6 +95,7 @@ RPC `unbound.limits`:
 ```
 getLimits { provider, model?, variant?, fresh?, force? } -> { name, label, state, reached, resetAt, hasCredits, checkedAt }
 listLimits { fresh?, timeZone? }       -> { alerts, providers: [{ provider, name, state, readable, usedBy, windows, credits, checkedAt }], balances: [{ provider, name, kind, state, balance, plan, note, billingUrl, checkedAt, usage? }]
+getPlanAgents {}                       -> { agents: { [provider]: agentsAtOnce }, default: 16 } (learned from OpenScale, else openScaleAgents)
 updateSettings { alerts }              -> { ok: true, alerts } | { ok: false, error }
 event updated                          -> { provider, state }
 
@@ -95,7 +110,7 @@ state:   ok | near | reached | unknown | unavailable
 balance: { left, currency } | null
 plan:    { name } | null
 note:    plain words for not-offered or unknown, "No token limit" on a named flat plan, or null
-usage:   on a flat plan when @unbound/opencode-usage reports counts: { counted: "server", timeZone, today: { answers, tokens, costUsd? }, last7Days: { answers, tokens, costUsd? }, wait?: { averageMs, samples, minutes } }
+usage:   on a flat plan when @unbound/opencode-usage reports counts: { counted: "server", timeZone, today: { answers, tokens, costUsd? }, last7Days: { answers, tokens, costUsd? }, wait?: { averageMs, samples, minutes } } (OpenScale plans also: live: { limit, answering, waiting, peak, peakSince? })
 ```
 
 Each window can also have `pace: { observedAt, average, recent }`. Each estimate has a `status` of `runs-out` (with an approximate `at` in milliseconds), `lasts-to-reset`, `used-up`, or `unknown`. The average uses the whole window so far; the recent estimate uses samples no more than three hours apart, never from before a reset or drop in usage. Reset times up to three minutes from the start of a sample series count as the same window, and 0% readings don't seed a recent estimate. The plugin needs a known window length and reset, and at least 30 minutes and three percentage points of use to project a pace. It does not project through an uncertain reset boundary. Readings over two hours old don't have a pace.
@@ -115,7 +130,7 @@ For services with a usage reader, `getLimits` accepts `force: true` to recheck b
 For a linked Claude Agent subscription, enable separate meters in the global plugin entry:
 
 ```jsonc
-{ "package": "@unbound/opencode-limits@0.2.4", "options": { "claudeAccounts": ["~/.claude", "~/.claude-1"] } }
+{ "package": "file:/absolute/path/unbound-opencode-limits-0.2.6.tgz", "options": { "claudeAccounts": ["~/.claude", "~/.claude-1"] } }
 ```
 
 The Claude row can then include:

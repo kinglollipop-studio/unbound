@@ -75,6 +75,11 @@ struct OCModelSettings: View {
         let session: String?
     }
 
+    /// The choice stays on this page only when no Plans and limits page can show it.
+    nonisolated static func showsPlanLimitInline(hasLimits: Bool, hasSharedLimits: Bool, offersPlanLimit: Bool) -> Bool {
+        !hasLimits && !hasSharedLimits && offersPlanLimit
+    }
+
     /// The agent whose own fallback counts for new chats. Nil when they follow the fallback that everything shares.
     nonisolated static func fallbackOwner(_ starting: OCModelAgent?, in fallbacks: OCFallbackSettings) -> OCModelAgent? {
         starting.flatMap { fallbacks.choice($0.id) == .inherit && OCFallbackSettings.inherits($0.id) ? nil : $0 }
@@ -664,7 +669,7 @@ private struct OCModelSettingsForm: View {
         )) }
     }
     private var limitsTrigger: OCCatalogRead<Int>? {
-        guard usageFacts == nil, offline == nil, !forProject, !background, catalogs?.reloading != true else { return nil }
+        guard offline == nil, !forProject, !background, catalogs?.reloading != true else { return nil }
         let revision = catalogs.map { catalogs in
             [.plugins, .limits, .limitsAccess].map { screen in
                 catalogs.revision(screen, in: directory, including: preferences?.file.directory)
@@ -897,6 +902,8 @@ private struct OCModelSettingsForm: View {
                         .onDisappear {
                             refresh()
                             returns += 1
+                            let facts = usageFacts
+                            Task { await facts?.readUsage(api, directory: directory) }
                         }
                 } label: {
                     if let rings {
@@ -956,7 +963,9 @@ private struct OCModelSettingsForm: View {
         let missing = picked.map { catalog.option($0)?.allows($0) != true } ?? false
         let primary = catalog.agents.filter(\.isPrimaryChoice)
         // Without the limits plugin there is no page about plans, so the choice stays here.
-        let planLimit = limits == nil && fallbacks?.offersPlanLimit == true
+        let sharedLimits = usageFacts?.usage(in: directory, server: api.scopeID)?.limits
+        let planLimit = OCModelSettings.showsPlanLimitInline(hasLimits: limits != nil, hasSharedLimits: sharedLimits != nil,
+                                                  offersPlanLimit: fallbacks?.offersPlanLimit == true)
         let scope = String(localized: "Defaults for projects that follow this server’s settings. Open chats without an agent of their own follow their project’s agent.")
         let note = [scope, planLimit ? fallbacks?.planLimit.note : nil].compactMap { $0 }.joined(separator: "\n")
         OCSettingsGroup(String(localized: "Default coordinator"), note: note) {

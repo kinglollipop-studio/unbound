@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs"
 import { claudeAccount, effectiveClaudeModel, readClaudeAccount, readLinkedClaude, showClaudeAccounts, subscriptionRoute } from "./claude.mjs"
 import { createPace, paceSchema, paceTool } from "./pace.mjs"
+import { createLiveTracker, OPEN_SCALE_LIMIT, readOpenScaleAgents } from "./live.mjs"
 import { addWait, normalizePlanUsage, planUsageSummary, pruneWaits, validTimeZone } from "./plan-usage.mjs"
 import { createCredits, planProviderIDs } from "./provider-credits.mjs"
 import {
@@ -15,6 +16,7 @@ const SETTINGS = `${ID}.settings`
 const LEDGER = `${ID}.ledger`
 const ROUTERPLUS = `${ID}.routerplus`
 const PLAN_USAGE = `${ID}.planusage`
+const LIVE = `${ID}.live`
 
 const SECOND = 1000
 const MINUTE = 60 * SECOND
@@ -30,6 +32,14 @@ const SETTLE = 3 * SECOND
 const OLD = 2 * HOUR
 /** Time for a busy chat to pause and ask by itself before this plugin sends its own 100% alert. */
 const GRACE = 20 * SECOND
+/** Live agent counts need session.step.first-token, which stock OpenCode sends from 2.7.0. */
+function reportsLive(version) {
+  const match = /^(\d+)\.(\d+)/.exec(String(version ?? ""))
+  if (!match) return true
+  const major = Number(match[1]), minor = Number(match[2])
+  return major > 2 || (major === 2 && minor >= 7)
+}
+
 /** Older OpenCode builds don't emit session.step.first-token; reading a whole conversation is expensive, so at most one sample per provider per this interval. */
 const WAIT_READ_GAP = 30 * SECOND
 
@@ -234,7 +244,7 @@ function acquire() {
   if (!shared) {
     shared = {
       version: VERSION, entries: {}, reading: new Map(), tried: {}, failed: {}, firstSeen: {}, waited: {}, connected: null, copies: new Set(), tickedAt: 0, ticking: false, ledger: null,
-      planUsage: null, planUsageLoading: null, planUsageSavedAt: 0, planUsageDirty: false, planReports: new Map(), planIds: null, planIdsAt: 0, openScalePlanIds: new Set(), learnedPlanIds: new Set(), planNot: new Map(), waitSeen: new Set(), waitReadAt: new Map(),
+      planUsage: null, planUsageLoading: null, planUsageSavedAt: 0, planUsageDirty: false, planReports: new Map(), planIds: null, planIdsAt: 0, openScalePlanIds: new Set(), openScaleLoaded: false, openScalePlanFolders: new Map(), learnedPlanIds: new Set(), planNot: new Map(), waitSeen: new Set(), waitReadAt: new Map(), live: null, liveLoading: null, liveSavedAt: 0,
     }
     registry.versions.set(VERSION, shared)
   }
@@ -282,6 +292,10 @@ const usageSchema = {
     counted: { type: "string" }, timeZone: { type: "string" },
     today: usagePeriodSchema, last7Days: usagePeriodSchema,
     wait: { type: "object", properties: { averageMs: { type: "number" }, samples: { type: "integer" }, minutes: { type: "number" } } },
+    live: { type: "object", properties: {
+      limit: { type: "integer" }, answering: { type: "integer" }, waiting: { type: "integer" },
+      peak: { type: "integer" }, peakSince: nullableNumber,
+    } },
   },
 }
 const balanceSchema = {
@@ -351,11 +365,13 @@ export default {
   id: ID,
   async setup(ctx) {
     const state = acquire()
+    const folderKey = Symbol("limits-folder")
     const owners = registry
     const pace = await (shared.pace ??= createPace(ctx.storage))
     const credits = shared.credits ??= createCredits()
     const rows = (value) => Array.isArray(value) ? value : value?.data ?? []
     const objects = { input: { type: "object" }, output: { type: "object" } }
+    const openScaleAgents = readOpenScaleAgents(ctx.options?.openScaleAgents)
     const proactive = ctx.rpc({ id: "unbound.proactive", methods: { getBackground: objects }, events: {} })
     const fallback = ctx.rpc({ id: "unbound.fallback", methods: { getPauses: objects }, events: {} })
     const usage = ctx.rpc({ id: "unbound.usage", methods: { getUsage: objects }, events: {} })
@@ -386,6 +402,45 @@ export default {
       await ctx.storage.set(PLAN_USAGE, state).catch(() => {})
     }
 
+    /** Live counts from the events OpenCode already sends; only the day's peak is saved, at most once every 3 seconds. */
+    async function liveTracker() {
+      if (shared.live) return shared.live
+      shared.liveLoading ??= (async () => {
+        let saved = null
+        try { saved = await ctx.storage.get(LIVE) } catch {}
+        let timeZone
+        try { timeZone = await timeZoneOf() } catch {}
+        shared.live = createLiveTracker(saved, { now: () => Date.now(), timeZone })
+      })().finally(() => { shared.liveLoading = null })
+      await shared.liveLoading
+      return shared.live
+    }
+
+    async function flushLive(force) {
+      const live = shared.live
+      if (!live || !live.isDirty() || typeof ctx.storage.set !== "function") return
+      const now = Date.now()
+      if (!force && now - (shared.liveSavedAt ?? 0) < 3000) return
+      shared.liveSavedAt = now
+      const state = live.stored()
+      live.takeDirty()
+      try {
+        await ctx.storage.set(LIVE, state)
+      } catch {
+        live.markDirty()
+      }
+    }
+
+    /** OpenScale's learned plan size wins; the openScaleAgents option covers unknown tiers or a missing Limits probe. */
+    async function planAgentsNow(exclude = new Set(["opencode"]), { probe = false } = {}) {
+      const merged = new Map(Object.entries(openScaleAgents))
+      const learned = await credits.planAgents(ctx, { exclude, probe }).catch(() => ({}))
+      for (const [provider, count] of Object.entries(learned)) {
+        if (typeof provider === "string" && provider && Number.isSafeInteger(count) && count > 0) merged.set(provider, count)
+      }
+      return Object.fromEntries(merged)
+    }
+
     /** Rebuilds the tracked flat-plan providers from identity and recognized balance rows. */
     function trackPlanIds(openScale, learned = shared.learnedPlanIds) {
       if (openScale) shared.openScalePlanIds = new Set(openScale)
@@ -408,7 +463,20 @@ export default {
 
     async function refreshPlanIds(exclude = new Set(["opencode"])) {
       const ids = await planProviderIDs(ctx, { exclude }).catch(() => null)
-      return trackPlanIds(ids, shared.learnedPlanIds)
+      if (ids) {
+        // Keep each open folder's OpenScale identities so one folder's refresh cannot hide another's plans.
+        shared.openScalePlanFolders.set(folderKey, new Set(ids))
+        shared.openScaleLoaded = true
+        const union = new Set()
+        for (const set of shared.openScalePlanFolders.values()) for (const id of set) union.add(id)
+        return trackPlanIds([...union], shared.learnedPlanIds)
+      }
+      return trackPlanIds(null, shared.learnedPlanIds)
+    }
+
+    /** Before OpenScale identities are known, keep an early request; afterwards only OpenScale plans use the 16-agent view. */
+    function tracksLive(provider) {
+      return !shared.openScaleLoaded || (shared.openScalePlanIds?.has(provider) ?? false)
     }
 
     async function isPlanProvider(provider) {
@@ -677,6 +745,10 @@ export default {
         const recent = await planUsage()
         pruneWaits(recent, now)
         if (shared.planUsageDirty) await savePlanUsage(recent, true)
+        if (shared.live) {
+          shared.live.prune(now)
+          if (shared.live.isDirty()) await flushLive(true)
+        }
         if (await canShowAccounts(plans)) await refreshAccounts()
       } catch {
         // The next round tries again.
@@ -758,38 +830,57 @@ export default {
       }).catch(() => {})
     }))
 
+    const live = await liveTracker()
+    // Nothing here changes a request or reply. A hook that fails must not reach the chat.
+    await ctx.session.hook("model.request", (event) => {
+      try {
+        const provider = event?.model?.providerID
+        if (event?.kind !== "primary" || typeof provider !== "string" || !provider || !tracksLive(provider)) return
+        live.request({ sessionID: event.sessionID, provider, kind: event.kind }, Date.now())
+      } catch {}
+    })
+
     const stop = new AbortController()
     const stepModels = new Map()
     const routerSteps = new Set()
     const planSteps = new Map()
     ;(async () => {
-      for await (const event of ctx.event.subscribe({ types: ["session.step.started", "session.step.first-token", "session.step.ended", "session.step.failed", "credential.updated", "credential.switched"], signal: stop.signal })) {
+      for await (const event of ctx.event.subscribe({ types: ["session.step.started", "session.step.first-token", "session.step.streamed", "session.step.ended", "session.step.failed", "credential.updated", "credential.switched"], signal: stop.signal })) {
         const { assistantMessageID, model, sessionID } = event.data
+        const at = Number.isFinite(event.created) ? event.created : Date.now()
         if (event.type === "session.step.started") {
           const ref = model?.providerID === "claude-agent" ? modelRef(model) : null
           if (ref) stepModels.set(assistantMessageID, ref)
           if (stepModels.size > 200) stepModels.delete(stepModels.keys().next().value)
           if (model?.providerID === "routerplus") routerSteps.add(assistantMessageID)
           if (routerSteps.size > 200) routerSteps.delete(routerSteps.values().next().value)
+          const startedAt = Number.isFinite(event.data.started) ? event.data.started : at
           if (assistantMessageID && model?.providerID) {
             planSteps.set(assistantMessageID, {
               provider: model.providerID, assistantMessageID, sessionID,
-              startedAt: Number.isFinite(event.data.started) ? event.data.started : event.created,
+              startedAt,
               firstTokenAt: null,
             })
             if (planSteps.size > 1000) planSteps.delete(planSteps.keys().next().value)
           }
+          if (!model?.providerID || tracksLive(model.providerID)) live.started({ sessionID, assistantMessageID, provider: model?.providerID, started: startedAt }, at)
         } else if (event.type === "session.step.first-token") {
           const step = planSteps.get(assistantMessageID)
           if (step && !Number.isFinite(step.firstTokenAt)) {
-            step.firstTokenAt = Number.isFinite(event.created) ? event.created : Date.now()
+            step.firstTokenAt = at
           }
+          const provider = step?.provider ?? model?.providerID
+          if (!provider || tracksLive(provider)) live.firstToken({ sessionID, assistantMessageID, provider }, at)
+        } else if (event.type === "session.step.streamed") {
+          const step = planSteps.get(assistantMessageID)
+          live.streamed({ sessionID: sessionID ?? step?.sessionID, assistantMessageID }, at)
         } else if (event.type === "session.step.ended" || event.type === "session.step.failed") {
           const step = stepModels.get(assistantMessageID)
           stepModels.delete(assistantMessageID)
           if (routerSteps.delete(assistantMessageID)) readSoon("routerplus")
           const started = planSteps.get(assistantMessageID)
           planSteps.delete(assistantMessageID)
+          live.ended({ sessionID: sessionID ?? started?.sessionID, assistantMessageID }, at)
           if (event.type === "session.step.ended" && started) {
             void recordWait(started)
           }
@@ -813,6 +904,7 @@ export default {
           delete shared.tried[provider]
           delete shared.failed[provider]
         }
+        if (live.isDirty()) void flushLive(false)
       }
     })().catch(() => {})
 
@@ -866,7 +958,7 @@ export default {
 
     const registration = await ctx.rpc.register({
       id: ID,
-      methods: { getLimits: objects, listLimits: { ...objects, output: listLimitsOutput }, updateSettings: objects },
+      methods: { getLimits: objects, listLimits: { ...objects, output: listLimitsOutput }, getPlanAgents: objects, updateSettings: objects },
       events: { updated: { schema: { type: "object", properties: { provider: { type: "string" }, state: { type: "string" } } } } },
     }, {
       getLimits: async (input) => {
@@ -891,7 +983,24 @@ export default {
         const entry = shared.entries[provider] ?? { name: service?.name }
         // A pass on a shared key covers only its own model; another model on the key is paid by use.
         const scoped = model && service?.covers && !service.covers(model) ? { ...entry, windows: [] } : entry
-        return summarize(scoped, model)
+        const summary = summarize(scoped, model)
+        if (summary.state !== "unknown" || service?.read) return summary
+        // API-key providers have no subscription windows. Their balance is still a reading that
+        // Fallback and the app can use, and a positive balance ends an old credit refusal.
+        const balance = (await credits.list(ctx, { fresh: force || input?.fresh }).catch(() => []))
+          .find((row) => row?.provider === provider && row.kind === "credit")
+        const left = balance?.balance?.left
+        if (typeof left !== "number" || !Number.isFinite(left) || balance?.checkedAt == null) return summary
+        const reached = left > 0 ? false : true
+        return {
+          ...summary,
+          name: balance.name ?? summary.name,
+          label: balance.name ?? summary.label,
+          state: reached ? "reached" : balance.state === "near" ? "near" : "ok",
+          reached,
+          checkedAt: balance.checkedAt,
+          credits: { left },
+        }
       },
       listLimits: async (input) => {
         const fresh = input?.fresh === true
@@ -911,19 +1020,31 @@ export default {
           await refreshPlanIds(exclude)
           const timeZone = await timeZoneOf(input?.timeZone)
           const report = await usageReport(timeZone)
-          if (report) {
-            const state = await planUsage()
+          const liveSupported = reportsLive(ctx.app?.version)
+          if (report || liveSupported) {
+            const state = report ? await planUsage() : null
             const now = Date.now()
-            pruneWaits(state, now)
-            const models = rows(await ctx.model.list().catch(() => []))
+            if (state) pruneWaits(state, now)
+            const models = report ? rows(await ctx.model.list().catch(() => [])) : []
+            const agents = liveSupported ? await planAgentsNow(exclude) : {}
             enriched = list.map((row) => {
               if (row.kind !== "plan") return row
-              const usage = planUsageSummary(state, report, row.provider, { now, timeZone, models })
-              return usage ? { ...row, usage } : row
+              const usage = report ? planUsageSummary(state, report, row.provider, { now, timeZone, models }) : null
+              if (!liveSupported || !shared.openScalePlanIds?.has(row.provider)) return usage ? { ...row, usage } : row
+              const limit = Object.hasOwn(agents, row.provider) ? agents[row.provider] : undefined
+              return { ...row, usage: {
+                ...(usage ?? { counted: "server", timeZone }),
+                live: live.snapshot(row.provider, { now, timeZone, limit }),
+              } }
             })
+            if (live.isDirty()) await flushLive(false)
           }
         }
         return { ...await settings(), providers, balances: enriched }
+      },
+      getPlanAgents: async () => {
+        const plans = await connected().catch(() => ({}))
+        return { agents: await planAgentsNow(new Set([...Object.keys(plans), "opencode"]), { probe: true }), default: OPEN_SCALE_LIMIT }
       },
       updateSettings: async (input) => {
         if (typeof input?.alerts !== "boolean") return { ok: false, error: "invalid_setting:alerts" }
@@ -943,6 +1064,11 @@ export default {
       clearInterval(timer)
       stop.abort()
       state.copies.delete(copy)
+      shared.openScalePlanFolders.delete(folderKey)
+      const union = new Set()
+      for (const set of shared.openScalePlanFolders.values()) for (const id of set) union.add(id)
+      shared.openScalePlanIds = union
+      shared.planIds = new Set([...union, ...(shared.learnedPlanIds ?? [])])
       if (state.copies.size) return
       if (state.soon) {
         clearTimeout(state.soon)

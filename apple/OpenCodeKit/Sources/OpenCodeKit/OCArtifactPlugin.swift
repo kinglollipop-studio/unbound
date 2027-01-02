@@ -4,7 +4,7 @@ import Synchronization
 
 struct OCPluginBundle: Sendable {
     enum Package: String, CaseIterable, Sendable {
-        case artifacts, coordinator, proactive, fallback, limits, onscreen, chrome, nanolize, bloodshot, openfilm, help
+        case artifacts, coordinator, proactive, fallback, limits, onscreen, chrome, nanolize, bloodshot, openfilm, bloodmotion, help
 
         init?(id: String) {
             guard id.hasPrefix("unbound.") else { return nil }
@@ -15,13 +15,13 @@ struct OCPluginBundle: Sendable {
         var version: String {
             switch self {
             case .artifacts: "0.3.11"
-            case .limits: "0.2.4"
-            case .onscreen: "0.2.30"
-            case .proactive: "0.7.10"
-            case .fallback: "0.2.16"
+            case .limits: "0.2.6"
+            case .onscreen: "0.2.31"
+            case .proactive: "0.7.13"
+            case .fallback: "0.2.18"
             case .coordinator: "0.1.3"
-            case .chrome, .nanolize, .bloodshot, .openfilm: "0.1.0"
-            case .help: "0.1.16"
+            case .chrome, .nanolize, .bloodshot, .openfilm, .bloodmotion: "0.1.0"
+            case .help: "0.1.17"
             }
         }
         var catalogTarget: String { "@unbound/opencode-" + rawValue + "@" + version }

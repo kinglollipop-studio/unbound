@@ -216,6 +216,9 @@ final class OCServerChromeTurn: Identifiable {
     let ask: OCTakeoverAsk?
 
     @ObservationIgnored private var renewal: Task<Void, Never>?
+    @ObservationIgnored private var startTask: Task<Void, Never>?
+    @ObservationIgnored private var closingTask: Task<Void, Never>?
+    @ObservationIgnored private var releaseTask: Task<Bool, Never>?
     @ObservationIgnored private let client: OCServerChromeClient
     /// A screen that was left early can say goodbye after the next one opened. The server tells them apart by this.
     @ObservationIgnored private let turn = UUID().uuidString
@@ -238,15 +241,24 @@ final class OCServerChromeTurn: Identifiable {
         self.using = using
     }
 
-    /// Runs as long as the screen is open. Leaving it any other way than Done lets the hold run out by itself.
     func run() async {
+        if phase == .ending { await closingTask?.value; return }
         guard phase != .over else { return }
         // The owner can leave this screen and come back to it. The hold may have run out meanwhile.
-        if page == nil { await start() } else { await renew() }
-        while !Task.isCancelled, phase != .over {
+        if page == nil { await ensureStart() } else { await renew() }
+        while !Task.isCancelled, phase != .over, phase != .ending {
             do { try await Task.sleep(for: every) } catch { return }
             await renew()
         }
+    }
+
+    private func ensureStart() async {
+        guard phase == .starting else { return }
+        if startTask == nil {
+            startTask = Task { @MainActor [self] in await performStart() }
+        }
+        let work = startTask
+        await work?.value
     }
 
     /// Keeps Chrome the owner's. Also gets the new key when the server's view restarted.
@@ -288,23 +300,24 @@ final class OCServerChromeTurn: Identifiable {
     }
 
     func retry() async {
+        guard phase != .ending, phase != .over else { return }
         phase = .starting
         issue = nil
-        await start()
+        await ensureStart()
     }
 
-    private func start() async {
+    private func performStart() async {
+        defer { startTask = nil }
         do {
             // Ask first who is using Chrome, keep everyone out, and then stop that conversation.
             let user = await using()
+            guard phase == .starting else { return }
             guard let address = try await open() else {
                 throw OCError("The server’s screen opens over your private network only. Connect with the server’s own address.")
             }
-            guard phase == .starting else {
-                try? await release()
-                return
-            }
+            guard phase == .starting else { return }
             if let user, paused == nil { await makeRoom(user) }
+            guard phase == .starting else { return }
             page = address
             phase = .using
         } catch {
@@ -338,51 +351,105 @@ final class OCServerChromeTurn: Identifiable {
         standing = .waiting
     }
 
-    /// The owner left before Chrome opened, or because it didn't. The server may have kept it for them all the same.
-    func abandon() {
-        switch phase {
-        case .starting, .failed: phase = .over
-        case .using, .ending, .over: return
+    private enum CloseReason {
+        case done(carryOn: Bool)
+        case leave
+    }
+
+    /// Leaving always ends the takeover, whether Done came first, Chrome was still
+    /// opening, or the release could not reach the server.
+    func leave() async {
+        issue = nil
+        if let closingTask {
+            await closingTask.value
+            phase = .over
+            issue = nil
+            return
         }
-        Task { try? await release() }
+        switch phase {
+        case .over:
+            return
+        case .starting, .failed, .using, .ending:
+            phase = .ending
+            let task = Task { @MainActor [self] in await performClose(.leave) }
+            closingTask = task
+            await task.value
+            phase = .over
+            issue = nil
+        }
     }
 
     /// Gives Chrome back, and lets the conversation that was using it carry on when the owner wants that.
     func finish(carryOn: Bool) async {
+        if let closingTask {
+            await closingTask.value
+            return
+        }
         guard phase == .using else { return }
         phase = .ending
         issue = nil
-        // A renewal that reaches the server after the release would lock the conversation out again.
-        await renewal?.value
-        do {
-            try await release()
-        } catch {
-            phase = .using
-            issue = "Couldn’t hand Chrome back. Try again."
-            return
-        }
-        if let ask {
+        let task = Task { @MainActor [self] in await performClose(.done(carryOn: carryOn)) }
+        closingTask = task
+        await task.value
+    }
+
+    /// One release for Done and leaving together. The first caller decides what happens after it.
+    private func sharedRelease() async -> Bool {
+        if let releaseTask { return await releaseTask.value }
+        let task = Task { @MainActor [self] in
+            // A renewal that reaches the server after the release would lock the conversation out again.
+            await renewal?.value
             do {
-                try await client.answer(ask, done: true)
-                unansweredAsk = nil
+                try await release()
+                return true
             } catch {
-                unansweredAsk = ask
-                issue = (error as? OCError)?.errorDescription ?? "The conversation didn’t hear that you’re done."
+                return false
             }
         }
-        if carryOn, let paused {
-            do {
-                _ = try await sessions.send(paused.rootID, messageID: OCSessionClient.newMessageID(), text: Self.carryOn,
-                                            offers: offers(paused.rootID))
-            } catch {
-                let message = "Chrome is free again, but \(paused.name) didn’t get the message to carry on. Send it one yourself."
-                carryOnIssue = message
-                issue = [issue, message].compactMap { $0 }.joined(separator: "\n")
-                phase = .over
+        releaseTask = task
+        let released = await task.value
+        if !released { releaseTask = nil }
+        return released
+    }
+
+    private func performClose(_ reason: CloseReason) async {
+        defer { if phase == .using { closingTask = nil } }
+        switch reason {
+        case .leave:
+            // Leaving while Chrome is opening waits for the take to finish before releasing it.
+            let opening = startTask
+            await opening?.value
+            _ = await sharedRelease()
+            phase = .over
+        case .done(let carryOn):
+            guard await sharedRelease() else {
+                phase = .using
+                issue = "Couldn’t hand Chrome back. Try again."
                 return
             }
+            if let ask {
+                do {
+                    try await client.answer(ask, done: true)
+                    unansweredAsk = nil
+                } catch {
+                    unansweredAsk = ask
+                    issue = (error as? OCError)?.errorDescription ?? "The conversation didn’t hear that you’re done."
+                }
+            }
+            if carryOn, let paused {
+                do {
+                    _ = try await sessions.send(paused.rootID, messageID: OCSessionClient.newMessageID(), text: Self.carryOn,
+                                                offers: offers(paused.rootID))
+                } catch {
+                    let message = "Chrome is free again, but \(paused.name) didn’t get the message to carry on. Send it one yourself."
+                    carryOnIssue = message
+                    issue = [issue, message].compactMap { $0 }.joined(separator: "\n")
+                    phase = .over
+                    return
+                }
+            }
+            phase = .over
         }
-        phase = .over
     }
 
     /// Tells the conversation that asked again after Done couldn't reach it.

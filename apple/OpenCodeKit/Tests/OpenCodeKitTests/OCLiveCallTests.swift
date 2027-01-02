@@ -312,13 +312,27 @@ struct OCLiveCallTests {
         app.openConnections()
         app.tab = .make
         app.openMicrophoneActivity("stale")
-        #expect(app.tab == .make && app.pane == .connections)
+        #expect(app.tab == .make && app.windowPresentation(in: nil)?.pane == .connections)
         app.present(.settings)
         app.openMicrophoneActivity(id)
         #expect(app.sheet == .settings && app.tab == .make)
         app.dismissPanel()
         app.openMicrophoneActivity(id)
-        #expect(app.pane == nil && app.tab == .chat && app.workspace?.thread === fixture.thread)
+        #expect(app.windowPresentation(in: nil)?.pane == .connections && app.tab == .chat && app.workspace?.thread === fixture.thread)
+
+        let scene = UUID(), sibling = UUID()
+        app.updateWindowRoom(.init(), for: sibling)
+        app.updateWindowRoom(.init(hasSideRoom: true, hasPaneRoom: true, split: true), for: scene)
+        let wide = try #require(app.windowRoom(in: scene))
+        app.present(.connections, room: wide)
+        try #require(app.shownPane(in: wide) == .connections)
+        app.openMicrophoneActivity(id, room: wide)
+        #expect(app.windowPresentation(in: wide)?.pane == .connections)
+        #expect(app.windowPresentation(in: app.windowRoom(in: sibling))?.pane == nil)
+
+        app.updateWindowRoom(.init(), for: scene)
+        app.openMicrophoneActivity(id, room: app.windowRoom(in: scene))
+        #expect(app.windowPresentation(in: app.windowRoom(in: scene))?.pane == nil && app.tab == .chat && app.workspace?.thread === fixture.thread)
 
         app.tab = .make
         app.present(.settings)
@@ -800,7 +814,7 @@ struct OCLiveCallTests {
         #expect(!replacement.didEnterConnect)
     }
 
-    @Test(arguments: [401, 403, 429])
+    @Test(arguments: [400, 401, 402, 403, 404, 422, 429])
     func reconnectStopsOnProviderRefusalWrappedInABrokerError(status: Int) async throws {
         let replacement = LiveCallPeer()
         let fixture = try LiveCallFixture(replacement: replacement)
@@ -814,10 +828,21 @@ struct OCLiveCallTests {
 
         fixture.peer.onEvent?(.disconnected)
         try await eventually { fixture.call.phase == .ended }
-        let reason = status == 429 ? "GPT Live reached its usage limit." : "Check your OpenAI connection in OpenCode."
-        #expect(fixture.call.issue == "Couldn’t reconnect. " + reason)
+        let issue = try #require(fixture.call.issue)
+        switch status {
+        case 401, 403: #expect(issue == "Couldn’t reconnect. Check your OpenAI connection in OpenCode.")
+        case 429: #expect(issue == "Couldn’t reconnect. GPT Live reached its usage limit.")
+        default: #expect(issue.contains("network connection was lost") == false)
+        }
         #expect(fixture.wire.state.withLock { $0.requests.filter { $0.path == "/api/experimental/voice/session" }.count } == 2)
         #expect(!replacement.didEnterConnect)
+    }
+
+    @Test(arguments: [408, 500, 503])
+    func temporaryWrappedProviderFailuresStillRetry(_ status: Int) {
+        let failure = OCError("Temporary voice error", status: 502,
+                              providerRequest: .init(providerID: "fixture", reason: "temporary", status: status))
+        #expect(OCLiveAPI.isRetryableDuringReconnect(failure))
     }
 
     @Test func connectingStopsOnAServerErrorWithoutUsingTheReconnectWindow() async throws {
@@ -1262,6 +1287,32 @@ struct OCLiveCallTests {
         #expect(call.phase == .live)
         #expect(fixture.workspace.eventReaderID(sceneOutsideBackground: true) == initial)
         #expect(fixture.wire.state.withLock { $0.requests.filter { $0.path == "/api/event" }.count == 2 })
+    }
+
+    @Test func theForegroundReaderRestartsWhenTheBackgroundCallIsStillClosing() async throws {
+        let fixture = try LiveCallFixture()
+        defer { fixture.finish() }
+        let workspace = fixture.workspace
+        fixture.peer.earlyStart = true
+        await workspace.startVoice(in: fixture.thread) { fixture.peer }?.value
+        let call = try #require(workspace.voice)
+        try await eventually { call.phase == .live }
+        workspace.startEventReader()
+        try await eventually { fixture.wire.stream.withLock { $0 != nil } }
+        let stream = try #require(fixture.wire.stream.withLock { $0 })
+        workspace.enterBackground(requiresVoiceStopControl: false)
+        let epoch = workspace.connectionEpoch
+        call.end()
+        stream.finish()
+        try await eventually(within: .seconds(3)) { workspace.connectionEpoch > epoch }
+
+        try #require(call.phase == .ending)
+        workspace.enterForeground()
+        workspace.startEventReader()
+        try fixture.peer.emit(["type": "session.closed"])
+        try await eventually(within: .seconds(3)) {
+            fixture.wire.state.withLock { $0.requests.filter { $0.path == "/api/event" }.count == 2 }
+        }
     }
 
     @Test(arguments: [true, false])
@@ -2132,7 +2183,7 @@ struct OCLiveCallTests {
             return value
         })
         held.reply(held.payload)
-        await read?.value
+        _ = await read?.value
         #expect(!store.snapshot(api: fixture.workspace.api).callFeedback)
     }
 

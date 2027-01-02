@@ -12,7 +12,7 @@ Add the exact private tarball path to the server's OpenCode configuration:
 
 ```json
 {
-  "plugins": ["file:/absolute/server/path/unbound-opencode-help-0.1.16.tgz"]
+  "plugins": ["file:/absolute/server/path/unbound-opencode-help-0.1.17.tgz"]
 }
 ```
 
@@ -23,11 +23,11 @@ Reload configuration and check for the active plugin `unbound.help` and skill `u
 ```sh
 python3 -IB packages/opencode-help-plugin/generate.py --check
 python3 -IB packages/opencode-help-plugin/test_help_package.py
-python3 -IB packages/opencode-help-plugin/pack.py --output /path/to/scratch/unbound-opencode-help-0.1.16.tgz
+python3 -IB packages/opencode-help-plugin/pack.py --output /path/to/scratch/unbound-opencode-help-0.1.17.tgz
 python3 -IB packages/opencode-help-plugin/test_stock_opencode_2_7_0.py \
   --opencode /path/to/stock-opencode-2.7.0 \
   --scratch-dir /path/to/scratch \
-  --tarball /path/to/scratch/unbound-opencode-help-0.1.16.tgz
+  --tarball /path/to/scratch/unbound-opencode-help-0.1.17.tgz
 ```
 
 The package test validates the dataset, regenerated skill files, tarball determinism, and that every button or label written in bold in the guides still exists in the app's Swift source or resources. The stock test runs OpenCode 2.7.0 in an isolated profile to check discovery, native invocation, reference reads, removal, and ordinary-chat overhead.

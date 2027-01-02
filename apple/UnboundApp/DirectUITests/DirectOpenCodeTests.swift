@@ -192,11 +192,13 @@ final class DirectOpenCodeTests: XCTestCase {
 
     private func launchAndPair(_ key: String, screenshot: String? = nil, arguments: [String] = [],
                                verifyDisplayedAddress: Bool = false, pasteLink: Bool = false,
-                               showsFirstDay: Bool = false, pauseTutorial: Bool = false) throws {
-        let link = try XCTUnwrap(ProcessInfo.processInfo.environment[key],
+                               showsFirstDay: Bool = false, pauseTutorial: Bool = false, justIssuedLink: String? = nil,
+                               secureFixture: Bool = false) throws {
+        let link = try XCTUnwrap(justIssuedLink ?? ProcessInfo.processInfo.environment[key],
                                  "Run apple/Tests/StockOpenCode/run-ui.py with the required stock fixture.")
         let address = try XCTUnwrap(URLComponents(string: link), "Invalid isolated fixture link.")
-        guard address.scheme == "http", address.host == "127.0.0.1", address.port != nil,
+        let schemes = secureFixture ? ["http", "https"] : ["http"]
+        guard schemes.contains(address.scheme ?? ""), address.host == "127.0.0.1", address.port != nil,
               address.user == nil, address.password == nil,
               address.path.hasPrefix("/auth/connect/"), address.query == nil, address.fragment == nil else {
             XCTFail("Expected an isolated OpenCode loopback pairing link.")
@@ -256,7 +258,11 @@ final class DirectOpenCodeTests: XCTestCase {
             }
             print("Verified complete secure pairing input and exact displayed loopback endpoint.")
         }
-        try tap("server.confirm")
+        if justIssuedLink != nil {
+            try tapVisibleButton("server.confirm")
+        } else {
+            try tap("server.confirm")
+        }
     }
 
     enum Failure: Error { case missing }
@@ -267,6 +273,367 @@ final class DirectOpenCodeTests: XCTestCase {
 
     func testSimulatorTrialLaunchesUnfoldedDuo() throws {
         try simulatorTrial(unfolded: true)
+    }
+
+    func testOpenArtifactKeepsItsDraftAndPageThroughBothHingeMoves() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["OC_TEST_ARTIFACT_HINGE"] != nil, "Use the isolated Duo hinge fixture.")
+        let control = try XCTUnwrap(environment["OC_TEST_ARTIFACT_HINGE"].flatMap(URL.init(string:)))
+        guard control.scheme == "http", control.host == "127.0.0.1", control.port != nil else { throw Failure.missing }
+        let artifact = try XCTUnwrap(environment["OC_TEST_FOLD_ARTIFACT"])
+        let project = try XCTUnwrap(environment["OC_TEST_FOLD_PROJECT"])
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeRight
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let cardID = try await pairAndShowDuoArtifactCard(control, project: project, artifact: artifact)
+        try tapVisibleButton(cardID, timeout: 24)
+        print("Duo fixture opened its artifact.")
+
+        let reader = app.descendants(matching: .any)["artifacts.detail"].firstMatch
+        let web = reader.webViews.firstMatch
+        let save = web.buttons["Save a page edit"].firstMatch
+        let live = web.staticTexts["Original page still running"].firstMatch
+        let draft = app.descendants(matching: .any)["artifacts.comments.text"].firstMatch
+        let divider = app.descendants(matching: .any)["artifact.divider"].firstMatch
+        var words = "This comment was not sent."
+
+        try waitForVisibleFrame(web.staticTexts["Page storage ready"].firstMatch, named: "verified artifact", timeout: 18)
+        try waitForVisibleFrame(save, named: "artifact save action")
+        XCTAssertTrue(divider.exists, "The original reader must be beside the workspace.")
+        save.tap()
+        try waitForVisibleFrame(web.staticTexts["Saved edit verified"].firstMatch, named: "saved page edit")
+        try waitForVisibleFrame(live, named: "ephemeral page state")
+        try tapVisibleButton("artifacts.detail.comment")
+        let target = web.staticTexts["A paragraph for a comment."].firstMatch
+        try waitForVisibleFrame(target, named: "comment target")
+        target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        try waitForControl(draft, named: "unsent comment editor")
+        draft.tap()
+        draft.typeText(words)
+        XCTAssertEqual(draft.value as? String, words)
+
+        func moveHinge(_ move: String, beside: Bool) async throws {
+            let (_, response) = try await URLSession.shared.data(from: control.appending(path: move))
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+            if beside {
+                try requireUnfoldedDuo()
+            } else {
+                try await requireFoldedDuo()
+            }
+            let changed = beside ? divider.waitForExistence(timeout: 8) : divider.waitForNonExistence(timeout: 8)
+            XCTAssertTrue(changed, "The hinge must move the reader across the side-pane threshold.")
+            XCTAssertTrue(live.waitForExistence(timeout: 8), "Moving the hinge must not reload the page.")
+            try waitForVisibleFrame(draft, named: "unsent comment after moving the hinge", timeout: 8)
+            XCTAssertEqual(draft.value as? String, words, "Moving the hinge must not change the unsent comment.")
+
+            // XCTest can report a visible control as unhittable after the display
+            // moves. Prove usability with input, not just that reported hit point.
+            let keyboard = app.keyboards.firstMatch
+            print("Duo comment: \(move), field \(draft.frame), keyboard \(keyboard.exists ? keyboard.frame : .zero), AX hit \(draft.isHittable), focus \(draft.hasFocus).")
+            if !draft.hasFocus {
+                let window = layoutWindow
+                var visible = window.frame.intersection(draft.frame)
+                if keyboard.exists, visible.intersects(keyboard.frame) {
+                    visible.size.height = max(0, keyboard.frame.minY - visible.minY)
+                }
+                XCTAssertFalse(visible.isEmpty, "Part of the comment editor must remain above the keyboard.")
+                let point = window.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: visible.midX - window.frame.minX, dy: visible.midY - window.frame.minY))
+                point.tap()
+            }
+            let marker = beside ? "?" : "!"
+            let before = words
+            app.typeText(marker)
+            let edited = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                guard let value = draft.value as? String else { return false }
+                return value.count == before.count + 1 && value.replacingOccurrences(of: marker, with: "") == before
+            }, object: nil)
+            let tookInput = await XCTWaiter.fulfillment(of: [edited], timeout: 8)
+            XCTAssertEqual(tookInput, .completed, "The same unsent editor must accept input after each move.")
+            words = try XCTUnwrap(draft.value as? String)
+        }
+
+        try await moveHinge("fold", beside: false)
+        try await moveHinge("unfold", beside: true)
+
+        // An actual close still removes the reader. Its saved change must be
+        // read back by a new page, unlike the ephemeral indicator above.
+        try tapVisibleButton("artifacts.detail.close")
+        XCTAssertTrue(reader.waitForNonExistence(timeout: 8))
+        try tapVisibleButton(cardID, timeout: 24)
+        try waitForVisibleFrame(web.staticTexts["Saved page edit restored"].firstMatch, named: "stored page edit")
+        XCTAssertFalse(live.exists, "The close/reopen is a real new page, unlike the folding changes.")
+    }
+
+    func testFoldedArtifactOpensFromCardAndSwipesBack() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["OC_TEST_ARTIFACT_HINGE"] != nil, "Use the isolated Duo recording fixture.")
+        let control = try XCTUnwrap(environment["OC_TEST_ARTIFACT_HINGE"].flatMap(URL.init(string:)))
+        guard control.scheme == "http", control.host == "127.0.0.1", control.port != nil else { throw Failure.missing }
+        let artifact = try XCTUnwrap(environment["OC_TEST_FOLD_ARTIFACT"])
+        let project = try XCTUnwrap(environment["OC_TEST_FOLD_PROJECT"])
+        // The system preference is already set before launch: normal motion by default,
+        // or Reduce Motion on for an opt-in runner with the system preference prepared.
+        let motionStatus = environment["OC_TEST_REDUCE_MOTION"] == "1" ? "Reduce Motion on" : "Reduce Motion off"
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeRight
+        defer { XCUIDevice.shared.orientation = .portrait }
+        // Dark appearance makes any white interstitial frame easy to see in the recording.
+        let cardID = try await pairAndShowDuoArtifactCard(control, project: project, artifact: artifact,
+                                                        arguments: ["-unbound.appearance", "2"])
+
+        func command(_ path: String) async throws {
+            let (_, response) = try await URLSession.shared.data(from: control.appending(path: path))
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "The Duo fixture must handle \(path).")
+        }
+
+        try await command("fold")
+        try await requireFoldedDuo()
+        let card = app.buttons[cardID].firstMatch
+        try waitForVisibleFrame(card, named: "the card on the folded display", timeout: 24)
+        try await command("record-start")
+
+        let reader = app.descendants(matching: .any)["artifacts.detail"].firstMatch
+        func openReader() throws {
+            try tapVisibleButton(cardID)
+            let web = reader.webViews.firstMatch
+            try waitForVisibleFrame(web.staticTexts["Page storage ready"].firstMatch,
+                                    named: "the folded artifact reader", timeout: 24)
+            try waitForVisibleFrame(web.staticTexts[motionStatus].firstMatch, named: "artifact CSS \(motionStatus)")
+            XCTAssertFalse(app.descendants(matching: .any)["artifact.divider"].firstMatch.exists)
+        }
+
+        func leadingDrag(to fraction: CGFloat) {
+            let window = layoutWindow
+            let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.44))
+                .withOffset(CGVector(dx: 8, dy: 0))
+            let end = window.coordinate(withNormalizedOffset: CGVector(dx: fraction, dy: 0.44))
+            start.press(forDuration: 0.06, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.15)
+        }
+
+        try openReader()
+        leadingDrag(to: 0.12)
+        XCTAssertTrue(reader.exists, "A short leading-edge pull must not close the reader.")
+        leadingDrag(to: 0.70)
+        XCTAssertTrue(reader.waitForNonExistence(timeout: 8), "The leading-edge swipe must close the reader.")
+        try waitForVisibleFrame(card, named: "the original card after swiping back")
+
+        try openReader()
+        try tapVisibleButton("artifacts.detail.close")
+        XCTAssertTrue(reader.waitForNonExistence(timeout: 8), "The Close button must return to the same card.")
+        try waitForVisibleFrame(card, named: "the original card after Close")
+        print("Duo fixture: folded artifact opened, cancelled a short swipe, closed by swipe, and closed by button (\(motionStatus)).")
+        try await command("record-stop")
+    }
+
+    func testChromeTakeoverHoldsAcrossDuoLayouts() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["OC_TEST_CHROME_HINGE"] != nil, "Use the isolated Duo Chrome takeover fixture.")
+        let control = try XCTUnwrap(environment["OC_TEST_CHROME_HINGE"].flatMap(URL.init(string:)))
+        guard control.scheme == "http", control.host == "127.0.0.1", control.port != nil else { throw Failure.missing }
+        let project = try XCTUnwrap(environment["OC_TEST_CHROME_PROJECT"])
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeRight
+        defer { XCUIDevice.shared.orientation = .portrait }
+        var pairingRequest = URLRequest(url: control.appending(path: "pair"))
+        pairingRequest.httpMethod = "POST"
+        let (invitation, pairResponse) = try await URLSession.shared.data(for: pairingRequest)
+        XCTAssertEqual((pairResponse as? HTTPURLResponse)?.statusCode, 200, "The Chrome fixture must issue a fresh invite.")
+        let link = try XCTUnwrap(String(data: invitation, encoding: .utf8))
+        try launchAndPair("Chrome fixture", pauseTutorial: true, justIssuedLink: link, secureFixture: true)
+        try requireUnfoldedDuo()
+        let settings = app.buttons["conversation.settings"].firstMatch
+        guard settings.waitForExistence(timeout: 18) else {
+            let stillReviewing = app.staticTexts["server.review-address"].firstMatch.exists
+            let expired = app.staticTexts.containing(NSPredicate(format: "label CONTAINS[cd] %@", "expired")).firstMatch.exists
+            print("Chrome pairing: still reviewing = \(stillReviewing), expired message = \(expired).")
+            XCTFail("The Duo did not finish pairing with the isolated Chrome fixture.")
+            throw Failure.missing
+        }
+        print("Duo pairing: entered the connected workbench.")
+        try openPairedProject(project, title: "Chrome fold fixture")
+        if hasWideSidebar {
+            try tapVisibleButton("sidebar.sessions")
+        } else {
+            try tapVisibleButton("dock.computer")
+        }
+        try waitForControl(app.buttons["computer.manageServers"].firstMatch, named: "computer-server")
+        let takeover = app.buttons["computer.chrome.takeover"].firstMatch
+        try waitForVisibleFrame(takeover, named: "server Chrome take over", timeout: 18)
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            takeover.exists && takeover.isEnabled
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 12), .completed,
+                       "The fixture's server Chrome row must be ready to take over.")
+        try tapVisibleButton("computer.chrome.takeover")
+
+        let screen = app.descendants(matching: .any)["chrome.screen"].firstMatch
+        let title = app.descendants(matching: .any)["chrome.title"].firstMatch
+        let done = app.buttons["chrome.done"].firstMatch
+
+        func chromeState() async throws -> [String: Any] {
+            let (data, response) = try await URLSession.shared.data(from: control.appending(path: "chrome-state"))
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "The Chrome fixture must report its hold.")
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        }
+
+        func waitChromeState(_ description: String, timeout: TimeInterval = 12,
+                             until condition: @escaping ([String: Any]) -> Bool) async throws -> [String: Any] {
+            let deadline = Date().addingTimeInterval(timeout)
+            var last: [String: Any] = [:]
+            repeat {
+                if let (data, response) = try? await URLSession.shared.data(from: control.appending(path: "chrome-state")),
+                   (response as? HTTPURLResponse)?.statusCode == 200,
+                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    last = object
+                    if condition(object) { return object }
+                }
+                try await Task.sleep(for: .milliseconds(200))
+            } while Date() < deadline
+            XCTFail("The Chrome fixture never reached \(description): \(last).")
+            return last
+        }
+
+        func ownership(_ layout: String) throws {
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                screen.exists && title.exists && done.exists && done.isEnabled
+                    && title.label.contains("You have Chrome")
+            }, object: nil)
+            let found = XCTWaiter.wait(for: [ready], timeout: 15)
+            XCTAssertEqual(found, .completed, "Control ownership and Done must stay visible \(layout); title \(title.label).")
+            try waitForVisibleFrame(screen, named: "Chrome takeover screen \(layout)", timeout: 8)
+            try waitForVisibleFrame(title, named: "takeover ownership \(layout)", timeout: 8)
+            try waitForVisibleFrame(done, named: "takeover Done \(layout)", timeout: 8)
+        }
+
+        func requireHeld(_ layout: String) async throws {
+            let state = try await chromeState()
+            XCTAssertEqual(state["held"] as? Bool, true, "Chrome must stay held \(layout).")
+            XCTAssertEqual(state["releases"] as? Int, 0, "A layout change must not release Chrome \(layout).")
+            let takes = state["takeTurns"] as? [String] ?? []
+            XCTAssertGreaterThanOrEqual(takes.count, 1, "The fixture must have taken Chrome before \(layout).")
+            XCTAssertFalse(takes.contains(""), "Each take must carry the turn identifier.")
+        }
+
+        func moveHinge(_ move: String, folded: Bool) async throws {
+            let (_, response) = try await URLSession.shared.data(from: control.appending(path: move))
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "The Duo fixture must handle \(move).")
+            if folded {
+                try await requireFoldedDuo()
+            } else {
+                try requireUnfoldedDuo()
+            }
+        }
+
+        try await ownership("as the takeover opens")
+        try await requireHeld("as the takeover opens")
+
+        try await moveHinge("fold", folded: true)
+        try await ownership("on the folded Duo")
+        try await requireHeld("on the folded Duo")
+
+        try await moveHinge("unfold", folded: false)
+        try await ownership("on the unfolded Duo")
+        try await requireHeld("on the unfolded Duo")
+
+        XCUIDevice.shared.orientation = .landscapeRight
+        let landscape = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let frame = self.layoutWindow.frame
+            return frame.width > frame.height && frame.width > 0
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 12), .completed,
+                       "The unfolded Duo must be landscape before rotating.")
+        XCUIDevice.shared.orientation = .portrait
+        let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let frame = self.layoutWindow.frame
+            return frame.height > frame.width && frame.width > 0
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 12), .completed, "The unfolded Duo did not rotate to portrait.")
+        try await ownership("after rotating to portrait")
+        try await requireHeld("after rotating to portrait")
+
+        XCUIDevice.shared.orientation = .landscapeRight
+        let restored = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let frame = self.layoutWindow.frame
+            return frame.width > frame.height && frame.width > 0
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 12), .completed, "The unfolded Duo did not rotate back.")
+        try await ownership("after rotating back")
+        try await requireHeld("after rotating back")
+
+        let before = try await chromeState()
+        let takes = before["takeTurns"] as? [String] ?? []
+        XCTAssertEqual(Set(takes).count, 1, "Every renewal must keep the same takeover turn.")
+        XCTAssertEqual(before["releases"] as? Int, 0, "Only an intentional end may release Chrome.")
+
+        try tapVisibleButton("chrome.done")
+        let released = try await waitChromeState("one release on Done") {
+            ($0["releases"] as? Int) == 1 && ($0["held"] as? Bool) == false
+        }
+        let releaseTurns = released["releaseTurns"] as? [String] ?? []
+        XCTAssertEqual(releaseTurns.count, 1, "Done must release Chrome exactly once.")
+        XCTAssertEqual(releaseTurns.first, takes.last, "The release must belong to the same turn that took Chrome.")
+        XCTAssertTrue(screen.waitForNonExistence(timeout: 10), "Done must dismiss the takeover screen.")
+        let returned = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            takeover.exists && takeover.isEnabled && takeover.isHittable
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 12), .completed,
+                       "The Computer page's Take over control must come back after Done.")
+        try await Task.sleep(for: .milliseconds(600))
+        let settled = try await chromeState()
+        XCTAssertEqual(settled["releases"] as? Int, 1, "Done must release Chrome exactly once, with no trailing release.")
+        XCTAssertEqual(settled["held"] as? Bool, false, "Chrome must be free after Done.")
+        print("Duo fixture: server Chrome stayed held through folding, unfolding and rotation, and released once on Done.")
+    }
+
+    private func pairAndShowDuoArtifactCard(_ control: URL, project: String, artifact: String,
+                                           arguments: [String] = []) async throws -> String {
+        var pairingRequest = URLRequest(url: control.appending(path: "pair"))
+        pairingRequest.httpMethod = "POST"
+        let (invitation, response) = try await URLSession.shared.data(for: pairingRequest)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "The stock fixture must issue a fresh invite.")
+        let link = try XCTUnwrap(String(data: invitation, encoding: .utf8))
+        try launchAndPair("Duo fixture", arguments: arguments, pauseTutorial: true, justIssuedLink: link)
+        try requireUnfoldedDuo()
+        let settings = app.buttons["conversation.settings"].firstMatch
+        guard settings.waitForExistence(timeout: 18) else {
+            let stillReviewing = app.staticTexts["server.review-address"].firstMatch.exists
+            let expired = app.staticTexts.containing(NSPredicate(format: "label CONTAINS[cd] %@", "expired")).firstMatch.exists
+            print("Duo pairing: still reviewing = \(stillReviewing), expired message = \(expired).")
+            XCTFail("The Duo did not finish pairing with the isolated server.")
+            throw Failure.missing
+        }
+        print("Duo pairing: entered the connected workbench.")
+        try openPairedProject(project, title: "Artifact fold fixture")
+        let dock = app.buttons["dock.make"].firstMatch
+        let sidebar = app.buttons["sidebar.make"].firstMatch
+        let make = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            dock.isHittable || sidebar.isHittable
+        }, object: nil)
+        let foundMake = await XCTWaiter.fulfillment(of: [make], timeout: 12)
+        XCTAssertEqual(foundMake, .completed, "Make must be reachable after pairing.")
+        try tapVisibleButton(dock.isHittable ? "dock.make" : "sidebar.make")
+        let library = app.buttons["artifacts.files"].firstMatch
+        try waitForVisibleFrame(library, named: "the Make library in the selected project", timeout: 16)
+        let cardID = "artifacts.item." + artifact
+        let card = app.buttons[cardID].firstMatch
+        if !card.waitForExistence(timeout: 20) {
+            let error = app.descendants(matching: .any)["artifacts.error"].firstMatch
+            print("Duo fixture: Make opened but the card had not loaded; library error = \(error.exists).")
+            try tapVisibleButton("artifacts.refresh")
+        }
+        return cardID
+    }
+
+    private func requireFoldedDuo() async throws {
+        let folded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let frame = self.app.windows.firstMatch.frame
+            let short = min(frame.width, frame.height)
+            return short > 0 && short < 500 && max(frame.width, frame.height) < 700
+        }, object: app)
+        let result = await XCTWaiter.fulfillment(of: [folded], timeout: 12)
+        XCTAssertEqual(result, .completed, "The simulator did not switch to its outer window.")
+        print("Folded Duo window: \(app.windows.firstMatch.frame)")
     }
 
     private func requireUnfoldedDuo() throws {
@@ -1618,6 +1985,199 @@ final class DirectOpenCodeTests: XCTestCase {
         XCTAssertFalse(app.alerts.firstMatch.exists, "Tapping a coordinator note’s quote must reveal the note.")
     }
 
+    /// The list scrolls under the floating buttons and fades there, at the top and the bottom, in light and dark.
+    func testSidebarRowsScrollUnderButtonsAndFade() throws {
+        let fixture = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(fixture["OC_TEST_SIDEBAR_PAIR"] != nil, "Use the isolated --sidebar-edge fixture.")
+        continueAfterFailure = true
+        let orientation = fixture["OC_TEST_WIDE"]
+        if let orientation { XCUIDevice.shared.orientation = orientation == "2" ? .landscapeRight : .landscapeLeft }
+        defer { if orientation != nil { XCUIDevice.shared.orientation = .portrait } }
+        let light = ["-unbound.appearance", "<integer>1</integer>"]
+        let dark = ["-unbound.appearance", "<integer>2</integer>"]
+
+        func check(_ appearance: String) throws {
+            let row = app.buttons["sidebar.everything"].firstMatch
+            let toggle = app.buttons["conversation.sidebar"].firstMatch
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in row.exists || toggle.exists }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 30), .completed, "\(appearance): the paired workspace loads.")
+            if !row.exists { _ = row.waitForExistence(timeout: 3) }
+            if !row.exists { try tap("conversation.sidebar", timeout: 20) }
+            XCTAssertTrue(row.waitForExistence(timeout: 20), "\(appearance): the channel list shows.")
+            let search = app.buttons["sidebar.search"].firstMatch
+            let new = app.buttons["sidebar.new"].firstMatch
+            XCTAssertTrue(search.waitForExistence(timeout: 10) && new.exists, "\(appearance): the header buttons show.")
+            let controlsBottom = max(search.frame.maxY, new.frame.maxY)
+            let window = layoutWindow.frame
+            guard let list = app.scrollViews.allElementsBoundByIndex.filter({ view in
+                let frame = view.frame
+                return view.exists && frame.width > 100 && frame.contains(CGPoint(x: row.frame.midX, y: row.frame.midY))
+            }).min(by: { $0.frame.width < $1.frame.width }) else {
+                capture("sidebar missing list " + appearance)
+                XCTFail("\(appearance): the sidebar scroll view is missing.")
+                throw Failure.missing
+            }
+            capture("sidebar top " + appearance)
+            XCTAssertGreaterThanOrEqual(row.frame.minY, controlsBottom - 0.5,
+                                        "\(appearance): the first row rests fully below the buttons.")
+            XCTAssertLessThanOrEqual(list.frame.minY, min(search.frame.minY, new.frame.minY) + 1,
+                                     "\(appearance): the list extends under the top buttons instead of clipping below them.")
+            let up = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+            up.press(forDuration: 0.05, thenDragTo: up.withOffset(CGVector(dx: 0, dy: -160)),
+                     withVelocity: .slow, thenHoldForDuration: 0.15)
+            Thread.sleep(forTimeInterval: 0.5)
+            capture("sidebar scrolled " + appearance)
+            try tapVisibleButton("sidebar.search")
+            XCTAssertTrue(app.textFields["sidebar.filter"].firstMatch.waitForExistence(timeout: 8),
+                          "\(appearance): Search opens by tapping its button while the list is scrolled.")
+            try tapVisibleButton("sidebar.search.cancel")
+            XCTAssertTrue(app.textFields["sidebar.filter"].firstMatch.waitForNonExistence(timeout: 8),
+                          "\(appearance): Cancel closes search over the scrolled list.")
+            XCTAssertTrue(new.waitForExistence(timeout: 8), "\(appearance): the header buttons stay available.")
+
+            let places = app.buttons["sidebar.make"].firstMatch
+            let last = app.buttons["sidebar.new-project"].firstMatch
+            for _ in 0..<10 {
+                let bottomLimit = places.exists ? places.frame.minY : window.maxY
+                if last.exists, last.frame.midY > controlsBottom, last.frame.maxY <= bottomLimit + 1 { break }
+                let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+                from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -min(300, list.frame.height * 0.6))),
+                           withVelocity: .slow, thenHoldForDuration: 0.1)
+                Thread.sleep(forTimeInterval: 0.35)
+            }
+            capture("sidebar bottom " + appearance)
+            let bottomLimit = places.exists ? places.frame.minY : window.maxY
+            XCTAssertTrue(last.exists && last.frame.maxY <= bottomLimit + 1,
+                          "\(appearance): the last row can be reached above the bottom edge or bar.")
+            if places.exists {
+                XCTAssertGreaterThanOrEqual(list.frame.maxY, places.frame.maxY - 1,
+                                            "\(appearance): the list runs under the bottom bar instead of clipping above it.")
+            }
+        }
+
+        try launchAndPair("OC_TEST_SIDEBAR_PAIR", arguments: light, verifyDisplayedAddress: true)
+        try check("light")
+        app.terminate()
+        app.launchArguments = dark
+        app.launch()
+        if ProcessInfo.processInfo.environment["OC_TEST_DUO_UNFOLDED"] == "1" { try requireUnfoldedDuo() }
+        try check("dark")
+    }
+
+    /// One tap on the sidebar button hides the sidebar, the chat's button shows it again, holding still opens its menu,
+    /// Archived is a row at the end of the list, and Settings and Servers remain through the account button.
+    func testSidebarCloseHidesAndFindsArchived() throws {
+        let fixture = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(fixture["OC_TEST_SIDEBAR_PAIR"] != nil, "Use the isolated --sidebar-edge fixture.")
+        continueAfterFailure = true
+        let orientation = fixture["OC_TEST_WIDE"]
+        if let orientation { XCUIDevice.shared.orientation = orientation == "2" ? .landscapeRight : .landscapeLeft }
+        defer { if orientation != nil { XCUIDevice.shared.orientation = .portrait } }
+        let light = ["-unbound.appearance", "<integer>1</integer>"]
+        let dark = ["-unbound.appearance", "<integer>2</integer>"]
+
+        func check(_ appearance: String) throws {
+            let row = app.buttons["sidebar.everything"].firstMatch
+            let toggle = app.buttons["conversation.sidebar"].firstMatch
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in row.exists || toggle.exists }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 30), .completed, "\(appearance): the paired workspace loads.")
+            if !row.exists { _ = row.waitForExistence(timeout: 3) }
+            if !row.exists { try tap("conversation.sidebar", timeout: 20) }
+            XCTAssertTrue(row.waitForExistence(timeout: 20), "\(appearance): the channel list shows.")
+
+            let hide = app.buttons["sidebar.close"].firstMatch
+            XCTAssertTrue(hide.waitForExistence(timeout: 10), "\(appearance): the hide button shows.")
+            XCTAssertEqual(hide.label, "Hide sidebar", "\(appearance): the sidebar button is Hide sidebar.")
+            let window = layoutWindow.frame
+            guard let list = app.scrollViews.allElementsBoundByIndex.filter({ view in
+                let frame = view.frame
+                return view.exists && frame.width > 100 && frame.contains(CGPoint(x: row.frame.midX, y: row.frame.midY))
+            }).min(by: { $0.frame.width < $1.frame.width }) else {
+                capture("sidebar missing list " + appearance)
+                XCTFail("\(appearance): the sidebar scroll view is missing.")
+                throw Failure.missing
+            }
+
+            let archived = app.buttons["sidebar.archive.row"].firstMatch
+            for _ in 0..<10 {
+                if archived.exists, archived.frame.midY > hide.frame.maxY, archived.frame.maxY <= window.maxY + 1 { break }
+                let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+                from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -min(300, list.frame.height * 0.6))),
+                           withVelocity: .slow, thenHoldForDuration: 0.1)
+                Thread.sleep(forTimeInterval: 0.35)
+            }
+            XCTAssertTrue(archived.exists && archived.frame.height > 0 && archived.frame.maxY <= window.maxY + 1,
+                          "\(appearance): Archived sits at the end of the list.")
+            capture("sidebar archived row " + appearance)
+
+            archived.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            let back = app.buttons["Back to channels"].firstMatch
+            XCTAssertTrue(back.waitForExistence(timeout: 10), "\(appearance): Archived leads to the archived list.")
+            capture("sidebar archived list " + appearance)
+            back.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(back.waitForNonExistence(timeout: 10), "\(appearance): Back to channels returns to the list.")
+
+            let hideAgain = app.buttons["sidebar.close"].firstMatch
+            XCTAssertTrue(hideAgain.waitForExistence(timeout: 8), "\(appearance): the hide button returns.")
+            hideAgain.press(forDuration: 1.0)
+            let settingsItem = app.buttons["sidebar.account"].firstMatch
+            let serversItem = app.buttons["Servers"].firstMatch
+            let archivedItem = app.buttons["sidebar.archive"].firstMatch
+            let menuShown = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in settingsItem.exists && archivedItem.exists }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [menuShown], timeout: 8), .completed, "\(appearance): holding Hide sidebar opens its menu.")
+            XCTAssertTrue(serversItem.exists, "\(appearance): Servers stays in the held menu.")
+            capture("sidebar held menu " + appearance)
+            archivedItem.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(back.waitForExistence(timeout: 10), "\(appearance): Archived in the held menu opens the archived list.")
+            back.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(back.waitForNonExistence(timeout: 10), "\(appearance): the archived list closes again.")
+
+            let hideButton = app.buttons["sidebar.close"].firstMatch
+            try waitForVisibleFrame(hideButton, named: "Hide sidebar", timeout: 8)
+            hideButton.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(row.waitForNonExistence(timeout: 8), "\(appearance): one tap hides the sidebar.")
+            XCTAssertTrue(toggle.waitForExistence(timeout: 8), "\(appearance): the menu button that shows the sidebar appears.")
+            capture("sidebar hidden " + appearance)
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(app.buttons["sidebar.close"].firstMatch.waitForExistence(timeout: 10),
+                          "\(appearance): the menu button shows the sidebar again.")
+
+            app.buttons["sidebar.close"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(row.waitForNonExistence(timeout: 8), "\(appearance): the sidebar hides again for the account check.")
+            try tapVisibleButton("conversation.settings", timeout: 15)
+            let settingsSearch = app.textFields["settings.search"].firstMatch
+            XCTAssertTrue(settingsSearch.waitForExistence(timeout: 15), "\(appearance): the account button opens Settings.")
+            settingsSearch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            if !app.keyboards.firstMatch.waitForExistence(timeout: 3) { settingsSearch.tap() }
+            settingsSearch.typeText("Server")
+            let serverRow = app.buttons["settings.server"].firstMatch
+            let serverShown = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                guard serverRow.exists else { return false }
+                let frame = serverRow.frame
+                let window = self.layoutWindow.frame
+                return !frame.isEmpty && frame.width > 0 && frame.minY >= window.minY && frame.maxY <= window.maxY
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [serverShown], timeout: 8), .completed,
+                           "\(appearance): the Server row is one step inside Settings.")
+            capture("sidebar account settings " + appearance)
+            serverRow.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+            XCTAssertTrue(app.buttons["settings.server.list"].firstMatch.waitForExistence(timeout: 8),
+                          "\(appearance): the Server page opens from Settings.")
+            app.buttons["settings.server.list"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+            XCTAssertTrue(app.navigationBars["Servers"].firstMatch.waitForExistence(timeout: 8),
+                          "\(appearance): Servers opens one clear step inside Settings.")
+            capture("sidebar account servers " + appearance)
+        }
+
+        try launchAndPair("OC_TEST_SIDEBAR_PAIR", arguments: light, verifyDisplayedAddress: true)
+        try check("light")
+        app.terminate()
+        app.launchArguments = dark
+        app.launch()
+        if ProcessInfo.processInfo.environment["OC_TEST_DUO_UNFOLDED"] == "1" { try requireUnfoldedDuo() }
+        try check("dark")
+    }
+
     /// Every emoji behind the plus can be reached where there is little room, and one tap is enough while the chat works.
     func testEmojiGridScrollsAndTakesOneTap() async throws {
         let fixture = ProcessInfo.processInfo.environment
@@ -1694,12 +2254,7 @@ final class DirectOpenCodeTests: XCTestCase {
                 // The wide phone gives the chat every column, as the owner reads it.
                 let sidebar = app.buttons["sidebar.everything"].firstMatch
                 if sidebar.exists {
-                    let menu = app.buttons["sidebar.menu"].firstMatch
-                    if menu.exists {
-                        menu.tap()
-                        let hide = app.descendants(matching: .any)["sidebar.close"].firstMatch
-                        if hide.waitForExistence(timeout: 4) { hide.tap() }
-                    }
+                    try tapVisibleButton("sidebar.close", timeout: 8)
                     XCTAssertTrue(sidebar.waitForNonExistence(timeout: 6), "\(appearance): the sidebar hides.")
                 }
                 // Both ends of the reply sit off screen, so there is no room above or below its bubble.
@@ -2394,39 +2949,110 @@ final class DirectOpenCodeTests: XCTestCase {
         let reading = try XCTUnwrap(ProcessInfo.processInfo.environment["OC_TEST_CLAUDE_PLANS_READING"])
         try XCTSkipUnless(reading == "flat", "Only for the flat plans fixture.")
         continueAfterFailure = false
+        let unfolded = ProcessInfo.processInfo.environment["OC_TEST_DUO_UNFOLDED"] == "1"
         try launchAndPair(key, arguments: ["-unbound.appearance", "1"], verifyDisplayedAddress: true)
 
         func check(_ appearance: String) throws {
             try tapVisibleButton("conversation.settings", timeout: 18)
             let row = try revealSettingsButton("settings.usage")
             let summary = row.value as? String ?? ""
-            XCTAssertTrue(summary.contains("OpenScale Unlimited") && summary.contains("OpenScale 2"),
-                          "The settings row must name the flat plans, not say there are no subscriptions: \(summary)")
+            XCTAssertFalse(summary.contains("No subscriptions"),
+                           "The settings row must not say there are no subscriptions: \(summary)")
             row.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
-
-            let busy = app.descendants(matching: .any)["usage.plan.openscale-plan"].firstMatch
-            try waitForVisibleFrame(busy, named: "OpenScale Unlimited", timeout: 12)
-            let unused = app.descendants(matching: .any)["usage.plan.openscale-plan-2"].firstMatch
-            try waitForVisibleFrame(unused, named: "OpenScale 2", timeout: 12)
-            let credits = app.descendants(matching: .any)["usage.balances"].firstMatch
-            XCTAssertTrue(credits.waitForExistence(timeout: 8), "API credits group is missing.")
-            XCTAssertLessThan(busy.frame.maxY, unused.frame.minY, "Flat plans keep their server order.")
-            XCTAssertLessThan(unused.frame.maxY, credits.frame.minY, "Flat plans must sit above API credits.")
-            XCTAssertFalse(app.descendants(matching: .any)["usage.balance.openscale-plan"].firstMatch.exists)
 
             func text(_ element: XCUIElement, _ needle: String) -> Bool {
                 element.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", needle)).firstMatch.exists
             }
-            for needle in ["OpenScale Unlimited", "No usage limit", "Today", "Last 7 days", "42", "231M",
+            func hasValue(_ element: XCUIElement, _ label: String, _ value: String) -> Bool {
+                element.staticTexts.matching(NSPredicate(format: "label == %@ OR (label CONTAINS %@ AND label CONTAINS %@)",
+                                                         value, label, value)).firstMatch.exists
+            }
+            func reveal(_ element: XCUIElement, named name: String) throws {
+                for _ in 0..<6 {
+                    if element.exists && layoutWindow.frame.contains(CGPoint(x: element.frame.midX, y: element.frame.midY)) {
+                        return
+                    }
+                    app.swipeUp()
+                }
+                try waitForVisibleFrame(element, named: name, timeout: 12)
+            }
+
+            let claude = app.descendants(matching: .any)["usage.plan.claude-agent"].firstMatch
+            try waitForVisibleFrame(claude, named: "Claude", timeout: 12)
+            let group = app.descendants(matching: .any)["usage.group.example"].firstMatch
+            XCTAssertTrue(group.waitForExistence(timeout: 8), "The provider entry joining the plans is missing.")
+            capture("plans-and-limits-claude-entry-\(appearance)")
+
+            let busy = app.descendants(matching: .any)["usage.plan.example-plan"].firstMatch
+            let unused = app.descendants(matching: .any)["usage.plan.example-plan-2"].firstMatch
+            let credits = app.descendants(matching: .any)["usage.balances"].firstMatch
+            try reveal(busy, named: "Example 1")
+            XCTAssertTrue(credits.waitForExistence(timeout: 8), "API credits group is missing.")
+            XCTAssertLessThan(claude.frame.maxY, group.frame.minY, "The Claude entry comes before the provider entry.")
+            XCTAssertLessThan(busy.frame.maxY, unused.frame.minY, "Plans keep their order inside the entry.")
+            XCTAssertLessThan(group.frame.maxY, credits.frame.minY, "The provider entry sits above API credits.")
+            XCTAssertTrue(group.staticTexts["Example"].firstMatch.exists, "The entry names the provider once.")
+            XCTAssertEqual(busy.staticTexts.matching(NSPredicate(format: "label == %@", "Plan")).count, 0,
+                           "The generic Plan line is left out.")
+
+            for needle in ["Example 1", "No usage limit", "$0.99", "Answering now", "3 of 16",
+                           "Waiting", "Peak today", "Counting since", "Today", "Last 7 days", "42", "231M",
                            "$12.10", "1,204", "9.2B", "$176.30", "2.1 s",
                            "Average over the last 15 minutes.", "Counted on this server"] {
-                XCTAssertTrue(text(busy, needle), "Busy flat plan is missing \(needle).")
+                XCTAssertTrue(text(busy, needle), "Busy plan is missing \(needle).")
             }
-            for needle in ["OpenScale 2", "No usage limit", "Tokens", "0", "$0.00", "Counted on this server"] {
-                XCTAssertTrue(text(unused, needle), "Unused flat plan is missing \(needle).")
-            }
-            XCTAssertFalse(text(unused, "Wait before an answer starts"), "A plan without recent answers has no wait to show.")
+            XCTAssertTrue(hasValue(busy, "Waiting", "2"), "Busy plan is missing the waiting count.")
+            XCTAssertTrue(hasValue(busy, "Peak today", "12"), "Busy plan is missing today’s peak.")
+            let notes = group.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Counted on this server")).count
+            XCTAssertEqual(notes, 1, "The server-counted note appears once for the provider entry.")
+            XCTAssertTrue(text(group, "Example (pay as you go)"), "Pay-as-you-go credit belongs under the provider entry.")
+            XCTAssertTrue(text(group, "$0.99 left"), "The provider entry keeps the pay-as-you-go balance.")
+            XCTAssertTrue(text(credits, "Other Credit") && text(credits, "$8.42 left"), "Other credits stay under API credits.")
+            XCTAssertFalse(text(credits, "Example (pay as you go)"), "The same provider's credit is not repeated under API credits.")
             capture("plans-and-limits-flat-plans-\(appearance)")
+
+            if unfolded {
+                let window = layoutWindow.frame
+                XCTAssertTrue(window.contains(CGPoint(x: busy.frame.midX, y: busy.frame.midY))
+                              && window.contains(CGPoint(x: unused.frame.midX, y: unused.frame.midY)),
+                              "Both plans fit in view together on the unfolded width.")
+            } else {
+                try reveal(unused, named: "Example 2")
+            }
+            try waitForVisibleFrame(unused, named: "Example 2", timeout: 12)
+            for needle in ["Example 2", "No usage limit", "$1.00", "Answering now", "0 of 16",
+                           "Waiting", "Peak today", "Tokens", "0", "$0.00"] {
+                XCTAssertTrue(text(unused, needle), "Unused plan is missing \(needle).")
+            }
+            XCTAssertFalse(text(unused, "Counting since"), "An unknown peak start is left out.")
+            XCTAssertFalse(text(unused, "Wait before an answer starts"), "A plan without recent answers has no wait to show.")
+            capture("plans-and-limits-flat-plans-\(appearance)-second")
+
+            let placement = app.switches["usage.placeOpenScaleWorkers"].firstMatch
+            try revealSettingsControl(placement, named: "usage.placeOpenScaleWorkers")
+            XCTAssertEqual(placement.value as? String, "1", "Worker placement must start from the server’s setting.")
+            XCTAssertTrue(placement.label.contains("Use the other plan when one is full"),
+                          "Worker placement switch is missing its wording: \(placement.label)")
+            XCTAssertTrue(group.frame.contains(CGPoint(x: placement.frame.midX, y: placement.frame.midY)),
+                          "The placement switch belongs inside the provider entry.")
+            XCTAssertGreaterThan(placement.frame.minY, unused.frame.maxY, "The placement switch sits below the plans.")
+            capture("plans-and-limits-worker-placement-\(appearance)")
+            if appearance == "light" {
+                placement.tap()
+                let message = app.staticTexts["This setting couldn't be saved. Try again."].firstMatch
+                XCTAssertTrue(message.waitForExistence(timeout: 6), "A failed placement save must say so.")
+                XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "This setting couldn't be saved. Try again.")).count, 1,
+                               "The failed save says so once, at the switch.")
+                let backOn = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: placement)
+                XCTAssertEqual(XCTWaiter.wait(for: [backOn], timeout: 5), .completed, "A failed save must put the switch back.")
+                capture("plans-and-limits-worker-placement-error-\(appearance)")
+                try revealSettingsControl(placement, named: "usage.placeOpenScaleWorkers")
+                // The failed save moved the server revision; reloading it makes the very next tap work.
+                try setSettingsSwitch(placement, named: "worker-placement", to: false)
+                XCTAssertTrue(message.waitForNonExistence(timeout: 5))
+                try revealSettingsControl(placement, named: "usage.placeOpenScaleWorkers")
+                try setSettingsSwitch(placement, named: "worker-placement", to: true)
+            }
         }
 
         try check("light")
@@ -5252,6 +5878,19 @@ final class DirectOpenCodeTests: XCTestCase {
         }
     }
 
+    private func openPairedProject(_ project: String, title: String) throws {
+        let heading = app.buttons["conversation.project"].firstMatch
+        try waitForVisibleFrame(heading, named: "paired conversation", timeout: 24)
+        if heading.label == title { return }
+        let row = app.buttons["session." + project].firstMatch
+        let menu = app.buttons["conversation.sidebar"].firstMatch
+        if !row.waitForExistence(timeout: 6), menu.isHittable {
+            menu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+        try tap("session." + project, timeout: 12)
+        XCTAssertTrue(waitForLabel(title, on: heading, timeout: 12), "The named fixture project must be open.")
+    }
+
     private func openSnapshotProject(_ project: String) throws {
         let row = app.buttons["session." + project].firstMatch
         if !row.exists { try tap("conversation.sidebar") }
@@ -5648,6 +6287,89 @@ final class DirectOpenCodeTests: XCTestCase {
         try tapVisibleButton("conversation.project")
         try tap("channel.settings.done")
         XCTAssertTrue(app.buttons["channel.settings.done"].firstMatch.waitForNonExistence(timeout: 8))
+    }
+
+    private func saveDriveSnapshot(_ name: String) async throws {
+        let image = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot: image)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        guard let mailbox = ProcessInfo.processInfo.environment["OC_TEST_DRIVE_CAPTURE"],
+              let base = URL(string: mailbox) else { return }
+        var request = URLRequest(url: base.appendingPathComponent(name))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 8
+        request.httpBody = image.pngRepresentation
+        let (_, response) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204, "Could not save the Drive picture.")
+    }
+
+    func testDriveInlinePictures() async throws {
+        continueAfterFailure = false
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["OC_TEST_DRIVE_PAIR"] != nil,
+                          "Use the isolated Drive pictures fixture.")
+        func reveal(_ label: String) -> XCUIElement {
+            let target = app.buttons[label].firstMatch
+            for _ in 0..<10 where !(target.exists && target.isHittable) {
+                app.swipeUp()
+            }
+            return target
+        }
+        func finishPreview() throws {
+            let done = app.buttons["Done"].firstMatch
+            try waitForControl(done, named: "drive-preview-done", timeout: 10)
+            done.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(done.waitForNonExistence(timeout: 8))
+        }
+        func shoot(_ appearance: String) async throws {
+            let settings = app.buttons["conversation.settings"].firstMatch
+            guard settings.waitForExistence(timeout: 25) else {
+                capture("drive-missing-\(appearance)")
+                XCTFail("Couldn’t reach the paired conversation.")
+                throw Failure.missing
+            }
+            let photo = reveal("Photo.png")
+            XCTAssertTrue(photo.waitForExistence(timeout: 15), "The picture card is missing.")
+            try await Task.sleep(for: .seconds(2))
+            try await saveDriveSnapshot("drive-card-\(appearance)")
+            photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            let previewPage = app.descendants(matching: .any)["files.preview"].firstMatch
+            let openedPhoto = previewPage.waitForExistence(timeout: 12)
+            if !openedPhoto { try await saveDriveSnapshot("drive-missing-picture-\(appearance)") }
+            XCTAssertTrue(openedPhoto, "The picture did not open inside Unbound.")
+            try await Task.sleep(for: .seconds(1))
+            try await saveDriveSnapshot("drive-picture-\(appearance)")
+            XCTAssertTrue(app.buttons["files.preview.open-drive"].firstMatch.exists
+                          || app.buttons["Open in Drive"].firstMatch.exists, "Open in Drive is missing.")
+            try finishPreview()
+
+            let video = reveal("Clip.mp4")
+            XCTAssertTrue(video.waitForExistence(timeout: 15), "The video card is missing.")
+            video.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            let videoPage = app.descendants(matching: .any)["files.preview"].firstMatch
+            XCTAssertTrue(videoPage.waitForExistence(timeout: 20), "The video did not open inside Unbound.")
+            try await Task.sleep(for: .seconds(2))
+            XCTAssertFalse(app.staticTexts["Couldn’t play this video"].firstMatch.exists, "The video did not play.")
+            try await saveDriveSnapshot("drive-video-\(appearance)")
+            try finishPreview()
+
+            let document = reveal("Plan notes")
+            XCTAssertTrue(document.waitForExistence(timeout: 15), "The document card is missing.")
+            document.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            let preview = app.descendants(matching: .any)["files.preview"].firstMatch
+            XCTAssertTrue(preview.waitForExistence(timeout: 20), "The document did not open as a PDF.")
+            try await saveDriveSnapshot("drive-document-open-\(appearance)")
+            try await Task.sleep(for: .seconds(2))
+            try await saveDriveSnapshot("drive-document-\(appearance)")
+            try finishPreview()
+        }
+        try launchAndPair("OC_TEST_DRIVE_PAIR", arguments: ["-unbound.appearance", "<integer>1</integer>"])
+        try await shoot("light")
+        app.terminate()
+        app.launchArguments = ["-unbound.appearance", "2"]
+        app.launch()
+        try await shoot("dark")
     }
 
     func testChatFileLinkPlaysAudio() throws {

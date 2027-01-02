@@ -209,9 +209,11 @@ extension OCWorkspace {
 
 extension OpenCodeApplication {
     /// Opens the comment a tapped alert was about, inside its main chat. False keeps the tap for another try.
-    func openVisitorAlert(_ alert: OCVisitorAlert, in workspace: OCWorkspace,
+    func openVisitorAlert(_ alert: OCVisitorAlert, in workspace: OCWorkspace, sceneID: UUID? = nil,
                           patience: Duration = .seconds(8)) async -> Bool {
-        guard self.workspace === workspace, workspace.isOnline else { return false }
+        let initialRoom = sceneID.flatMap { windowRoom(in: $0) }
+        guard self.workspace === workspace, workspace.isOnline, sceneID == nil || initialRoom != nil,
+              let presentation = windowPresentation(in: initialRoom) else { return false }
         cancelArtifactReturn()
         let navigation = workspace.navigationGeneration, shown = workspace.activeID
         let found: OCVisitorAlertDestination?
@@ -225,32 +227,49 @@ extension OpenCodeApplication {
         guard !Task.isCancelled, self.workspace === workspace, sheet == nil, !learnSheetOpen else { return false }
         // A chat the owner chose while this loaded is newer than the tap.
         if shown != nil, let navigation, workspace.navigationGeneration != navigation { return true }
+        let room = sceneID.flatMap { windowRoom(in: $0) }
+        guard (sceneID == nil || room != nil), windowPresentation(in: room) === presentation else { return false }
         guard let found else {
-            showVisitorNotice(.unverified)
+            showVisitorNotice(.unverified, room: room)
             return true
         }
         workspace.openVerified(found.chat)
         guard !Task.isCancelled, self.workspace === workspace, workspace.activeID == found.chat.id else { return false }
-        if case .notice = found.content { closeArtifact() }
-        uncoverChat()
-        widgetChatRequest = .init(focus: nil)
+        if case .notice(let notice) = found.content {
+            // The native notice doesn't need to dismiss a reader or any work it holds.
+            if presentation.artifact == nil {
+                keepReaderChat(nil, in: room)
+                uncoverChat(in: room)
+                tab = .chat
+            }
+            showVisitorNotice(notice, room: room)
+            return true
+        }
+        uncoverChat(in: room)
+        widgetChatRequest = .init(focus: nil, sceneID: sceneID)
         tab = .chat
+        // The notification tap was counted on receipt, not when its artifact arrives.
         switch found.content {
-        case .notice(let notice):
-            showVisitorNotice(notice)
+        case .notice:
+            break
         case .artifact(let artifact):
-            open(.artifact(keptVisitorArtifact(artifact, in: workspace)), publication: found.publication)
+            let kept = keptVisitorArtifact(artifact, in: workspace, room: room)
+            open(.artifact(kept), publication: found.publication, room: room, from: workspace.thread, choosing: false)
         case .comment(let artifact, let focus):
-            open(.artifact(keptVisitorArtifact(artifact, in: workspace)), publication: found.publication)
-            visitorFocus = focus
-            visitorScope = focus.scope
+            let kept = keptVisitorArtifact(artifact, in: workspace, room: room)
+            open(.artifact(kept), publication: found.publication, room: room, from: workspace.thread, choosing: false)
+            guard let current = presentation.artifact, current.item == .artifact(kept) else { return true }
+            current.visitorFocus = focus
+            current.visitorScope = focus.scope
         }
         return true
     }
 
-    private func keptVisitorArtifact(_ incoming: OCArtifactItem, in workspace: OCWorkspace) -> OCArtifactItem {
-        guard case .artifact(let existing)? = artifact, existing.id == incoming.id,
-              artifactBelongs(to: workspace.activeID),
+    private func keptVisitorArtifact(_ incoming: OCArtifactItem, in workspace: OCWorkspace,
+                                     room: OCWindowRoom?) -> OCArtifactItem {
+        guard let current = windowPresentation(in: room)?.artifact,
+              case .artifact(let existing) = current.item, existing.id == incoming.id,
+              current.originID == workspace.activeID,
               existing.changingReview == nil, existing.reviewFromQuestion == nil, existing.openingQuestion == nil,
               existing.presentingChat == nil || existing.presentingChat == workspace.activeID,
               workspace.showsArtifactDelivery(existing.delivery) else { return incoming }

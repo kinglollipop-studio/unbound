@@ -55,7 +55,8 @@ final class OCQuestionAnswerDraft {
         }
     }
     let dictation: OCDictation
-    let submission = OCDecisionSubmission<OCFormAction>()
+    private let formSend: OCFormSend
+    var submission: OCDecisionSubmission<OCFormAction> { formSend.submission }
     private var field: OCFormField?
     private var editorID: UUID?
     @ObservationIgnored private var writingTranscript = false
@@ -85,10 +86,11 @@ final class OCQuestionAnswerDraft {
         }
     }
 
-    private init(target: OCDecisionTarget, answers: OCFormAnswers, dictation: OCDictation) {
+    private init(target: OCDecisionTarget, answers: OCFormAnswers, dictation: OCDictation, formSend: OCFormSend) {
         self.target = target
         self.answers = answers
         self.dictation = dictation
+        self.formSend = formSend
     }
 
     static func open(target: OCDecisionTarget, raw: OCValue,
@@ -96,10 +98,12 @@ final class OCQuestionAnswerDraft {
         let form = OCFormData(raw: raw)
         guard target.isValid, target.sessionID != OCServiceQuestion.owner, form.status == "pending",
               !form.fields.isEmpty, OCSessionClient.isAgentQuestion(raw) else { return nil }
+        let formSend = OCFormSend.shared(for: target)
+        guard !formSend.completed else { return nil }
         if let draft = OCUnsent.value(target, as: OCQuestionAnswerDraft.self) { return draft }
         if let draft = shown[target]?.draft { return draft }
         let answers = OCUnsent.value(target, as: OCFormAnswers.self) ?? OCFormAnswers(form: form)
-        let draft = OCQuestionAnswerDraft(target: target, answers: answers, dictation: makeDictation())
+        let draft = OCQuestionAnswerDraft(target: target, answers: answers, dictation: makeDictation(), formSend: formSend)
         shown = shown.filter { $0.value.draft != nil }
         shown[target] = Reference(draft)
         return draft
@@ -134,7 +138,7 @@ final class OCQuestionAnswerDraft {
         }
         guard !finished, commit.kind == nil, !dictation.busy,
               !dictation.control.canRetry || (action == .answer && allowingCurrentText) else { return nil }
-        return submission.start(action, operation: operation) {
+        return formSend.start(action, operation: operation) {
             self.finish()
             onSuccess()
         }

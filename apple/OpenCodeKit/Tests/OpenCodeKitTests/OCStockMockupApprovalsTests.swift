@@ -453,6 +453,35 @@ private struct VisitorCoverReader: View {
     try await host.until("the owner editor returns when the visitor panel closes") { host.has("Owner editor clear") }
 }
 
+@Test
+@MainActor func groupSendIncludesOnlyVisibleSelectedCommentsWhileMoreLoad() async throws {
+    let output = FileManager.default.temporaryDirectory.appending(component: "visitor-pending-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: output) }
+    let host = try MacMockupHost(dark: false, output: output, size: NSSize(width: 920, height: 720))
+    defer { host.close() }
+    let review = OCVisitorReview()
+    let comment = OCVisitorComment(id: "1", publicationID: "art_pending", version: nil, release: nil, entry: nil,
+                                   author: "Guest", text: "Please mark the entrance.", createdAt: "2026-12-29T12:00:00Z",
+                                   anchor: nil)
+    let row = OCVisitorReviewRow(id: "visible", number: 1, namespace: .publicLinks, comment: comment,
+                                 verifiedEmail: nil, done: false, earlier: false, canSetState: true)
+    review.toggle("visible")
+    review.toggle("unloaded")
+    var sent: [String] = []
+    let workspace = try visitorDictationHost()
+    defer { workspace.deactivate() }
+    try host.showTabletPanel(OCVisitorReviewPanel(
+        review: review, workspace: workspace, directory: "/fixture",
+        dictationKey: .init(profile: workspace.profile, artifact: "visitor-layout"), rows: [row],
+        loading: true, available: true, canLoadMore: true, failed: false, problem: nil,
+        sending: false, moving: nil, close: {}, retry: {}, loadMore: {}, toggleAll: {}, open: { _ in },
+        setDone: { _ in }, send: { rows, _ in sent = rows.map(\.id) }))
+    try await host.marker("artifacts.visitor-comments.selection-pending")
+    try await host.press("artifacts.visitor-comments.send")
+    #expect(sent == ["visible"])
+}
+
 @Test(.enabled(if: ProcessInfo.processInfo.environment["OC_DIRECT_VISITOR_TABLET_HOST"] == "1"))
 @MainActor func visitorSelectMoreFromTheHostedTabletPanel() async throws {
     let size = NSSize(width: 1180, height: 820)

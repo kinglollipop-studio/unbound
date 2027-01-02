@@ -66,6 +66,9 @@ final class WatchCall: Identifiable {
     @ObservationIgnored private var playingGreeting = false
     @ObservationIgnored private var callFeedback = false
     @ObservationIgnored private var admittedWork = 0
+    @ObservationIgnored private var poller: WatchCallPoller?
+    @ObservationIgnored private var waitingForAnswer: [String: CheckedContinuation<WatchTurn.Response, Never>] = [:]
+    @ObservationIgnored private var replayTask: Task<Void, Never>?
 
     init(model: WatchModel, chat: OCSession) {
         self.model = model
@@ -120,6 +123,7 @@ final class WatchCall: Identifiable {
         guard phase != .ended else { return stopAudioIfCurrent() }
         tasks.append(Task { await listen() })
         tasks.append(Task { await keepNetwork() })
+        tasks.append(Task { await pollAnswers() })
 
         let openingHistory = await opening
         var failures = 0
@@ -160,7 +164,10 @@ final class WatchCall: Identifiable {
     /// One connection, from its pass to its end.
     private func converse(_ voice: WatchVoiceAPI, model: String?, settings: OCVoiceSettings, opening: OpeningHistory?, onLive: () -> Void) async throws {
         // Never replay the opening transcript across a reconnect; its visibility may have changed.
-        if connection > 0 { visibility.reconnect() }
+        if connection > 0 {
+            visibility.reconnect()
+            poller?.reconnect()
+        }
         let current: WatchTranscript?
         if let opening, ContinuousClock.now - opening.at <= .seconds(3), let client {
             current = try? await client.visibleWatchTranscript(opening.page, session: self.model?.chat(chat.id) ?? chat,
@@ -183,7 +190,12 @@ final class WatchCall: Identifiable {
             audio.setFeedbackCallerSpeaking(false)
             greeting.disconnected()
             playingGreeting = false
-            if self.socket === socket { self.socket = nil }
+            if self.socket === socket {
+                self.socket = nil
+                replayTask?.cancel()
+                replayTask = nil
+                checkingReplay = false
+            }
         }
         let opening = Task {
             try await Task.sleep(for: .seconds(12))
@@ -200,14 +212,12 @@ final class WatchCall: Identifiable {
                 if let command = greeting.open(event, captureReady: !muted && audio.canGreet, chatTitle: chat.sidebarTitle, settings: settings) {
                     socket.send(command)
                 }
+                replayTask?.cancel()
+                replayTask = nil
                 if answers.contains(where: { $0.payload.isChatBacked }) {
                     checkingReplay = true
-                    let confirmed = await voiceHistory(limit: 60)
-                    checkingReplay = false
-                    guard phase != .ended, !Task.isCancelled, self.socket === socket else { return }
-                    answers.removeAll { !$0.payload.canReplay(in: confirmed, own: requests) }
-                }
-                if !answers.isEmpty {
+                    replayTask = Task { @MainActor [self] in await replayAnswers(on: socket) }
+                } else if !answers.isEmpty {
                     answers.forEach(send)
                     reply()
                 }
@@ -216,10 +226,74 @@ final class WatchCall: Identifiable {
         }
     }
 
-    private func voiceHistory(limit: Int) async -> WatchTranscript? {
+    /// Confirms every chat-backed answer present when the check finishes, including
+    /// one that arrived during an earlier read. A failed check keeps every answer
+    /// waiting and retries on this connection instead of sending it unverified.
+    private func replayAnswers(on socket: WatchVoiceSocket) async {
+        var verified = Set<String>()
+        var failures = 0
+        defer {
+            if self.socket === socket {
+                checkingReplay = false
+                replayTask = nil
+            }
+        }
+        while phase != .ended, !Task.isCancelled, self.socket === socket {
+            let pending = answers.filter { $0.payload.isChatBacked && !verified.contains($0.id) }
+            if pending.isEmpty {
+                if !answers.isEmpty {
+                    answers.forEach(send)
+                    reply()
+                }
+                return
+            }
+            let ids = Set(pending.compactMap(\.payload.requestID))
+            let confirmed = await voiceHistory(limit: 60, containing: ids)
+            guard phase != .ended, !Task.isCancelled, self.socket === socket else { return }
+            guard let confirmed else {
+                failures += 1
+                let delay = min(8, 1 << min(failures - 1, 3))
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                continue
+            }
+            failures = 0
+            let checked = Set(pending.map(\.id))
+            let kept = answers.filter { !checked.contains($0.id) || $0.payload.canReplay(in: confirmed, own: requests) }
+            for answer in kept where checked.contains(answer.id) { verified.insert(answer.id) }
+            answers = kept
+        }
+    }
+
+    private func answerPoller() -> WatchCallPoller? {
+        guard let client else { return nil }
+        if let poller { return poller }
+        let created = WatchCallPoller(client: client, visibility: visibility)
+        poller = created
+        return created
+    }
+
+    private func pollAnswers() async {
+        while phase != .ended, !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, phase != .ended else { return }
+            await pollAnswersOnce()
+        }
+    }
+
+    /// One read a round serves every request this call is still waiting on.
+    private func pollAnswersOnce() async {
+        guard let poller, !poller.isEmpty else { return }
+        let session = model?.chat(chat.id) ?? chat
+        let results = await poller.poll(session: session, own: requests)
+        for (id, result) in results {
+            waitingForAnswer.removeValue(forKey: id)?.resume(returning: result)
+        }
+    }
+
+    private func voiceHistory(limit: Int, containing ids: Set<String> = []) async -> WatchTranscript? {
         guard let client else { return nil }
         let session = model?.chat(chat.id) ?? chat
-        return try? await client.recentWatchTranscript(session, visibility: visibility, limit: limit)
+        return try? await client.recentWatchTranscript(session, visibility: visibility, limit: limit, containing: ids)
     }
 
     private func listen() async {
@@ -385,13 +459,11 @@ final class WatchCall: Identifiable {
             audio.feedbackWorkPending(admittedWork > 0)
             audio.resetFeedback()
         }
-        while phase != .ended, !Task.isCancelled {
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled, phase != .ended else { break }
-            if let transcript = await voiceHistory(limit: 60),
-               let answer = WatchTurn.response(to: message, in: transcript, own: requests) { return answer }
+        guard let poller = answerPoller() else { return .init("Unbound isn’t connected.") }
+        poller.add(message)
+        return await withCheckedContinuation { continuation in
+            waitingForAnswer[message] = continuation
         }
-        return .init("The call ended first. The answer is in the chat.")
     }
 
     func end(_ reason: String? = nil, canRetry: Bool = false) {
@@ -401,6 +473,14 @@ final class WatchCall: Identifiable {
         self.canRetry = canRetry
         tasks.forEach { $0.cancel() }
         tasks = []
+        for (_, continuation) in waitingForAnswer {
+            continuation.resume(returning: .init("The call ended first. The answer is in the chat."))
+        }
+        waitingForAnswer.removeAll()
+        poller = nil
+        replayTask?.cancel()
+        replayTask = nil
+        checkingReplay = false
         socket?.close()
         socket = nil
         audio.stop()

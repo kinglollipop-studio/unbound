@@ -468,6 +468,7 @@ private struct OCScheduleList: View {
                     ToolbarItem(placement: .navigation) {
                         Button("Back", systemImage: "chevron.backward") { ask(.back) }
                             .accessibilityIdentifier("schedules.back")
+                            .ocCancelKey { ask(.back) }
                     }
                 }
             }

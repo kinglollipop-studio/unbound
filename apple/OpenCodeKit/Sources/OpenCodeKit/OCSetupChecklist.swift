@@ -474,7 +474,7 @@ private final class OCSetupChecklistChecks {
         guard read.online, !read.directory.isEmpty else { dictation = .checking; return }
         let api = workspace.api
         let store = workspace.voiceSettings ?? .shared
-        await store.refresh(api: api)?.value
+        _ = await store.refresh(api: api)?.value
         guard !Task.isCancelled else { return }
         let result: OCSetupChecklistStatus.Dictation
         do {
