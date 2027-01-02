@@ -217,6 +217,7 @@ def main():
         fixture.session("Everything", primary=True, order=0)
         if args.hinge:
             environment = seed_fold(fixture)
+            environment["OC_TEST_DUO_UNFOLDED"] = "1"
             invite = fixture.request("POST", "/api/pair")["code"]
             environment["OC_TEST_FOLD_PAIR"] = f"http://127.0.0.1:{fixture.port}/auth/connect/{invite}"
             with hinge_control(args.hinge.resolve(strict=True), args.device) as control:
