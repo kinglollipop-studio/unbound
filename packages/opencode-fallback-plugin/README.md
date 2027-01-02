@@ -1,4 +1,4 @@
-# `@unbound/opencode-fallback` 0.2.17
+# `@unbound/opencode-fallback` 0.2.18
 
 An opt-in plugin for stock OpenCode. When an agent's model fails, the conversation moves to that agent's fallback model and answers the same message. When a plan runs out, the conversation pauses and asks first.
 
@@ -21,7 +21,9 @@ Matching context-compaction requests use the same retry policy. OpenCode 2.6.7 a
 
 ### OpenScale worker placement (off by default)
 
-Set `"placeOpenScaleWorkers": true` in the plugin options alongside `"waitForOpenScaleCapacity": true`. This lets a new native `subagent` tool worker on `openscale-plan` start on the same model on `openscale-plan-2`, including when its coordinator uses another provider. It never places work in the reverse direction. A project on plan 2, a worker starting on another provider, and a project worker whose fallback is explicitly off keep their existing behavior.
+On servers that provide the native hooks this feature uses, `getFallbacks` includes `placeOpenScaleWorkers` with a boolean value and `false` by default. Turn it on or off without a reload with the `unbound.fallback` `updateFallbacks` RPC, for example `{ "settings": { "placeOpenScaleWorkers": true } }`. The legacy plugin option `"placeOpenScaleWorkers": true` still makes `true` the default, while a saved setting, including `false`, overrides it. Servers without those hooks leave the setting out and do not install the placement hooks.
+
+When enabled, a new native `subagent` tool worker on `openscale-plan` can start on the same model on `openscale-plan-2`, including when its coordinator uses another provider. Only two distinct connected OpenScale Unlimited flat plans are eligible. It never places work in the reverse direction. A project on plan 2, a worker starting on another provider, and a project worker whose fallback is explicitly off keep their existing behavior.
 
 An explicit `openscale-plan/model#effort` tool model is eligible and keeps the same model and effort. For a launch without an explicit model, an applicable project backup may set the effort; otherwise the new worker also keeps its original effort. The alternate must offer the model and effort and use a distinct plan key. The main chat's selection does not change.
 
@@ -31,7 +33,7 @@ If a native follow-up repeats the same model on `openscale-plan`, a previously p
 
 Each completed spill logs its time and both local counts, with no conversation data. Requests from other clients are invisible to these estimates. A direct child-session create or a separate worker mechanism that bypasses the native `subagent` tool is not changed by this option.
 
-To stop new placements without a reload, write `{ "settings": { "placeOpenScaleWorkers": false } }` with the `unbound.fallback` `updateFallbacks` RPC. `true` resumes placement while the plugin option is enabled. This override does not change a worker's selected model or any plan wait setting.
+To stop new placements without a reload, write `{ "settings": { "placeOpenScaleWorkers": false } }` with the `unbound.fallback` `updateFallbacks` RPC. `true` resumes placement and its paired-worker wait. A placed worker keeps its placement and paired wait after opting off, and this override does not change a worker's selected model. The `"waitForOpenScaleCapacity": true` option still controls the ordinary capacity wait for every request; enabling placement also activates the paired-worker wait for placed or paired workers.
 
 ## When a plan runs out
 
@@ -67,7 +69,7 @@ getChanges { sessionID }                        -> { changes: [{ at, from, to, f
 getPauses {}                                    -> { pauses: [{ sessionID, provider, model, project, state, since, resetAt }] }
 event "pause"                                   -> { sessionID, provider, state }
 
-settings: { fallback: "provider/model#variant" | null, agents: { [agent]: model | "off" | null }, planLimit: "ask" | "fallback" | "continue" }
+settings: { fallback: "provider/model#variant" | null, agents: { [agent]: model | "off" | null }, planLimit: "ask" | "fallback" | "continue", placeOpenScaleWorkers?: boolean }
 reason:   limit | sign_in | unreachable | memory | failed | resting | recovered
 state:    asking | waiting, and in the event also cleared
 ```
@@ -109,6 +111,7 @@ python3 -B test_fallback.py --opencode /path/to/opencode-2.6.7
 python3 -B test_fallback.py --only refill --opencode /path/to/opencode-2.7.0
 python3 -B test_fallback.py --only capacity --opencode /path/to/opencode-2.7.0
 python3 -B test_fallback.py --only placement --opencode /path/to/opencode-2.7.0
+python3 -B test_fallback.py --only placement-bare --opencode /path/to/opencode-2.7.0
 python3 -B test_claude.py --opencode /path/to/opencode-2.6.7 --claude /path/to/claude
 ```
 

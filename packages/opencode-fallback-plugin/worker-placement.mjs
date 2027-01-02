@@ -1,5 +1,8 @@
 export const OPENSCALE_HOME = "openscale-plan"
 export const OPENSCALE_BACKUP = "openscale-plan-2"
+export const supportsWorkerPlacement = (ctx) =>
+  typeof ctx?.session?.hook === "function" && typeof ctx?.tool?.hook === "function" &&
+  typeof ctx?.event?.subscribe === "function"
 const plans = [OPENSCALE_HOME, OPENSCALE_BACKUP]
 const slots = 16
 const launchTTL = 30_000

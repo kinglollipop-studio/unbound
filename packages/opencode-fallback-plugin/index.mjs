@@ -5,7 +5,7 @@ import net from "node:net"
 import { homedir } from "node:os"
 import { isAbsolute, join, resolve } from "node:path"
 import { blocksRequest, isNotOnPlan, isPlanLimit, MODES, NOWHERE, serialize, sessionRoot, setupPause } from "./pause.mjs"
-import { isPlacedWorker, OPENSCALE_HOME, OPENSCALE_BACKUP, setupWorkerPlacement, switchFallbackWorker } from "./worker-placement.mjs"
+import { isPlacedWorker, OPENSCALE_HOME, OPENSCALE_BACKUP, setupWorkerPlacement, supportsWorkerPlacement, switchFallbackWorker } from "./worker-placement.mjs"
 
 const ID = "unbound.fallback"
 const SETTINGS = `${ID}.settings`
@@ -217,9 +217,16 @@ export default {
       return { revision: raw?.revision ?? 0, settings: raw?.settings ?? {} }
     }
 
+    let placementReady = false
     function effectiveSettings(raw) {
-      const placement = ctx.options?.placeOpenScaleWorkers === true ? { placeOpenScaleWorkers: true } : {}
-      return { revision: raw.revision, settings: { ...DEFAULTS, ...placement, ...raw.settings } }
+      const settings = { ...DEFAULTS, ...raw.settings }
+      if (placementReady) {
+        const stored = raw.settings?.placeOpenScaleWorkers
+        settings.placeOpenScaleWorkers = typeof stored === "boolean" ? stored : ctx.options?.placeOpenScaleWorkers === true
+      } else {
+        delete settings.placeOpenScaleWorkers
+      }
+      return { revision: raw.revision, settings }
     }
 
     async function readSettings() {
@@ -303,7 +310,7 @@ export default {
       const key = SESSION + session.id
       const record = await ctx.storage.get(key)
       const from = record?.active && same(record.active.to, current) ? record.active.from : current
-      if (session.parentID && ctx.options?.placeOpenScaleWorkers === true) {
+      if (session.parentID && placementReady) {
         await switchFallbackWorker(ctx, session.id, current, target)
       } else {
         await ctx.session.switchModel({ sessionID: session.id, model: target })
@@ -319,9 +326,10 @@ export default {
     const pause = await setupPause(ctx, { readSettings, usableFallback, agentOf, move, nameOf, labelOf })
 
     async function workerRoute(parentID, workerID, selected) {
+      if (!placementReady) return null
       const explicit = refOf(selected)
       if (selected != null && selected !== "" && explicit?.providerID !== OPENSCALE_HOME) return null
-      if ((await readSettings()).settings.placeOpenScaleWorkers === false) return null
+      if ((await readSettings()).settings.placeOpenScaleWorkers !== true) return null
       const parent = await getSession(parentID)
       const root = await sessionRoot(parent, getSession, true)
       if (!root) return null
@@ -343,9 +351,9 @@ export default {
         const keys = await Promise.all([home, backup].map((ref) => providerKey(ctx, ref.providerID)))
         if (!keys.every((key) => key?.startsWith("sk-openscale-plan-")) || keys[0] === keys[1]) return false
         const { settings } = await readSettings()
-        if (settings.placeOpenScaleWorkers === false || isResting(backup) ||
+        if (settings.placeOpenScaleWorkers !== true || isResting(backup) ||
           (settings.planLimit !== "continue" && blocksRequest(await pause.limitOf(backup)))) return false
-        return (await readSettings()).settings.placeOpenScaleWorkers !== false
+        return (await readSettings()).settings.placeOpenScaleWorkers === true
       }
       return { home, backup, usable }
     }
@@ -364,14 +372,14 @@ export default {
     }
 
     async function pairedWorkerWait(event) {
-      if (ctx.options?.placeOpenScaleWorkers !== true) return false
+      if (!placementReady || !pairedPlan(event.model?.providerID)) return false
       const session = await getSession(event.sessionID)
       if (!session?.parentID) return false
       const model = await modelOf(session)
       if (!same(model, event.model)) return false
       if (await isPlacedWorker(ctx, { ...session, model }, { awaitLaunch: true })) return true
       const { settings } = await readSettings()
-      if (settings.placeOpenScaleWorkers === false) return false
+      if (settings.placeOpenScaleWorkers !== true) return false
       const root = await sessionRoot(session, getSession, true)
       if (!root || (await modelOf(root))?.providerID === OPENSCALE_BACKUP) return false
       const target = await fallbackIn(settings, event.agent, session)
@@ -380,10 +388,13 @@ export default {
     }
 
     let stopPlacement
-    if (ctx.options?.placeOpenScaleWorkers === true) {
-      await quietly("worker placement setup", async () => {
+    if (supportsWorkerPlacement(ctx)) {
+      try {
         stopPlacement = await setupWorkerPlacement(ctx, { candidate: workerRoute, resume: resumeWorker, quietly })
-      })()
+        placementReady = true
+      } catch (error) {
+        console.error(ID + " worker placement setup:", error?.message ?? error)
+      }
     }
 
     // Before a turn: go back to the chosen model when it had time to recover, or skip one known to fail.
@@ -409,7 +420,7 @@ export default {
       // Ordinary workers can rest a model after a capacity refusal. That isn't a reason to
       // move a placed worker away on its next prompt, but real failures still apply.
       const resting = isResting(current, session.id) &&
-        (isResting(current, session.id, false) || ctx.options?.placeOpenScaleWorkers !== true || !await isPlacedWorker(ctx, session))
+        (isResting(current, session.id, false) || !placementReady || !await isPlacedWorker(ctx, session))
       const reason = resting && !await pause.tryWithoutCredits(current) ? "resting"
         : await pause.leaves(session, current) ? "limit" : null
       if (!reason) return
@@ -421,9 +432,14 @@ export default {
     const watched = new Set()
     await ctx.session.hook("retry", quietly("retry", async (event) => {
       if (KEEP_MODEL.has(event.error.type) || await pause.onRetry(event)) return
-      const extraWorkerWait = () => pairedWorkerWait(event)
       const code = rateLimitCode(event.error)
-      if (ctx.options?.waitForOpenScaleCapacity === true && await isOpenScaleCapacity(ctx, event, extraWorkerWait, code)) {
+      let pairWait
+      const extraWorkerWait = () => pairWait ??= pairedWorkerWait(event)
+      const optionWait = ctx.options?.waitForOpenScaleCapacity === true
+      const pairedError = placementReady && pairedPlan(event.model?.providerID) &&
+        ((event.error.status === 429 && code === "plan_slots_busy") || (event.error.status === 200 && code === "model_at_capacity"))
+      const placementWait = !optionWait && pairedError && await extraWorkerWait()
+      if ((optionWait || placementWait) && await isOpenScaleCapacity(ctx, event, extraWorkerWait, code)) {
         // Keep this turn on the plan. Stock keeps its ten-retry cap and owns the step's tool history.
         // 5, 10, 20, 40, 80, then five 150 second waits, plus a little jitter.
         if (event.decision.retry) {
@@ -511,6 +527,7 @@ export default {
       updateFallbacks: (input) => serialize(SETTINGS, async () => {
         const current = await readStoredSettings()
         if (Number.isInteger(input?.expectedRevision) && input.expectedRevision !== current.revision) throw new Error("settings_conflict")
+        if (!placementReady && Object.hasOwn(input?.settings ?? {}, "placeOpenScaleWorkers")) throw new Error("invalid_setting:placeOpenScaleWorkers")
         const next = { revision: current.revision + 1, settings: mergeSettings(current.settings, input?.settings) }
         await ctx.storage.set(SETTINGS, next)
         return { ok: true, ...effectiveSettings(next) }

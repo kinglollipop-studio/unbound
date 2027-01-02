@@ -45,7 +45,7 @@
     "pin": "0.2.18",
     "publisher": "Unbound",
     "notice": "Changes models only after you choose a fallback. The fallback model can cost money or run at another provider.",
-    "bundleSHA256": "c68aafefcd11d05927bed9e53ed1218db37528fd7bf300eb5b3adcec58ee6899"
+    "bundleSHA256": "cea459300503be04af4e795090dffd798eb43a8df84bada66fb74ecc78ef8ceb"
   },
   {
     "id": "unbound.limits",

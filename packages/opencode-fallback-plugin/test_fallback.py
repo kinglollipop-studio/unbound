@@ -181,7 +181,7 @@ check.failed, check.start = 0, time.time()
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--opencode", required=True)
-    parser.add_argument("--only", choices=["capacity", "refill", "placement"])
+    parser.add_argument("--only", choices=["capacity", "refill", "placement", "placement-bare"])
     parser.add_argument("--placement-archive", type=Path, help="Run the placement fixture against a pristine private archive")
     args = parser.parse_args()
     if args.placement_archive is not None and args.only != "placement":
@@ -200,7 +200,7 @@ def scenario(opencode, part, placement_archive=None):
     quick = part in ("returns", "pauses", "refill")
     models = Models()
     for name in ("good", "other", "chat", "blip", "broken", "silent", "cut", "filtered", "openai", "later", "lost", "gone", *ERRORS): models.serve(name)
-    if part in ("capacity", "placement"):
+    if part in ("capacity", "placement", "placement-bare"):
         for name in PLAN_MODELS: models.serve(name)
         models.serve("paid-model")
     with socket.socket() as s: s.bind(("127.0.0.1", 0)); models.ports["refused"] = s.getsockname()[1]
@@ -271,14 +271,14 @@ export function placementFixture(input) {
             if name == "silent": settings["headerTimeout"] = 1500
             return {"name": name, "package": "aisdk:@ai-sdk/openai-compatible", "settings": settings, "models": {"m": {"name": name, "capabilities": {"tools": True}, "limit": {"context": 200000, "output": 1000}}}}
         providers = {name: provider(name) for name in models.ports}
-        if part in ("capacity", "placement"):
+        if part in ("capacity", "placement", "placement-bare"):
             providers["openscale-plan"]["models"][DEEPSEEK] = providers["openscale-plan"]["models"].pop("m")
             providers["openscale-plan"]["settings"]["apiKey"] = "sk-openscale-plan-home-fixture"
             for name, key in (("openscale-plan-2", "sk-openscale-plan-fixture"), ("openscale", "sk-openscale-payg-fixture")):
                 providers[name] = provider(name)
                 providers[name]["models"][DEEPSEEK] = providers[name]["models"].pop("m")
                 providers[name]["settings"]["apiKey"] = key
-        if part == "placement":
+        if part in ("placement", "placement-bare"):
             for name in PLAN_MODELS[:2]:
                 key = root / (name + ".key")
                 key.write_text(providers[name]["settings"]["apiKey"])
@@ -290,10 +290,11 @@ export function placementFixture(input) {
             options = {"waitForOpenScaleCapacity": True, "placeOpenScaleWorkers": True}
         placement_pin = f"file:{placement_archive.resolve(strict=True)}" if placement_archive else f"file://{plugin}"
         agents = {"explore": {"model": "refused/m"}, "proactive": {"mode": "primary"}}
-        if part == "placement":
+        if part in ("placement", "placement-bare"):
             agents["general"] = {"model": f"openscale-plan/{DEEPSEEK}#low"}
+        plugin_entries = [f"file://{plugin}", f"file://{root / 'probe'}"] if part == "placement-bare" else [{"package": placement_pin, "options": options}, f"file://{root / 'probe'}"]
         (home / ".config/opencode/opencode.json").write_text(json.dumps({
-            "plugins": [{"package": placement_pin, "options": options}, f"file://{root / 'probe'}"], "model": "broken/m" if quick else "chat/m", "providers": providers,
+            "plugins": plugin_entries, "model": "broken/m" if quick else "chat/m", "providers": providers,
             "agents": agents}))
         if part == "moves":
             (project / "opencode.json").write_text(json.dumps({"agents": {"reviewer": {"mode": "primary"}}}))
@@ -351,6 +352,9 @@ export function placementFixture(input) {
 
             if part == "placement":
                 placement(models, project, ask, call, rpc, messages, answers, switches, restart, root / "out", inject=placement_archive is None)
+                return
+            if part == "placement-bare":
+                placement_bare(models, project, ask, call, rpc, messages, answers, switches, restart, root / "out")
                 return
             if part == "refill": refill(models, plan, project, chat, ask, call, rpc, messages, answers, switches, reasons, restart, home / ".config/opencode/opencode.json"); return
             if part == "returns": recovery(models, chat, ask, call, rpc, answers, switches, reasons); return
@@ -616,6 +620,93 @@ def placement(models, project, ask, call, rpc, messages, answers, switches, rest
           worker_of(root) == sid and actual["providerID"] == "good" and answers(sid)[-1:] == ["Answer from good"],
           [actual, switches(sid), messages(root)[-3:], messages(sid)[-4:]])
     placement_count()
+
+
+def placement_bare(models, project, ask, call, rpc, messages, answers, switches, restart, log):
+    home, backup = PLAN_MODELS[:2]
+    pressure = project.parent / "pressure"
+    pressure.mkdir()
+    holders = []
+
+    def chat(provider=home):
+        return call("POST", "/api/session", {
+            "title": "Bare placement fixture", "location": {"directory": str(project)},
+            "model": {"providerID": provider, "id": DEEPSEEK},
+        })["data"]["id"]
+
+    def fill(provider, count=16):
+        ids = [chat(provider) for _ in range(count)]
+        holders.extend(ids)
+        with ThreadPoolExecutor() as pool:
+            list(pool.map(lambda sid: call("POST", f"/api/session/{sid}/prompt", {"text": "HOLDPLACEMENT"}), ids))
+        deadline = time.monotonic() + 8
+        while models.placement_attached.get(provider, 0) < count and time.monotonic() < deadline:
+            time.sleep(.05)
+        check(f"{count} {provider} HTTP streams are open in another folder", models.placement_attached.get(provider) == count, models.placement_attached)
+
+    def worker_of(root):
+        for turn in messages(root):
+            for part in turn.get("content", []):
+                metadata = part.get("state", {}).get("metadata") or part.get("metadata") or {}
+                if metadata.get("sessionID"):
+                    return metadata["sessionID"]
+        children = (call("GET", f"/api/session/{root}/children") or {}).get("data", [])
+        return children[0]["id"] if children else None
+
+    def idle(sid, seconds=10):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline and not any(m["type"] == "idle" for m in messages(sid)):
+            time.sleep(.05)
+
+    def launch(text="DELEGATEPLACEMENT_EXPLICIT"):
+        owner = chat()
+        ask(owner, text)
+        sid = worker_of(owner)
+        model = call("GET", f"/api/session/{sid}")["data"]["model"] if sid else None
+        if sid:
+            idle(sid)
+        return owner, sid, model
+
+    initial = rpc("getFallbacks") or {}
+    check("bare install reports worker placement off",
+          initial.get("settings", {}).get("placeOpenScaleWorkers") is False, initial)
+    configured = rpc("updateFallbacks", {"settings": {"fallback": "good/m"}})
+    check("bare install keeps placement off after an ordinary settings patch",
+          configured and configured.get("ok") and configured.get("settings", {}).get("placeOpenScaleWorkers") is False, configured)
+    try:
+        fill(home)
+        off_owner, off_child, off_model = launch()
+        check("placement off leaves a new worker on plan 1",
+              off_child and off_model["providerID"] == home, [off_model, messages(off_owner)])
+        enabled = rpc("updateFallbacks", {"settings": {"placeOpenScaleWorkers": True}})
+        check("bare install accepts enabling placement through settings",
+              enabled and enabled.get("ok") and enabled.get("settings", {}).get("placeOpenScaleWorkers") is True and
+              rpc("getFallbacks", {}).get("settings", {}).get("placeOpenScaleWorkers") is True, enabled)
+        on_owner, placed, placed_model = launch()
+        check("enabled placement starts a new worker on plan 2",
+              placed and placed_model["providerID"] == backup and placed_model.get("variant") == "low", [placed_model, messages(on_owner)])
+        if not placed:
+            return
+        check("the placed worker answers on plan 2 without a model-change message",
+              answers(placed)[-1:] == [f"Answer from {backup}"] and not switches(placed), messages(placed))
+        disabled = rpc("updateFallbacks", {"settings": {"placeOpenScaleWorkers": False}})
+        check("bare install turns placement off through settings",
+              disabled and disabled.get("ok") and disabled.get("settings", {}).get("placeOpenScaleWorkers") is False, disabled)
+        again_owner, again_child, again_model = launch()
+        check("placement off makes no new reroutes",
+              again_child and again_model["providerID"] == home, [again_model, messages(again_owner)])
+        ask(on_owner, f"DELEGATEPLACEMENT_EXPLICIT REUSE:{placed}")
+        idle(placed)
+        check("a placed worker keeps its placement after opt-out",
+              worker_of(on_owner) == placed and call("GET", f"/api/session/{placed}")["data"]["model"]["providerID"] == backup and not switches(placed),
+              messages(on_owner))
+    finally:
+        models.placement_release.set()
+    deadline = time.monotonic() + 8
+    while holders and time.monotonic() < deadline:
+        holders = [holder for holder in holders if not any(m["type"] == "idle" for m in messages(holder))]
+        if holders: time.sleep(.05)
+    check("the bare fixture load streams have all closed", not holders, len(holders))
 
 
 def capacity(models, project, chat, ask, call, rpc, messages, answers, switches, restart, config):

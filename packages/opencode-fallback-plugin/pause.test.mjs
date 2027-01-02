@@ -1735,11 +1735,11 @@ const placementModel = "deepseek/deepseek-v4.1-flash"
 const onPlan = (providerID) => ({ providerID, id: placementModel, variant: "low" })
 let reviewInstance = 0
 
-async function placementReview({ workerModel, rootModel = onPlan(homePlan) } = {}) {
+async function placementReview({ workerModel, rootModel = onPlan(homePlan), options = { placeOpenScaleWorkers: true, waitForOpenScaleCapacity: true } } = {}) {
   const { ctx, hooks, addSession, sessions } = harness()
   const root = addSession("review-root", { model: rootModel })
   const switches = []
-  ctx.options = { placeOpenScaleWorkers: true, waitForOpenScaleCapacity: true }
+  ctx.options = options
   ctx.tool = { hook: ctx.session.hook }
   ctx.agent = { list: async () => ({ data: [{ id: "general", mode: "subagent", model: workerModel }] }) }
   ctx.model = { list: async () => ({ data: [onPlan(homePlan), onPlan(secondPlan), { providerID: "paid", id: "m" }].map(
@@ -1979,6 +1979,49 @@ test("final review: an ordinary settings patch does not persist the runtime plac
   assert.equal(Object.hasOwn((await ctx.storage.get("unbound.fallback.settings")).settings, "placeOpenScaleWorkers"), false)
   await rpc.updateFallbacks({ settings: { placeOpenScaleWorkers: false } })
   assert.equal((await ctx.storage.get("unbound.fallback.settings")).settings.placeOpenScaleWorkers, false)
+  assert.equal((await rpc.getFallbacks()).settings.placeOpenScaleWorkers, false)
+})
+
+test("bare install exposes worker placement off until settings enable it, then keeps placed workers when off", async () => {
+  const { root, hooks, rpc, addSession, dispatch, fill, busy } = await placementReview({ options: {} })
+  const initial = await rpc.getFallbacks()
+  assert.equal(initial.settings.placeOpenScaleWorkers, false)
+  await fill()
+  const offLaunch = await dispatch({ model: `${homePlan}/${placementModel}#low` })
+  assert.equal(offLaunch.input.model, `${homePlan}/${placementModel}#low`, "disabled placement leaves a new worker on its selected model")
+  const enabled = await rpc.updateFallbacks({ settings: { placeOpenScaleWorkers: true } })
+  assert.equal(enabled.ok, true)
+  assert.equal(enabled.settings.placeOpenScaleWorkers, true)
+  assert.equal((await rpc.getFallbacks()).settings.placeOpenScaleWorkers, true)
+  await rpc.updateFallbacks({ settings: { fallback: `${homePlan}/${placementModel}` } })
+  const paired = addSession("bare-paired-enabled", { parentID: root.id, agent: "general", model: onPlan(secondPlan) })
+  assert.ok(await busy(paired, "plan_slots_busy", 429) >= 5000, "settings enable the paired-worker wait without the legacy option")
+  const launch = await dispatch({ model: `${homePlan}/${placementModel}#low` })
+  assert.equal(launch.input.model, `${secondPlan}/${placementModel}#low`)
+  const child = addSession("bare-placed", { parentID: root.id, agent: "general", model: onPlan(secondPlan) })
+  await hooks.get("execute.after")({ ...launch, status: "completed", result: { metadata: { sessionID: child.id } } })
+  const disabled = await rpc.updateFallbacks({ settings: { placeOpenScaleWorkers: false } })
+  assert.equal(disabled.ok, true)
+  assert.equal(disabled.settings.placeOpenScaleWorkers, false)
+  const again = await dispatch({ model: `${homePlan}/${placementModel}#low` })
+  assert.equal(again.input.model, `${homePlan}/${placementModel}#low`, "disabled placement makes no new reroutes")
+  assert.equal((await dispatch({ sessionID: child.id, model: `${homePlan}/${placementModel}#low` })).input.model, `${secondPlan}/${placementModel}#low`, "a placed worker keeps its placement after opt-out")
+  assert.ok(await busy(child, "plan_slots_busy", 429) >= 5000, "a placed worker keeps the paired wait after opt-out")
+  const fresh = addSession("bare-paired-disabled", { parentID: root.id, agent: "general", model: onPlan(secondPlan) })
+  assert.ok(await busy(fresh, "plan_slots_busy", 429) < 5000, "a new paired worker does not wait once placement is off")
+})
+
+test("worker placement is only exposed when the server has its native hooks", async () => {
+  const { ctx } = harness()
+  let rpc
+  ctx.rpc.register = async (_, handlers) => { rpc = handlers; return { events: { emit: async () => {} } } }
+  active.push({ stop: await fallbackPlugin.setup(ctx) })
+  assert.equal(Object.hasOwn((await rpc.getFallbacks()).settings, "placeOpenScaleWorkers"), false)
+  assert.deepEqual(await rpc.updateFallbacks({ settings: { placeOpenScaleWorkers: true } }),
+    { ok: false, error: "invalid_setting:placeOpenScaleWorkers" })
+  const saved = await rpc.updateFallbacks({ settings: { fallback: "good/m" } })
+  assert.equal(saved.ok, true)
+  assert.equal(Object.hasOwn(saved.settings, "placeOpenScaleWorkers"), false)
 })
 
 test("final review: the paired wait follows an inherited worker model", async () => {

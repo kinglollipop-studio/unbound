@@ -31,7 +31,7 @@
       "approval": "existing",
       "imports": "settled",
       "reviewedArchiveSHA256": "6c2f88f5125831ad36d33ebcf9ceb1a0def1769307748cc0cee1fed8ffa54eb2",
-      "bundleSHA256": "c68aafefcd11d05927bed9e53ed1218db37528fd7bf300eb5b3adcec58ee6899"
+      "bundleSHA256": "cea459300503be04af4e795090dffd798eb43a8df84bada66fb74ecc78ef8ceb"
     },
     "limits": {
       "version": "0.2.6",
