@@ -126,6 +126,8 @@ struct OCProjectWork: View {
     @Environment(\.duetPalette) private var palette
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.ocDecisionApp) private var app
+    @Environment(\.ocWindowRoom) private var room
     @Environment(\.ocOutOfSight) private var outOfSight
     #if os(macOS)
     @Environment(\.ocMacLasso) private var macLasso
@@ -1287,7 +1289,10 @@ struct OCProjectWork: View {
         .accessibilityHint("Show the task")
         .accessibilityAddTraits(isOpen(task) ? .isSelected : [])
         .contextMenu {
-            Button("Open chat", systemImage: "bubble.left") { workspace.openTask(task, fromBoard: true) }
+            Button("Open chat", systemImage: "bubble.left") {
+                (app ?? taskPageApplication)?.releaseReaderChat(in: room)
+                workspace.openTask(task, fromBoard: true)
+            }
                 .accessibilityIdentifier("tasks.openChat")
             Button("Files", systemImage: "folder") { fileSession = task.session }
             if workspace.isOnline {

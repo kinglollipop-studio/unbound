@@ -192,6 +192,7 @@ extension OpenCodeApplication {
     }
 
     private func showOpenedChat(split: Bool, room: OCWindowRoom?) {
+        releaseReaderChat(in: room)
         uncoverChat(in: room)
         if tab != .chat, !(split && tab == .tasks) { tab = .chat }
     }

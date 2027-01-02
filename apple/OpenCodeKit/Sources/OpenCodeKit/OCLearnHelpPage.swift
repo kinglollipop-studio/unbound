@@ -42,6 +42,7 @@ enum OCLearnChat {
         if let app {
             app.cancelArtifactReturn()
             app.closeArtifact(in: room)
+            app.releaseReaderChat(in: room)
             app.uncoverChat(in: room)
             app.tab = .chat
         }
