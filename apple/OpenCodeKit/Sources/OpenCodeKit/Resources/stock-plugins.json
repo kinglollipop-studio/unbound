@@ -460,8 +460,8 @@
     "target": "@unbound/opencode-openfilm@0.1.0",
     "pin": "0.1.0",
     "publisher": "Unbound",
-    "notice": "Adds an OpenFilm skill and tool that writes, checks and renders your own films and motion graphics. The first film takes longer because the app downloads the tool and the files it needs first: about 600 MB, usually a few minutes. No account is needed. Short previews render here; full-length or high-resolution films are best on a Mac with room.",
-    "bundleSHA256": "d2edb65eb9d517f09ed8ae5b47aad4c73d3cd02d670d0a0804ab0920a38917da",
+    "notice": "A film is a program and runs with the same rights as OpenCode. Only run films you made or read first. Adds an OpenFilm skill and tool that writes, checks and renders your own films and motion graphics. The first film takes longer because the app downloads the tool and the files it needs first: about 600 MB, usually a few minutes. No account is needed. Short previews render here; full-length or high-resolution films are best on a Mac with room.",
+    "bundleSHA256": "3e8b4b310f1639ec9f50ad4c392c0755e48c16467dec36daf1f2d099cd45f690",
     "category": "Design & media"
   },
   {

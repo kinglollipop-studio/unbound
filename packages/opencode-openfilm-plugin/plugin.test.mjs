@@ -130,12 +130,110 @@ test("repairs execute bits on cached browser binaries before reporting ready", a
     await chmod(headless, 0o600);
     await chmod(ffmpeg, 0o600);
 
-    assert.equal(await installHooks.ready(runtime), true);
+    assert.equal(await installHooks.ready(runtime, fixtureArchives), false, "legacy marker cannot attest to either download");
+    assert.equal((await stat(headless)).mode & 0o777, 0o600, "does not repair an unverified binary");
+
+    await writeFile(path.join(runtime, ".ready"), installHooks.browserCacheMarker(fixtureArchives));
+    assert.equal(await installHooks.ready(runtime, fixtureArchives), true);
     assert.equal((await stat(headless)).mode & 0o777, 0o700);
     assert.equal((await stat(ffmpeg)).mode & 0o777, 0o700);
 
     await rm(ffmpeg);
-    assert.equal(await installHooks.ready(runtime), false, "missing ffmpeg helper is not ready");
+    assert.equal(await installHooks.ready(runtime, fixtureArchives), false, "missing ffmpeg helper is not ready");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("selects separate archives from the Playwright host map and rejects unknown hosts", () => {
+  const cases = [
+    [{ platform: "linux", arch: "x64", osRelease: 'ID=ubuntu\nVERSION_ID="24.04"' }, "linux64", "ffmpeg-linux"],
+    [{ platform: "linux", arch: "arm64", osRelease: 'ID=debian\nVERSION_ID="13"' }, "linux-arm64", "ffmpeg-linux-arm64"],
+    [{ platform: "darwin", arch: "x64", release: "23.6.0" }, "mac-x64", "ffmpeg-mac"],
+    [{ platform: "darwin", arch: "arm64", release: "25.2.0" }, "mac-arm64", "ffmpeg-mac-arm64"],
+    [{ platform: "win32", arch: "x64" }, "win64", "ffmpeg-win64"],
+  ];
+  const seen = new Set();
+  for (const [host, cft, ffmpeg] of cases) {
+    const [shell, helper] = installHooks.browserArchives(host);
+    assert.equal(shell.url, `https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.4/${cft}/chrome-headless-shell-${cft}.zip`);
+    assert.equal(helper.url, `https://cdn.playwright.dev/builds/ffmpeg/1013/${ffmpeg}.zip`);
+    for (const pin of [shell, helper]) {
+      assert.match(pin.sha256, /^[0-9a-f]{64}$/);
+      assert.ok(!seen.has(pin.sha256), "each platform/archive pair has its own pin");
+      seen.add(pin.sha256);
+    }
+  }
+
+  for (const host of [
+    { platform: "linux", arch: "x64", osRelease: 'ID=ubuntu\nVERSION_ID="20.04"' },
+    { platform: "linux", arch: "arm64", osRelease: "ID=alpine" },
+    { platform: "linux", arch: "x64", osRelease: "ID=unknown" },
+    { platform: "darwin", arch: "arm64", release: "22.6.0" },
+    { platform: "freebsd", arch: "x64" },
+    { platform: "win32", arch: "arm64" },
+  ]) {
+    assert.throws(() => installHooks.browserArchives(host), /no pinned Playwright archives/i);
+  }
+});
+
+const fixtureArchives = [
+  {
+    directory: "chromium_headless_shell-1248",
+    executable: ["chrome-headless-shell-linux64", "chrome-headless-shell"],
+    url: "https://example.invalid/shell.zip",
+    sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824", // hello
+  },
+  {
+    directory: "ffmpeg-1013",
+    executable: ["ffmpeg-linux"],
+    url: "https://example.invalid/helper.zip",
+    sha256: "486ea46224d1bb4fb680f34f7c9ad96a8f24ec88be73ea8e5a6c65260e9cb8a7", // world
+  },
+];
+
+for (const changed of fixtureArchives) {
+  test(`rejects mismatched ${changed.directory} bytes before extracting either archive`, async () => {
+    const dir = await tempDir();
+    try {
+      const extract = () => assert.fail("no archive may reach the extractor on a digest mismatch");
+      const fetchFixture = async (url) => new Response(
+        url === changed.url ? "changed" : url === fixtureArchives[0].url ? "hello" : "world",
+      );
+      await assert.rejects(
+        async () => installHooks.stageBrowserArchives(dir, fixtureArchives, extract, fetchFixture),
+        new RegExp(`${changed.directory}.*SHA-256`),
+      );
+      await assert.rejects(stat(path.join(dir, "browsers")), { code: "ENOENT" });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+}
+
+test("stages both matching archives at the exact Playwright browser paths", async () => {
+  const dir = await tempDir();
+  try {
+    const bins = new Map(fixtureArchives.map((archive, i) =>
+      [path.join(dir, "browsers", archive.directory), { archive, text: i === 0 ? "hello" : "world" }]));
+    const extract = async (archiveFile, { dir: destination }) => {
+      const { archive, text } = bins.get(destination);
+      assert.equal(await readFile(archiveFile, "utf8"), text);
+      const executable = path.join(destination, ...archive.executable);
+      await mkdir(path.dirname(executable), { recursive: true });
+      await writeFile(executable, text, { mode: 0o600 });
+      bins.delete(destination);
+    };
+    const fetchFixture = async (url) => new Response(url === fixtureArchives[0].url ? "hello" : "world");
+    await installHooks.stageBrowserArchives(dir, fixtureArchives, extract, fetchFixture);
+    assert.equal(bins.size, 0);
+    for (const archive of fixtureArchives) {
+      const browserDir = path.join(dir, "browsers", archive.directory);
+      assert.equal(await readFile(path.join(browserDir, "INSTALLATION_COMPLETE"), "utf8"), "");
+      if (process.platform !== "win32") {
+        assert.equal((await stat(path.join(browserDir, ...archive.executable))).mode & 0o100, 0o100);
+      }
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -196,4 +294,18 @@ test("stopping a command kills its whole process group", async () => {
     controller.abort();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("replacing an unverified browser cache preserves local OpenFilm state", async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "openfilm-keep-state-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const runtime = path.join(dir, "live"), stage = path.join(dir, "stage");
+  await mkdir(path.join(runtime, "state"), { recursive: true });
+  await mkdir(stage);
+  await writeFile(path.join(runtime, ".ready"), "openfilm 1.0.0\n");
+  await writeFile(path.join(runtime, "state", "saved.txt"), "local state\n");
+  await writeFile(path.join(stage, ".ready"), "replacement fixture\n");
+  await installHooks.placeRuntime(stage, runtime, []);
+  assert.equal(await readFile(path.join(runtime, "state", "saved.txt"), "utf8"), "local state\n");
+  assert.equal(await readFile(path.join(runtime, ".ready"), "utf8"), "replacement fixture\n");
 });

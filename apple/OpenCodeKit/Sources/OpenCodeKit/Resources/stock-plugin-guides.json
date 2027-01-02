@@ -514,7 +514,7 @@
     "overview": "Ask for a film and the agent writes it, looks at still pictures, corrects it and gives you a video with sound. OpenFilm is made for titles, text, motion graphics and web-style visuals.",
     "activation": "Install it here, then ask for a film in any project. The agent writes the film inside your project folder, looks at still pictures to check the look, and renders a video with sound. The first film takes longer because the app downloads OpenFilm and the files it needs first: about 600 MB, usually a few minutes. No account or system-wide install is needed.",
     "example": "Make a 5-second film of a paper boat crossing a moonlit pond, with sound.",
-    "considerations": "OpenFilm works without an account. Paid voices, footage and video models stay off unless you turn them on. Keep short previews on a server; full-length or high-resolution films belong on a Mac with room. Pick OpenFilm for titles, text and web graphics; pick Bloodshot for 3D scenes, camera and lighting.",
+    "considerations": "A film is a program and runs with the same rights as OpenCode. Only run films you made or read first. OpenFilm works without an account. Paid voices, footage and video models stay off unless you turn them on. Keep short previews on a server; full-length or high-resolution films belong on a Mac with room. Pick OpenFilm for titles, text and web graphics; pick Bloodshot for 3D scenes, camera and lighting.",
     "documentation": "https://github.com/openfilm/openfilm",
     "artwork": {
       "symbol": "play.rectangle.fill",
