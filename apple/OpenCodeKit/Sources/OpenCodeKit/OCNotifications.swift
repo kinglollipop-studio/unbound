@@ -202,8 +202,7 @@ struct OCNotificationDecisionHint: Equatable, Sendable {
     let request: OCPushRequest
     let receivedAt: Date
 
-    let route: OCPushTapRoute
-        var isCurrent: Bool { ContinuousClock.now < route.expires }
+    var isCurrent: Bool { Date().timeIntervalSince(receivedAt) < 300 }
 }
 
 /// Verify on the current connection. A failed read waits for a real refresh,
@@ -312,8 +311,8 @@ private final class OCNotificationState {
         let receivedAt = Date()
         let requestID: String
         let envelope: OCPushEnvelope
-        let route: OCPushTapRoute
-        var isCurrent: Bool { ContinuousClock.now < route.expires }
+        let routing: OCPushTapRoute
+        var isCurrent: Bool { ContinuousClock.now < routing.expires }
     }
 
     /// The window that shows a request after its alert was answered.
@@ -525,7 +524,7 @@ private final class OCNotificationState {
         newestApproval = nil
         let origin = try? OCPushKeychain().enrolledOrigin(deviceID: envelope.deviceID)
         setTap(Tap(requestID: requestID, envelope: envelope,
-                   route: .init(destination: origin, expires: .now + .seconds(300))))
+                   routing: .init(destination: origin, expires: .now + .seconds(300))))
     }
 
     /// Sends the answer to the server the alert came from, over the saved pairing. It needs no window, and
@@ -665,7 +664,7 @@ private final class OCNotificationState {
         tap = next
         guard let next else { return }
         tapExpiry = Task { [weak self] in
-            do { try await ContinuousClock().sleep(until: next.route.expires) }
+            do { try await ContinuousClock().sleep(until: next.routing.expires) }
             catch { return }
             self?.clearTap(if: next.id)
         }
@@ -681,7 +680,7 @@ private final class OCNotificationState {
     func routeTap(api: OCAPI, connecting: Bool, openServer: @MainActor (String, UUID) -> Bool,
                   openSession: @MainActor (String, OCVisitorAlert?, OCPushRequest?) async -> OCNotificationOpenResult) async {
         guard !Task.isCancelled, let tap else { return }
-        switch tap.route.route(current: try? OCPushClient.origin(of: api.baseURL), connecting: connecting) {
+        switch tap.routing.route(current: try? OCPushClient.origin(of: api.baseURL), connecting: connecting) {
         case .expired: clearTap(if: tap.id)
         case .waiting: return
         case .connect(let origin):
