@@ -303,7 +303,7 @@ struct OCLearnFlow: View {
                 },
                 onChangePeople: { _ in },
                 onConnect: { leaveSample() },
-                onLater: { pause(label: "Try a sample") },
+                onLater: { pause(label: "Try the demo") },
                 onHelp: { showsHelp = true },
                 onMenu: { showsLeave = true })
         }

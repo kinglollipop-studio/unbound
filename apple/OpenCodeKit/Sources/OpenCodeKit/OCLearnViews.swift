@@ -684,7 +684,7 @@ struct OCLearnPairScreen: View {
             if busy { OCLearnSpinner(String(localized: "Connecting to your computer…")) }
             if let issue, !issue.isEmpty { OCLearnIssueLabel(message: issue) }
             OCLearnGhostButton(String(localized: "I haven’t set up a computer yet"), identifier: "learn.newServer", action: onNewServer)
-            OCLearnLinkButton(String(localized: "Try the sample page"), identifier: "learn.sample", action: onSample)
+            OCLearnLinkButton(String(localized: "Try the demo"), identifier: "learn.sample", action: onSample)
         }
         .onAppear { usingLink = initiallyUsingLink }
     }
@@ -956,14 +956,14 @@ struct OCLearnSampleChecklistScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             OCLearnTopBar(
-                title: String(localized: "Try a sample"), crumb: String(localized: "No account needed"),
+                title: String(localized: "Demo"), crumb: String(localized: "No account needed"),
                 leading: .menu, onLeading: onMenu, onHelp: onHelp, onLater: onLater
             )
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     OCLearnScene(place: place)
                         .overlay(alignment: .topLeading) {
-                            Text("Sample page").font(.footnote.weight(.semibold)).foregroundStyle(palette.ink)
+                            Text("Demo").font(.footnote.weight(.semibold)).foregroundStyle(palette.ink)
                                 .padding(.vertical, 5).padding(.horizontal, 10)
                                 .background(palette.surface.opacity(0.92), in: Capsule())
                                 .padding(12)
@@ -982,10 +982,10 @@ struct OCLearnSampleChecklistScreen: View {
                     }
                     if checks.count == 4 { OCLearnSuccess(String(localized: "All packed.")) }
                     OCLearnMutedCopy(
-                        String(localized: "To make your own list, connect your computer and AI. Your AI plan may charge."),
+                        String(localized: "This built-in demo stays on this device and sends nothing to a server. To make your own list, connect your computer and AI. Your AI plan may charge."),
                         font: .footnote
                     )
-                    OCLearnPrimaryButton(String(localized: "Back to connecting"), identifier: "learn.connectFromSample", action: onConnect)
+                    OCLearnPrimaryButton(String(localized: "Connect a real server"), identifier: "learn.connectFromSample", action: onConnect)
                 }
                 .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 28)
                 .frame(maxWidth: 548, alignment: .leading).frame(maxWidth: .infinity)
