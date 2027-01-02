@@ -138,55 +138,34 @@
     "id": "chrisbanes-skills",
     "title": "Chris Banes Skills",
     "summary": "Kotlin, Jetpack Compose, Android and JVM development.",
-    "version": "2027.1.1",
-    "source": "https://github.com/chrisbanes/skills/tree/5a99f9e086b7cbef7d3dc09eed52c8ab48c8f697",
+    "version": "2026.12.20",
+    "source": "https://github.com/chrisbanes/skills/tree/336d64c170d5edbe8e09f1dd1b063828c229c5d6",
     "notice": "Adds automatic Kotlin and Android guidance to outgoing requests and registers 22 skills.",
-    "pin": "5a99f9e086b7cbef7d3dc09eed52c8ab48c8f697",
+    "pin": "336d64c170d5edbe8e09f1dd1b063828c229c5d6",
     "publisher": "Community",
-    "target": "chrisbanes-skills@git+https://github.com/chrisbanes/skills.git#5a99f9e086b7cbef7d3dc09eed52c8ab48c8f697",
-    "previousVersions": [
-      {
-        "target": "chrisbanes-skills@git+https://github.com/chrisbanes/skills.git#336d64c170d5edbe8e09f1dd1b063828c229c5d6",
-        "pin": "336d64c170d5edbe8e09f1dd1b063828c229c5d6",
-        "version": "2026.12.20"
-      }
-    ]
+    "target": "chrisbanes-skills@git+https://github.com/chrisbanes/skills.git#336d64c170d5edbe8e09f1dd1b063828c229c5d6"
   },
   {
     "id": "tartinerlabs.design",
     "title": "Tartiner Labs · Design",
     "summary": "Accessibility, interface design and user experience.",
-    "version": "2.34.0",
-    "source": "https://github.com/tartinerlabs/skills/tree/40607c9cdda25818ade4380d7cc0dd057e950265/plugins/design",
+    "version": "2.30.0",
+    "source": "https://github.com/tartinerlabs/skills/tree/727b66921bd6653304dcaf3d3e0d3b84cb6bdc52/plugins/design",
     "notice": "Registers a collection of skills. Some workflows need additional tools or account access.",
-    "pin": "40607c9cdda25818ade4380d7cc0dd057e950265",
+    "pin": "727b66921bd6653304dcaf3d3e0d3b84cb6bdc52",
     "publisher": "Community",
-    "target": "github:tartinerlabs/skills#40607c9cdda25818ade4380d7cc0dd057e950265::path:plugins/design",
-    "previousVersions": [
-      {
-        "target": "github:tartinerlabs/skills#727b66921bd6653304dcaf3d3e0d3b84cb6bdc52::path:plugins/design",
-        "pin": "727b66921bd6653304dcaf3d3e0d3b84cb6bdc52",
-        "version": "2.30.0"
-      }
-    ]
+    "target": "github:tartinerlabs/skills#727b66921bd6653304dcaf3d3e0d3b84cb6bdc52::path:plugins/design"
   },
   {
     "id": "tartinerlabs.workflow",
     "title": "Tartiner Labs · Workflow",
     "summary": "Git, pull requests, issues and release workflows.",
-    "version": "2.34.0",
-    "source": "https://github.com/tartinerlabs/skills/tree/40607c9cdda25818ade4380d7cc0dd057e950265/plugins/workflow",
+    "version": "2.30.0",
+    "source": "https://github.com/tartinerlabs/skills/tree/727b66921bd6653304dcaf3d3e0d3b84cb6bdc52/plugins/workflow",
     "notice": "Registers a collection of skills. Some workflows need additional tools or account access.",
-    "pin": "40607c9cdda25818ade4380d7cc0dd057e950265",
+    "pin": "727b66921bd6653304dcaf3d3e0d3b84cb6bdc52",
     "publisher": "Community",
-    "target": "github:tartinerlabs/skills#40607c9cdda25818ade4380d7cc0dd057e950265::path:plugins/workflow",
-    "previousVersions": [
-      {
-        "target": "github:tartinerlabs/skills#727b66921bd6653304dcaf3d3e0d3b84cb6bdc52::path:plugins/workflow",
-        "pin": "727b66921bd6653304dcaf3d3e0d3b84cb6bdc52",
-        "version": "2.30.0"
-      }
-    ]
+    "target": "github:tartinerlabs/skills#727b66921bd6653304dcaf3d3e0d3b84cb6bdc52::path:plugins/workflow"
   },
   {
     "id": "tartinerlabs.quality",
@@ -210,19 +189,12 @@
     "id": "tartinerlabs.tooling",
     "title": "Tartiner Labs · Tooling",
     "summary": "Test tools, documentation maintenance and linting.",
-    "version": "2.34.0",
-    "source": "https://github.com/tartinerlabs/skills/tree/40607c9cdda25818ade4380d7cc0dd057e950265/plugins/tooling",
+    "version": "2.30.0",
+    "source": "https://github.com/tartinerlabs/skills/tree/727b66921bd6653304dcaf3d3e0d3b84cb6bdc52/plugins/tooling",
     "notice": "Registers a collection of skills. Some workflows need additional tools or account access.",
-    "pin": "40607c9cdda25818ade4380d7cc0dd057e950265",
+    "pin": "727b66921bd6653304dcaf3d3e0d3b84cb6bdc52",
     "publisher": "Community",
-    "target": "github:tartinerlabs/skills#40607c9cdda25818ade4380d7cc0dd057e950265::path:plugins/tooling",
-    "previousVersions": [
-      {
-        "target": "github:tartinerlabs/skills#727b66921bd6653304dcaf3d3e0d3b84cb6bdc52::path:plugins/tooling",
-        "pin": "727b66921bd6653304dcaf3d3e0d3b84cb6bdc52",
-        "version": "2.30.0"
-      }
-    ]
+    "target": "github:tartinerlabs/skills#727b66921bd6653304dcaf3d3e0d3b84cb6bdc52::path:plugins/tooling"
   },
   {
     "id": "tartinerlabs.business",
@@ -361,22 +333,15 @@
   },
   {
     "id": "@slkiser/opencode-quota.server",
-    "pin": "6.7.2",
+    "pin": "6.6.0",
     "title": "OpenCode Quota",
     "summary": "Check model usage, provider limits and costs.",
     "notice": "Reads provider credentials on the server to check quotas. Some displays require OpenCode Desktop or the terminal.",
     "logo": "opencode",
-    "target": "@slkiser/opencode-quota@6.7.2",
-    "source": "https://www.npmjs.com/package/@slkiser/opencode-quota/v/6.7.2",
-    "version": "6.7.2",
-    "publisher": "Community",
-    "previousVersions": [
-      {
-        "target": "@slkiser/opencode-quota@6.6.0",
-        "pin": "6.6.0",
-        "version": "6.6.0"
-      }
-    ]
+    "target": "@slkiser/opencode-quota@6.6.0",
+    "source": "https://www.npmjs.com/package/@slkiser/opencode-quota/v/6.6.0",
+    "version": "6.6.0",
+    "publisher": "Community"
   },
   {
     "id": "opencode-dcp",
@@ -435,22 +400,15 @@
   },
   {
     "id": "cc-safety-net",
-    "pin": "2.15.0",
+    "pin": "2.10.2",
     "title": "CC Safety Net",
     "summary": "Check shell commands for destructive operations.",
     "notice": "Adds its own command checks and may stop some operations before execution.",
     "logo": null,
-    "target": "cc-safety-net@2.15.0",
-    "source": "https://www.npmjs.com/package/cc-safety-net/v/2.15.0",
-    "version": "2.15.0",
-    "publisher": "Community",
-    "previousVersions": [
-      {
-        "target": "cc-safety-net@2.10.2",
-        "pin": "2.10.2",
-        "version": "2.10.2"
-      }
-    ]
+    "target": "cc-safety-net@2.10.2",
+    "source": "https://www.npmjs.com/package/cc-safety-net/v/2.10.2",
+    "version": "2.10.2",
+    "publisher": "Community"
   },
   {
     "id": "ensemble",
@@ -466,60 +424,39 @@
   },
   {
     "id": "oh-my-opencode-slim",
-    "pin": "3.0.11",
+    "pin": "3.0.9",
     "title": "Oh My OpenCode Slim",
     "summary": "Add specialist agents and a coordinated development workflow.",
     "notice": "Introduces its own orchestration, prompts and model choices. Review it before combining with another coordinator.",
     "logo": null,
-    "target": "oh-my-opencode-slim@3.0.11",
-    "source": "https://www.npmjs.com/package/oh-my-opencode-slim/v/3.0.11",
-    "version": "3.0.11",
-    "publisher": "Community",
-    "previousVersions": [
-      {
-        "target": "oh-my-opencode-slim@3.0.9",
-        "pin": "3.0.9",
-        "version": "3.0.9"
-      }
-    ]
+    "target": "oh-my-opencode-slim@3.0.9",
+    "source": "https://www.npmjs.com/package/oh-my-opencode-slim/v/3.0.9",
+    "version": "3.0.9",
+    "publisher": "Community"
   },
   {
     "id": "opencode-mem",
-    "pin": "3.3.2",
+    "pin": "3.2.0",
     "title": "OpenCode Mem",
     "summary": "Save and retrieve context across sessions on the server.",
     "notice": "Stores memory on the host. Local embeddings download a model on first use.",
     "logo": null,
-    "target": "opencode-mem@3.3.2",
-    "source": "https://www.npmjs.com/package/opencode-mem/v/3.3.2",
-    "version": "3.3.2",
-    "publisher": "Community",
-    "previousVersions": [
-      {
-        "target": "opencode-mem@3.2.0",
-        "pin": "3.2.0",
-        "version": "3.2.0"
-      }
-    ]
+    "target": "opencode-mem@3.2.0",
+    "source": "https://www.npmjs.com/package/opencode-mem/v/3.2.0",
+    "version": "3.2.0",
+    "publisher": "Community"
   },
   {
     "id": "opencode-magic-context",
-    "pin": "0.49.187",
+    "pin": "0.49.154",
     "title": "Magic Context",
     "summary": "Manage long conversations and reduce repeated context.",
     "notice": "Requires a historian model. Stores context on the host and can make extra model requests. Turns itself off when Dynamic Context Pruning is configured.",
     "logo": null,
-    "target": "@cortexkit/opencode-magic-context@0.49.187",
-    "source": "https://www.npmjs.com/package/@cortexkit/opencode-magic-context/v/0.49.187",
-    "version": "0.49.187",
-    "publisher": "Community",
-    "previousVersions": [
-      {
-        "target": "@cortexkit/opencode-magic-context@0.49.154",
-        "pin": "0.49.154",
-        "version": "0.49.154"
-      }
-    ]
+    "target": "@cortexkit/opencode-magic-context@0.49.154",
+    "source": "https://www.npmjs.com/package/@cortexkit/opencode-magic-context/v/0.49.154",
+    "version": "0.49.154",
+    "publisher": "Community"
   },
   {
     "id": "opencode.s3-artifacts",
