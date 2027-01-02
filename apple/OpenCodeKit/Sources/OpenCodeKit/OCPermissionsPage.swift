@@ -169,8 +169,12 @@ final class OCPermissionBook {
                     throw gone ?? OCError("Reconnect to OpenCode, then try again.")
                 }
                 for file in files {
-                    try await file.write(OCPermissionRule.adding(.init(action: row.action, resource: row.resource, effect: effect),
-                                                                 to: file.document), api: workspace.api)
+                    let rule = OCPermissionRule(action: row.action, resource: row.resource, effect: effect)
+                    var bytes = try OCPermissionRule.adding(rule, to: file.document)
+                    if let global = self.global, file.directory != global.directory {
+                        bytes = try OCPermissionRule.keepingDenials(of: global.document, after: rule, in: bytes)
+                    }
+                    try await file.write(bytes, api: workspace.api)
                 }
                 try await OCSavedPermissionClient.revoke(row, api: workspace.api, directory: directory)
             }
