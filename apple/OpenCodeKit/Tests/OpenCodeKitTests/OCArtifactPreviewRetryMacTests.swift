@@ -194,7 +194,8 @@ struct OCArtifactPreviewRetryMacTests {
         var opened: OCArtifactItem.Source?
         fixture.host.rootView = AnyView(ScrollView {
             OCArtifactCard(artifact: .init(publication: "art_preview", title: "Fixture"),
-                           workspace: workspace, isVisible: true, open: { opened = $0.source })
+                           workspace: workspace, delivery: .init(session: "ses_preview", message: "msg_preview"),
+                           isVisible: true, open: { opened = $0.source })
         })
 
         let first = try await fixture.until("the conversation page") { fixture.pages.first }
@@ -228,7 +229,8 @@ struct OCArtifactPreviewRetryMacTests {
         var opened: OCArtifactItem.Source?
         fixture.host.rootView = AnyView(ScrollView {
             OCArtifactCard(artifact: .init(publication: "art_preview", title: "Fixture"),
-                           workspace: workspace, isVisible: true, open: { opened = $0.source })
+                           workspace: workspace, delivery: .init(session: "ses_preview", message: "msg_preview"),
+                           isVisible: true, open: { opened = $0.source })
         })
 
         let first = try await fixture.until("the conversation page") { fixture.pages.first }
