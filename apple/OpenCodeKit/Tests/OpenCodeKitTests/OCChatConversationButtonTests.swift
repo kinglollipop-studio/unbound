@@ -14,6 +14,7 @@ struct OCChatConversationButtonTests {
         var hasSideRoom: Bool { self != .foldedPhone }
         var hasPaneRoom: Bool { self == .iPad || self == .mac }
         var split: Bool { self == .iPad || self == .mac }
+        var room: OCWindowRoom { .init(hasSideRoom: hasSideRoom, hasPaneRoom: hasPaneRoom, split: split) }
     }
 
     private let app = OpenCodeApplication()
@@ -55,86 +56,102 @@ struct OCChatConversationButtonTests {
     @Test(arguments: Layout.allCases)
     func chatButtonLeavesEveryLayoutsOverlaysAndKeepsItsUsualJob(_ layout: Layout) throws {
         defer { cleanUp() }
-        app.hasSideRoom = layout.hasSideRoom
-        app.hasPaneRoom = layout.hasPaneRoom
+        let room = layout.room
         let before = app.latestRequests
 
         // An artifact, a picture or a drawing closed by its comments dock.
-        app.open(.artifact(note))
-        app.choose(.chat)
+        app.open(.artifact(note), room: room)
+        app.choose(.chat, room: room)
         #expect(app.artifact == nil && app.tab == .chat && app.latestRequests == before)
 
         // Terminal and Connections, whether beside the chat or covering it.
-        app.present(.connections)
+        app.present(.connections, room: room)
         #expect(app.pane == .connections)
-        app.choose(.chat)
+        app.choose(.chat, room: room)
         #expect(app.pane == nil && app.tab == .chat && app.latestRequests == before)
 
         // An open task returns to its main conversation.
         workspace.openTask(task, fromBoard: true)
         #expect(workspace.taskVisit != nil && workspace.activeID == task.session.id)
-        app.choose(.chat)
+        app.choose(.chat, room: room)
         #expect(workspace.taskVisit == nil && workspace.activeID == main.id)
         #expect(app.tab == .chat && app.latestRequests == before)
 
         // The same button on an open chat still goes to its newest message.
-        app.choose(.chat)
+        app.choose(.chat, room: room)
         #expect(app.latestRequests == before + 1)
 
         // A tasks panel or page gives way to the chat without jumping to the newest message.
-        app.openTasks()
+        app.openTasks(room: room)
         app.taskPage = task.session.id
-        app.choose(.chat)
+        app.choose(.chat, room: room)
         #expect(app.tab == .chat && app.taskPage == nil && app.latestRequests == before + 1)
+    }
+
+    @Test func theSameArtifactCoversOnlyTheCompactWindowsChat() throws {
+        defer { cleanUp() }
+        app.server.learn.finish()
+        let wide = UUID(), compact = UUID()
+        app.updateWindowRoom(.init(hasSideRoom: true, hasPaneRoom: true), for: wide)
+        app.updateWindowRoom(.init(), for: compact)
+        app.open(.artifact(note))
+        let thread = try #require(workspace.thread)
+
+        #expect(!app.coversChat(in: app.windowRoom(in: wide)))
+        #expect(app.coversChat(in: app.windowRoom(in: compact)))
+        app.chooseChannelPill(in: thread, split: true, room: app.windowRoom(in: wide))
+        #expect(app.sheet == .channel && app.artifact != nil)
+        app.dismissPanel()
+        app.chooseChannelPill(in: thread, split: false, room: app.windowRoom(in: compact))
+        #expect(app.sheet == nil && app.artifact == nil)
     }
 
     @Test func chatButtonKeepsAnArtifactWhileAnotherPlaceOpens() throws {
         defer { cleanUp() }
-        app.hasSideRoom = true
-        app.open(.artifact(note))
+        let room = OCWindowRoom(hasSideRoom: true)
+        app.open(.artifact(note), room: room)
         let before = app.latestRequests
 
         // Artifacts and Computer stay beside the artifact, as they did before.
-        app.choose(.make)
+        app.choose(.make, room: room)
         #expect(app.tab == .make && app.artifact != nil)
-        app.choose(.chat)
+        app.choose(.chat, room: room)
         #expect(app.tab == .chat && app.artifact != nil && app.latestRequests == before)
 
         // The next tap on the chat itself leaves the artifact.
-        app.choose(.chat)
+        app.choose(.chat, room: room)
         #expect(app.artifact == nil && app.latestRequests == before)
 
         // Tasks still take an artifact's place.
-        app.open(.artifact(note))
-        app.choose(.tasks)
+        app.open(.artifact(note), room: room)
+        app.choose(.tasks, room: room)
         #expect(app.tab == .tasks && app.artifact == nil)
     }
 
     @Test func chatButtonLeavesATaskOriginsArtifactAndPane() throws {
         defer { cleanUp() }
-        app.hasSideRoom = true
-        app.hasPaneRoom = true
+        let room = OCWindowRoom(hasSideRoom: true, hasPaneRoom: true, split: true)
         let before = app.latestRequests
 
         // Opening an artifact from a task leaves the Tasks tab active.
-        app.openTasks()
-        app.open(.artifact(note))
+        app.openTasks(room: room)
+        app.open(.artifact(note), room: room)
         #expect(app.tab == .tasks && app.artifact != nil)
-        app.choose(.chat)
+        app.choose(.chat, room: room)
         #expect(app.tab == .chat && app.artifact == nil && app.latestRequests == before)
 
         // The selected sidebar row takes the same route.
-        app.openTasks()
-        app.open(.artifact(note))
-        app.chooseSession(main, in: workspace, openingSettings: false, keepsTasksOpen: false, split: true)
+        app.openTasks(room: room)
+        app.open(.artifact(note), room: room)
+        app.chooseSession(main, in: workspace, openingSettings: false, keepsTasksOpen: false, split: true, room: room)
         #expect(app.tab == .chat && app.artifact == nil && app.latestRequests == before)
 
         // A pane left on the Tasks tab is closed too.
-        app.openTasks()
-        app.present(.connections)
+        app.openTasks(room: room)
+        app.present(.connections, room: room)
         app.tab = .tasks
         #expect(app.pane == .connections && app.tab == .tasks)
-        #expect(app.returnToConversation())
+        #expect(app.returnToConversation(in: room))
         #expect(app.pane == nil && app.sheet == nil && app.tab == .chat && app.latestRequests == before)
     }
 
@@ -142,40 +159,39 @@ struct OCChatConversationButtonTests {
     func thePillOpensSettingsBesideTheChatAndReturnsWhenCovered(_ layout: Layout) throws {
         defer { cleanUp() }
         let thread = try #require(workspace.thread)
-        app.hasSideRoom = layout.hasSideRoom
-        app.hasPaneRoom = layout.hasPaneRoom
+        let room = layout.room
         let before = app.latestRequests
 
         // Beside the chat, the pill keeps its own job: settings open in one tap.
-        app.open(.artifact(note))
-        app.chooseChannelPill(in: thread, split: layout.split)
+        app.open(.artifact(note), room: room)
+        app.chooseChannelPill(in: thread, split: layout.split, room: room)
         if layout.hasSideRoom {
             #expect(app.sheet == .channel && app.artifact != nil && app.tab == .chat)
             app.dismissPanel()
             // A filled-window artifact covers the chat, so it is left first.
             app.artifactExpanded = true
-            app.chooseChannelPill(in: thread, split: layout.split)
+            app.chooseChannelPill(in: thread, split: layout.split, room: room)
             #expect(app.artifact == nil && app.sheet == nil && app.tab == .chat && app.latestRequests == before)
         } else {
             #expect(app.artifact == nil && app.sheet == nil && app.tab == .chat && app.latestRequests == before)
         }
 
         // A pane beside the chat leaves its settings to the pill; a pane covering it goes first.
-        app.present(.connections)
-        app.chooseChannelPill(in: thread, split: layout.split)
+        app.present(.connections, room: room)
+        app.chooseChannelPill(in: thread, split: layout.split, room: room)
         if layout.hasPaneRoom {
             #expect(app.pane == .connections && app.sheet == .channel)
             app.dismissPanel()
             app.paneExpanded = true
-            app.chooseChannelPill(in: thread, split: layout.split)
+            app.chooseChannelPill(in: thread, split: layout.split, room: room)
             #expect(app.pane == nil && app.sheet == nil && app.tab == .chat)
         } else {
             #expect(app.pane == nil && app.sheet == nil && app.tab == .chat && app.latestRequests == before)
         }
 
         // Tasks beside the chat leave settings to the pill; tasks in its place go first.
-        app.openTasks()
-        app.chooseChannelPill(in: thread, split: layout.split)
+        app.openTasks(room: room)
+        app.chooseChannelPill(in: thread, split: layout.split, room: room)
         if layout.split {
             #expect(app.tab == .tasks && app.sheet == .channel)
             app.dismissPanel()
@@ -186,57 +202,54 @@ struct OCChatConversationButtonTests {
 
         // A task beside the chat leaves settings to the pill; a task covering it goes first.
         workspace.openTask(task, fromBoard: true)
-        app.chooseChannelPill(in: thread, split: layout.split)
+        app.chooseChannelPill(in: thread, split: layout.split, room: room)
         if layout.hasSideRoom {
             #expect(app.sheet == .channel && workspace.taskVisit != nil)
             app.dismissPanel()
-            app.hasSideRoom = false
-            app.chooseChannelPill(in: thread, split: layout.split)
+            app.chooseChannelPill(in: thread, split: layout.split, room: .init(split: layout.split))
             #expect(workspace.taskVisit == nil && workspace.activeID == main.id && app.sheet == nil && app.tab == .chat)
         } else {
             #expect(workspace.taskVisit == nil && workspace.activeID == main.id && app.sheet == nil && app.tab == .chat)
         }
-        app.hasSideRoom = layout.hasSideRoom
 
         // Another place covers the conversation and goes back first.
-        app.choose(.make)
-        app.chooseChannelPill(in: thread, split: layout.split)
+        app.choose(.make, room: room)
+        app.chooseChannelPill(in: thread, split: layout.split, room: room)
         #expect(app.tab == .chat && app.sheet == nil && app.latestRequests == before)
 
         // With nothing open, the pill still opens the conversation's settings.
-        app.chooseChannelPill(in: thread, split: layout.split)
+        app.chooseChannelPill(in: thread, split: layout.split, room: room)
         #expect(app.sheet == .channel)
         app.dismissPanel()
-        #expect(!app.returnToConversation())
+        #expect(!app.returnToConversation(in: room))
     }
 
     @Test func selectingTheConversationAlreadyOpenLeavesItsOverlays() throws {
         defer { cleanUp() }
-        app.hasSideRoom = true
-        app.hasPaneRoom = true
+        let room = OCWindowRoom(hasSideRoom: true, hasPaneRoom: true, split: true)
         let before = app.latestRequests
 
-        app.open(.artifact(note))
-        app.chooseSession(main, in: workspace, openingSettings: false, keepsTasksOpen: false, split: true)
+        app.open(.artifact(note), room: room)
+        app.chooseSession(main, in: workspace, openingSettings: false, keepsTasksOpen: false, split: true, room: room)
         #expect(app.artifact == nil && app.tab == .chat && app.latestRequests == before)
 
-        app.present(.connections)
-        app.chooseSession(main, in: workspace, openingSettings: false, keepsTasksOpen: false, split: true)
+        app.present(.connections, room: room)
+        app.chooseSession(main, in: workspace, openingSettings: false, keepsTasksOpen: false, split: true, room: room)
         #expect(app.pane == nil && app.tab == .chat && app.latestRequests == before)
 
-        app.open(.artifact(note))
-        app.openTasks()
-        app.chooseSession(main, in: workspace, openingSettings: false, keepsTasksOpen: true, split: true)
+        app.open(.artifact(note), room: room)
+        app.openTasks(room: room)
+        app.chooseSession(main, in: workspace, openingSettings: false, keepsTasksOpen: true, split: true, room: room)
         #expect(app.artifact == nil && app.tab == .chat && app.taskPage == nil && app.latestRequests == before)
 
         // Opening settings from the row keeps its own action.
-        app.chooseSession(main, in: workspace, openingSettings: true, keepsTasksOpen: false, split: true)
+        app.chooseSession(main, in: workspace, openingSettings: true, keepsTasksOpen: false, split: true, room: room)
         #expect(app.sheet == .channel)
         app.dismissPanel()
 
         // Choosing a different conversation still switches to it.
         workspace.select(main)
-        app.chooseSession(other, in: workspace, openingSettings: false, keepsTasksOpen: false, split: true)
+        app.chooseSession(other, in: workspace, openingSettings: false, keepsTasksOpen: false, split: true, room: room)
         #expect(workspace.activeID == other.id)
         workspace.select(main)
     }
@@ -260,7 +273,7 @@ struct OCChatConversationButtonTests {
 
         app.open(.artifact(note))
         #expect(app.artifact != nil)
-        app.choose(.chat)
+        app.choose(.chat, room: .init())
         #expect(app.artifact == nil)
 
         #expect(thread.composer.text == "Half a thought")
@@ -320,7 +333,6 @@ struct OCChatConversationButtonTests {
             try #require(button.accessibilityPerformPress?() == true)
         }
 
-        app.hasSideRoom = true
         app.open(.artifact(note))
         try await press("conversation.project")
         try await settle("the channel settings to open") { app.sheet == .channel }
@@ -340,16 +352,16 @@ struct OCChatConversationButtonTests {
 
     @Test func backStillNarrowsThenClosesAndNeverJumpsTheChat() throws {
         defer { cleanUp() }
-        app.hasSideRoom = true
-        app.open(.artifact(note))
+        let room = OCWindowRoom(hasSideRoom: true)
+        app.open(.artifact(note), room: room)
         app.artifactExpanded = true
         let before = app.latestRequests
-        app.leaveArtifact()
+        app.leaveArtifact(in: room)
         #expect(app.artifact != nil && !app.artifactExpanded && app.latestRequests == before)
-        app.leaveArtifact()
+        app.leaveArtifact(in: room)
         #expect(app.artifact == nil && app.latestRequests == before)
         // Closing the artifact with the same path used by its Close button also keeps the chat place.
-        app.open(.artifact(note))
+        app.open(.artifact(note), room: room)
         app.closeArtifact()
         #expect(app.artifact == nil && app.latestRequests == before)
     }

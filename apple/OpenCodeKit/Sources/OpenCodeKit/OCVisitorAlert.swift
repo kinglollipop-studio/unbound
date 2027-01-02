@@ -209,7 +209,7 @@ extension OCWorkspace {
 
 extension OpenCodeApplication {
     /// Opens the comment a tapped alert was about, inside its main chat. False keeps the tap for another try.
-    func openVisitorAlert(_ alert: OCVisitorAlert, in workspace: OCWorkspace,
+    func openVisitorAlert(_ alert: OCVisitorAlert, in workspace: OCWorkspace, sceneID: UUID? = nil,
                           patience: Duration = .seconds(8)) async -> Bool {
         guard self.workspace === workspace, workspace.isOnline else { return false }
         cancelArtifactReturn()
@@ -231,17 +231,18 @@ extension OpenCodeApplication {
         }
         workspace.openVerified(found.chat)
         guard !Task.isCancelled, self.workspace === workspace, workspace.activeID == found.chat.id else { return false }
-        if case .notice = found.content { closeArtifact() }
-        uncoverChat()
+        let room = sceneID.flatMap { windowRoom(in: $0) }
+        if room != nil, case .notice = found.content { closeArtifact() }
+        uncoverChat(in: room)
         widgetChatRequest = .init(focus: nil)
         tab = .chat
         switch found.content {
         case .notice(let notice):
             showVisitorNotice(notice)
         case .artifact(let artifact):
-            open(.artifact(keptVisitorArtifact(artifact, in: workspace)), publication: found.publication)
+            open(.artifact(keptVisitorArtifact(artifact, in: workspace)), publication: found.publication, room: room)
         case .comment(let artifact, let focus):
-            open(.artifact(keptVisitorArtifact(artifact, in: workspace)), publication: found.publication)
+            open(.artifact(keptVisitorArtifact(artifact, in: workspace)), publication: found.publication, room: room)
             visitorFocus = focus
             visitorScope = focus.scope
         }

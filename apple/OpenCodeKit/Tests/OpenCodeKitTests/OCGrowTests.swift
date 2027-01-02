@@ -33,6 +33,31 @@ struct OCGrowTests {
         #expect(first.growSourceID != page.growSourceID)
     }
 
+    @Test @MainActor func artifactBackDismissesOnlyItsCurrentTopLayer() {
+        let back = OCArtifactBack()
+        let panel = UUID()
+        let detail = UUID()
+        let dictation = UUID()
+        var dismissed: [UUID] = []
+        back.set(.dictation, owner: dictation) { dismissed.append(dictation) }
+        back.set(.visitor, owner: panel) { dismissed.append(panel) }
+        back.set(.visitorDetail, owner: detail) { dismissed.append(detail) }
+        #expect(back.top == dictation)
+        #expect(back.perform(ifTop: dictation))
+        #expect(dismissed == [dictation])
+
+        back.remove(dictation)
+        // A swipe that started while recording must not close the detail after recording stops.
+        #expect(!back.perform(ifTop: dictation))
+        #expect(dismissed == [dictation])
+        #expect(back.perform(ifTop: detail))
+        back.remove(detail)
+        #expect(back.perform(ifTop: panel))
+        back.remove(panel)
+        #expect(back.top == nil)
+        #expect(dismissed == [dictation, detail, panel])
+    }
+
     @Test @MainActor func slidesWhenTheRowIsNotThere() {
         let place = OCRowFrames().place(of: "gone")
         #expect(place == .edge(of: .zero))

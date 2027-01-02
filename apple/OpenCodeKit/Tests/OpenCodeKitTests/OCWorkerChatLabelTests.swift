@@ -23,7 +23,7 @@ struct OCWorkerChatLabelTests {
         workspace.taskDirectory = OCTaskDirectory(sessions: [main, worker], active: [])
         let app = OpenCodeApplication()
         app.workspace = workspace
-        app.hasSideRoom = roomBeside
+        let room = OCWindowRoom(hasSideRoom: roomBeside)
 
         // Both opened on their own, as a tapped alert or link does it.
         for (session, line, prompt) in [(worker, "Task in Unbound, Not running", roomBeside ? "Message this task" : "Add a reply"),
@@ -34,7 +34,7 @@ struct OCWorkerChatLabelTests {
             #expect(header.task.map(header.taskValue) == line)
             let chat = OCChat(app: app, workspace: workspace, thread: thread, showMenu: false, toggleSidebar: {},
                               editorFocused: .constant(false))
-            #expect(chat.composerPrompt == prompt)
+            #expect(chat.composerPrompt(in: room) == prompt)
         }
     }
 }

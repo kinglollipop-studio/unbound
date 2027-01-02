@@ -60,6 +60,7 @@ struct OCChatTopBar: ViewModifier {
 }
 
 struct OCChatHeader: View {
+    @Environment(\.ocWindowRoom) private var room
     let app: OpenCodeApplication
     let thread: OCThread
     let showMenu: Bool
@@ -212,7 +213,7 @@ struct OCChatHeader: View {
             }
             // The card has to be gone before the artifact can cover the window.
             .onDisappear {
-                if let artifact { app.open(.artifact(artifact)) }
+                if let artifact { app.open(.artifact(artifact), room: room) }
                 artifact = nil
             }
             .frame(width: split ? 520 : 350)
@@ -297,7 +298,7 @@ struct OCChatHeader: View {
         let brandOnly = style.primary && status == nil
         return Button {
             thread.flushDraft()
-            app.chooseChannelPill(in: thread, split: split)
+            app.chooseChannelPill(in: thread, split: split, room: room)
         } label: {
             HStack(spacing:8) {
                 if style.primary {
@@ -376,7 +377,7 @@ struct OCChatHeader: View {
                     Button("Files", systemImage: "folder") { app.present(.files) }
                     Button("Changes", systemImage: "arrow.triangle.branch") { app.present(.changes) }
                     Button("Commands and skills", systemImage: "command") { app.present(.commands) }
-                    Button("Connections", systemImage: "square.grid.2x2") { app.present(.connections) }
+                    Button("Connections", systemImage: "square.grid.2x2") { app.present(.connections, room: room) }
                     Button("Settings", systemImage: "gearshape") { app.settings() }
                 } label: {
                     Image(systemName: "ellipsis").font(.system(size: 18)).ocIconSize().frame(width: 44, height: 44).contentShape(Circle())
@@ -405,6 +406,7 @@ private struct OCHeaderText: ViewModifier {
 /// What the pill's quick view lists. It reads the messages here, so a streaming reply
 /// doesn't lay out the header again while the pop-up is open.
 struct OCChatTasks: View {
+    @Environment(\.ocWindowRoom) private var room
     let app: OpenCodeApplication
     let thread: OCThread
     let wide: Bool
@@ -453,7 +455,7 @@ struct OCChatTasks: View {
                     guard app.workspace === workspace, workspace.showsArtifactDelivery(item.delivery) else { return }
                     thread.flushDraft()
                     dismiss()
-                    app.open(.artifact(item))
+                    app.open(.artifact(item), room: room)
                 }
                     .padding(.horizontal, 16).padding(.vertical, 8)
                 let own = self.own
@@ -527,6 +529,7 @@ extension EnvironmentValues {
 }
 
 struct OCWorkspaceActions: View {
+    @Environment(\.ocWindowRoom) private var sceneRoom
     let app: OpenCodeApplication
     let workspace: OCWorkspace
     var thread: OCThread? = nil
@@ -539,7 +542,7 @@ struct OCWorkspaceActions: View {
     var body: some View {
         let connectionsOpen = app.isPaneOpen(.connections, in: thread)
         HStack(spacing:0) {
-            Button { app.present(.connections, in: thread) } label: {
+            Button { app.present(.connections, in: thread, room: sceneRoom) } label: {
                 Image(systemName:"square.grid.2x2").ocIconSize().modifier(OCPanelButton(isOpen: connectionsOpen))
             }
             .accessibilityAddTraits(connectionsOpen ? .isSelected : [])
@@ -565,8 +568,8 @@ struct OCWorkspaceActions: View {
             .contextMenu {
                 let channel = thread ?? workspace.boardThread
                 Button(channel?.session.settingsTitle ?? "Channel settings", systemImage: "slider.horizontal.3") { app.present(.channel, in: channel) }
-                Button("Artifacts",systemImage:"rectangle.on.rectangle") { app.tab = .make }
-                Button("Computer",systemImage:"laptopcomputer") { app.tab = .sessions }
+                Button("Artifacts",systemImage:"rectangle.on.rectangle") { app.choose(.make, room: sceneRoom) }
+                Button("Computer",systemImage:"laptopcomputer") { app.choose(.sessions, room: sceneRoom) }
                 Button("Schedules",systemImage:"calendar.badge.clock") { app.present(.schedules, in: thread) }
                 Button("Files",systemImage:"folder") { app.present(.files, in: thread) }
                 Button("Changes",systemImage:"arrow.triangle.branch") { app.present(.changes, in: thread) }
@@ -586,6 +589,7 @@ struct OCWorkspaceActions: View {
 
 /// The checklist in a header, either beside the chat or when a task covers the dock.
 struct OCTasksButton: View {
+    @Environment(\.ocWindowRoom) private var room
     let app: OpenCodeApplication
     @AppStorage("unbound.tablet.taskPanel") private var remembersTasks = true
     @Environment(\.duetPalette) private var palette
@@ -604,14 +608,14 @@ struct OCTasksButton: View {
                 #if os(iOS)
                 let savesPreference = app.widgetActivityVisit == nil
                 #endif
-                app.toggleTasks()
+                app.toggleTasks(in: room)
                 #if os(iOS)
-                if savesPreference, split, UIDevice.current.userInterfaceIdiom == .pad { remembersTasks = app.showsTasks }
+                if savesPreference, split, UIDevice.current.userInterfaceIdiom == .pad { remembersTasks = app.showsTasks(in: room) }
                 #endif
             }
         } label: {
             Image(systemName: "checklist").font(.system(size: 18)).ocIconSize()
-                .modifier(OCPanelButton(isOpen: app.showsTasks))
+                .modifier(OCPanelButton(isOpen: app.showsTasks(in: room)))
                 .overlay(alignment: .topTrailing) {
                     if openCount > 0 {
                         Text(openCount > 99 ? "99+" : String(openCount)).font(.caption2.monospacedDigit().weight(.semibold))
@@ -626,11 +630,11 @@ struct OCTasksButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Tasks")
-        .accessibilityHint(app.canReturnToTasks ? "Back to tasks" : app.showsTasks ? "Hides the task panel" : "Shows the task panel")
+        .accessibilityHint(app.canReturnToTasks ? "Back to tasks" : app.showsTasks(in: room) ? "Hides the task panel" : "Shows the task panel")
         .accessibilityValue(DuetFloatingTabBar.openTaskText(openCount))
         .accessibilityIdentifier("dock.tasks")
         .accessibilityActivationPoint(.center)
-        .accessibilityAddTraits(app.showsTasks ? .isSelected : [])
+        .accessibilityAddTraits(app.showsTasks(in: room) ? .isSelected : [])
     }
 }
 

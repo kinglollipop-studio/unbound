@@ -934,6 +934,10 @@ enum OCReadPresentation {
     static func transcriptExposed(visible: Bool, covered: Bool) -> Bool {
         visible && !covered
     }
+
+    static func composerReachable(visible: Bool, underArtifact: Bool) -> Bool {
+        visible && !underArtifact
+    }
 }
 
 /// Only report the exact idle transition displayed at the end of the conversation.

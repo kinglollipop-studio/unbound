@@ -11,7 +11,6 @@ import UIKit
 enum OCLearnAlertEvidence {
     static let tapKey = "unbound.learn.alert.tap"
     static let shownKey = "unbound.learn.alert.shown"
-    static let approvalOutcomePrefix = "unbound.approval.outcome."
 
     static func record(tap: Bool) {
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: tap ? tapKey : shownKey)
@@ -26,16 +25,10 @@ enum OCLearnAlertEvidence {
         }
     }
 
-    /// Only a push alert counts, never one of our own local notices.
-    /// Approval outcome banners are ours too: when trunk's #1357 arrives,
-    /// replace the prefix check with `OCApprovalNotifications.isOutcomeIdentifier(identifier)`.
+    /// Only a push alert counts, never one of our own local notices
+    /// (including approval outcome banners).
     static func countsAsAlertProof(identifier: String, pushTrigger: Bool) -> Bool {
-        !isApprovalOutcome(identifier) && pushTrigger
-    }
-
-    /// TODO(#1357 merge): use `OCApprovalNotifications.isOutcomeIdentifier` once it is in trunk.
-    static func isApprovalOutcome(_ identifier: String) -> Bool {
-        identifier.hasPrefix(approvalOutcomePrefix)
+        !OCApprovalNotifications.isOutcomeIdentifier(identifier) && pushTrigger
     }
 
     /// An alert from this app is still listed in Notification Center.
@@ -100,6 +93,7 @@ struct OCLearnGuidesFlow: View {
     let workspace: OCWorkspace
 
     @Environment(\.duetPalette) private var palette
+    @State private var sheetOwner = UUID()
     @State private var action = OCLearnGuideActionState()
     @State private var actionTask: Task<Void, Never>?
     @State private var issue: String?
@@ -125,7 +119,9 @@ struct OCLearnGuidesFlow: View {
 
     private var busy: Bool { action.busy }
 
-    private var localSheetOpen: Bool { showsHelp || showsAsk || showsSample }
+    private var localSheetOpen: Bool {
+        showsHelp || showsAsk || showsSample || pendingHelp != nil || pendingAsk != nil || sampleConnectPending
+    }
 
     private var yields: Bool { app.learnGuideYields || yieldingForChat }
 
@@ -172,12 +168,12 @@ struct OCLearnGuidesFlow: View {
             if yieldingForChat { yieldingForChat = false }
         }
         .onChange(of: localSheetOpen, initial: true) { _, open in
-            app.learnSheetOpen = open
+            app.setLearnSheetOpen(open, by: sheetOwner)
         }
         .onDisappear {
             cancelGuideAction()
             app.learnGuideYieldingForChat = false
-            app.learnSheetOpen = false
+            app.setLearnSheetOpen(false, by: sheetOwner)
         }
         .onChange(of: workspace.voice?.phase) { _, phase in voiceChanged(phase) }
         .onChange(of: workspace.voice?.transcript.revision) { _, _ in

@@ -1,13 +1,13 @@
 import SwiftUI
 
 struct WatchCallView: View {
-    let model: WatchModel
+    @Bindable var model: WatchModel
     @Bindable var call: WatchCall
 
     private var ask: WatchAsk? { model.asks(in: call.chat.id).first }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $model.callPath) {
             VStack(spacing: 6) {
                 status.font(.footnote).foregroundStyle(WatchStyle.muted).lineLimit(1)
                 // Why a call ended needs the room.
@@ -25,7 +25,7 @@ struct WatchCallView: View {
                     .fixedSize(horizontal: false, vertical: call.issue != nil)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if let ask {
-                    NavigationLink { WatchAskView(model: model, askID: ask.id) } label: { Text("Needs you").font(.footnote) }
+                    NavigationLink(value: ask.id) { Text("Needs you").font(.footnote) }
                         .buttonStyle(WatchButtonStyle(kind: .main))
                 }
                 HStack(spacing: call.canRetry ? 8 : 40) {
@@ -42,6 +42,7 @@ struct WatchCallView: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: String.self) { WatchAskView(model: model, askID: $0) }
         }
         .interactiveDismissDisabled()
     }

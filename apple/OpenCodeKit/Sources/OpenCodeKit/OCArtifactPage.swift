@@ -221,6 +221,8 @@ final class OCPageView: WKWebView {
     #endif
     #if os(iOS)
     var safeAreaChanged: (() -> Void)?
+    // Cleared by the edge recognizer for each new touch. No answer gives the web page priority.
+    var edgeTouchMovesSideways: Bool?
 
     override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
@@ -321,6 +323,27 @@ struct OCArtifactPage: OCArtifactRepresentable {
     """
 
     #if os(iOS)
+    private static let edgeTouchName = "unboundEdgeTouch"
+    /// Only tell the host whether the touched element or an ancestor needs horizontal gestures.
+    private static let edgeTouchScript = """
+    addEventListener('touchstart', event => {
+      if (!event.isTrusted || event.touches.length !== 1) return;
+      let sideways = false;
+      for (const element of event.composedPath()) {
+        if (!(element instanceof Element)) continue;
+        const style = getComputedStyle(element);
+        if (element.matches('input[type="range"], audio[controls], video[controls]') ||
+            style.touchAction === 'none' || style.touchAction.split(' ').some(value =>
+              value === 'pan-x' || value === 'pan-left' || value === 'pan-right') ||
+            (/^(auto|scroll)$/.test(style.overflowX) && element.scrollWidth > element.clientWidth + 1)) {
+          sideways = true;
+          break;
+        }
+      }
+      webkit.messageHandlers.\(edgeTouchName).postMessage(sideways);
+    }, { capture: true, passive: true });
+    """
+
     /// Let explicitly started media behave like playback without changing the host app's audio session.
     /// While the app is holding pages for voice, the page keeps its session unchanged.
     private static let playbackSession = """
@@ -353,6 +376,9 @@ struct OCArtifactPage: OCArtifactRepresentable {
         #if os(iOS)
         scripts.addUserScript(WKUserScript(source: Self.playbackSession, injectionTime: .atDocumentStart,
                                            forMainFrameOnly: false, in: .defaultClient))
+        scripts.add(coordinator, contentWorld: .defaultClient, name: Self.edgeTouchName)
+        scripts.addUserScript(WKUserScript(source: Self.edgeTouchScript, injectionTime: .atDocumentStart,
+                                           forMainFrameOnly: true, in: .defaultClient))
         #endif
         scripts.addUserScript(WKUserScript(source: OCArtifactSandbox.withoutPeerConnections,
                                            injectionTime: .atDocumentStart, forMainFrameOnly: false))
@@ -558,6 +584,12 @@ struct OCArtifactPage: OCArtifactRepresentable {
                 return
             }
             guard message.frameInfo.isMainFrame else { return }
+            #if os(iOS)
+            if message.name == OCArtifactPage.edgeTouchName {
+                (message.webView as? OCPageView)?.edgeTouchMovesSideways = message.body as? Bool
+                return
+            }
+            #endif
             if message.name == OCPageMarks.name {
                 if let mark = OCPageMark(message.body) {
                     let path = path(in: message.webView)
