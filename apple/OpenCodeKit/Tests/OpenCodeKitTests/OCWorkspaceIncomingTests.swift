@@ -815,7 +815,7 @@ struct OCWorkspaceIncomingTests {
         // A frame driven from the original connection should still be delivered,
         // regardless of which window triggers a reconciliation read.
         let frame: OCValue = ["type": "form.created",
-                              "data": ["form": ["id": "frm_window", "sessionID": thread.id]]]
+                              "data": ["form": ["id": "frm_window", "sessionID": .string(thread.id)]]]
         second.contentView = nil
         second.close()
         try await eventually { unmounted.contains(2) }
