@@ -1,11 +1,11 @@
 ---
 name: bloodshot
-description: Write, render and review your own short films in Blood with Bloodshot 0.1.1 (Blood 0.0.23). Use for a 2D or 3D film, camera moves, cuts, synthesized sound, still frames, contact sheets, short previews with sound, or picture and sound QA.
+description: Write, render and review your own short films in Blood with Bloodshot 0.1.2 (Blood 0.0.23). Use for a 2D or 3D film, camera moves, cuts, synthesized sound, still frames, contact sheets, short previews with sound, or picture and sound QA.
 ---
 
 # Bloodshot
 
-Bloodshot is a code-first film studio: a film is a `.blood` program that builds a 2D or 3D world, camera, lighting, cuts and synthesized sound, then renders from its timeline. Use `bloodshot_run` for every step. It prepares the pinned Bloodshot 0.1.1 tools and Blood 0.0.23 compiler once, runs headless, keeps caches in the runtime folder, and accepts paths relative to the project folder. No account or desktop is needed.
+Bloodshot is a code-first film studio: a film is a `.blood` program that builds a 2D or 3D world, camera, lighting, cuts and synthesized sound, then renders from its timeline. Use `bloodshot_run` for every step. It prepares the pinned Bloodshot 0.1.2 tools and Blood 0.0.23 compiler once, runs headless, keeps caches in the runtime folder, and accepts paths relative to the project folder. No account or desktop is needed.
 
 The standalone installer's two demo films are only starting lessons. You write your own film as `.blood` source inside the project folder, for example `out/paper_boat.blood`. Pass that path in the tool's `film` field. The tool stages your file into its pinned checkout under a safe unique name, so do not edit the checkout yourself.
 
@@ -44,10 +44,10 @@ command -v ffmpeg >/dev/null || export PATH="/opt/homebrew/bin:/usr/local/bin:$P
 command -v ffmpeg >/dev/null || { echo "Install ffmpeg first (for example brew install ffmpeg)."; exit 1; }
 DIR="$HOME/.local/share/unbound/film-tools/bloodshot-mac"
 mkdir -p "$DIR" && cd "$DIR"
-curl -fsSL https://github.com/anomalyco/bloodshot/archive/ff7732d4d40683674059ffa9d87e336167136947.tar.gz -o bloodshot.tar.gz
-printf '%s  %s\n' 64c839c50e6a69776ff0be6c71f198df50774db196d03e061fec32e31a7e3088 bloodshot.tar.gz | shasum -a 256 -c -
-tar -xzf bloodshot.tar.gz
-SRC="$DIR/bloodshot-ff7732d4d40683674059ffa9d87e336167136947"
+curl -fsSL https://github.com/anomalyco/bloodshot/releases/download/v0.1.2/bloodshot-source-0.1.2.tar.gz -o bloodshot-source.tar.gz
+printf '%s  %s\n' 3350e29dd86c7c7e4d391fabbb42e72ea6ca8f00aa669e46ac9803235e03cd3a bloodshot-source.tar.gz | shasum -a 256 -c -
+tar -xzf bloodshot-source.tar.gz
+SRC="$DIR/bloodshot-0.1.2"
 cd "$SRC" && ./scripts/bloodshot setup
 # Copy your project film into the checkout as src/examples/flagship/<name>.blood,
 # keeping namespace bloodshot.<name> and filename <name>.blood. Then:
@@ -60,7 +60,7 @@ cd "$SRC" && ./scripts/bloodshot setup
 ## Rules
 
 - Keep generated files inside the project folder (for example `out/`). Create source folders before writing `.blood` files.
-- Never run `update`, `view`, `preview`, or the desktop viewer; the tool rejects `--preview`. Versions are pinned to Bloodshot 0.1.1 and Blood 0.0.23.
+- Never run `update`, `view`, `preview`, or the desktop viewer; the tool rejects `--preview`. Versions are pinned to Bloodshot 0.1.2 and Blood 0.0.23. The 0.1.2 wrapper resolves its runner and tools from its own paths.
 - Stopping the conversation cancels a running verify or render and stops its child process. Do not start long renders without telling the person.
 - Everything works offline with no paid service, account, voices, footage or models. Do not turn any on.
 - Upstream's repository is Blood-only; do not add Python scripts to a film.

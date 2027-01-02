@@ -448,7 +448,7 @@
     "pin": "0.1.0",
     "publisher": "Unbound",
     "notice": "Adds a Bloodshot skill and tool that writes, checks and renders your own films. The first film takes longer because the app downloads the tool and the compiler it needs first: about 1.1 GB, usually a few minutes. No account is needed. Short previews render here; full-size 3D renders are best on a Mac with Apple Silicon.",
-    "bundleSHA256": "3d5c7c1f242c9065249d258afb0c094ec16c238d48a4e10f743a25715f4c62b9",
+    "bundleSHA256": "1fd9dccd2a09a8254620499d8cf9f0279f40f3af3daadf754b98992675e43684",
     "category": "Design & media"
   },
   {
@@ -474,6 +474,6 @@
     "pin": "0.1.16",
     "publisher": "Unbound",
     "notice": "Adds the Unbound help skill. When you ask how to set up or use Unbound, the agent reads the matching guide, checks what it can read-only, and points to the exact settings page. It has no account, tool or extra cost.",
-    "bundleSHA256": "720c823c71a13d12db00a5fa4407c8fe48e1b0df44d75a3dff0af139ce3b74b9"
+    "bundleSHA256": "7d227c3baf738e1479a3a92f2ce488f209b5c6ea0799b1a851f006e53f21e5f6"
   }
 ]

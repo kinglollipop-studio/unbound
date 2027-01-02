@@ -202,7 +202,7 @@ export default {
     await ctx.tool.transform((tools) => {
       tools.add({
         name: "bloodshot_run",
-        description: "Run the pinned Bloodshot 0.1.1 source tools and Blood 0.0.23 compiler on this server. Read Bloodshot's own film-writing guide with arguments [\"doc\", \"first-film\"] and its engine catalog with [\"catalog\", query]. Write your own .blood film inside the project folder, then pass film (for example \"out/paper_boat.blood\") with arguments like [\"verify\"], [\"frame\", \"f0\", \"out/f0.png\"], [\"render\", \"out/preview.mp4\", \"--from\", \"f0\", \"--to\", \"f150\", \"--size\", \"640x360\", \"--fps\", \"30\"], or [\"params\"]. It prepares the pinned runtime and compiler once, sets up the graphics libraries, runs headless, and keeps paths relative to the project folder. Never opens the desktop viewer and never updates itself.",
+        description: "Run the pinned Bloodshot 0.1.2 source tools and Blood 0.0.23 compiler on this server. Read Bloodshot's own film-writing guide with arguments [\"doc\", \"first-film\"] and its engine catalog with [\"catalog\", query]. Write your own .blood film inside the project folder, then pass film (for example \"out/paper_boat.blood\") with arguments like [\"verify\"], [\"frame\", \"f0\", \"out/f0.png\"], [\"render\", \"out/preview.mp4\", \"--from\", \"f0\", \"--to\", \"f150\", \"--size\", \"640x360\", \"--fps\", \"30\"], or [\"params\"]. It prepares the pinned runtime and compiler once, sets up the graphics libraries, runs headless, and keeps paths relative to the project folder. Never opens the desktop viewer and never updates itself.",
         options: { codemode: false },
         input: {
           type: "object",
