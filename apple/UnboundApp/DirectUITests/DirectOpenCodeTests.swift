@@ -6178,7 +6178,7 @@ extension DirectOpenCodeTests {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
         try launchAndPair("OC_TEST_RESIZE_PAIR", pauseTutorial: true)
-        try openSnapshotProject(try XCTUnwrap(environment["OC_TEST_RESIZE_PROJECT"]))
+        try openPairedProject(try XCTUnwrap(environment["OC_TEST_RESIZE_PROJECT"]), title: "Workbench resize fixture")
         try tapVisibleButton("conversation.connections")
 
         let beside = app.descendants(matching: .any)["connections.panel"].firstMatch
@@ -6210,13 +6210,14 @@ extension DirectOpenCodeTests {
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
         try launchAndPair("OC_TEST_RESIZE_PAIR", pauseTutorial: true)
-        try openSnapshotProject(try XCTUnwrap(environment["OC_TEST_RESIZE_PROJECT"]))
+        try openPairedProject(try XCTUnwrap(environment["OC_TEST_RESIZE_PROJECT"]), title: "Workbench resize fixture")
         try openTasks()
         let panel = app.descendants(matching: .any)["tasks.panel"].firstMatch
         try waitForVisibleFrame(panel, named: "side Tasks panel")
 
         let task = try XCTUnwrap(environment["OC_TEST_RESIZE_TASK"])
-        _ = try taskBoardControl("tasks.row." + task)
+        let row = try taskBoardControl("tasks.row." + task)
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let title = app.staticTexts["tasks.progress.title"].firstMatch
         try waitForVisibleFrame(title, named: "selected task")
         let label = title.label
@@ -6229,6 +6230,21 @@ extension DirectOpenCodeTests {
         XCUIDevice.shared.orientation = .landscapeLeft
         try waitForVisibleFrame(panel, named: "side Tasks panel again")
         try waitForVisibleFrame(title, named: "the same task beside the chat")
+        XCTAssertEqual(title.label, label)
+
+        try tapVisibleButton("tasks.progress.options")
+        try tap("Links and files")
+        try tap("Files")
+        let files = app.buttons["files.done"].firstMatch
+        try waitForVisibleFrame(files, named: "open task files")
+        XCUIDevice.shared.orientation = .portrait
+        let portrait = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in self.layoutWindow.frame.height > self.layoutWindow.frame.width },
+            object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [portrait], timeout: 10), .completed)
+        try waitForVisibleFrame(files, named: "the same open task files after turning")
+        try tapVisibleButton("files.done")
+        try waitForVisibleFrame(title, named: "same task after closing files")
         XCTAssertEqual(title.label, label)
     }
 

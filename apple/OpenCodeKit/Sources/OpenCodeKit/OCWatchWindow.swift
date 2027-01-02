@@ -422,6 +422,7 @@ private struct OCWatchWindow<Content: View>: View {
             // stays the same width and no taller than before the keyboard.
             if abs(size.width - room.width) > 0.5 || size.height > room.height + 0.5 {
                 keyboardSpace = KeyboardSpace()
+                keyboardRoom = CGSize(width: size.width, height: max(room.height, size.height))
             }
             return
         }
