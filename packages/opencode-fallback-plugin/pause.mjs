@@ -66,7 +66,7 @@ export function isCreditRefusal(limit, now = Date.now()) {
   if (limit?.credit === true) return true
   if (limit?.resetAt != null && limit.resetAt > 0) return false
   if ((limit?.refused ? limit.meterHasCredits : limit?.hasCredits) === true) return false
-  return limit?.checkedAt == null
+  return limit?.checkedAt == null || (limit?.resetAt == null && typeof limit?.credits?.left === "number")
 }
 
 // A refusal can block a retry, but a no-credit meter never blocks a new request.
@@ -559,7 +559,8 @@ export async function setupPause(ctx, { readSettings, usableFallback, agentOf, m
 
   /** Runs first in the retry hook. Returns true when it handled the failure. */
   async function onRetry(event) {
-    if (event.attempt <= 1) retried.delete(event.sessionID)
+    // Stock OpenCode's first failure in a chain is attempt 2.
+    if (event.attempt <= 2) retried.delete(event.sessionID)
     const target = switching.get(event.sessionID)
     if (target) {
       switching.delete(event.sessionID)
@@ -617,6 +618,7 @@ export async function setupPause(ctx, { readSettings, usableFallback, agentOf, m
 
   /** A new message in a waiting conversation means the owner is back, so it asks again. */
   async function onPrompt(event, session) {
+    retried.delete(session.id)
     if (event.metadata?.["unbound.from"]) return
     live.prompted.set(session.id, Date.now())
     if (live.prompted.size > 500) live.prompted.delete(live.prompted.keys().next().value)
@@ -664,6 +666,7 @@ export async function setupPause(ctx, { readSettings, usableFallback, agentOf, m
         const model = entry?.model
         const sessionID = data.sessionID ?? entry?.sessionID
         if (model && type === "session.step.ended") {
+          retried.delete(sessionID)
           if (model.providerID === CLAUDE) {
             const key = nameOf(model)
             live.accepted.set(key, Date.now())
