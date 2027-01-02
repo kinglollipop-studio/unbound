@@ -255,7 +255,7 @@ struct OCDemoStory: Sendable {
         return take()
     }
 
-    static let viewCode = "View code"
+    static let viewCode = "View code", startOver = "Start over", sendExample = "Send example"
     private static func asksForTests(_ words: String) -> Bool {
         words == "Run tests" || words == "Run tests again" || words == "I didn’t mean to say no to that step. Please try it again."
     }
@@ -398,8 +398,11 @@ struct OCDemoStory: Sendable {
     private mutating func say(_ words: String, before: [OCValue] = [], offers: Bool = false, after: AfterWords = .nothing) {
         let id = nextMessage()
         rows.append(assistant(id, in: Self.rootID, at: tick().int ?? clock, content: before + [text("")]))
-        let labels = offers ? [Self.viewCode, tested ? "Run tests again" : "Run tests"] : []
-        let tail = labels.map { "\n<quick_action label=\"\($0)\">\($0)</quick_action>" }.joined()
+        var choices: [String] = []
+        if offers { choices = [Self.viewCode, tested ? "Run tests again" : "Run tests", Self.startOver] }
+        // The words that explain the demo took the place of the example, so they bring it along.
+        else if stage == .start { choices = [Self.sendExample] }
+        let tail = choices.map { "\n<quick_action label=\"\($0)\">\($0)</quick_action>" }.joined()
         writing = Writing(row: id, words: Self.pieces(words), tail: tail.isEmpty ? "" : "\n" + tail, after: after)
         emit("session.execution.started", ["sessionID": .string(Self.rootID)])
         emit("session.text.started", ["sessionID": .string(Self.rootID), "assistantMessageID": .string(id), "ordinal": 0])

@@ -16,12 +16,15 @@ actor OCSettingsDisplayCopies {
         fileprivate let serverDigest: String
         fileprivate let copyDigest: String
         fileprivate let surface: String
+        /// The demo leaves no copies behind.
+        fileprivate let isDemo: Bool
 
         /// Use opaque scope identifiers, never credentials.
         init(server: String, pairing: String, surface: String, directory: String?) {
             serverDigest = OCSettingsDisplayCopies.digest([server])
             copyDigest = OCSettingsDisplayCopies.digest([pairing, surface, directory])
             self.surface = surface
+            isDemo = OCDemoStorage.owns(server)
         }
     }
 
@@ -125,7 +128,7 @@ actor OCSettingsDisplayCopies {
     }
 
     private func store<T: OCSettingsDisplaySnapshot>(_ value: T, for key: Key) {
-        guard !Task.isCancelled,
+        guard !key.isDemo, !Task.isCancelled,
               let bytes = try? JSONEncoder().encode(Copy(format: Self.format, surface: key.surface, snapshot: value)),
               bytes.count <= Self.maximumFileBytes, !Task.isCancelled else { return }
         let file = path(for: key)

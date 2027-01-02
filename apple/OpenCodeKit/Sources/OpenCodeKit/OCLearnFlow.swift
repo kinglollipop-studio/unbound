@@ -344,8 +344,7 @@ struct OCLearnFlow: View {
 
     private func beginSample() {
         issue = nil
-        if step != .sample { stepBeforeSample = step }
-        step = .sample
+        app.openDemo()
     }
 
     private func leaveSample() {

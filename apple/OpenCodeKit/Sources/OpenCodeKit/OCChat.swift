@@ -577,6 +577,7 @@ struct OCInlineRequestIDs: PreferenceKey {
 
 struct OCChat: View {
     @Environment(\.ocWindowRoom) private var room
+    @Environment(\.ocDemo) private var demo
     #if os(iOS)
     @Environment(\.ocWorkbenchKeyboardTarget) private var keyboardTarget
     #endif
@@ -2217,6 +2218,8 @@ struct OCChat: View {
                             .foregroundStyle(palette.muted).frame(maxWidth: .infinity)
                             .padding(.vertical, 38)
                     }
+                } else if empty && demo != nil && thread.session.parentID == nil {
+                    OCDemoOpening(ask: ask)
                 } else if empty && isFirstConversation {
                     OCFirstConversation(ask: ask)
                 } else if empty && !primary {
@@ -3171,6 +3174,9 @@ struct OCChat: View {
               thread.connected, thread.error == nil, !workspace.starts.offered(by: message.id),
               thread.replyFollowUpsByMessage()[message.id]?.contains(action) == true else { return }
         focused = false
+        if let demo, action.label == OCDemoStory.startOver { return demo.go(.again) }
+        if demo != nil, action.label == OCDemoStory.sendExample { return ask(OCDemoContent.example) }
+        if demo != nil, action.label == OCDemoStory.viewCode { return app.present(.changes, in: thread) }
         switch action.kind {
         case .task:
             guard let proposal = OCProposedTask(reply: action, to: message, in: thread.session) else { return }
@@ -3195,6 +3201,7 @@ struct OCChat: View {
     func composerPrompt(in room: OCWindowRoom?) -> String {
         if thread.composer.visitorFeedback != nil { return String(localized: "Add a note for the chat") }
         if thread.forms.contains(where: OCSessionClient.isAgentQuestion) { return String(localized: "Or answer in words") }
+        if demo != nil { return String(localized: "Message the demo…") }
         guard replyingToTask else { return String(localized: "Message") }
         // Where a task can sit beside the main chat there are two message boxes, so a worker's says who it writes to.
         return thread.session.parentID != nil && room?.hasSideRoom == true
@@ -3339,7 +3346,8 @@ struct OCChat: View {
     /// While it is on, live voice stays before the others, so it can always be ended.
     @ViewBuilder private var sendControls: some View {
         let stops = thread.working && thread.composer.isEmpty && !dictating && !importing
-        dictationButton
+        // Dictation and live voice need a server, so the demo's message box takes typing only.
+        if demo == nil { dictationButton }
         if speaking || !(stops || hasSendAction) { voiceButton }
         if stops {
             Button { Task { await thread.stop() } } label: { sendMark("stop.fill") }

@@ -50,7 +50,7 @@ struct UnboundWindowApp: App {
         .commands {
             UnboundCommands(app: app)
             CommandGroup(replacing:.appSettings) {
-                Button("Settings…") { app.settings() }.keyboardShortcut(",").disabled(!app.canOpenSettings)
+                Button("Settings…") { app.front.settings() }.keyboardShortcut(",").disabled(!app.front.canOpenSettings)
             }
             #if canImport(Sparkle)
             CommandGroup(after:.appInfo) {
@@ -68,7 +68,11 @@ struct UnboundWindowApp: App {
 /// The same shortcuts on the Mac and on an iPad keyboard.
 struct UnboundCommands: Commands {
     @FocusedValue(\.ocNavigationScene) private var scene
-    let app: OpenCodeApplication
+    private let root: OpenCodeApplication
+    /// The demo's own app while that is open, so the keys never reach the chats behind it.
+    private var app: OpenCodeApplication { root.front }
+
+    init(app: OpenCodeApplication) { root = app }
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {

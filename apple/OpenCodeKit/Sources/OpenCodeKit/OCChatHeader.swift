@@ -61,6 +61,8 @@ struct OCChatTopBar: ViewModifier {
 
 struct OCChatHeader: View {
     @Environment(\.ocWindowRoom) private var room
+    @Environment(\.ocDemo) private var demo
+    @Environment(\.ocDemoMarked) private var demoMarked
     let app: OpenCodeApplication
     let thread: OCThread
     let showMenu: Bool
@@ -113,7 +115,10 @@ struct OCChatHeader: View {
     }
 
     var body: some View {
-        bar
+        VStack(spacing: 0) {
+            bar
+            if let demo, !demoMarked { OCDemoStrip(demo: demo).padding(.bottom, 6) }
+        }
             .background(palette.background.opacity(0.65)
                 .mask(LinearGradient(colors:[.black,.black,.clear],startPoint:.top,endPoint:.bottom))
                 .allowsHitTesting(false))

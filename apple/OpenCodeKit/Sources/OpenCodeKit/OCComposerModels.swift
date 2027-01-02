@@ -76,7 +76,7 @@ struct OCComposerModels: View {
         }
         .padding([.horizontal, .top], 12)
         .foregroundStyle(palette.ink)
-        .task(id: favoritesKey) { favorites = Set(UserDefaults.standard.stringArray(forKey: favoritesKey) ?? []) }
+        .task(id: favoritesKey) { favorites = Set(UserDefaults.ocProfile(profile).stringArray(forKey: favoritesKey) ?? []) }
     }
 
     @ViewBuilder
@@ -125,7 +125,7 @@ struct OCComposerModels: View {
         .contextMenu {
             Button(favorite ? "Remove from favorites" : "Favorite", systemImage: favorite ? "star.slash" : "star") {
                 favorites.formSymmetricDifference([option.id])
-                UserDefaults.standard.set(favorites.sorted(), forKey: favoritesKey)
+                UserDefaults.ocProfile(profile).set(favorites.sorted(), forKey: favoritesKey)
             }
             if reference(option).variant != nil {
                 Button("Default effort", systemImage: "arrow.uturn.backward") { resetEffort(option) }

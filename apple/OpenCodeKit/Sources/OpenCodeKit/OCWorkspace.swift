@@ -17,10 +17,10 @@ final class OCWorkspace {
     let replySpeech: OCReplySpeech
     let visitorChanges = OCVisitorChanges()
     var showsFollowUps: Bool {
-        didSet { UserDefaults.standard.set(showsFollowUps, forKey: "unbound.replyOffers." + profile) }
+        didSet { UserDefaults.ocProfile(profile).set(showsFollowUps, forKey: "unbound.replyOffers." + profile) }
     }
     var moreProactive: Bool {
-        didSet { UserDefaults.standard.set(moreProactive, forKey: "unbound.moreProactive." + profile) }
+        didSet { UserDefaults.ocProfile(profile).set(moreProactive, forKey: "unbound.moreProactive." + profile) }
     }
     private var offerStyle: OCOfferStyle {
         showsFollowUps ? (moreProactive ? .helpful : .standard) : .off
@@ -731,7 +731,7 @@ final class OCWorkspace {
     @ObservationIgnored private var restoredIDs: Set<String> = []
     @ObservationIgnored private var launchSelection: (id: String, generation: UUID)?
     @ObservationIgnored private var selectionKey: String { "unbound.selected." + profile }
-    var lastSelectedRootID: String? { UserDefaults.standard.string(forKey: selectionKey) }
+    var lastSelectedRootID: String? { UserDefaults.ocProfile(profile).string(forKey: selectionKey) }
     #if os(macOS)
     let chromeBridge = OCChromeClientMCP()
     @ObservationIgnored private var chromeProjectDirectories: [String: String]?
@@ -758,15 +758,15 @@ final class OCWorkspace {
         self.catalogs = catalogs
         taskModels = OCTaskModels(api: api, catalogs: catalogs)
         proposals = OCProposalController(api: api, profile: profile)
-        let defaults = UserDefaults.standard
+        let defaults = UserDefaults.ocProfile(profile)
         showsFollowUps = defaults.object(forKey: "unbound.replyOffers." + profile) as? Bool ?? true
         moreProactive = defaults.object(forKey: "unbound.moreProactive." + profile) as? Bool ?? true
         client = OCSessionClient(api: api)
         watch = OCWatch(client: client)
-        replySpeech = OCReplySpeech(profile: profile)
+        replySpeech = OCReplySpeech(profile: profile, defaults: defaults)
         artifactCheckpoint = snapshot?.artifact
         #if os(macOS)
-        chromeBridge.configure(api: api, profile: profile, isOnline: false)
+        if !api.isDemo { chromeBridge.configure(api: api, profile: profile, isOnline: false) }
         #endif
         if let snapshot { restore(snapshot) }
         watch.offers = { [weak self] in self?.offers(in: $0) ?? .off }
@@ -849,7 +849,7 @@ final class OCWorkspace {
     }
 
     private func updateChromeBridge() {
-        guard !deactivated else { return }
+        guard !deactivated, !api.isDemo else { return }
         chromeBridge.configure(api: api, profile: profile, isOnline: isOnline)
         guard chromeBridge.enabled, isOnline else {
             chromeRootBySession.removeAll()
@@ -1313,7 +1313,7 @@ final class OCWorkspace {
         openGeneration = UUID()
         pendingOpen = nil
         if remembering, row.parentID == nil, row.archivedAt == nil {
-            UserDefaults.standard.set(row.id, forKey: selectionKey)
+            UserDefaults.ocProfile(profile).set(row.id, forKey: selectionKey)
         }
         if selected?.id == row.id, thread?.id == row.id {
             refreshSelectedSession(with: row)
@@ -1615,12 +1615,12 @@ final class OCWorkspace {
                         if let row = list.first(where: { $0.id == saved.id }) {
                             select(row, readMetadata: true)
                         } else if let selected {
-                            UserDefaults.standard.set(selected.id, forKey: selectionKey)
+                            UserDefaults.ocProfile(profile).set(selected.id, forKey: selectionKey)
                         }
                     }
                 }
                 if selected == nil, pendingOpen == nil, !archived,
-                   let row = list.first(where: { $0.id == UserDefaults.standard.string(forKey: selectionKey) })
+                   let row = list.first(where: { $0.id == UserDefaults.ocProfile(profile).string(forKey: selectionKey) })
                        ?? list.first(where: { $0.appearance.primary }) ?? list.first {
                     select(row, readMetadata: true)
                 }
@@ -3272,7 +3272,7 @@ struct OCDraftFile: Codable, Equatable, Sendable {
 
     static func path(profile: String, id: String) -> URL {
         let digest = SHA256.hash(data: Data((profile + "\u{0}" + id).utf8)).map { String(format: "%02x", $0) }.joined()
-        return folder.appending(component: digest + ".json")
+        return OCDemoStorage.folder(folder.appending(component: digest + ".json"), for: profile)
     }
 
     private struct SavedHead: Decodable { let pending: OCOutgoing? }

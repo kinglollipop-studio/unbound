@@ -83,7 +83,9 @@ struct OCLaunchSnapshot: Codable, Equatable, Sendable {
 
     static func path(profile: String) -> URL {
         let digest = SHA256.hash(data: Data(profile.utf8)).map { String(format: "%02x", $0) }.joined()
-        return URL.cachesDirectory.appending(path: "\(OCBuildProfile.current.storageDirectory)/Launch").appending(component: digest + ".json")
+        let usual = URL.cachesDirectory.appending(path: "\(OCBuildProfile.current.storageDirectory)/Launch")
+            .appending(component: digest + ".json")
+        return OCDemoStorage.folder(usual, for: profile)
     }
 
     static func load(profile: String) async -> Self? {

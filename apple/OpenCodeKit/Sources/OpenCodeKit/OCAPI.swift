@@ -86,6 +86,8 @@ struct OCAPI: Sendable {
     let formSends = OCFormSend.Store()
     #endif
     let baseURL: URL
+    /// The built-in demo answers from memory. No request of it leaves the app.
+    var isDemo: Bool { OCDemoServer.owns(baseURL) }
     private let authorization: String
     private let localSettingsProfile: String?
     /// Stable only for the same server address and pairing credential. Never send this identifier.
@@ -459,6 +461,7 @@ struct OCAPI: Sendable {
         guard let http = response as? HTTPURLResponse else { throw OCError("The server didn’t respond.") }
         guard 200...299 ~= http.statusCode else {
             let message: String = switch http.statusCode {
+            case 501 where OCDemoServer.owns(http.url): OCDemoServer.needsServer
             case 401: "Pair with OpenCode again. The code or token is no longer valid."
             case 403: "OpenCode denied this request. Check the server’s access policy."
             case 404: "OpenCode couldn’t find this item on the connected server."

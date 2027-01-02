@@ -775,12 +775,12 @@ enum OCArtifactPins {
     static func key(_ profile: String) -> String { "unbound.artifactPins." + profile }
 
     static func contains(_ item: OCArtifactItem, profile: String) -> Bool {
-        UserDefaults.standard.stringArray(forKey: key(profile))?.contains(item.pinID) == true
+        UserDefaults.ocProfile(profile).stringArray(forKey: key(profile))?.contains(item.pinID) == true
     }
 
     static func set(_ pinned: Bool, _ item: OCArtifactItem, profile: String) {
-        var stored = Set(UserDefaults.standard.stringArray(forKey: key(profile)) ?? [])
+        var stored = Set(UserDefaults.ocProfile(profile).stringArray(forKey: key(profile)) ?? [])
         if pinned { stored.insert(item.pinID) } else { stored.remove(item.pinID) }
-        UserDefaults.standard.set(stored.sorted(), forKey: key(profile))
+        UserDefaults.ocProfile(profile).set(stored.sorted(), forKey: key(profile))
     }
 }

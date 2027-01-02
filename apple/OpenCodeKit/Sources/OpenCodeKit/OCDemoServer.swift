@@ -32,6 +32,7 @@ final class OCDemoServer: Sendable {
         var unanswered: [String] = []
     }
 
+    static let needsServer = String(localized: "This needs a server. The demo doesn’t connect to one.")
     static let domain = ".demo.invalid"
     let baseURL: URL
     /// The session that every request of the demo goes through.

@@ -349,6 +349,7 @@ final class OCSettingsFacts {
 
 struct OCSettingsHome: View {
     @Environment(\.ocWindowRoom) private var room
+    @Environment(\.ocDemo) private var demo
     let app: OpenCodeApplication
     let workspace: OCWorkspace
     let firstDay: Bool
@@ -399,7 +400,7 @@ struct OCSettingsHome: View {
         workspace.isOnline ? facts.usage(in: directory, server: api.scopeID) : nil
     }
     private var usageRings: OCUsageRings? {
-        OCSettingsFacts.Usage.rings(usage, online: workspace.isOnline, expected: .expected())
+        demo != nil ? nil : OCSettingsFacts.Usage.rings(usage, online: workspace.isOnline, expected: .expected())
     }
     private var model: OCSettingsFacts.Model? {
         guard let model = facts.model, model.server == api.scopeID else { return nil }
@@ -437,7 +438,7 @@ struct OCSettingsHome: View {
         }
     }
     private var modelReads: [OCCatalogRead<UUID>]? {
-        guard phase == .active, workspace.isOnline, !workspace.catalogs.reloading else { return nil }
+        guard demo == nil, phase == .active, workspace.isOnline, !workspace.catalogs.reloading else { return nil }
         return OCSettingsFacts.Model.reads(server: api.scopeID, directory: model?.configurationDirectory ?? directory,
                                           catalogs: workspace.catalogs)
     }
@@ -463,7 +464,7 @@ struct OCSettingsHome: View {
             .task(id: voiceLoadKey) {
                 voiceEdits.loaded = false
                 voiceEdits.loadFailed = false
-                guard workspace.isOnline else { return }
+                guard demo == nil, workspace.isOnline else { return }
                 let legacy = OCVoiceOption.showsWidgetDestination
                     ? UserDefaults.standard.string(forKey: OCVoiceShortcutChoice.key) : nil
                 guard let loaded = await OCVoiceSettingsStore.shared.refresh(api: api, migratingStartIn: legacy)?.value,
@@ -479,7 +480,7 @@ struct OCSettingsHome: View {
                 }
             }
             .task(id: HomeRead(server: api.scopeID, online: workspace.isOnline, needed: listedHome == nil)) {
-                guard workspace.isOnline, listedHome == nil else { return }
+                guard demo == nil, workspace.isOnline, listedHome == nil else { return }
                 let server = api.scopeID
                 if let found = try? await OCServerPage.primaryHome(using: workspace.client), !Task.isCancelled {
                     loadedHome = (server, found)
@@ -598,7 +599,7 @@ struct OCSettingsHome: View {
     }
 
     private func read(_ screen: OCCatalogChanges.Screen) -> OCCatalogRead<Scope>? {
-        guard phase == .active, workspace.isOnline, !workspace.catalogs.reloading else { return nil }
+        guard demo == nil, phase == .active, workspace.isOnline, !workspace.catalogs.reloading else { return nil }
         return OCCatalogRead(scope: Scope(server: api.scopeID, directory: directory),
                              revision: workspace.catalogs.revision(screen, in: directory))
     }
@@ -670,7 +671,7 @@ struct OCSettingsHome: View {
                 .map(OCSettingsPage.project)))
         }
         return all.compactMap { group in
-            let shown = group.pages.filter(matches)
+            let shown = group.pages.filter { matches($0) && (demo == nil || ![.setupChecklist, .lostDevice].contains($0)) }
             return shown.isEmpty ? nil : Batch(id: group.id, title: group.title, pages: shown)
         }
     }
@@ -707,7 +708,8 @@ struct OCSettingsHome: View {
     }
 
     private func value(_ page: OCSettingsPage) -> String? {
-        switch page {
+        if demo != nil, page.demoNeeds != nil { return String(localized: "Needs a server") }
+        return switch page {
         case .server:
             if workspace.isOnline { app.server.name }
             else if checkingServer { String(localized: "Checking…") }
@@ -732,7 +734,7 @@ struct OCSettingsHome: View {
     private func accessibleValue(_ page: OCSettingsPage, for id: String) -> String {
         guard id == page.id else { return "" }
         if page == .usage, let usageRings { return usageRings.spoken() }
-        if page == .server {
+        if page == .server, demo == nil {
             if workspace.isOnline { return String(localized: "\(app.server.name), Connected") }
             if checkingServer { return String(localized: "\(app.server.name), Checking…") }
             return String(localized: "\(app.server.name), Offline")
@@ -749,6 +751,14 @@ struct OCSettingsHome: View {
     }
 
     @ViewBuilder private func destination(_ page: OCSettingsPage, beside: Bool, anchor: String? = nil) -> some View {
+        if let demo, let needs = page.demoNeeds {
+            OCDemoNeedsServer(title: needs.title, detail: needs.detail, demo: demo)
+        } else if let demo, page == .project(.channel) {
+            OCDemoProjectPage(app: app, workspace: workspace, demo: demo)
+        } else { fullPage(page, beside: beside, anchor: anchor) }
+    }
+
+    @ViewBuilder private func fullPage(_ page: OCSettingsPage, beside: Bool, anchor: String?) -> some View {
         switch page {
         case .general: OCGeneralSettings(device: Self.device)
         case .models:
@@ -834,6 +844,7 @@ struct OCSettingsHome: View {
                         ForEach(group.pages) { page in link(page, id: page.id) { line(page) } }
                     }
                 }
+                if let demo, search.isEmpty { demoGroup(demo) }
                 if !search.isEmpty {
                     let hits = hits
                     if !hits.isEmpty || isInAdvanced {
@@ -860,6 +871,38 @@ struct OCSettingsHome: View {
         }
     }
 
+    private static let demoNote = String(localized: "Demo chats and choices are separate from your own. Leaving clears them.")
+
+    private func demoGroup(_ demo: OCDemo) -> some View {
+        OCSettingsGroup(String(localized: "Demo"), note: Self.demoNote, separatorInset: 28 + OCSettingsLine.iconWidth(for: rowSymbol)) {
+            Button { demo.go(.again) } label: { OCSettingsLine(title: String(localized: "Start over"), icon: "arrow.clockwise") }
+                .buttonStyle(.plain).accessibilityIdentifier("settings.demo.again")
+            Button { demo.go(.exit) } label: { OCSettingsLine(title: String(localized: "Exit demo"), icon: "rectangle.portrait.and.arrow.right") }
+                .buttonStyle(.plain).accessibilityIdentifier("settings.demo.exit")
+        }
+    }
+
+    private func demoSidebar(_ demo: OCDemo) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Demo").font(.footnote.weight(.medium)).foregroundStyle(palette.muted)
+                .padding(.horizontal, 10).padding(.top, 14).padding(.bottom, 3).accessibilityAddTraits(.isHeader)
+            ForEach([OCDemo.Way.again, .exit], id: \.self) { way in
+                Button { demo.go(way) } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: way == .again ? "arrow.clockwise" : "rectangle.portrait.and.arrow.right")
+                            .frame(width: iconWidth).foregroundStyle(palette.muted).accessibilityHidden(true)
+                        Text(way == .again ? "Start over" : "Exit demo").foregroundStyle(palette.ink)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10).padding(.vertical, 6).frame(minHeight: Self.rowHeight).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityIdentifier(way == .again ? "settings.demo.again" : "settings.demo.exit")
+            }
+            Text(verbatim: Self.demoNote).font(.footnote).foregroundStyle(palette.muted)
+                .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 10).padding(.top, 6)
+        }
+    }
+
     private func link<Row: View>(_ page: OCSettingsPage, id: String, anchor: String? = nil, @ViewBuilder row: () -> Row) -> some View {
         NavigationLink {
             destination(page, beside: false, anchor: anchor)
@@ -883,12 +926,14 @@ struct OCSettingsHome: View {
             .padding(.top, 11).padding(.bottom, 8)
         } else {
             OCSettingsLine(title: title(page), icon: page.icon, value: value(page),
-                           dot: page == .server ? (workspace.isOnline ? palette.ok : palette.warn) : nil)
+                           dot: page == .server && demo == nil ? (workspace.isOnline ? palette.ok : palette.warn) : nil)
         }
     }
 
     @ViewBuilder private func serverStatus(beside: Bool) -> some View {
-        if !workspace.isOnline {
+        if demo != nil {
+            EmptyView()
+        } else if !workspace.isOnline {
             reconnectStatus(prefix: "settings.status")
         } else if checkingServer || model == nil {
             OCSettingsStatusCard(title: String(localized: "Checking server settings…"),
@@ -985,6 +1030,7 @@ struct OCSettingsHome: View {
                         }
                     }
                 }
+                if let demo, search.isEmpty { demoSidebar(demo) }
                 if !search.isEmpty { sidebarHits }
             }
             .padding(.horizontal, 12).padding(.vertical, 18)
@@ -1047,9 +1093,10 @@ struct OCSettingsHome: View {
                     .foregroundStyle(palette.muted).accessibilityHidden(true)
             }
             .padding(.top, 2)
-        } else if id == page.id, [.models, .voice, .proactive, .appearance, .usage, .server].contains(page), let value = value(page) {
+        } else if id == page.id, [.models, .voice, .proactive, .appearance, .usage, .server].contains(page) && demo == nil || page == .appearance,
+                  let value = value(page) {
             let summary = HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if page == .server {
+                if page == .server, demo == nil {
                     Circle().fill(workspace.isOnline ? palette.ok : palette.warn).frame(width: 8, height: 8)
                 }
                 Text(verbatim: value).font(.callout).foregroundStyle(palette.muted)

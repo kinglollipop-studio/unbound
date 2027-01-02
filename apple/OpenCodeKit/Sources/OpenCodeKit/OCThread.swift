@@ -738,7 +738,7 @@ final class OCThread: Identifiable {
         draftWriter = OCDraftWriter.scoped(to: OCDraftFile.path(profile: profile, id: session.id), profile: profile)
         let offerKey = Self.taskOfferDefaultsKey(profile: profile, sessionID: session.id)
         resolvedTaskOffersKey = offerKey
-        resolvedTaskOffers = Set(UserDefaults.standard.stringArray(forKey: offerKey) ?? [])
+        resolvedTaskOffers = Set(UserDefaults.ocProfile(profile).stringArray(forKey: offerKey) ?? [])
         openDraft()
         watchDeletionProjection()
         noteDelivery()
@@ -2541,7 +2541,7 @@ final class OCThread: Identifiable {
         let previous = known()
         var answer = false
         let unread = OCReactions.unread(target, in: unreadReactions)
-        if let chosen { OCRecentReactions.update { $0.use(chosen, at: .now) } }
+        if let chosen { OCRecentReactions.update(in: .ocProfile(profile)) { $0.use(chosen, at: .now) } }
         var sent: OCValue?
         let saved: Bool?
         do {
@@ -2606,7 +2606,7 @@ final class OCThread: Identifiable {
             replyTaskPrompts[admittedChild] = .admitted
         }
         guard resolvedTaskOffers.insert(messageID).inserted else { return }
-        UserDefaults.standard.set(resolvedTaskOffers.sorted(), forKey: resolvedTaskOffersKey)
+        UserDefaults.ocProfile(profile).set(resolvedTaskOffers.sorted(), forKey: resolvedTaskOffersKey)
     }
 
     func sendReplyFollowUp(_ action: OCReplyFollowUp, messageID: String) async {

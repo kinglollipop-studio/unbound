@@ -3,6 +3,7 @@ import Observation
 
 struct OCPanelView: View {
     @Environment(\.ocWindowRoom) private var room
+    @Environment(\.ocDemo) private var demo
     let app: OpenCodeApplication
     let workspace: OCWorkspace
     let panel: OCPanel
@@ -13,6 +14,16 @@ struct OCPanelView: View {
 
     var body: some View {
         Group {
+            if let demo, panel == .channel || panel.demoNeeds != nil {
+                NavigationStack {
+                    Group {
+                        if let needs = panel.demoNeeds {
+                            OCDemoNeedsServer(title: needs.title, detail: needs.detail, demo: demo)
+                        } else { OCDemoProjectPage(app: app, workspace: workspace, demo: demo) }
+                    }
+                    .toolbar { OCFinishToolbarItem { Button("Done") { dismiss() }.ocCancelKey { dismiss() } } }
+                }
+            } else {
             switch panel {
             case .settings: OCSettingsHome(app: app, workspace: workspace, initialLink: app.initialSettingsLink)
             case .setupChecklist: OCSettingsHome(app: app, workspace: workspace, firstDay: true)
@@ -66,7 +77,9 @@ struct OCPanelView: View {
                 }
                 .environment(\.ocProjectSettingsPanel, panel == .channel || panel == .schedules ? app : nil)
             }
+            }
         }
+        .modifier(OCDemoMarked())
         .environment(\.ocDecisionApp, app)
         #if os(macOS)
         .frame(minWidth: panel == .settings ? 760 : 580, idealWidth: panel == .settings ? 900 : 830,
