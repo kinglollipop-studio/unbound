@@ -153,6 +153,13 @@ test("repairs execute bits on cached browser binaries before reporting ready", a
   }
 });
 
+test("Darwin 27 uses the same pinned browser archives as Darwin 25", () => {
+  for (const arch of ["arm64", "x64"]) {
+    assert.deepEqual(installHooks.browserArchives({ platform: "darwin", arch, release: "27.0.0" }),
+      installHooks.browserArchives({ platform: "darwin", arch, release: "25.0.0" }));
+  }
+});
+
 test("selects separate archives from the Playwright host map and rejects unknown hosts", () => {
   const cases = [
     [{ platform: "linux", arch: "x64", osRelease: 'ID=ubuntu\nVERSION_ID="24.04"' }, "linux64", "ffmpeg-linux"],

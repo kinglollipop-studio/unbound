@@ -9,9 +9,13 @@ description: Make, edit, look at and render videos or motion graphics with OpenF
 
 OpenFilm makes a film from a web page: a project folder holds `film.html` and its assets, and OpenFilm draws each moment at a time you ask for. Use the `openfilm_run` tool for every OpenFilm step; it prepares the pinned 1.0.0 runtime once, keeps the project headless and isolates caches. Paths are relative to the film's project folder.
 
-## Read OpenFilm's own instructions first
+## What the connection supports
 
-Before making or changing a film, run `openfilm_run` with `["skills"]` to see OpenFilm's skills, then read the one you need with `["skill", "openfilm/film"]` (also `openfilm/media`, `openfilm/cut`, `openfilm/canvas`, `openfilm/sound` when the job uses them). Follow what they say about `film.html`, `window.film` and the project files.
+- `["skills"]`, `["skill", "openfilm/film"]` and `["actions"]` for local guidance.
+- `film look` and `film render` to check, inspect and render films without opening Studio.
+- `cut add` and `sound analyze` for local project files.
+
+The upstream guides describe other commands too. This connection does not run `media` or `canvas` commands, download skills, or publish films.
 
 ## A short film, start to finish
 
@@ -24,6 +28,8 @@ A project is a folder with `film.html` inside it; the tool registers a new folde
 5. Inspect the render: `["film", "look", "out/preview.mp4", "--full"]` reports flashes, still spans and black frames; look at a frame with `["film", "look", "out/preview.mp4", "1.0"]`.
 
 ## This server, a Mac, and cost
+
+- Supported: macOS 14 or newer and Ubuntu 22.04, 24.04 or 26.04 or Debian 12 or 13 on x64 and arm64. The browser and FFmpeg downloads need direct access; this connection does not pass custom proxy or certificate settings to those downloads.
 
 - On a server without a graphics chip, keep previews to a few seconds, modest size and `--workers 1`; use `film look` stills for checking. OpenFilm may warn that WebGL is running in software there; that is expected and rendering still works. Stopping the conversation cancels a running look or render and stops OpenFilm's child process.
 - For full-length or high-resolution work, connect OpenFilm on a Mac's OpenCode server, copy the project files there, and run the same `openfilm_run` commands with a full render range. Use Node.js 22.2 or newer, npm and ffmpeg on the Mac. Keep the OpenFilm runtime and its browser on the Mac's internal disk. The connection checks the browser and FFmpeg downloads before using them. Copy the finished file back. If the conversation cannot reach that Mac, say so instead of starting a long render here.

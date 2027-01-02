@@ -9,3 +9,5 @@ The tool runs OpenFilm headless in the project folder: it gives a new film folde
 This package ships only its own wrapper code, skill and npm lockfile; OpenFilm itself is downloaded from npm when first used. OpenFilm is MIT licensed: https://github.com/openfilm/openfilm (v1.0.0, tag e5d80d05a806511596d98d7f727a4e4ce8b1c137).
 
 Removing the connection clears its verified, unused download when OpenCode can confirm the settings. If it cannot tell whether another project still uses it, it keeps the download. Older caches without usage information may also be kept.
+
+The browser and FFmpeg downloads do not use custom proxy or certificate settings from the server. The npm package download can use them; films never inherit them.

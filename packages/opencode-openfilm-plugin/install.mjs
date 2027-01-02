@@ -6,7 +6,7 @@ import { pipeline } from "node:stream/promises";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
-import { filmEnvironment } from "./film-policy.mjs";
+import { downloadEnvironment, filmEnvironment } from "./film-policy.mjs";
 
 export const VERSION = "1.0.0";
 const SHELL_DIRECTORY = "chromium_headless_shell-1248";
@@ -51,7 +51,9 @@ function browserArchives({
       (id === "debian" && ["12", "13"].includes(version));
     host += ` (${id || "unknown distro"} ${version || "unknown version"})`;
   } else if (platform === "darwin") {
-    supported &&= ["23", "24", "25"].includes(release.split(".")[0]); // macOS 14, 15, 26
+    // Playwright maps later Darwin releases to its latest Mac build.
+    const major = release.split(".")[0];
+    supported &&= /^\d+$/.test(major) && Number(major) >= 23;
     host += ` (Darwin ${release})`;
   }
   if (!supported) throw new Error(`OpenFilm has no pinned Playwright archives for ${host}.`);
@@ -399,7 +401,9 @@ async function installInto(tmp, archives) {
     if (found.code !== 0) throw new Error("OpenFilm needs " + tool + " on PATH on this server.");
   }
 
-  const npmInstall = await command("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], { cwd: tmp, env, timeoutMs: 1800000 });
+  const npmInstall = await command("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], {
+    cwd: tmp, env: { ...downloadEnvironment(), ...env }, timeoutMs: 1800000,
+  });
   if (npmInstall.code !== 0) {
     throw new Error("Installing OpenFilm 1.0.0 failed: " + (npmInstall.stderr || npmInstall.stdout).trim().slice(0, 2000));
   }
