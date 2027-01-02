@@ -93,6 +93,7 @@ struct OCLearnGuidesFlow: View {
     let workspace: OCWorkspace
 
     @Environment(\.duetPalette) private var palette
+    @State private var sheetOwner = UUID()
     @State private var action = OCLearnGuideActionState()
     @State private var actionTask: Task<Void, Never>?
     @State private var issue: String?
@@ -165,12 +166,12 @@ struct OCLearnGuidesFlow: View {
             if yieldingForChat { yieldingForChat = false }
         }
         .onChange(of: localSheetOpen, initial: true) { _, open in
-            app.learnSheetOpen = open
+            app.setLearnSheetOpen(open, by: sheetOwner)
         }
         .onDisappear {
             cancelGuideAction()
             app.learnGuideYieldingForChat = false
-            app.learnSheetOpen = false
+            app.setLearnSheetOpen(false, by: sheetOwner)
         }
         .onChange(of: workspace.voice?.phase) { _, phase in voiceChanged(phase) }
         .onChange(of: workspace.voice?.transcript.revision) { _, _ in

@@ -40,27 +40,29 @@ struct OCVoiceShortcutRoute: ViewModifier {
         let active: Bool
         let scope: UUID?
         let online: Bool
+        let canOpen: Bool
     }
 
     @State private var handling: Task<Void, Never>?
 
     func body(content: Content) -> some View {
         let context = Context(active: phase == .active, scope: app.workspace?.api.scopeID,
-                              online: app.workspace?.isOnline == true)
+                              online: app.workspace?.isOnline == true, canOpen: app.canOpenExternalDestination)
         content
             .onChange(of: launch.pending, initial: true) { _, _ in start(context) }
             .onChange(of: context) { _, next in
-                if !next.active { handling?.cancel() }
+                if !next.active || !next.canOpen { handling?.cancel() }
                 start(next)
             }
-            .onChange(of: phase) { _, next in
-                if next == .background { launch.cancel() }
+            .onChange(of: app.appInBackground) { _, background in
+                if background { launch.cancel() }
             }
             .onDisappear { handling?.cancel() }
     }
 
     private func start(_ context: Context) {
-        guard context.active, context.online, let request = launch.pending, launch.take(request) else { return }
+        guard context.active, context.online, context.canOpen,
+              let request = launch.pending, launch.take(request) else { return }
         handling?.cancel()
         handling = Task { await openVoice(request) }
     }
@@ -68,9 +70,9 @@ struct OCVoiceShortcutRoute: ViewModifier {
     private func openVoice(_ request: OCVoiceShortcutLaunch.Request) async {
         guard let workspace = app.workspace, workspace.profile == request.profile,
               app.server.api?.scopeID == workspace.api.scopeID, workspace.isOnline,
-              app.link == nil, let makePeer = app.makeVoicePeer else { return }
+              app.canOpenExternalDestination, let makePeer = app.makeVoicePeer else { return }
         if workspace.voice?.hasMicrophone == true {
-            app.dismissPanel()
+            guard app.prepareExternalNavigation(in: workspace) else { return }
             app.closeArtifact()
             app.widgetChatRequest = .init(focus: nil)
             app.openVoice(split: false)
@@ -78,7 +80,6 @@ struct OCVoiceShortcutRoute: ViewModifier {
         }
         guard let navigation = workspace.navigationGeneration else { return }
         let tab = app.tab
-        let sheet = app.sheet
         let choice = workspace.voiceSettings?.startIn(api: workspace.api).flatMap(OCVoiceShortcutChoice.init(rawValue:))
             ?? OCVoiceShortcutChoice.saved()
         guard let row = try? await OCVoiceShortcutHistory.shared.resolve(
@@ -87,13 +88,13 @@ struct OCVoiceShortcutRoute: ViewModifier {
             fetch: { try await workspace.client.session($0) }
         ) else { return }
         guard !Task.isCancelled, ContinuousClock.now < request.expires,
-              UIApplication.shared.applicationState == .active, app.link == nil,
+              UIApplication.shared.applicationState == .active,
               app.workspace === workspace, app.server.api?.scopeID == workspace.api.scopeID,
               workspace.isOnline, workspace.voice?.hasMicrophone != true,
-              workspace.navigationGeneration == navigation, app.tab == tab, app.sheet == sheet else { return }
+              workspace.navigationGeneration == navigation, app.tab == tab,
+              app.prepareExternalNavigation(in: workspace) else { return }
         workspace.select(row, clearingUnread: false)
         guard let thread = workspace.thread, thread.id == row.id else { return }
-        app.dismissPanel()
         app.closeArtifact()
         app.uncoverChat()
         app.widgetChatRequest = .init(focus: nil)

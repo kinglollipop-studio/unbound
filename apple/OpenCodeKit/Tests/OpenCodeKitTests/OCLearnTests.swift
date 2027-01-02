@@ -769,6 +769,30 @@ struct OCLearnTests {
         #expect(app.learnSetupScreen == .app)
     }
 
+    @Test func anOutsideRouteWaitsForAnOpenSettingsSheetBeforePausingAGuide() throws {
+        let server = OCServerSelection(loadToken: { _ in nil }, transport: nil, defaults: defaults())
+        let app = OpenCodeApplication(server: server)
+        let api = try OCAPI(baseURL: #require(URL(string: "https://fixture.invalid")),
+                            token: "fixture-only", transport: URLSession(configuration: .ephemeral))
+        server.resume(api, snapshot: nil)
+        let workspace = OCWorkspace(api: api, profile: "learn-fixture-" + UUID().uuidString)
+        app.workspace = workspace
+        defer { workspace.deactivate(); api.transport.retire() }
+        server.learn.update { $0.phase = .guide }
+        app.present(.settings)
+        try #require(app.sheet == .settings && server.learn.active)
+
+        #expect(!app.prepareExternalNavigation(in: workspace))
+        #expect(app.sheet == .settings)
+        #expect(server.learn.active)
+
+        app.dismissPanel()
+        app.panelClosed(in: api.scopeID)
+        #expect(app.prepareExternalNavigation(in: workspace))
+        #expect(server.learn.canResume)
+        #expect(!app.coversChat)
+    }
+
     @Test func pairingByLinkShowsTheNormalAppUntilTheFirstReadDecides() throws {
         let store = defaults()
         let server = OCServerSelection(loadToken: { _ in nil }, transport: nil, defaults: store)

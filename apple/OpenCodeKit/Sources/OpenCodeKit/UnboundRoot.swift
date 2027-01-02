@@ -94,7 +94,7 @@ public final class OpenCodeApplication {
     var hasSideRoom = false
     @ObservationIgnored private var tasksBehindPane = false
     @ObservationIgnored private var foregroundScenes: [UUID: ScenePhase] = [:]
-    @ObservationIgnored private var appInBackground = false
+    private(set) var appInBackground = false
 
     private var sharedScenePhase: ScenePhase {
         if foregroundScenes.values.contains(.active) { return .active }
@@ -118,6 +118,7 @@ public final class OpenCodeApplication {
     private func updateSharedScene(from previous: ScenePhase) {
         let current = sharedScenePhase
         appInBackground = current == .background
+        if current != previous, current != .active { checkpointDraftsForInactivity() }
         guard let workspace else { return }
         if current != previous {
             if current != .active {
@@ -160,10 +161,26 @@ public final class OpenCodeApplication {
     /// microphone step), so coversChat stays truthful during that time.
     var learnGuideYieldingForChat = false
 
-    /// True while the tutorial's own sheets (Help, Ask, sample, scanner,
-    /// sign-in, provider list) are presented. They are local SwiftUI state,
-    /// so the root notification host and coversChat need this published flag.
-    var learnSheetOpen = false
+    /// Tutorial sheets are local to their presenters. Closing another guide
+    /// or window cannot mark an outstanding sheet as safe to navigate past.
+    private var learnSheetOwners: Set<UUID> = []
+    var learnSheetOpen: Bool { !learnSheetOwners.isEmpty }
+
+    func setLearnSheetOpen(_ open: Bool, by owner: UUID) {
+        if open { learnSheetOwners.insert(owner) } else { learnSheetOwners.remove(owner) }
+    }
+
+    var canOpenExternalDestination: Bool {
+        sheet == nil && !learnSheetOpen && incomingLink == nil && queuedLink == nil && queuedPanel == nil
+    }
+
+    /// Called after an outside destination is ready, before its UI is shown.
+    func prepareExternalNavigation(in workspace: OCWorkspace) -> Bool {
+        guard canOpenExternalDestination, self.workspace === workspace,
+              server.api?.scopeID == workspace.api.scopeID, !server.isSettingUp else { return false }
+        pauseLearnForChat()
+        return true
+    }
 
     /// True while the tutorial guide must step aside for a real app surface,
     /// so the feature it opened is visible and usable.
@@ -1005,7 +1022,7 @@ private struct OCNotificationHost: ViewModifier {
                         api: workspace.api, isOnline: workspace.isOnline,
                         conversationID: workspace.thread != nil && (app.tab == .chat || app.tab == .tasks)
                             ? workspace.activeID : nil,
-                        canOpen: app.sheet == nil && !app.learnSheetOpen,
+                        canOpen: app.canOpenExternalDestination,
                         makeRoom: { if app.sheet?.yieldsToNotification == true { app.dismissPanel() } },
                         openServer: { origin, tap in
                             guard let server = app.server.servers.first(where: {
@@ -1025,7 +1042,7 @@ private struct OCNotificationHost: ViewModifier {
                             return true
                         }
                     ) { sessionID, alert, decision in
-                        guard app.workspace === workspace, app.sheet == nil, !app.learnSheetOpen,
+                        guard app.workspace === workspace, app.canOpenExternalDestination,
                               app.server.api?.scopeID == workspace.api.scopeID,
                               // A decision alert needs only its native chat, not the general connection checks.
                               decision != nil || workspace.isOnline || workspace.sessions.contains(where: { $0.id == sessionID })
@@ -1034,10 +1051,8 @@ private struct OCNotificationHost: ViewModifier {
                             // Like a widget's chat request, this keeps a split visit from bouncing to Tasks.
                             app.widgetChatRequest = .init(focus: nil)
                             let opened = await app.openVisitorAlert(alert, in: workspace)
-                            guard opened, app.workspace === workspace, app.sheet == nil, !app.learnSheetOpen
-                            else { return .notReady }
+                            guard opened, app.prepareExternalNavigation(in: workspace) else { return .notReady }
                             workspace.watch.bringToFront()
-                            app.pauseLearnForChat()
                             return .opened
                         }
                         app.cancelArtifactReturn()
@@ -1047,12 +1062,11 @@ private struct OCNotificationHost: ViewModifier {
                             await workspace.open(sessionID)
                         }
                         guard !Task.isCancelled, app.workspace === workspace,
-                              app.sheet == nil, !app.learnSheetOpen,
+                              app.canOpenExternalDestination,
                               app.server.api?.scopeID == workspace.api.scopeID else { return .notReady }
                         guard workspace.activeID == sessionID else { return decision != nil && !workspace.isOnline ? .notReady : .failed }
+                        guard app.prepareExternalNavigation(in: workspace) else { return .notReady }
                         workspace.watch.bringToFront()
-                        // Pause the tutorial only once the chat really opened, so its own sheets aren't destroyed mid-open.
-                        app.pauseLearnForChat()
                         // The chat may have been open already, behind a pane.
                         app.widgetChatRequest = .init(focus: nil)
                         app.closeArtifact()
@@ -1111,6 +1125,17 @@ public struct UnboundRoot: View {
     private var forcedScheme: ColorScheme? { appearance == 0 ? nil : appearance == 2 ? .dark : .light }
     private var palette: DuetPalette {
         .resolved(for: forcedScheme ?? scheme, theme:theme)
+    }
+
+    private struct EventReader: Equatable {
+        let scope: UUID
+        let generation: UInt64
+    }
+
+    private var eventReader: EventReader? {
+        guard !previewRequested, let workspace = app.workspace, workspace.api.scopeID == app.server.api?.scopeID,
+              let generation = workspace.eventReaderID(sceneOutsideBackground: phase != .background) else { return nil }
+        return .init(scope: workspace.api.scopeID, generation: generation)
     }
 
     private var displayedSheet: Binding<OCPanel?> {
@@ -1262,7 +1287,6 @@ public struct UnboundRoot: View {
                     .id(workspace.api.scopeID)
                 #endif
             } else if let workspace = app.workspace, workspace.api.scopeID == app.server.api?.scopeID {
-                let eventReaderID = workspace.eventReaderID(sceneOutsideBackground: phase != .background)
                 let snooze = phase == .active && workspace.isOnline ? workspace.suggestions.nextSnooze : nil
                 OCWorkbench(app: app, workspace: workspace)
                     .environment(\.ocDecisionApp, app)
@@ -1272,14 +1296,6 @@ public struct UnboundRoot: View {
                     .task(id: snooze) {
                         guard let snooze else { return }
                         await workspace.suggestions.finishSnoozes(at: snooze, in: workspace)
-                    }
-                    .onChange(of: phase, initial: true) { _, phase in
-                        app.scenePhase(sceneID, phase)
-                    }
-                    .task(id: eventReaderID) {
-                        // Control Center, the screenshot editor and a system
-                        // permission sheet can all briefly make us inactive.
-                        if eventReaderID != nil { workspace.startEventReader() }
                     }
                     .task(id: phase == .active && workspace.hasDirectorySnapshot) {
                         if phase == .active { await app.restoreArtifact(in: workspace) }
@@ -1358,10 +1374,15 @@ public struct UnboundRoot: View {
             .environment(\.duetPalette, palette)
         }
         .onChange(of: learnHelpOpen || learnHelpSample, initial: true) { _, open in
-            app.learnSheetOpen = open
+            app.setLearnSheetOpen(open, by: sceneID)
         }
-        .onChange(of: phase) { _, phase in
-            if phase != .active { app.checkpointDraftsForInactivity() }
+        // First-run setup, Welcome and the workbench are the same app scene.
+        .onChange(of: phase, initial: true) { _, phase in
+            if !previewRequested { app.scenePhase(sceneID, phase) }
+        }
+        .onChange(of: eventReader, initial: true) { _, reader in
+            guard let reader, let workspace = app.workspace, workspace.api.scopeID == reader.scope else { return }
+            workspace.startEventReader()
         }
         #if os(iOS)
         .modifier(OCHomeWidgetNavigation(app: app, launch: $homeWidgetLaunch))
@@ -1381,9 +1402,9 @@ public struct UnboundRoot: View {
                                      restoredScope: app.server.restoredScope,
                                      snapshot: app.server.takeLaunchSnapshot())
             #if os(iOS)
-            if showNotificationsAfterRestore, app.workspace != nil {
+            if showNotificationsAfterRestore, let workspace = app.workspace {
                 showNotificationsAfterRestore = false
-                if app.sheet == nil { app.present(.notifications) }
+                if app.prepareExternalNavigation(in: workspace) { app.present(.notifications) }
             }
             #endif
         }
@@ -1421,10 +1442,12 @@ public struct UnboundRoot: View {
             }
             // Navigation only. Enrollment always requires the button in Settings.
             if url.absoluteString == "unbound://settings/notifications" {
-                app.closeArtifact()
-                guard app.sheet == nil, app.link == nil else { return }
-                if app.workspace == nil { showNotificationsAfterRestore = true }
-                else { app.present(.notifications) }
+                guard app.canOpenExternalDestination else { return }
+                if let workspace = app.workspace {
+                    guard app.prepareExternalNavigation(in: workspace) else { return }
+                    app.closeArtifact()
+                    app.present(.notifications)
+                } else { showNotificationsAfterRestore = true }
                 return
             }
             #endif
@@ -1432,7 +1455,10 @@ public struct UnboundRoot: View {
             if OCSettingsLink.isSettingsURL(url) { return }
             if app.openPairingLink(url) { showNotificationsAfterRestore = false }
         }
-        .onDisappear { app.sceneClosed(sceneID) }
+        .onDisappear {
+            app.setLearnSheetOpen(false, by: sceneID)
+            app.sceneClosed(sceneID)
+        }
     }
 }
 

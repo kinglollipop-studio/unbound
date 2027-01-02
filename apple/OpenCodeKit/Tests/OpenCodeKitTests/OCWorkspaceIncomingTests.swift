@@ -825,6 +825,47 @@ struct OCWorkspaceIncomingTests {
         }
         #expect(FixtureProtocol.state.withLock { $0.streamReads } == 1)
     }
+
+    @Test func leavingTheSetupTutorialForTheBackgroundSuspendsAndWakesTheWorkspace() async throws {
+        let (workspace, _, profile) = try await readyWorkspace(.init(keepEventStreamOpen: true))
+        let selection = OCServerSelection(loadToken: { _ in nil }, transport: nil, defaults: nil)
+        let app = OpenCodeApplication(server: selection)
+        selection.resume(workspace.api, snapshot: nil)
+        selection.learn.update { $0.setupPage = "provider" }
+        app.workspace = workspace
+        try #require(app.learnSetupScreen == .tutorial)
+
+        func content(_ phase: ScenePhase) -> some View {
+            UnboundRoot(app: app).environment(\.scenePhase, phase)
+        }
+        let host = NSHostingView(rootView: content(.active))
+        let bounds = CGRect(x: -6_000, y: 0, width: 820, height: 560)
+        let window = NSWindow(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        window.orderFrontRegardless()
+        defer {
+            window.contentView = nil
+            window.close()
+            workspace.deactivate()
+            workspace.api.transport.retire()
+            cleanUp(profile)
+        }
+        try await eventually("tutorial has a live connection", within: .seconds(8)) {
+            FixtureProtocol.eventStream.withLock { $0 != nil }
+        }
+        let initialEpoch = workspace.connectionEpoch
+
+        host.rootView = content(.background)
+        try await eventually("tutorial suspends the workspace", within: .seconds(8)) {
+            workspace.sceneInBackground && workspace.connectionEpoch > initialEpoch
+        }
+        host.rootView = content(.active)
+        try await eventually("tutorial reconnects the workspace", within: .seconds(8)) {
+            !workspace.sceneInBackground && FixtureProtocol.state.withLock { $0.streamReads } == 2
+        }
+    }
     #endif
 
     @Test func closingOneWindowLeavesAnotherWindowKeepingTheWorkspaceLive() throws {
