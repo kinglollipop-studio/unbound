@@ -786,7 +786,7 @@ struct OCDictationTests {
         #expect(spoken.state == .stopped)
     }
 
-    @Test func aDraftChangedOffScreenStillGetsTheTranscript() async throws {
+    @Test func replacingAnOffscreenPreviewDoesNotAppendItsOldWords() async throws {
         recorder.audio = OCDictationTestAudio.speech(seconds: 1)
         let dictation = await record()
         let deadline = ContinuousClock.now + .seconds(5)
@@ -796,8 +796,9 @@ struct OCDictationTests {
         #expect(draft.text == "Note: call Dana")
         dictation.leave()
         draft.text = "Something else"
-        await finish(dictation)
-        #expect(draft.text == "Something else call Dana")
+        recorder.completion?(.success(.init(pcm: recorder.audio)))
+        await dictation.settled()
+        #expect(draft.text == "Something else" && dictation.issue == nil)
     }
 
     @Test func correctingTheLiveWordsKeepsRecordingWhatFollows() async throws {
