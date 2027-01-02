@@ -932,13 +932,13 @@ private final class UsageLimitsWire: URLProtocol {
     let enUS = Locale(identifier: "en_US")
     let limits = try #require(OCUsageLimits(["providers": [], "balances": [
         ["provider": "example-plan", "name": "Example 1", "group": "example", "kind": "plan", "state": "ok",
-         "balance": ["left": 0.99, "currency": "USD"], "plan": ["name": "Plan"]],
+         "balance": ["left": .number(0.99), "currency": "USD"], "plan": ["name": "Plan"]],
         ["provider": "example-plan-2", "name": "Example 2", "group": "example", "kind": "plan", "state": "ok",
          "balance": ["left": 1, "currency": "USD"], "plan": ["name": "Crew"]],
         ["provider": "example-paygo", "name": "Example (pay as you go)", "group": "example", "kind": "credit", "state": "ok",
-         "balance": ["left": 0.99, "currency": "USD"]],
+         "balance": ["left": .number(0.99), "currency": "USD"]],
         ["provider": "other", "name": "Other Credit", "group": "other", "kind": "credit", "state": "ok",
-         "balance": ["left": 8.42, "currency": "USD"]],
+         "balance": ["left": .number(8.42), "currency": "USD"]],
     ]]))
     #expect(limits.planGroups.count == 1)
     let group = try #require(limits.planGroups.first)
