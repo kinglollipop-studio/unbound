@@ -14,6 +14,8 @@ struct OCPermissionReceipt: Equatable, Identifiable {
         case denied(chat: String, text: String, messageID: String)
         /// Denied with a note. OpenCode passed it on and kept working.
         case redirected
+        /// It was answered elsewhere or cancelled first, so this device's answer changed nothing.
+        case settled
         case undone, askedAgain
 
         func message(_ subject: String) -> LocalizedStringResource {
@@ -22,6 +24,7 @@ struct OCPermissionReceipt: Equatable, Identifiable {
             case .saved, .written, .alreadySaved: "Always allowed: \(subject)"
             case .denied: "Not allowed: \(subject)"
             case .redirected: "Not allowed: \(subject). Your note was sent."
+            case .settled: "Already answered or cancelled: \(subject)"
             case .undone: "It will ask next time. This step already had your OK."
             case .askedAgain: "Asked it to try again"
             }
@@ -31,7 +34,7 @@ struct OCPermissionReceipt: Equatable, Identifiable {
             switch self {
             case .saved, .written: "Undo"
             case .denied: "Try again"
-            case .once, .alreadySaved, .redirected, .undone, .askedAgain: nil
+            case .once, .alreadySaved, .redirected, .settled, .undone, .askedAgain: nil
             }
         }
     }
@@ -102,8 +105,9 @@ extension OCWorkspace {
 
     /// Answer first, because a configuration change can cancel an open request.
     /// The workspace owns every step: the card closes as soon as OpenCode
-    /// reports the answer, before the choice is saved.
-    func answer(_ answer: OCPermissionAnswer, task: OCTaskRecord? = nil) async throws {
+    /// reports the answer, before the choice is saved. False when the request no longer waited, so nothing was answered.
+    @discardableResult
+    func answer(_ answer: OCPermissionAnswer, task: OCTaskRecord? = nil) async throws -> Bool {
         // The notice can appear after the owner leaves the task or its chat.
         let source = answer.grant.map { grant in
             let origin = task ?? permissionTask(for: grant.sessionID)
@@ -113,18 +117,39 @@ extension OCWorkspace {
             return (name.map { " for “\($0)”" } ?? "") + (project.map { " in “\($0)”" } ?? "")
         } ?? ""
         let client = client
-        let reply = Task {
-            try await client.answerPermission(answer.sessionID, requestID: answer.requestID,
-                                              decision: answer.grant == nil ? answer.decision : .once,
-                                              message: answer.feedback)
+        let reply = Task { () -> Bool in
+            do {
+                // A busy server can take longer than usual, and giving up would leave it unclear what came of the answer.
+                try await client.answerPermission(answer.sessionID, requestID: answer.requestID,
+                                                  decision: answer.grant == nil ? answer.decision : .once,
+                                                  message: answer.feedback, timeout: 90)
+                return true
+            } catch let error as OCError where error.permissionMissing || error.missingSessionID == answer.sessionID {
+                return false
+            }
         }
         let previous = permissionGrantTask
         permissionGrantTask = Task {
             await previous?.value
-            do { try await reply.value } catch { return }
+            guard (try? await reply.value) == true else { return }
             await finish(answer, source: source)
         }
-        try await reply.value
+        do {
+            let arrived = try await reply.value
+            permissionSlot(sessionID: answer.sessionID, requestID: answer.requestID).isTold = true
+            settleApproval(answer.sessionID, requestID: answer.requestID)
+            if !arrived { addSettledReceipt(subject: answer.subject, place: answer.place, after: answer.after) }
+            return arrived
+        } catch {
+            if isSettled(answer.sessionID, answer.requestID) {
+                // Its card is gone, so the error has no other place.
+                permissionNotice = String(localized: "“\(answer.subject)” was answered, but it’s unclear if your answer counted. ")
+                    + OCServerSelection.explain(error)
+            }
+            // Only the reply to this answer may have been lost.
+            checkPendingApprovals(again: true)
+            throw error
+        }
     }
 
     private func finish(_ answer: OCPermissionAnswer, source: String) async {
@@ -162,10 +187,11 @@ extension OCWorkspace {
 
     /// Only what this answer added may be taken back.
     private func savedOutcome(_ answer: OCPermissionAnswer) async -> OCPermissionReceipt.Outcome {
+        // Without the list from before, a rule that another answer saved looks the same. It isn't this one's to take back.
         guard let known = answer.known, let session = try? await client.session(answer.sessionID),
               let rows = try? await OCSavedPermissionClient(api: api, session: session).list() else { return .alreadySaved }
-        let added = rows.filter {
-            $0.action == answer.action && answer.patterns.contains($0.resource) && !known.contains($0.id)
+        let added = rows.filter { row in
+            row.action == answer.action && answer.patterns.contains(row.resource) && !known.contains(row.id)
         }
         return added.isEmpty ? .alreadySaved : .saved(session: session, added)
     }
@@ -213,7 +239,7 @@ extension OCWorkspace {
             case let .denied(chat, text, messageID):
                 try await client.send(chat, messageID: messageID, text: text, offers: offers(in: chat))
                 outcome = .askedAgain
-            case .once, .alreadySaved, .redirected, .undone, .askedAgain: return
+            case .once, .alreadySaved, .redirected, .settled, .undone, .askedAgain: return
             }
         } catch {
             permissionNotice = OCServerSelection.explain(error)
@@ -237,6 +263,7 @@ struct OCPermissionReceiptRow: View {
         switch receipt.outcome {
         case .once, .saved, .written, .alreadySaved: "checkmark"
         case .denied, .redirected: "xmark"
+        case .settled: "info"
         case .undone, .askedAgain: "arrow.uturn.backward"
         }
     }

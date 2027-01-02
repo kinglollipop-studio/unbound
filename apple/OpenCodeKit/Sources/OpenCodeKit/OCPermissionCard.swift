@@ -23,6 +23,8 @@ struct OCPermissionCard: View {
     /// The task that asks, when its request is answered from another conversation.
     var asking: String? = nil
     var task: OCTaskRecord? = nil
+    /// Set while only this device says that the request waits.
+    var pending: OCPendingApproval.State? = nil
     /// Called before the card grows, so the conversation holds its place.
     var reading: () -> Void = {}
     var typing: (Bool) -> Void = { _ in }
@@ -33,8 +35,14 @@ struct OCPermissionCard: View {
     var body: some View {
         let target = OCDecisionTarget(api: workspace.api, sessionID: sessionID, item: item)
         OCPermissionRequestView(workspace: workspace, target: target, item: item, place: place, after: after,
-                                asking: asking, task: task, reading: reading, typing: typing, said: said, onComplete: onComplete)
+                                asking: asking, task: task, pending: pending, reading: reading, typing: typing, said: said,
+                                onComplete: onComplete)
             .id(target)
+    }
+
+    /// A few words that name a request.
+    static func subject(of item: OCValue) -> String {
+        OCPermissionRequestView.subject(OCPermissionAction(item["action"].string ?? ""), OCPermissionRequestView.strings(item["resources"]))
     }
 }
 
@@ -48,6 +56,7 @@ private struct OCPermissionRequestView: View {
     let after: String?
     let asking: String?
     let task: OCTaskRecord?
+    let pending: OCPendingApproval.State?
     let reading: () -> Void
     let typing: (Bool) -> Void
     let said: (String) -> Void
@@ -69,7 +78,7 @@ private struct OCPermissionRequestView: View {
     private var submission: OCDecisionSubmission<Decision> { slot.submission }
 
     init(workspace: OCWorkspace, target: OCDecisionTarget, item: OCValue, place: String, after: String?, asking: String?, task: OCTaskRecord?,
-         reading: @escaping () -> Void, typing: @escaping (Bool) -> Void, said: @escaping (String) -> Void, onComplete: @escaping () -> Void) {
+         pending: OCPendingApproval.State?, reading: @escaping () -> Void, typing: @escaping (Bool) -> Void, said: @escaping (String) -> Void, onComplete: @escaping () -> Void) {
         self.workspace = workspace
         self.target = target
         self.item = item
@@ -77,6 +86,7 @@ private struct OCPermissionRequestView: View {
         self.after = after
         self.asking = asking
         self.task = task
+        self.pending = pending
         self.reading = reading
         self.typing = typing
         self.said = said
@@ -126,6 +136,7 @@ private struct OCPermissionRequestView: View {
                     problem(error)
                 }
                 request
+                if pending == .partial { loading }
                 detailsButton
                 if showDetails { details }
                 if declining { decline } else { choices }
@@ -227,6 +238,17 @@ private struct OCPermissionRequestView: View {
         }
     }
 
+    /// Nobody can allow what they can't see whole.
+    private var loading: some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small).accessibilityHidden(true)
+            Text("Loading the full request. You can allow it then.").fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.footnote).foregroundStyle(palette.muted).padding(.horizontal, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("opencode.permission.loading")
+    }
+
     private func reportCommandCut(_ part: OCPermissionCommandPreview.Part) -> (Bool) -> Void {
         { shortened in commandPreview.setShortened(shortened, for: part) }
     }
@@ -244,6 +266,11 @@ private struct OCPermissionRequestView: View {
                     Text(showDetails ? "Hide details" : "Details")
                     Image(systemName: showDetails ? "chevron.up" : "chevron.down").font(.caption2.weight(.semibold))
                         .accessibilityHidden(true)
+                    if pending == .readable {
+                        Spacer(minLength: 8)
+                        // It shares this row, so the answers stay where they are when it goes.
+                        OCApprovalCheck()
+                    }
                 }
                 .font(.subheadline.weight(.medium)).foregroundStyle(palette.muted)
                 #if os(iOS)
@@ -315,10 +342,11 @@ private struct OCPermissionRequestView: View {
         VStack(spacing: 8) {
             OCChoiceRow(title: String(localized: "Allow once"), detail: String(localized: "It asks again next time."),
                         mark: .none, busy: submission.action == .once) { submit(.once) }
+                .disabled(pending == .partial).opacity(pending == .partial ? 0.45 : 1)
                 .accessibilityIdentifier("opencode.permission.once")
             OCChoiceRow(title: String(localized: "Always allow"), detail: alwaysCovers, verbatimDetail: true,
                         mark: .none, busy: submission.action == .always) { submit(.always) }
-                .disabled(actionName.isEmpty)
+                .disabled(actionName.isEmpty || pending == .partial).opacity(pending == .partial ? 0.45 : 1)
                 .accessibilityIdentifier("opencode.permission.always")
             OCChoiceRow(title: String(localized: "Don’t allow"), detail: String(localized: "This step is left out. You can say what to do instead."),
                         mark: .none) {
@@ -385,26 +413,23 @@ private struct OCPermissionRequestView: View {
     }
 
     private func submit(_ decision: Decision) {
-        guard !submission.isBusy, !selection.isActive, target.isValid else { return }
+        guard !submission.isBusy, !selection.isActive, target.isValid, decision == .reject || pending != .partial,
+              !slot.answered else { return }
         isNoteFocused = false
         // OpenCode only passes a note on with a denial.
         let message = decision == .reject && !trimmedNote.isEmpty ? trimmedNote : nil
-        var answer = OCPermissionAnswer(
+        let answer = OCPermissionAnswer(
             sessionID: target.sessionID, requestID: target.requestID, decision: decision, action: actionName,
             patterns: savePatterns, grant: decision == .always ? projectGrant : nil, known: known,
             message: message, subject: Self.subject(action, decision == .always ? rulePatterns : resources),
             place: place, after: after
         )
         submission.start(decision) {
-            // A quick answer can come before the list of saved permissions does.
-            if decision == .always, answer.grant == nil, answer.known == nil { answer.known = await savedBefore() }
-            try Task.checkCancellation()
-            try await workspace.answer(answer, task: task)
+            slot.missed = try await !workspace.answer(answer, task: task)
         } onSuccess: {
             OCUnsent.keep(nil as String?, for: target)
-            slot.answered = true
             OCTap.light()
-            said(decision.answered)
+            said(slot.missed ? String(localized: "Already answered or cancelled") : decision.answered)
             onComplete()
         }
     }
@@ -417,7 +442,7 @@ private struct OCPermissionRequestView: View {
         return patterns.count > 1 ? "\(name) and \(patterns.count - 1) more" : name
     }
 
-    private static func strings(_ value: OCValue) -> [String] {
+    static func strings(_ value: OCValue) -> [String] {
         value.array.compactMap(nonEmptyString)
     }
 
@@ -494,12 +519,38 @@ struct OCDecisionTarget: Hashable {
     }
 }
 
-/// One permission request's answer state, shared by every card showing that request
+/// One permission request's state, shared by every card, list, alert and check of that request
 /// and kept by the workspace while the card is off screen.
 @MainActor @Observable
 final class OCPermissionSlot {
+    /// Busy while an answer from this device is on its way, from a card or from the alert.
     let submission = OCDecisionSubmission<OCPermissionDecision>()
+    /// It was answered anywhere, or cancelled. Nothing brings it back.
     var answered = false
+    /// The owner has read how it ended.
+    @ObservationIgnored var isTold = false
+    /// The request was settled before this device's answer arrived.
+    var missed = false
+}
+
+/// Shows only when the server takes a moment, so a quick one doesn't make it flash.
+private struct OCApprovalCheck: View {
+    @State private var late = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ProgressView().controlSize(.mini).accessibilityHidden(true)
+            Text("Checking…").lineLimit(1)
+        }
+        .fontWeight(.regular)
+        .opacity(late ? 1 : 0)
+        .accessibilityLabel(Text("Checking if this still waits"))
+        .accessibilityHidden(!late)
+        .task {
+            guard (try? await Task.sleep(for: .milliseconds(700))) != nil else { return }
+            late = true
+        }
+    }
 }
 
 /// A card can disappear while the server is still producing a reply.

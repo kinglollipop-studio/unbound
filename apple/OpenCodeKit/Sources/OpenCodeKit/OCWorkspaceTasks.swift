@@ -170,13 +170,17 @@ extension OCWorkspace {
     }
 
     func attentionCount(for session: OCSession) -> Int {
-        guard isOnline, session.archivedAt == nil else { return 0 }
+        guard session.archivedAt == nil else { return 0 }
         let root = taskDirectory?.channel(for: session.id) ?? session
-        let requests = Set(taskDirectory?.decisions.keys.map { $0 } ?? [])
+        // These are here before the server is. A worker that isn't known yet counts for its conversation.
+        let approvals = pendingApprovals.values.map { approval in
+            taskDirectory?.channel(for: approval.request.sessionID) == nil ? approval.request.conversationID : approval.request.sessionID
+        }
+        let requests = Set(approvals).union(!isOnline ? [] : Set(taskDirectory?.decisions.keys.map { $0 } ?? [])
             .union(taskDecisionOwners)
             .union([thread, shownOrigin].compactMap { $0?.waitingForUser == true ? $0?.id : nil })
             .union(secretRequests.map(\.sessionID))
-            .union(takeoverAsks.map(\.sessionID))
+            .union(takeoverAsks.map(\.sessionID)))
         return requests.filter { id in
             if id == root.id { return true }
             guard let owner = taskDirectory?.channel(for: id) else { return false }
@@ -207,6 +211,7 @@ extension OCWorkspace {
 
     func canAnswerTaskDecision(_ decision: OCTaskDecision) -> Bool {
         isOnline && verifiedTaskDecisionOwners.contains(decision.sessionID)
+            && (decision.kind != .permission || !isSettled(decision.sessionID, decision.requestID))
             && waitingTasks.contains { $0.task.id == decision.sessionID && $0.decisions.contains(decision) }
     }
 
@@ -223,7 +228,7 @@ extension OCWorkspace {
                 result.append((waiting.task, decision))
             }
         }
-        return result
+        return result.filter { $0.decision.kind != .permission || !isSettled($0.decision.sessionID, $0.decision.requestID) }
     }
 
     func forgetEarlyTaskDecisions(where remove: (OCWaitingTask) -> Bool) {
@@ -235,15 +240,26 @@ extension OCWorkspace {
         visibleDecisionScan?.cancel()
         visibleDecisionScan = nil
         visibleDecisionScanID = nil
+        earlierDecisionScan?.cancel()
+        earlierDecisionScan = nil
+        visibleDecisionFolders.removeAll()
     }
 
     /// The displayed chat gets its own small decision pass before the server-wide task board.
-    func refreshVisibleWorkerDecisions() {
+    /// `again` starts a newer pass beside one that is still on its way. That one can be almost done.
+    func refreshVisibleWorkerDecisions(again: Bool = false) {
+        if again {
+            earlierDecisionScan?.cancel()
+            earlierDecisionScan = visibleDecisionScan
+            visibleDecisionScan = nil
+        }
         guard visibleDecisionScan == nil, let thread, let folder = thread.session.directory, !folder.isEmpty,
               thread.session.workspaceID == nil, thread.session.archivedAt == nil,
               !deactivated, !sceneInBackground else { return }
         let epoch = taskConnectionEpoch
         let scanID = UUID()
+        visibleDecisionRound &+= 1
+        let round = visibleDecisionRound
         visibleDecisionScanID = scanID
         visibleDecisionScan = Task(priority: .userInitiated) { [weak self, weak thread] in
             guard let self else { return }
@@ -260,16 +276,15 @@ extension OCWorkspace {
             }
             let children = thread.refreshChildren()
             var loaded: Set<String>?
+            var done = Set<String>()
             if let known = taskLocationScope?.loadedLocal {
                 loaded = known
-                if known.contains(folder) {
-                    await readVisibleWorkerDecisions(in: folder, thread: thread, stillOpening: current)
-                }
             } else {
                 async let fetched = try? api.loadedLocations()
-                await readVisibleWorkerDecisions(in: folder, thread: thread, stillOpening: current)
+                await readVisibleWorkerDecisions(in: folder, thread: thread, round: round, stillOpening: current)
                 guard current(), let locations = await fetched else { return }
                 loaded = locations.local
+                done = [folder]
             }
             guard current(), let locations = loaded else { return }
             let knownLocations = taskDirectory?.decisionLocations(channelID: thread.id) ?? [:]
@@ -277,58 +292,119 @@ extension OCWorkspace {
                 Set(thread.childSessions.lazy.filter { $0.archivedAt == nil }.compactMap(\.directory))
             }
             @MainActor func scan(_ candidates: Set<String>) async {
-                for directory in candidates.intersection(locations).subtracting([folder]).sorted()
-                    where current() && taskLocationScope?.closed.contains(directory) != true {
-                    await readVisibleWorkerDecisions(in: directory, thread: thread, stillOpening: current)
+                // One slow folder doesn't hold up the others. Work under way is the likeliest to ask for something.
+                let busy = Set((taskDirectory?.tasks ?? []).filter(\.isOpen).compactMap(\.session.directory))
+                let folders = candidates.intersection(locations).subtracting(done)
+                    .filter { taskLocationScope?.closed.contains($0) != true }
+                let waiting = folders.intersection(busy).sorted() + folders.subtracting(busy).sorted()
+                done.formUnion(folders)
+                await withTaskGroup(of: Void.self) { group in
+                    for (index, directory) in waiting.enumerated() {
+                        if index >= 5 { _ = await group.next() }
+                        guard current() else { return }
+                        group.addTask { await self.readVisibleWorkerDecisions(in: directory, thread: thread, round: round, stillOpening: current) }
+                    }
                 }
             }
-            let known = childrenFolders().union(knownLocations.keys)
-            await scan(known)
+            await scan(childrenFolders().union(knownLocations.keys).union([folder]))
             await children?.value
-            if current() { await scan(childrenFolders().subtracting(known)) }
+            if current() { await scan(childrenFolders()) }
         }
     }
 
-    private func readVisibleWorkerDecisions(in folder: String, thread: OCThread, stillOpening: @MainActor () -> Bool) async {
+    private func readVisibleWorkerDecisions(in folder: String, thread: OCThread, round: UInt64,
+                                            stillOpening: @escaping @MainActor () -> Bool) async {
         let revision = decisionEventRevision
         let locationRevision = taskLocationRevision
         let api = api
         let endpoints: [(OCPushRequest.Kind, String)] = [(.permission, "/api/permission/request"), (.form, "/api/form")]
-        await withTaskGroup(of: (OCPushRequest.Kind, [OCValue]).self) { group in
+        // A newer pass can finish first. What it found counts.
+        @MainActor func counts(_ kind: OCPushRequest.Kind) -> Bool {
+            stillOpening() && visibleDecisionFolders[kind.rawValue + folder, default: 0] <= round
+        }
+        await withTaskGroup(of: (OCPushRequest.Kind, [OCValue]?).self) { group in
             for (kind, path) in endpoints {
                 group.addTask {
                     guard let read = try? await api.inventory(path, query: OCAPI.location(folder)), read.complete,
                           read.data["location"]["directory"].string == folder,
                           read.data["location"]["workspaceID"] == .null,
-                          case let .array(rows) = read.data["data"] else { return (kind, []) }
+                          case let .array(rows) = read.data["data"] else { return (kind, nil) }
                     return (kind, rows)
                 }
             }
             for await (kind, rows) in group {
+                guard let rows else { continue }
+                guard stillOpening(), taskLocationRevision == locationRevision else { return }
+                guard counts(kind) else { continue }
+                visibleDecisionFolders[kind.rawValue + folder] = round
+                let listed = Set(rows.compactMap { $0["id"].string })
+                // Also what an older pass found only after this one had asked.
+                for (id, waiting) in earlyTaskDecisions
+                    where waiting.task.session.directory == folder && !decisionEvent(for: waiting.task.id, since: revision)
+                    && waiting.decisions.allSatisfy({ $0.kind.rawValue == kind.rawValue && !listed.contains($0.requestID) }) {
+                    earlyTaskDecisions[id] = nil
+                }
                 for row in rows {
                     guard stillOpening(), taskLocationRevision == locationRevision else { return }
+                    guard counts(kind) else { break }
                     guard let owner = row["sessionID"].string, owner != thread.id, owner != OCServiceQuestion.owner,
                           let id = row["id"].string else { continue }
                     let request = OCPushRequest(conversationID: thread.id, sessionID: owner, requestID: id, kind: kind)
-                    await showVerifiedDecision(request, rows: [row], in: thread, revision: revision, directory: folder, stillOpening: stillOpening)
+                    if let known = knownWorker(owner, in: thread), known.session.directory == folder, known.session.workspaceID == nil,
+                       !decisionEvent(for: owner, since: revision) {
+                        showEarly(row, kind: kind, owner: known.session, parents: known.parents, in: thread)
+                        continue
+                    }
+                    await showVerifiedDecision(request, rows: [row], in: thread, revision: revision, directory: folder) { counts(kind) }
                 }
             }
         }
     }
 
+    /// The way from a worker up to this chat, when this device already has it. OpenCode never changes a session's parent.
+    private func knownWorker(_ id: String, in thread: OCThread) -> (session: OCSession, parents: Set<String>)? {
+        guard let owner = knownRow(id) else { return nil }
+        var parents = Set<String>()
+        var row = owner
+        while row.archivedAt == nil, let parent = row.parentID, parents.insert(parent).inserted {
+            if parent == thread.id { return (owner, parents) }
+            guard let next = knownRow(parent) else { return nil }
+            row = next
+        }
+        return nil
+    }
+
+    @discardableResult
+    private func showEarly(_ row: OCValue, kind: OCPushRequest.Kind, owner: OCSession, parents: Set<String>, in thread: OCThread) -> Bool {
+        guard kind == .permission || OCFormData(raw: row).status == "pending",
+              let decision = OCTaskDecision(sessionID: owner.id, kind: kind == .permission ? .permission : .form, raw: row),
+              // A list from before the answer can arrive after it.
+              kind != .permission || !isSettled(owner.id, decision.requestID) else { return false }
+        let task = OCTaskRecord(session: owner, channel: thread.session, status: .needsYou, decision: decision)
+        let waiting = OCWaitingTask(task: task, decisions: [decision], parents: parents)
+        if earlyTaskDecisions[decision.id] != waiting { earlyTaskDecisions[decision.id] = waiting }
+        return true
+    }
+
+    /// False when a read failed or something changed on the way, so the request can still wait without showing.
+    @discardableResult
     func showVerifiedDecision(_ request: OCPushRequest, rows: [OCValue], in thread: OCThread,
-                              revision: UInt64, directory: String? = nil, stillOpening: @MainActor () -> Bool) async {
+                              revision: UInt64, directory: String? = nil, stillOpening: @MainActor () -> Bool) async -> Bool {
         let epoch = taskConnectionEpoch
         let locationRevision = taskLocationRevision
+        func changed(_ id: String) -> Bool {
+            directory == nil ? decisionChanged(for: id, since: revision) : decisionEvent(for: id, since: revision)
+        }
         func current() -> Bool {
             !deactivated && !Task.isCancelled && !sceneInBackground && isOpen(thread.id) &&
                 taskConnectionEpoch == epoch && taskLocationRevision == locationRevision &&
-                !decisionChanged(for: request.sessionID, since: revision) && stillOpening()
+                !changed(request.sessionID) && stillOpening()
         }
-        guard current(), request.conversationID == thread.id, thread.session.archivedAt == nil else { return }
+        guard request.conversationID == thread.id, thread.session.archivedAt == nil else { return true }
+        guard current() else { return false }
         if request.sessionID == thread.id {
             thread.applyNotificationDecisionList(rows, kind: request.kind)
-            return
+            return true
         }
         guard request.isPending(in: rows) else {
             forgetEarlyTaskDecisions { waiting in
@@ -336,10 +412,10 @@ extension OCWorkspace {
                     $0.requestID == request.requestID && $0.kind.rawValue == request.kind.rawValue
                 }
             }
-            return
+            return true
         }
-        guard let owner = try? await client.session(request.sessionID), current(),
-              directory.map({ $0 == owner.directory && owner.workspaceID == nil }) ?? true else { return }
+        guard let owner = try? await client.session(request.sessionID), current() else { return false }
+        guard directory.map({ $0 == owner.directory && owner.workspaceID == nil }) ?? true else { return true }
         // Both the notification and folder inventory name an owner, not a
         // parent chain. Verify only that worker and its ancestors.
         var parents = Set<String>()
@@ -349,22 +425,18 @@ extension OCWorkspace {
                 // The original request can settle while its ancestry is being read, even before the stream starts.
                 let started = ContinuousClock.now
                 guard let confirmed = try? await client.pendingDecisions(owner.id, kind: request.kind),
-                      current(), !parents.contains(where: { decisionChanged(for: $0, since: revision) }),
-                      nativeDecisionChecks[owner.id].map({ $0 <= started }) != false,
-                      let raw = confirmed.first(where: {
-                          $0["sessionID"].string == owner.id && $0["id"].string == request.requestID
-                              && (request.kind == .permission || OCFormData(raw: $0).status == "pending")
-                      }),
-                      let decision = OCTaskDecision(sessionID: owner.id, kind: request.kind == .permission ? .permission : .form, raw: raw)
-                else { return }
-                let task = OCTaskRecord(session: owner, channel: thread.session, status: .needsYou, decision: decision)
-                let waiting = OCWaitingTask(task: task, decisions: [decision], parents: parents)
-                if earlyTaskDecisions[decision.id] != waiting { earlyTaskDecisions[decision.id] = waiting }
-                return
+                      current(), !parents.contains(where: changed),
+                      nativeDecisionChecks[owner.id].map({ $0 <= started }) != false else { return false }
+                guard let raw = confirmed.first(where: {
+                    $0["sessionID"].string == owner.id && $0["id"].string == request.requestID
+                }) else { return true }
+                showEarly(raw, kind: request.kind, owner: owner, parents: parents, in: thread)
+                return true
             }
-            guard let next = try? await client.session(parent), current() else { return }
+            guard let next = try? await client.session(parent), current() else { return false }
             row = next
         }
+        return true
     }
 
     struct BoardRead {

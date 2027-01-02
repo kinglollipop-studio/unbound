@@ -260,6 +260,8 @@ final class OCTranscriptLayout {
     var arrivalMotionUntil: ContinuousClock.Instant?
     var followingSwipe: (reply: String?, offset: CGFloat)?
     var draggedTranscript = false
+    /// When the reader last moved the conversation themselves.
+    var dragged: Date?
     var readPastLead = false
     /// The leading reply while it is shown from its first line to its last, and since when.
     private var wholeReply: (id: String, since: ContinuousClock.Instant)?
@@ -664,6 +666,8 @@ struct OCChat: View {
         /// Set when a worker below this chat is asking.
         var task: String?
         var folder: String?
+        /// Set while only this device says that it waits.
+        var pending: OCPendingApproval.State?
 
         var anchor: OCPushRequest.Anchor {
             .init(sessionID: sessionID, requestID: id, kind: permission ? .permission : .form)
@@ -676,6 +680,8 @@ struct OCChat: View {
             rows.compactMap { row in
                 let owner = row["sessionID"].string == OCServiceQuestion.owner ? OCServiceQuestion.owner : thread.id
                 guard permission || workspace.showsMockupQuestion(row, in: owner) else { return nil }
+                // A list from before the answer can arrive after it.
+                if permission, let id = row["id"].string, workspace.isSettled(owner, id) { return nil }
                 return row["id"].string.map { OCDecision(id: $0, row: row, permission: permission, sessionID: owner) }
             }
         }
@@ -684,6 +690,11 @@ struct OCChat: View {
             guard ask.kind == .permission || workspace.showsMockupQuestion(ask.raw, in: ask.sessionID) else { return nil }
             return OCDecision(id: ask.requestID, row: ask.raw, permission: ask.kind == .permission,
                               sessionID: ask.sessionID, task: task.title, folder: task.session.directory)
+        }
+        guard !workspace.pendingApprovals.isEmpty, thread.session.archivedAt == nil else { return result }
+        result += workspace.pendingApprovals(in: thread.id, except: Set(result.map(\.anchor))).map { approval in
+            OCDecision(id: approval.request.requestID, row: approval.raw, permission: true, sessionID: approval.request.sessionID,
+                       task: workspace.askerTitle(approval, in: thread.id), pending: approval.state)
         }
         return result
     }
@@ -698,8 +709,8 @@ struct OCChat: View {
         Group {
             if ask.permission {
                 OCPermissionCard(workspace: workspace, sessionID: ask.sessionID, item: ask.row, place: thread.id,
-                                 after: thread.timelineRows.last?.id, asking: ask.task, reading: keepReading,
-                                 typing: answering, onComplete: finished)
+                                 after: thread.timelineRows.last?.id, asking: ask.task, pending: ask.pending,
+                                 reading: keepReading, typing: answering, onComplete: finished)
             } else {
                 let folder = decisionFolder(ask)
                 OCFormCard(client: thread.client, sessionID: ask.sessionID, item: ask.row, asking: ask.task,
@@ -1889,24 +1900,30 @@ struct OCChat: View {
                 }
                 #if os(iOS)
                 .modifier(OCRevealNotificationDecision(
-                    hint: notificationDecision, cards: decisions.map(\.anchor), client: thread.client,
+                    hint: notificationDecision, cards: decisions.map(\.anchor), shown: cardsInView, client: thread.client,
                     connection: connection, refresh: OCNotificationDelegate.decisionRefresh, timeout: workspace.reconnectTimeout,
                     stillHere: { connection == workspace.decisionConnection && canRevealNotificationDecision },
+                    moved: { layout.dragged },
                     decisionRevision: { workspace.decisionEventRevision },
                     decisionChanged: { workspace.decisionChanged(for: $0, since: $1) },
                     refreshCards: { request, rows, revision in
                         let hint = notificationDecision
-                        await workspace.showVerifiedDecision(request, rows: rows, in: thread, revision: revision) {
+                        return await workspace.showVerifiedDecision(request, rows: rows, in: thread, revision: revision) {
                             hint != nil && hint == notificationDecision
                         }
                     }, reveal: { anchor in
                         guard canRevealNotificationDecision, decisions.contains(where: { $0.anchor == anchor }) else { return false }
+                        leaveEarlierPlace()
                         let ready = !layout.part.hidesBelow
                         if !ready { lay(.init(end: true)) }
+                        let dragged = layout.dragged
                         go(when: ready) {
+                            guard layout.dragged == dragged else { return }
                             jump(chosen: false)
                             layout.paused = true
                             withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) { proxy.scrollTo(anchor, anchor: .top) }
+                            // Without an animation nothing tells that the page has arrived.
+                            if reduceMotion { stayWhereItLands() }
                         }
                         return true
                     }))
@@ -2008,6 +2025,22 @@ struct OCChat: View {
         suggestionTail = nil
         refreshSuggestionTailPadding()
         follow = false
+    }
+
+    /// Where the reader was before can hide the end, or take them back there afterwards.
+    private func leaveEarlierPlace() {
+        layout.placed = true
+        layout.line = nil
+        if layout.part.searches { endSearch() }
+    }
+
+    private func stayWhereItLands() {
+        Task {
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !follow, .now < layout.jumping else { return }
+            layout.jumping = .now
+            stay(at: layout.top, chosen: layout.jumpChooses)
+        }
     }
 
     /// Which rows are laid out this time. They stay the same ones until the reader needs others.
@@ -2772,6 +2805,7 @@ struct OCChat: View {
             if current == .interacting {
                 clearReturnAnchor()
                 layout.draggedTranscript = true
+                layout.dragged = Date()
             }
             #if os(macOS)
             if current != .idle, macLasso?.chat == thread.id { macLasso?.stop() }
