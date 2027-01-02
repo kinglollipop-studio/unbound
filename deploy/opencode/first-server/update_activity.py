@@ -46,24 +46,24 @@ def sessions(get):
 
 def snapshot(get):
     rows = list(sessions(get))
-    directories = {row.get("location", {}).get("directory") for row in rows}
-    projects = get("/api/project?archived=true")
-    if not isinstance(projects, list):
-        raise ActivityError("unexpected OpenCode projects")
-    for project in projects:
-        if (not isinstance(project, dict) or not isinstance(project.get("canonical"), str)
-                or not isinstance(project.get("sandboxes"), list)
-                or not all(isinstance(directory, str) for directory in project["sandboxes"])):
-            raise ActivityError("unexpected OpenCode project")
-        directories.add(project["canonical"])
-        directories.update(project["sandboxes"])
-    terminal_paths = ["/api/pty"] + [
-        "/api/pty?" + urlencode({"location[directory]": directory})
-        for directory in sorted(d for d in directories if d)
-    ]
+    loaded = get("/api/debug/location")
+    if not isinstance(loaded, list):
+        raise ActivityError("unexpected OpenCode loaded locations")
+    directories = set()
+    for location in loaded:
+        if not isinstance(location, dict) or not isinstance(location.get("directory"), str):
+            raise ActivityError("unexpected OpenCode loaded location")
+        directories.add(location["directory"])
+    # Asking the PTY or shell API about an old, archived, or deleted folder
+    # can initialize that location and touch project state. Only read the
+    # locations the native service already knows are loaded.
+    query = ["?" + urlencode({"location[directory]": directory}) for directory in sorted(directories)]
+    terminal_paths = ["/api/pty" + where for where in query]
+    command_paths = ["/api/shell" + where for where in query]
     session_paths = [f"/api/experimental/session/{row['id']}/terminal" for row in rows]
     inbox_paths = [f"/api/session/{row['id']}/inbox" for row in rows]
     running = set()
+    commands = set()
     count = 0
     with ThreadPoolExecutor(max_workers=8) as pool:
         for terms in pool.map(lambda path: read_data(get, path, list), terminal_paths + session_paths):
@@ -73,17 +73,19 @@ def snapshot(get):
                     raise ActivityError("unexpected OpenCode terminal")
                 if terminal["status"] == "running":
                     running.add(terminal["id"])
+        for shells in pool.map(lambda path: read_data(get, path, list), command_paths):
+            for shell in shells:
+                if (not isinstance(shell, dict) or shell.get("status") != "running"
+                        or not isinstance(shell.get("id"), str)):
+                    raise ActivityError("unexpected OpenCode shell command")
+                commands.add(shell["id"])
         for queued in pool.map(lambda path: read_data(get, path, list), inbox_paths):
             count += len(queued)
     # Take the quick process-wide checks last, closest to the actual stop.
     jobs = read_data(get, "/api/experimental/job?status=running", list)
     active = read_data(get, "/api/session/active", dict)
-    return {"sessions": len(active), "jobs": len(jobs), "queued": count, "terminals": len(running)}
-
-
-def interrupted(get, since_ms):
-    return [row["id"] for row in sessions(get) if row.get("outcome") == "interrupted"
-            and row.get("time", {}).get("idle", 0) >= since_ms]
+    return {"sessions": len(active), "jobs": len(jobs), "queued": count, "terminals": len(running),
+            "commands": len(commands)}
 
 
 def live_calls(directory, now):
@@ -126,8 +128,6 @@ def main():
         if sys.argv[1:] == ["snapshot"]:
             result = snapshot(get)
             result["calls"] = live_calls(Path("/run/unbound-server-update-calls"), time.time())
-        elif len(sys.argv) == 3 and sys.argv[1] == "interrupted":
-            result = interrupted(get, int(sys.argv[2]))
         else:
             return 1
     except (ActivityError, OSError, ValueError, AttributeError, TypeError, http.client.HTTPException):
