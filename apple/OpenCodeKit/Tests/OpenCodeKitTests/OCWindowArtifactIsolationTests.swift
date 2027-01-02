@@ -210,6 +210,20 @@ struct OCWindowArtifactIsolationTests {
         #expect(fixture.app.windowPresentation(in: room)?.readerChat === taskChat)
     }
 
+    @Test func nextChannelMovesTheWindowThatReturnedFromAReader() throws {
+        let fixture = try TwoWindowFixture()
+        defer { fixture.finish() }
+        let room = try #require(fixture.roomA)
+        let first = try #require(fixture.workspace.thread)
+        fixture.app.open(fixture.item, room: room, from: first)
+        fixture.app.closeArtifact(in: room)
+        #expect(fixture.app.windowPresentation(in: room)?.readerChat === first)
+
+        fixture.app.changeChannel(by: 1, in: fixture.sceneA)
+        #expect(fixture.workspace.activeID == fixture.secondSession.id)
+        #expect(fixture.app.windowPresentation(in: room)?.readerChat == nil)
+    }
+
     @Test func actionsWithoutAMeasuredSceneLeaveBothWindowsAlone() throws {
         let fixture = try TwoWindowFixture()
         defer { fixture.finish() }

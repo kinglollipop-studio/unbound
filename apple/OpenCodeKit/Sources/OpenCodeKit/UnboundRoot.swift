@@ -61,7 +61,14 @@ public final class OpenCodeApplication {
     private var queuedPanel: (destination: OCPanel, thread: OCThread?, room: OCWindowRoom?)?
 
     func visibleTab(in room: OCWindowRoom?) -> DuetTab {
-        workspace?.readerChat(in: room?.sceneID) == nil ? tab : .chat
+        guard workspace?.readerChat(in: room?.sceneID) != nil else { return tab }
+        return windowPresentation(in: room)?.readerTab ?? .chat
+    }
+
+    private func taskVisit(in room: OCWindowRoom?) -> OCWorkspace.TaskVisit? {
+        guard let workspace else { return nil }
+        if workspace.readerChat(in: room?.sceneID) != nil { return workspace.readerTaskVisit(in: room?.sceneID) }
+        return workspace.taskVisit
     }
 
     func paneThread(in room: OCWindowRoom?) -> OCThread? {
@@ -113,10 +120,12 @@ public final class OpenCodeApplication {
         return windowPresentations.isEmpty ? unattachedPresentation : nil
     }
 
-    func keepReaderChat(_ chat: OCThread?, in room: OCWindowRoom?) {
+    func keepReaderChat(_ chat: OCThread?, visit: OCWorkspace.TaskVisit? = nil,
+                        on tab: DuetTab = .chat, in room: OCWindowRoom?) {
         guard let scene = room?.sceneID, let presentation = windowPresentation(in: room) else { return }
         presentation.readerChat = chat
-        workspace?.keepReaderChat(chat, in: scene)
+        presentation.readerTab = tab
+        workspace?.keepReaderChat(chat, visit: visit, in: scene)
     }
 
     private var presentations: [OCWindowPresentation] {
@@ -349,7 +358,7 @@ public final class OpenCodeApplication {
         guard let room else { return true }
         return !(room.hasPaneRoom && shownPane(in: room) != nil)
             && !(room.hasSideRoom && windowPresentation(in: room)?.artifact != nil)
-            && !(room.hasSideRoom && room.split && workspace?.taskVisit?.isOwnChat == false)
+            && !(room.hasSideRoom && room.split && taskVisit(in: room)?.isOwnChat == false)
     }
 
     func openTasks(fromActivityWidget: Bool = false, room: OCWindowRoom? = nil) {
@@ -537,7 +546,12 @@ public final class OpenCodeApplication {
             dismissPanel()
             left = true
         }
-        if workspace.taskVisit != nil {
+        if let visit = workspace.readerTaskVisit(in: room?.sceneID) {
+            workspace.saveDrafts()
+            if workspace.taskVisit?.item.id == visit.item.id { workspace.closeTask() }
+            keepReaderChat(visit.origin, in: room)
+            left = true
+        } else if workspace.readerChat(in: room?.sceneID) == nil, workspace.taskVisit != nil {
             workspace.saveDrafts()
             workspace.closeTask()
             left = true
@@ -606,8 +620,15 @@ public final class OpenCodeApplication {
            incoming.delivery == shown.delivery, existing.originID == origin { return }
         cancelArtifactReturn()
         if let room { hidePane(in: room) }
-        if visibleTab(in: room) == .chat, workspace?.taskVisit == nil {
-            keepReaderChat(thread ?? workspace?.readerChat(in: room?.sceneID) ?? workspace?.thread, in: room)
+        let visible = visibleTab(in: room)
+        let displayed = workspace?.readerChat(in: room?.sceneID) ?? workspace?.thread
+        let visit = taskVisit(in: room)
+        let requested = thread ?? displayed
+        if let visit, displayed?.id == visit.item.id, requested === displayed || requested === visit.origin,
+           visible == .chat || visible == .tasks {
+            keepReaderChat(displayed, visit: visit, on: visible, in: room)
+        } else if visible == .chat {
+            keepReaderChat(requested, in: room)
         }
         let expanded: Bool
         if case .pictures(let items, _) = item { expanded = items.count > 1 } else { expanded = false }
@@ -772,7 +793,9 @@ public final class OpenCodeApplication {
             let reader = OCArtifactWindowPresentation(item: .artifact(restoredItem), originID: workspace.activeID,
                                                        expanded: saved.expanded, saved: saved.reading,
                                                        publication: publication)
-            if tab == .chat, workspace.taskVisit == nil { keepReaderChat(workspace.thread, in: room) }
+            if tab == .chat || workspace.taskVisit != nil {
+                keepReaderChat(workspace.thread, visit: workspace.taskVisit, on: tab, in: room)
+            }
             installArtifact(reader, in: presentation)
             checkpointedReader = reader
         } catch let error as OCError where [403, 404, 410].contains(error.status ?? 0) {
@@ -1031,6 +1054,7 @@ public final class OpenCodeApplication {
     public func show(_ place: Place, in scene: UUID? = nil) {
         guard canNavigate else { return }
         let room = scene.flatMap { windowRoom(in: $0) }
+        guard scene == nil || room != nil else { return }
         workspace?.saveDrafts()
         switch place {
         case .chat: choose(.chat, room: room)
@@ -1045,16 +1069,23 @@ public final class OpenCodeApplication {
     }
 
     /// Moves through the channels in the order the sidebar lists them.
-    public func changeChannel(by offset: Int) {
+    public func changeChannel(by offset: Int, in scene: UUID? = nil) {
         guard canNavigate, let workspace else { return }
+        let room = scene.flatMap { windowRoom(in: $0) }
+        guard scene == nil || room != nil, windowPresentation(in: room) != nil else { return }
         let sections = OCSidebarSections(workspace.sessions)
         let rows = [sections.primary].compactMap { $0 } + sections.channels
         guard !rows.isEmpty else { return }
-        let id = workspace.selectedChannelID ?? workspace.activeID
+        let id = workspace.readerTaskVisit(in: scene)?.item.channel.id
+            ?? workspace.readerChat(in: scene)?.id ?? workspace.selectedChannelID ?? workspace.activeID
         let current = rows.firstIndex { $0.id == id }
-        let next = current.map { ($0 + offset + rows.count) % rows.count } ?? 0
+        let step = offset % rows.count
+        let next = current.map { ($0 + step + rows.count) % rows.count } ?? 0
         guard rows[next].id != id else { return }
-        workspace.select(rows[next])
+        if let room {
+            chooseSession(rows[next], in: workspace, openingSettings: false,
+                          keepsTasksOpen: visibleTab(in: room) == .tasks, split: room.split, room: room)
+        } else { workspace.select(rows[next]) }
     }
     func checkpointDraftsForInactivity() {
         workspace?.saveDrafts()
@@ -1636,6 +1667,22 @@ private struct OCDrawerShift: ViewModifier {
 }
 
 #if os(iOS)
+extension EnvironmentValues {
+    @Entry var ocWorkbenchKeyboardTarget: UIView?
+}
+
+/// Reports the window of this mounted workbench, not whichever scene currently has the keys.
+private struct OCWorkbenchKeyboardTarget: UIViewRepresentable {
+    let view: UIView
+
+    func makeUIView(context: Context) -> UIView {
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {}
+}
+
 @Observable @MainActor private final class OCArtifactPull {
     var distance: CGFloat = 0
     var reader: UUID?
@@ -1813,6 +1860,7 @@ struct OCWorkbench: View {
     #if os(iOS)
     @Environment(\.verticalSizeClass) private var verticalSize
     @State private var artifactFrames = OCRowFrames()
+    @State private var keyboardTarget = UIView()
     @State private var artifactPull = OCArtifactPull()
     @State private var swipingArtifact = false
     private var compactHeight: Bool { verticalSize == .compact }
@@ -1826,7 +1874,9 @@ struct OCWorkbench: View {
     private var visibleTab: DuetTab { app.visibleTab(in: windowRoom) }
     private var readerChat: OCThread? { workspace.readerChat(in: sceneID) }
     private var thread: OCThread? { readerChat ?? workspace.thread }
-    private var visit: OCWorkspace.TaskVisit? { readerChat == nil ? workspace.taskVisit : nil }
+    private var visit: OCWorkspace.TaskVisit? {
+        readerChat == nil ? workspace.taskVisit : workspace.readerTaskVisit(in: sceneID)
+    }
     private var boardThread: OCThread? { visit?.origin ?? thread }
 
     private var tablet: Bool {
@@ -2110,6 +2160,10 @@ struct OCWorkbench: View {
             #endif
             .environment(\.ocWindowRoom, room)
             .background(palette.background.ignoresSafeArea())
+            #if os(iOS)
+            .background { OCWorkbenchKeyboardTarget(view: keyboardTarget).accessibilityHidden(true).allowsHitTesting(false) }
+            .environment(\.ocWorkbenchKeyboardTarget, keyboardTarget)
+            #endif
             #if os(macOS)
             .simultaneousGesture(edgePan(drawerWidth), including: fitsSidebar ? .subviews : .all)
             #else
@@ -2206,8 +2260,8 @@ struct OCWorkbench: View {
                 editorFocused = false
                 typesBeside = false
                 #if os(iOS)
-                // A question's answer field has its own focus, and its keyboard would cover the sidebar.
-                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                // The question's own editor may have focus in this window, but never dismiss another window's keyboard.
+                keyboardTarget.window?.endEditing(true)
                 #endif
             }
             .onChange(of: showProgress && insideTask || taskBeside) { _, beside in if !beside { typesBeside = false } }

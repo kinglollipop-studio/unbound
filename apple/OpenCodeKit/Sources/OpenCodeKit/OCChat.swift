@@ -575,6 +575,9 @@ struct OCInlineRequestIDs: PreferenceKey {
 
 struct OCChat: View {
     @Environment(\.ocWindowRoom) private var room
+    #if os(iOS)
+    @Environment(\.ocWorkbenchKeyboardTarget) private var keyboardTarget
+    #endif
     let app: OpenCodeApplication
     let workspace: OCWorkspace
     @Bindable var thread: OCThread
@@ -2772,7 +2775,7 @@ struct OCChat: View {
         .gesture(TapGesture().onEnded {
             if focused { focused = false }
             else if typesInCard || neighborTypes {
-                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                keyboardTarget?.window?.endEditing(true)
             }
         })
         #endif
