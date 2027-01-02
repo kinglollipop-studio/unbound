@@ -188,7 +188,11 @@ final class OCServerSelection {
     private var reported = ""
     var name: String { local ? reported : api.flatMap { known[$0.baseURL.absoluteString]?.given } ?? reported }
     private(set) var local = false
-    private(set) var loading = false
+    /// A fast failure can end a connection before a window observes loading.
+    private(set) var connectionEnds: UInt64 = 0
+    private(set) var loading = false {
+        didSet { if oldValue && !loading { connectionEnds &+= 1 } }
+    }
     /// The server being opened. Leaving the list gives it up.
     @ObservationIgnored private var attempt = UUID()
     @ObservationIgnored private var pairingOwner: UUID?

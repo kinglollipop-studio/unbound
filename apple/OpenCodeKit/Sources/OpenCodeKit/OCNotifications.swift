@@ -876,6 +876,7 @@ private struct OCNotificationLifecycle: ViewModifier {
     let conversationID: String?
     let canOpen: Bool
     let connecting: Bool
+    let connectionEnds: UInt64
     let makeRoom: @MainActor () -> Void
     let openServer: @MainActor (String, UUID) -> Bool
     let openSession: @MainActor (String, OCVisitorAlert?, OCPushRequest?) async -> OCNotificationOpenResult
@@ -889,6 +890,7 @@ private struct OCNotificationLifecycle: ViewModifier {
         let isOnline: Bool
         let canOpen: Bool
         let connecting: Bool
+        let connectionEnds: UInt64
         let tapID: UUID?
         let retry: Int
     }
@@ -921,7 +923,7 @@ private struct OCNotificationLifecycle: ViewModifier {
                 await state.renew(api)
             }
             .task(id: TapTask(scope: api.scopeID, phase: phase, isOnline: isOnline, canOpen: canOpen,
-                              connecting: connecting, tapID: state.tap?.id, retry: state.tapRetry)) {
+                              connecting: connecting, connectionEnds: connectionEnds, tapID: state.tap?.id, retry: state.tapRetry)) {
                 guard phase == .active, state.tap != nil else { return }
                 guard canOpen else {
                     if state.shouldMakeRoom() {
@@ -939,12 +941,14 @@ private struct OCNotificationLifecycle: ViewModifier {
 
 extension View {
     func ocNotificationLifecycle(
-        api: OCAPI, isOnline: Bool, conversationID: String?, canOpen: Bool, connecting: Bool, makeRoom: @escaping @MainActor () -> Void,
+        api: OCAPI, isOnline: Bool, conversationID: String?, canOpen: Bool, connecting: Bool, connectionEnds: UInt64,
+        makeRoom: @escaping @MainActor () -> Void,
         openServer: @escaping @MainActor (String, UUID) -> Bool,
         openSession: @escaping @MainActor (String, OCVisitorAlert?, OCPushRequest?) async -> OCNotificationOpenResult
     ) -> some View {
         modifier(OCNotificationLifecycle(api: api, isOnline: isOnline, conversationID: conversationID,
-                                         canOpen: canOpen, connecting: connecting, makeRoom: makeRoom,
+                                         canOpen: canOpen, connecting: connecting, connectionEnds: connectionEnds,
+                                         makeRoom: makeRoom,
                                          openServer: openServer, openSession: openSession))
     }
 
