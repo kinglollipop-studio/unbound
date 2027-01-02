@@ -843,8 +843,8 @@ private final class UsageLimitsWire: URLProtocol {
     ]]))
     let snapshot = OCSettingsFacts.Usage(server: server, directory: "/orchard", limits: limits)
     #expect(OCSettingsFacts.Usage.rings(snapshot, online: true, expected: .waiting(4)) == nil)
-    #expect(OCSettingsFacts.Usage.label(snapshot, online: true) == "OpenScale Unlimited and OpenScale 2")
-    #expect(OCSettingsFacts.Usage.label(limits) == "OpenScale Unlimited and OpenScale 2")
+    #expect(OCSettingsFacts.Usage.label(snapshot, online: true) == "OpenScale")
+    #expect(OCSettingsFacts.Usage.label(limits) == "OpenScale")
     let none = try #require(OCUsageLimits(["providers": [], "balances": []]))
     #expect(OCSettingsFacts.Usage.label(none) == "No subscriptions")
 }
