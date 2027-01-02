@@ -2330,8 +2330,10 @@ struct OCChat: View {
                             .allowsHitTesting(isVisible).accessibilityHidden(!isVisible)
                         }
                         if shown.contains(anchor.id) {
-                            receiptRows(receipts[anchor.id])
+                            let split = OCPermissionReceipt.around(sentDecisions[anchor.id] ?? [], receipts[anchor.id] ?? [], rows: rows)
+                            receiptRows(split.before)
                             decisionLines(sentDecisions[anchor.id])
+                            receiptRows(split.after)
                             ForEach(driveFiles[anchor.id] ?? []) { file in
                                 OCDriveFileCard(file: file, drive: .init(api: workspace.api, directory: thread.directory),
                                                 isVisible: isVisible, onOpen: showDrive)

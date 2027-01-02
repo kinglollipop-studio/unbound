@@ -62,6 +62,18 @@ struct OCPermissionReceipt: Equatable, Identifiable {
         }
         return result
     }
+
+    /// Receipts and answered questions can follow the same message. An approval that
+    /// was asked for once the question was there belongs below its answer.
+    static func around(_ decisions: [OCPlacedDecisions], _ receipts: [Self], rows: [OCMessage]) -> (before: [Self], after: [Self]) {
+        guard !receipts.isEmpty, !decisions.isEmpty else { return (receipts, []) }
+        let ids = Set(decisions.map(\.id))
+        guard let question = rows.lastIndex(where: { row in
+            row.type == "assistant" && row.parts.contains { $0.raw["id"].string.map(ids.contains) == true }
+        }) else { return (receipts, []) }
+        let later = Set(rows[question...].map(\.id))
+        return (receipts.filter { !later.contains($0.after ?? "") }, receipts.filter { later.contains($0.after ?? "") })
+    }
 }
 
 /// One answer from a permission card.
