@@ -4,7 +4,13 @@ import { setTimeout as delay } from "node:timers/promises"
 import { fileStamps, isAutomationPrompt, settingsNative } from "./settings-native.mjs"
 
 const PREFIX = "unbound.fallback.model-settings:"
+/** Where a worker is noted whose model was named for its job. */
+export const namedKey = (sessionID) => PREFIX + "named:" + sessionID
 const shared = globalThis[Symbol.for(PREFIX)] ??= { locks: new Map(), queued: new Map(), explicit: new Map(), config: new Map(), ready: new Map(), waiters: new Map() }
+// Keep Part A's inbox-ID sets compatible across in-process updates. Only
+// events observed by this version carry a timestamp for a quiet receipt.
+const queuedTimes = shared.queuedTimes ??= new Map()
+const wasQueued = (id, at) => [...(queuedTimes.get(id)?.values() ?? [])].some((time) => time <= at)
 const equal = (a, b) => a?.id === b?.id && a?.providerID === b?.providerID &&
   (a?.variant ?? "default") === (b?.variant ?? "default")
 
@@ -112,6 +118,12 @@ function serialize(key, run) {
 const sameStamps = (a, b) => Object.keys(b).every((key) => a[key] === b[key])
 const modelTime = (entry) => entry?.type === "model-switched" ? entry.time?.created : undefined
 
+export function isNoticeProject(session) {
+  const sidebar = session?.metadata?.["unbound.sidebar"]
+  return typeof session?.id === "string" && session.parentID == null && session.fork == null &&
+    session.time?.archived == null && (typeof sidebar?.primary === "boolean" || sidebar?.project === true)
+}
+
 function catalogReady(scope, at) {
   const config = shared.config.get(scope)
   if (!config || at < config) return
@@ -139,9 +151,12 @@ async function waitForCatalog(scope, changedAt, signal) {
   }
 }
 
-export async function setupSettingsRouting(ctx, { getSession, rootOf, switchModel, isAutomatic = async () => false, native = settingsNative(ctx) }) {
+export async function setupSettingsRouting(ctx, {
+  getSession, rootOf, noticeRootOf = rootOf, readForRestore = getSession, switchModel, restoreModel = switchModel,
+  isAutomatic = async () => false, onNotice, onProjectDeleted, native = settingsNative(ctx),
+}) {
   // Embedded/older engines may offer neither a native local API nor the step hook.
-  if (!ctx.location?.directory || typeof ctx.event?.subscribe !== "function") return () => {}
+  if (!ctx.location?.directory || typeof ctx.event?.subscribe !== "function") return null
   const ownKey = locationKey(ctx.location)
   const scopes = new Map()
   let swept
@@ -195,6 +210,100 @@ export async function setupSettingsRouting(ctx, { getSession, rootOf, switchMode
   }
 
   const belongs = (root) => root?.location && root.location.workspaceID === ctx.location.workspaceID
+
+  async function recordSwitch({ session, root, agent, route, previous, target, active, queued, includeIdleMain = false }) {
+    if (!onNotice || !(active || queued || includeIdleMain) || !isNoticeProject(root) || session.fork != null ||
+      (session.id !== root.id && (await noticeRootOf(session))?.id !== root.id)) return
+    const selected = await native.selection(session.id)
+    if (typeof selected?.id !== "string" || selected.id === previous?.id ||
+      !(modelTime(selected) >= route.since) || !equal(selected.model, target)) return
+    let from = ref(selected.previous) ?? ref(session.model)
+    if (!from && active && session.time?.busy) {
+      // Stock's switch row has no previous field if the model was inherited.
+      // The assistant row from this execution can prove which model it used.
+      const assistant = await native.lastAssistant?.(session.id)
+      if (assistant?.time?.created >= session.time.busy && assistant.time.created <= modelTime(selected))
+        from = ref(assistant.model)
+    }
+    if (!from || equal(from, target) || (session.model && !equal(from, session.model))) return
+    await onNotice(root, {
+      sessionID: session.id, title: session.title,
+      kind: session.id === root.id ? "main" : active ? "running" : "queued",
+      from, to: target, selectionID: selected.id, routeSince: route.since, agent, scope: locationKey(root.location),
+      active: active || queued,
+    })
+  }
+
+  // The app already applies the saved Coordinator selection to its main chat.
+  // Let that write share the same session lock and receipt path as the sweep;
+  // a native model picker must never be inferred to be a settings save.
+  async function applyToMain(projectSessionID, desired, expectedModel, expectedAgent) {
+    return serialize(sessionKey(projectSessionID), async () => {
+      const root = await getSession(projectSessionID)
+      if (!isNoticeProject(root) || !belongs(root)) return { ok: false, error: "invalid_project" }
+      const loaded = await current(root.location, { force: true, beforeWork: true })
+      if (!loaded) throw new Error("routing_unavailable")
+      const agent = root.agent ?? await defaultAgentAt(ctx, root.location)
+      const route = pickRoute(loaded.state, agent)
+      if (!equal(route?.model, desired)) return { ok: false, error: "unmanaged_model" }
+      if (equal(root.model, desired)) return { ok: true }
+      if (!equal(root.model, expectedModel) || (root.agent ?? null) !== expectedAgent) return { ok: false, error: "selection_changed" }
+      const selection = await native.selection(root.id)
+      if (route.since && modelTime(selection) > route.since && equal(selection.model, root.model) &&
+        !await isAutomatic(root, selection)) return { ok: false, error: "selection_changed" }
+      const currentRoot = await getSession(root.id)
+      if (!isNoticeProject(currentRoot) || !belongs(currentRoot) ||
+        locationKey(currentRoot.location) !== locationKey(root.location) ||
+        !equal(currentRoot.model, root.model) || currentRoot.agent !== root.agent ||
+        (await native.selection(root.id))?.id !== selection?.id)
+        return { ok: false, error: "selection_changed" }
+      if (stop.signal.aborted) throw new Error("routing_unavailable")
+      const underway = (currentRoot.time?.busy ?? 0) > (currentRoot.time?.idle ?? 0)
+      const target = await switchModel(currentRoot, desired, { running: underway })
+      if (!target) throw new Error("routing_unavailable")
+      const scope = locationKey(root.location)
+      await ctx.storage.set(sessionKey(root.id), { since: route.since, agent, scope })
+      if (route.since && (root.time?.created ?? Infinity) < route.since) {
+        const queued = wasQueued(root.id, route.since)
+        await Promise.race([recordSwitch({ session: currentRoot, root, agent, route, previous: selection, target, queued,
+          active: underway && currentRoot.time.busy <= route.since, includeIdleMain: true }),
+          delay(2000, undefined, { signal: stop.signal, ref: false })]).catch(warn)
+      }
+      return { ok: true }
+    })
+  }
+
+  async function restore(projectSessionID, entry, startedAt) {
+    return serialize(sessionKey(entry.sessionID), async () => {
+      const session = await readForRestore(entry.sessionID)
+      if (!session || session.time?.archived != null || session.fork != null) return "stale"
+      const root = await noticeRootOf(session, readForRestore)
+      if (root?.id !== projectSessionID || !isNoticeProject(root) || !belongs(root) ||
+        locationKey(root.location) !== entry.scope) return "stale"
+      const loaded = await current(root.location, { force: true, beforeWork: true })
+      if (!loaded || stop.signal.aborted) throw new Error("routing_unavailable")
+      const agent = session.agent ?? await defaultAgentAt(ctx, root.location)
+      const route = pickRoute(loaded.state, agent)
+      if (agent !== entry.agent || route?.since !== entry.routeSince) return "stale"
+      const selected = await native.selection(session.id)
+      // After a lost response, the latest native row can prove the same
+      // transition already happened. Never write again to make a retry succeed.
+      if (equal(session.model, entry.from) && modelTime(selected) >= startedAt &&
+        equal(selected.previous, entry.to) && equal(selected.model, entry.from)) return "kept"
+      if (!equal(session.model, entry.to) || selected?.id !== entry.selectionID) return "stale"
+      const latest = await readForRestore(session.id)
+      if (!latest?.location || !session.location || locationKey(latest.location) !== locationKey(session.location) ||
+        latest.parentID !== session.parentID || latest.fork != null || latest.time?.archived != null ||
+        latest.agent !== session.agent || !equal(latest.model, entry.to) ||
+        (await native.selection(session.id))?.id !== entry.selectionID) return "stale"
+      if (stop.signal.aborted || await restoreModel(latest, entry.from, { running: false }) === false)
+        throw new Error("routing_unavailable")
+      const restored = await native.selection(session.id)
+      if (!(modelTime(restored) >= startedAt) || !equal(restored.previous, entry.to) || !equal(restored.model, entry.from))
+        throw new Error("restore_unconfirmed")
+      return "kept"
+    })
+  }
   async function reconcile(id, { running = false, queued = false, record = null, scope = null, boundaryAt, promptText } = {}) {
     await serialize(sessionKey(id), async () => {
       const session = await getSession(id)
@@ -203,6 +312,7 @@ export async function setupSettingsRouting(ctx, { getSession, rootOf, switchMode
       if (!belongs(root) || scope && locationKey(root.location) !== scope) return
       if (queued && !await native.queued(id)) {
         shared.queued.delete(id)
+        queuedTimes.delete(id)
         return
       }
       const loaded = record ?? await current(root.location, { beforeWork: true })
@@ -217,13 +327,15 @@ export async function setupSettingsRouting(ctx, { getSession, rootOf, switchMode
         typeof boundaryAt === "number" && boundaryAt < route.since) return
       const seen = await ctx.storage.get(sessionKey(id))
       if (seen?.since === route.since && seen?.agent === agent && seen?.scope === locationKey(root.location)) return
-      const mark = () => ctx.storage.set(sessionKey(id), { since: route.since, agent, scope: locationKey(root.location) })
+      const mark = (own) => ctx.storage.set(sessionKey(id), { since: route.since, agent, scope: locationKey(root.location), ...(own ? { own } : {}) })
 
       const explicit = shared.explicit.get(id)
       if (explicit && explicit.parentID === session.parentID && typeof promptText === "string" && explicit.prompt === promptText) {
         await mark()
         return
       }
+      // A model that was named for this one job stays with it, whatever its kind is set to.
+      if (session.parentID && await ctx.storage.get(namedKey(id))) return
       const selection = await native.selection(id)
       const picked = modelTime(selection) > route.since && equal(selection.model, session.model) &&
         !await isAutomatic(session, selection)
@@ -231,10 +343,37 @@ export async function setupSettingsRouting(ctx, { getSession, rootOf, switchMode
         const latest = await getSession(id)
         if (stop.signal.aborted || !latest || !equal(latest.model, session.model) || latest.agent !== session.agent) return
         const underway = (latest.time?.busy ?? 0) > (latest.time?.idle ?? 0)
-        if (await switchModel(latest, route.model, { running: running || underway }) === false) return
+        const began = Date.now()
+        const target = await switchModel(latest, route.model, { running: running || underway })
+        if (target === false) return
+        await mark(target && { model: target, from: began, until: Date.now() }) // this switch wasn't anybody's pick
+        if (target) {
+          const activeAtChange = (running || underway) && (latest.time?.busy ?? 0) <= route.since
+          const queuedAtChange = wasQueued(id, route.since)
+          // The switch is done. A catalog that answers late may cost the notice, never the worker's step.
+          await Promise.race([recordSwitch({ session: latest, root, agent, route, previous: selection, target,
+            active: activeAtChange, queued: queuedAtChange }), delay(2000, undefined, { signal: stop.signal, ref: false })])
+        }
+        return
       }
       await mark()
     })
+  }
+
+  // The settings round a worker's kind is in, and whether its model was chosen for it in that round, by the picker or
+  // by keeping the old one.
+  async function choiceOf(id) {
+    const session = await getSession(id)
+    const root = session && await rootOf(session)
+    if (!belongs(root)) return null
+    const route = pickRoute((await current(root.location, { beforeWork: true }))?.state, session.agent)
+    if (!route) return null
+    const selection = await native.selection(id)
+    const at = modelTime(selection)
+    const own = (await ctx.storage.get(sessionKey(id)))?.own
+    const ours = own && equal(own.model, selection?.model) && at >= own.from && at <= own.until
+    return { since: route.since, model: session.model, chosen: !ours && at > route.since &&
+      equal(selection.model, session.model) && !await isAutomatic(session, selection) }
   }
 
   async function refresh() {
@@ -285,11 +424,17 @@ export async function setupSettingsRouting(ctx, { getSession, rootOf, switchMode
       for (const [child, launch] of shared.explicit) if (launch.parentID === id) shared.explicit.delete(child)
     } else if (type === "session.deleted") {
       shared.queued.delete(id)
+      queuedTimes.delete(id)
       shared.explicit.delete(id)
       await ctx.storage.remove(sessionKey(id))
+      await ctx.storage.remove(namedKey(id))
+      await onProjectDeleted?.(id)
     } else if (type === "session.inbox.enqueued" && (data.item?.type === "user" || isAutomationPrompt(data.item))) {
       if (!shared.queued.has(id)) shared.queued.set(id, new Set())
       shared.queued.get(id).add(data.inboxID)
+      if (!queuedTimes.has(id)) queuedTimes.set(id, new Map())
+      const times = queuedTimes.get(id)
+      if (!times.has(data.inboxID)) times.set(data.inboxID, created ?? Date.now())
       // Stock scheduled automations use synthetic admission and do not call
       // the prompt hook. Observe their earliest inbox event, then let the
       // ordinary step boundary catch a native dispatch that already began.
@@ -298,6 +443,9 @@ export async function setupSettingsRouting(ctx, { getSession, rootOf, switchMode
       const messages = shared.queued.get(id)
       messages?.delete(data.inboxID)
       if (!messages?.size) shared.queued.delete(id)
+      const times = queuedTimes.get(id)
+      times?.delete(data.inboxID)
+      if (!times?.size) queuedTimes.delete(id)
     } else if (type === "session.step.ended" && location && locationKey(location) === ownKey) {
       void guarded(reconcile)(id, { running: true, boundaryAt: created })
     }
@@ -312,5 +460,5 @@ export async function setupSettingsRouting(ctx, { getSession, rootOf, switchMode
   // Do not make plugin activation wait on its own Location's API.
   const baseline = setTimeout(guarded(refresh), 0)
   baseline.unref?.()
-  return () => { clearTimeout(baseline); stop.abort() }
+  return { applyToMain, restore, choiceOf, stop: () => { clearTimeout(baseline); stop.abort() } }
 }

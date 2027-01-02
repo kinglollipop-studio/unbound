@@ -7,7 +7,8 @@ import { isAbsolute, join, resolve } from "node:path"
 import { blocksRequest, isNotOnPlan, isPlanLimit, MODES, NOWHERE, serialize, sessionRoot, setupPause } from "./pause.mjs"
 import { DEFAULT_SLOTS, isPlacedWorker, OPENSCALE_HOME, OPENSCALE_BACKUP, preserveWorkerPlacement, setupWorkerPlacement, switchFallbackWorker } from "./worker-placement.mjs"
 
-import { setupSettingsRouting } from "./settings-routing.mjs"
+import { isNoticeProject, namedKey, setupSettingsRouting } from "./settings-routing.mjs"
+import { createModelSettingsNotices } from "./model-settings-notices.mjs"
 
 const ID = "unbound.fallback"
 const SETTINGS = `${ID}.settings`
@@ -106,6 +107,10 @@ export const isOpenScalePlan = (providerID, key) =>
 /** Reads a provider's key without returning it to logs. */
 async function providerKey(ctx, providerID) {
   const provider = (await ctx.provider.get({ providerID }).catch(() => null))?.data
+  return providerCredential(ctx, providerID, provider)
+}
+
+async function providerCredential(ctx, providerID, provider) {
   const settings = isObject(provider?.settings) ? provider.settings : {}
   if (typeof settings.apiKey === "string" && settings.apiKey.trim()) return settings.apiKey.trim()
   const integrationID = provider?.integrationID ?? providerID
@@ -116,6 +121,42 @@ async function providerKey(ctx, providerID) {
     if (typeof credential?.key === "string" && credential.key.trim() && (!credential.type || credential.type === "key")) return credential.key.trim()
   } catch {}
   return null
+}
+
+// Require the effective endpoint, not a name that a custom provider can borrow.
+// A model or variant can override its provider's endpoint and credential.
+function billingSettings(provider, model, ref) {
+  const variant = model?.variants?.find(({ id }) => id === ref.variant)
+  const baseURL = variant?.settings?.baseURL ?? model?.settings?.baseURL ?? provider?.settings?.baseURL
+  let hostname
+  if (typeof baseURL === "string") {
+    try {
+      const url = new URL(baseURL)
+      if (url.protocol === "https:" && !url.username && !url.password && !url.port) hostname = url.hostname
+    } catch {}
+  }
+  return { hostname, apiKey: variant?.settings?.apiKey ?? model?.settings?.apiKey }
+}
+
+function paysPerUse({ hostname, apiKey }, ref, credential) {
+  if (hostname === "api.openuncensored.com") return true
+  const key = apiKey ?? credential
+  return hostname === "api.openscale.so" && !isOpenScalePlan(ref.providerID, key) &&
+    typeof key === "string" && key.startsWith("sk-openscale-payg-")
+}
+
+export function meteredModelHost(provider, model, ref, credential) {
+  return paysPerUse(billingSettings(provider, model, ref), ref, credential)
+}
+
+export async function oldModelBillsPerUse(ctx, model, ref, location) {
+  const { data: provider } = await ctx.provider.get({ providerID: ref.providerID, location })
+  const settings = billingSettings(provider, model, ref)
+  // Reuse the provider from this exact location. Only resolve a stored
+  // provider credential when the effective OpenScale route needs it.
+  const credential = settings.hostname === "api.openscale.so" && settings.apiKey == null && !isOpenScalePlan(ref.providerID)
+    ? await providerCredential(ctx, ref.providerID, provider) : undefined
+  return paysPerUse(settings, ref, credential)
 }
 
 const pairedPlan = (providerID) => providerID === OPENSCALE_HOME || providerID === OPENSCALE_BACKUP
@@ -253,11 +294,15 @@ export default {
       if (due) refreshPlanAgents()
       return planAgentsCache ?? DEFAULT_PLAN_AGENTS
     }
-    async function getSession(sessionID) {
+    async function readForRestore(sessionID) {
       if (typeof sessionID !== "string" || !sessionID) return null
-      const session = await ctx.session.get({ sessionID }).catch(() => null)
+      const session = await ctx.session.get({ sessionID }).catch((error) => {
+        if (error?.status === 404 || error?.name === "SessionNotFoundError" || error?._tag === "SessionNotFoundError") return null
+        throw error
+      })
       return session?.id === sessionID ? session : null
     }
+    const getSession = (sessionID) => readForRestore(sessionID).catch(() => null)
 
     async function readStoredSettings() {
       const raw = await ctx.storage.get(SETTINGS)
@@ -365,6 +410,35 @@ export default {
     const labelOf = async (ref) => rows(await ctx.model.list()).find((model) => same(model, ref))?.name ?? ref.id
     const pause = await setupPause(ctx, { readSettings, usableFallback, agentOf, move, nameOf, labelOf })
 
+    let noticeChanged = async () => {}
+    let routing
+    const notices = createModelSettingsNotices({
+      storage: ctx.storage,
+      restore: (...args) => {
+        if (!routing) throw new Error("routing_unavailable")
+        return routing.restore(...args)
+      },
+      changed: (change) => noticeChanged(change),
+    })
+    async function noticeProject(projectSessionID) {
+      const root = await getSession(projectSessionID)
+      if (!isNoticeProject(root) || root.location?.directory !== ctx.location?.directory ||
+        root.location?.workspaceID !== ctx.location?.workspaceID) throw new Error("invalid_project")
+      return root
+    }
+    async function recordNotice(root, entry) {
+      let toName = entry.to.id, billsPerUse = false
+      try {
+        const location = { directory: root.location.directory,
+          ...(root.location.workspaceID ? { workspace: root.location.workspaceID } : {}) }
+        const models = rows(await ctx.model.list({ location }))
+        toName = models.find((model) => same(model, entry.to))?.name ?? toName
+        const before = models.find((model) => same(model, entry.from))
+        billsPerUse = await oldModelBillsPerUse(ctx, before, entry.from, location)
+      } catch { /* Catalog activation or billing data can be unavailable. The receipt still applies. */ }
+      await notices.record(root.id, { ...entry, toName, billsPerUse })
+    }
+
     async function workerRoute(parentID, workerID, selected) {
       const explicit = refOf(selected)
       if (selected != null && selected !== "" && explicit?.providerID !== OPENSCALE_HOME) return null
@@ -381,7 +455,10 @@ export default {
       const home = explicit ?? worker.model ?? (await modelOf(parent))
       if (home?.providerID !== OPENSCALE_HOME) return null
       const target = refOf(configured)
-      const backup = !explicit && target?.providerID === OPENSCALE_BACKUP && target.id === home.id
+      // The project's own model, filled in for a worker outside the project's folder, wasn't named by anybody.
+      const inherited = explicit && root.location?.directory !== parent.location?.directory &&
+        sameSelection(explicit, (await agentsAt(root)).find((row) => row.id === workerID)?.model)
+      const backup = (!explicit || inherited) && target?.providerID === OPENSCALE_BACKUP && target.id === home.id
         ? target
         : { ...home, providerID: OPENSCALE_BACKUP }
       const usable = async () => {
@@ -429,6 +506,65 @@ export default {
       return target?.providerID === otherPlan
     }
 
+    // A worker that moved to its own worktree has left the project's settings behind, so OpenCode would start its helpers
+    // on the main setting for their kind. They still belong to the project. Runs before placement, which needs the model.
+    async function projectModel(parentID, workerID) {
+      const parent = await getSession(parentID)
+      const root = await sessionRoot(parent, getSession, true)
+      if (!root?.location || root.id === parent.id || root.location.directory === parent.location?.directory) return null
+      const [wanted, here] = await Promise.all([root, parent].map(async (session) =>
+        (await agentsAt(session)).find((row) => row.id === workerID)?.model))
+      if (!wanted || sameSelection(wanted, here)) return null
+      return asReference(wanted)
+    }
+    const asReference = (model) => `${nameOf(model)}${model.variant && model.variant !== "default" ? `#${model.variant}` : ""}`
+    // A worker that got a named model for one follow-up goes back to its kind's model with the next one. A worker that
+    // was started with a named model is that job, so it keeps it.
+    async function afterNamedFollowUp(sessionID) {
+      const note = await ctx.storage.get(namedKey(sessionID))
+      if (!note?.followUp) return null
+      const worker = await getSession(sessionID)
+      const root = worker?.parentID ? await sessionRoot(worker, getSession, true) : null
+      // A model that was kept or picked for it counts until its kind's setting changes again.
+      const kept = note.kept && (await routing?.choiceOf?.(sessionID))?.since === note.kept.since ? note.kept.model : null
+      const model = note.model ?? kept ?? (root && (await agentsAt(root)).find((row) => row.id === worker.agent)?.model)
+      if (note.model) await ctx.storage.set(namedKey(sessionID), { at: note.at, model: note.model })
+      else await ctx.storage.remove(namedKey(sessionID))
+      return model && !sameSelection(model, worker.model) ? asReference(model) : null
+    }
+    // Remembered before this plugin fills in a model of its own, so only one that the caller named counts.
+    const naming = new Map()
+    if (ctx.tool?.hook) {
+      await ctx.tool.hook("execute.before", quietly("project model", async (event) => {
+        if (event.tool !== "subagent" || typeof event.input?.agent !== "string") return
+        if (event.input.model) {
+          const key = `${event.sessionID}/${event.id}`
+          naming.set(key, null)
+          const choice = event.input.sessionID && !await ctx.storage.get(namedKey(event.input.sessionID))
+            ? await routing?.choiceOf?.(event.input.sessionID) : null
+          if (choice?.chosen) naming.set(key, { model: choice.model, since: choice.since })
+          return
+        }
+        const model = event.input.sessionID ? await afterNamedFollowUp(event.input.sessionID)
+          : await projectModel(event.sessionID, event.input.agent)
+        if (model) event.input = { ...event.input, model }
+      }))
+      await ctx.tool.hook("execute.after", quietly("named model", async (event) => {
+        const call = `${event.sessionID}/${event.id}`
+        if (event.tool !== "subagent" || !naming.has(call)) return
+        const chosen = naming.get(call)
+        naming.delete(call)
+        const sessionID = event.status === "completed" && event.result?.metadata?.sessionID
+        if (!sessionID) return
+        // `model` is the one the worker was started with, when that was named.
+        const before = event.input?.sessionID ? await ctx.storage.get(namedKey(sessionID)) : null
+        const model = event.input?.sessionID ? before?.model : (await getSession(sessionID))?.model
+        const kept = chosen ?? before?.kept
+        await ctx.storage.set(namedKey(sessionID), { at: Date.now(), ...(model ? { model } : {}), ...(kept ? { kept } : {}),
+          ...(event.input?.sessionID ? { followUp: true } : {}) })
+      }))
+    }
+
     let stopPlacement
     if (ctx.options?.placeOpenScaleWorkers === true) {
       openScalePlanAgents()
@@ -437,8 +573,13 @@ export default {
       })()
     }
 
-    const stopRouting = ctx.options?.followModelSettings !== false && await setupSettingsRouting(ctx, {
+    routing = ctx.options?.followModelSettings !== false && await setupSettingsRouting(ctx, {
       getSession, rootOf: (session) => sessionRoot(session, getSession, true),
+      readForRestore, noticeRootOf: (session, read = getSession) => sessionRoot(session, read),
+      onNotice: recordNotice, onProjectDeleted: (projectSessionID) => notices.remove(projectSessionID),
+      restoreModel: async (session, model) => {
+        await ctx.session.switchModel({ sessionID: session.id, model })
+      },
       isAutomatic: async (session, selection) => {
         const { changes } = await ctx.storage.get(SESSION + session.id) ?? {}
         return changes?.some(({ at, from, to }) => Math.abs(at - selection.time.created) <= 250 &&
@@ -447,10 +588,12 @@ export default {
       switchModel: async (session, desired, { running }) => {
         let target = desired
         const placed = ctx.options?.placeOpenScaleWorkers === true && await isPlacedWorker(ctx, session)
-        if (running && session.parentID && pairedPlan(session.model?.providerID) && pairedPlan(desired.providerID)) {
+        // Only a worker that placement itself moved to the second plan stays there. Any other one follows the setting.
+        if (running && placed && desired.providerID === OPENSCALE_HOME) {
           target = { ...desired, providerID: session.model.providerID }
         }
-        if (!sameSelection(session.model, target)) {
+        const changed = !sameSelection(session.model, target)
+        if (changed) {
           if (target.providerID !== desired.providerID) {
             const scope = { directory: session.location.directory,
               ...(session.location.workspaceID ? { workspace: session.location.workspaceID } : {}) }
@@ -466,6 +609,7 @@ export default {
         const key = SESSION + session.id
         const record = await ctx.storage.get(key)
         if (record?.active) await ctx.storage.set(key, { ...record, active: null })
+        return changed ? target : null
       },
     }).catch(() => { console.warn("unbound.fallback: model settings hook not available") })
 
@@ -584,11 +728,44 @@ export default {
     const registered = await ctx.rpc.register({
       id: ID,
       methods: { getFallbacks: objects, updateFallbacks: objects, getProjectFallbacks: objects, updateProjectFallbacks: objects,
-        getChanges: objects, getPauses: objects },
-      events: { pause: { schema: { type: "object" } } },
+        getChanges: objects, getPauses: objects,
+        getModelSettingsNotice: objects, keepModelSettingsNotice: objects, applyProjectModelSettings: objects },
+      events: { pause: { schema: { type: "object" } }, modelSettingsNotice: { schema: { type: "object" } } },
     }, {
       getFallbacks: readSettings,
       getPauses: async () => ({ pauses: await pause.list() }),
+      getModelSettingsNotice: async (input) => {
+        try {
+          const root = await noticeProject(input?.projectSessionID)
+          if (!routing) return { notice: null }
+          return await notices.read(root.id, async (sessionID) => Boolean(await readForRestore(sessionID)))
+        } catch { return { ok: false, error: "notice_unavailable" } }
+      },
+      keepModelSettingsNotice: async (input) => {
+        try {
+          await noticeProject(input?.projectSessionID)
+          if (!routing) return { ok: false, error: "notice_unavailable" }
+          return await notices.keep(input)
+        } catch { return { ok: false, error: "notice_unavailable" } }
+      },
+      applyProjectModelSettings: async (input) => {
+        try {
+          const root = await noticeProject(input?.projectSessionID)
+          if (!routing) return { ok: false, error: "unmanaged_model" }
+          const model = (value) => {
+            if (typeof value?.providerID !== "string" || typeof value?.id !== "string" ||
+              (value.variant != null && typeof value.variant !== "string")) return null
+            const ref = refOf(`${value.providerID}/${value.id}${value.variant ? "#" + value.variant : ""}`)
+            return sameSelection(ref, value) ? ref : null
+          }
+          const desired = model(input.model)
+          const expected = input.expectedModel === null ? null : model(input.expectedModel)
+          if (!desired || (input.expectedModel !== null && !expected)) return { ok: false, error: "invalid_model" }
+          const expectedAgent = input.expectedAgent
+          if (expectedAgent !== null && typeof expectedAgent !== "string") return { ok: false, error: "invalid_agent" }
+          return await routing.applyToMain(root.id, desired, expected, expectedAgent)
+        } catch { return { ok: false, error: "routing_unavailable" } }
+      },
       // RPC errors reach the app without their text, so return the reason instead.
       updateFallbacks: (input) => serialize(SETTINGS, async () => {
         const current = await readStoredSettings()
@@ -634,8 +811,9 @@ export default {
       },
     })
     pause.onChange((change) => registered.events.emit("pause", change))
+    noticeChanged = (change) => registered.events.emit("modelSettingsNotice", change)
     return () => {
-      if (typeof stopRouting === "function") stopRouting()
+      routing?.stop?.()
       stop.abort()
       stopPlacement?.()
       pause.stop()

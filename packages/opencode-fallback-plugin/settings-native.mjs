@@ -100,6 +100,9 @@ export function settingsNative(ctx) {
     selection: async (sessionID) => (await request(`/api/session/${encodeURIComponent(sessionID)}/message`, {
       type: "model-switched", order: "desc", limit: 1,
     }))?.data?.[0],
+    lastAssistant: async (sessionID) => (await request(`/api/session/${encodeURIComponent(sessionID)}/message`, {
+      type: "assistant", order: "desc", limit: 1,
+    }))?.data?.[0],
   }
 }
 

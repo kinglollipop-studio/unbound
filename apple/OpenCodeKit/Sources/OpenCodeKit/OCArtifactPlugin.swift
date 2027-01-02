@@ -18,8 +18,8 @@ struct OCPluginBundle: Sendable {
             case .limits: "0.2.7"
             case .onscreen: "0.2.31"
             case .proactive: "0.7.15"
-            case .fallback: "0.2.22"
-            case .coordinator: "0.1.3"
+            case .fallback: "0.2.24"
+            case .coordinator: "0.1.4"
             case .chrome, .nanolize, .bloodshot, .openfilm: "0.1.0"
             case .help: "0.1.16"
             }

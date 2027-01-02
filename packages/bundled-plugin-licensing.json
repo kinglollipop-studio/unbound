@@ -18,20 +18,20 @@
       "bundleSHA256": "279ed19a0d3c208ee8792d54b9f4a77556d2ff34dcbe911f34f7d8d7724da007"
     },
     "coordinator": {
-      "version": "0.1.3",
+      "version": "0.1.4",
       "license": "AGPL-3.0-only",
       "approval": "approved",
       "imports": "settled",
       "reviewedArchiveSHA256": "602ad1c9ae0596bd1ff4e051e191c7690514ee0f37ed3eced9b2b0e877881737",
-      "bundleSHA256": "0c6070631d8039e4d8194763412c7b62f49478a268e46e648e916fc4f51aeb24"
+      "bundleSHA256": "cdba20c573607f1f474ac171ae961da75097994f32fe93d3cfe4f80630e71763"
     },
     "fallback": {
-      "version": "0.2.22",
+      "version": "0.2.24",
       "license": "MIT",
       "approval": "existing",
       "imports": "settled",
       "reviewedArchiveSHA256": "6c2f88f5125831ad36d33ebcf9ceb1a0def1769307748cc0cee1fed8ffa54eb2",
-      "bundleSHA256": "73546e3987517ca1b1fea398fc14e7b6d6a70f6842eb70c8367b8b20a7a8dd17"
+      "bundleSHA256": "10f5f33f2e45593c7231acafbc4a61a66e56b389a79fbb3939c276c026514108"
     },
     "limits": {
       "version": "0.2.7",

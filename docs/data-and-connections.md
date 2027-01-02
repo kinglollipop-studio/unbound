@@ -39,7 +39,7 @@ Alerts when the app is closed exist only on iPhone and iPad. They need your own 
 
 Coordinator adds instructions for the lead agent and its workers. OpenCode's role picker and workers also work without it.
 
-- The Linux setup command and the Mac download install the same starter add-ons, including Coordinator **0.1.3**. Setups they manage keep that version.
+- The Linux setup command and the Mac download install the same starter add-ons, including Coordinator **0.1.4**. Setups they manage keep that version.
 - A server you [set up by hand](first-server.md) starts with stock OpenCode alone.
 - On a server you connect to, Unbound shows an existing Coordinator, but its controls are read-only: the app doesn't install, remove, replace or reload it.
 - Coordinator doesn't add the separate project-plan and milestone view.

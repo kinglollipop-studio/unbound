@@ -417,16 +417,28 @@ struct OCMacAccessTests {
         #expect(slept < .milliseconds(300))
     }
 
-    @Test @MainActor func aNewerWaitEndsTheEarlierOneAndKeepsItsOwnTime() async {
-        let answers = OCAnswerWait()
-        let clock = ContinuousClock()
+    @Test @MainActor func aNewerWaitEndsTheEarlierOneAndKeepsItsOwnTime() async throws {
+        let (timers, scheduled) = AsyncStream<(Duration, AsyncStream<Void>.Continuation)>.makeStream()
+        let answers = OCAnswerWait { duration in
+            let (elapsed, timer) = AsyncStream<Void>.makeStream()
+            scheduled.yield((duration, timer))
+            for await _ in elapsed {}
+        }
+        var nextTimer = timers.makeAsyncIterator()
         let first = Task { await answers.wait(for: "contacts", atMost: .milliseconds(300)) }
-        try? await Task.sleep(for: .milliseconds(100))
-        let start = clock.now
+        let startedFirst = await nextTimer.next()
+        let firstTimer = try #require(startedFirst)
+        #expect(firstTimer.0 == .milliseconds(300))
+
         let second = Task { await answers.wait(for: "contacts", atMost: .milliseconds(600)) }
+        let startedSecond = await nextTimer.next()
+        let secondTimer = try #require(startedSecond)
+        #expect(secondTimer.0 == .milliseconds(600))
         #expect(await first.value)
+
+        firstTimer.1.finish()
+        secondTimer.1.finish()
         #expect(await second.value == false)
-        #expect(clock.now - start >= .milliseconds(600))
     }
 
     @Test @MainActor func onlyItsOwnAnswerEndsAWait() async {
