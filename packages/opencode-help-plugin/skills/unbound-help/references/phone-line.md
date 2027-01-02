@@ -6,13 +6,13 @@ Status: Advanced — Advanced; operator setup only, not in-app Connections or ge
 
 Devices: Any telephone handset that can dial; setup is server/operator side.
 
-You need: Private plugin/bridge deployment, Twilio Voice number/account + signed webhook, OpenAI Realtime API, dedicated HTTPS ingress (for example a Cloudflare Tunnel hostname), and private enrollment of caller/PIN. Estimate hours to provision. Twilio bills the number/usage and OpenAI bills Realtime API usage; exact rates not verified. No live install or public availability verified; an offline fixture exists.
+You need: Private plugin/bridge deployment, Twilio Voice number/account + signed webhook, OpenAI Realtime API, dedicated HTTPS ingress (for example a Cloudflare Tunnel hostname), and private enrollment of caller/PIN. Estimate hours to provision. Twilio bills the number/usage and OpenAI bills Realtime API usage; exact rates not verified. The Linux setup does not include it.
 
 ## Steps
 
 ### operator
 
-- Follow the phone plugin's split-deployment guide; don't use the old prototype.
+- Follow the phone plugin's split-deployment guide.
 - Configure Twilio webhook/allowlist, OpenAI Realtime credential, ingress, and the existing conversation.
 - Then dial the allowed number, enter the private keypad PIN only if prompted, listen for the greeting, ask a benign distinctive question, and confirm it appears both on the call and in the configured chat.
 
@@ -22,7 +22,7 @@ The allowlisted caller reaches the configured chat; unrecognized numbers are den
 ## If something goes wrong
 
 - Unrecognized number denied → add the caller privately; no greeting/audio → operator checks the WebSocket/private bridge, budget, and provider state; missing carrier verification → operator checks ingress/PIN policy.
-- Ownership input cards stay in the app; SMS is not supported by this pilot; audio is not saved by the transport.
+- Ownership input cards stay in the app; SMS is not supported; audio is not saved by the transport.
 
 ## Links
 

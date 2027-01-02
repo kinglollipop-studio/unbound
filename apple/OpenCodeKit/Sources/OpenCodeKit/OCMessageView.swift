@@ -131,7 +131,6 @@ struct OCMessageView: View {
     var receivesLiveWords = false
     @Environment(\.duetPalette) private var palette
     @Environment(\.ocReplyPlace) private var place
-    @Environment(\.ocOpenedParts) private var openedParts
     @Environment(\.ocTranscriptRests) private var transcriptRests
     @Environment(\.ocCompactChatEditing) private var compactTail
     /// The reply whose full list of emoji is open.
@@ -172,8 +171,6 @@ struct OCMessageView: View {
         var shown = self
         if receivesLiveWords, !transcriptRests { shown.message = thread.displayingLiveWords(in: message) }
         return shown.rendered
-            .onChange(of: choosingEmoji != nil) { _, choosing in openedParts?.choosing = choosing }
-            .onDisappear { if choosingEmoji != nil { openedParts?.choosing = false } }
     }
 
     private var rendered: some View {
@@ -499,12 +496,11 @@ struct OCMessageView: View {
                     // While words are being selected, a long press belongs to the text.
                     menu(text, key: key, mine: mine, canReact: canReact)
                 }
-                .popover(isPresented: Binding(get: { choosingEmoji == key }, set: { if !$0 { choosingEmoji = nil } })) {
-                    OCReactionGrid(current: owner) { emoji in
-                        choosingEmoji = nil
-                        react(emoji, text, key: key)
-                    }
-                    .presentationCompactAdaptation(.popover)
+                .ocReactionPopover(
+                    isPresented: Binding(get: { choosingEmoji == key }, set: { if !$0, choosingEmoji == key { choosingEmoji = nil } }),
+                    current: owner, press: press, key: key, canReact: canReact
+                ) {
+                    react($0, text, key: key)
                 }
                 #if os(iOS)
                 .modifier(OCReplySwipeBubble(reply: swipeReply(text, key: key, mine: mine)))

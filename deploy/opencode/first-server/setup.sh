@@ -34,7 +34,7 @@ starter_packages=(
     "unbound.limits 0.2.4 3bd06b1d3b3aa8d6fb3248a68e682ced5c8e016e25751c103b3338b58454ff33 unbound-opencode-limits-0.2.4.tgz"
     "unbound.onscreen 0.2.30 009629f66626e2b9724b697033c593da44036407849ddc31f13479513563d89c unbound-opencode-onscreen-0.2.30.tgz"
     "unbound.proactive 0.7.10 23bdc51520c0c212c22016eb8b514258ecb48d252bd24cad98d23063c996692e unbound-opencode-proactive-0.7.10.tgz"
-    "unbound.help 0.1.16 720c823c71a13d12db00a5fa4407c8fe48e1b0df44d75a3dff0af139ce3b74b9 unbound-opencode-help-0.1.16.tgz"
+    "unbound.help 0.1.16 74a420f4e7d0c3a909b156795104875621f4e3595c86e34e7efd298696e8432a unbound-opencode-help-0.1.16.tgz"
 )
 starter_instructions_checksum=5cd6c8eff2f90906ceedbc9aa366039b4d6efaf46a48bdabce1e27b967d949af
 starter_permissions_checksum=d608d6a1905d48757550c4491469159d39542a3c2f28c6f96afed457aed9f781
@@ -822,11 +822,12 @@ show_pair() {
         fail 'The private HTTPS address couldn’t reach OpenCode securely; check Tailscale and run sudo unbound-server pair again.'
     link=$(authorized -X POST "$loopback/api/pair" | pair_link "$host" 2>"$work/pair.log") ||
         fail 'OpenCode couldn’t make a pairing link; check the server and run sudo unbound-server pair again.'
-    say 'On your iPhone, open Unbound, find Pair with a server, and tap Scan pairing code.'
-    say 'On your Mac, open Unbound, choose Connect to another computer, paste the link below into Pairing link, then click Continue.'
+    say 'New iPhone or iPad: open Unbound, send the first message, then choose Scan the code.'
+    say 'New Mac: open Unbound, send the first message, choose Another computer, paste the link below into Pairing link, then click Continue.'
+    say 'Unbound already set up there? Open Settings → Server, choose the server listed there and find Pair with a server.'
     printf '%s' "$link" | qrencode -t ANSIUTF8 -m 4 2>"$work/qr.log" || say 'Copy the pairing link below into Unbound.'
     say "$link"
-    say 'Check that the address matches, then choose Pair with OpenCode.'
+    say 'Check that the address matches, then choose Connect this device (or Pair with OpenCode).'
     say 'This link works once and expires in 5 minutes; run sudo unbound-server pair for a new one.'
     if [[ ${1:-pair} == install ]]; then
         say 'Starter add-ons are installed: coordinator, Artifacts, Proactive, Fallback, Limits, Quiet Alerts, and Unbound Help. Updates refresh them, and your own settings are kept.'
@@ -853,7 +854,7 @@ install_claude() {
             fail 'Claude Code couldn’t be installed; check the Claude Code Linux setup guide and try again.'
         claude_ready || fail "Claude Code needs to be at least $claude_minimum; update it for the OpenCode account and try again."
     fi
-    say 'Claude Code is ready; on your iPhone or Mac, open Settings → Connections → Models → Claude Agent to sign in.'
+    say 'Claude Code is ready; on your iPhone or Mac, open Settings → Connections → Sign in to a model provider → Claude Agent to sign in.'
 }
 
 reset_sign_ins() {

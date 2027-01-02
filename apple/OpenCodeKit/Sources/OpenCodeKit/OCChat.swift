@@ -1611,6 +1611,7 @@ struct OCChat: View {
 
     private func chatCanvas(hidesFloatingStatus: Bool) -> some View {
         let canvas = restingTranscript(hidesFloatingStatus: hidesFloatingStatus)
+            .environment(\.ocReactionTranscriptExposed, transcriptExposed)
             .environment(\.ocReplyPlace, OCReplyPlace(api: workspace.api, directory: thread.directory,
                                                        made: OCMadeMedia.paths(in: thread.timelineRows),
                                                        alreadyShown: OCMadeMedia.alreadyShown(in: thread.timelineRows, directory: thread.directory),

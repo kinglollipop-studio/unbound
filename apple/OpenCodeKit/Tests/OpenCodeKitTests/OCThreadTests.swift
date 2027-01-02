@@ -3471,6 +3471,24 @@ struct OCThreadTests {
         #expect(thread.permissions.isEmpty)
     }
 
+    @Test @MainActor func anAlertShowsTheLiveRequestAfterAShortDisconnect() async throws {
+        let fixture = try makeFixture()
+        defer { cleanup(fixture) }
+        let thread = fixture.thread
+        func permission(_ id: String) -> OCValue {
+            ["id": .string(id), "sessionID": .string(thread.id), "action": "shell", "resources": ["ls"]]
+        }
+        OCThreadProtocol.wire.withLock { $0.permissions = [permission("perm_old")] }
+        await thread.synchronize()
+        // The connection drops for a moment and the list stays on screen.
+        thread.cancelSnapshot()
+        try #require(thread.permissions == [permission("perm_old")])
+        // The alert asked the server about its own request, and the old one was answered meanwhile.
+        thread.applyNotificationDecisionList([permission("perm_new")], kind: .permission)
+        #expect(thread.permissions == [permission("perm_new")])
+        thread.applyNotificationDecisionList([], kind: .permission)
+        #expect(thread.permissions.isEmpty)
+    }
     @Test @MainActor func aPermissionAlertDoesNotCancelAnOpenQuestionRead() async throws {
         let fixture = try makeFixture()
         defer { cleanup(fixture) }

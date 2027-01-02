@@ -10,7 +10,7 @@ You need: Configured OpenCode/SSH host, SSH account/auth on the server, or a ser
 
 ## Steps
 - Open the dock **Computer** (laptop icon) and inspect the inventory/jobs.
-- For SSH, open **Terminal** → **SSH**; if asked, use **Connect with SSH** → **Host alias** / **User name (optional)**, then explicitly connect.
+- For SSH, open a terminal and choose **Connect with SSH…**, fill in **Host alias** and, if needed, **User name (optional)**, then choose **Connect**.
 - Confirm the hostname with a harmless directory listing.
 - If no shortcut exists, ask the server admin to configure an SSH target/MCP command.
 - Stop your own running job with **Stop**/**Stop command** if needed.
