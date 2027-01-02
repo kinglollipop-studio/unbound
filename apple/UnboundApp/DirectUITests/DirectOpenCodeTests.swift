@@ -314,7 +314,7 @@ final class DirectOpenCodeTests: XCTestCase {
         let live = web.staticTexts["Original page still running"].firstMatch
         let draft = app.descendants(matching: .any)["artifacts.comments.text"].firstMatch
         let divider = app.descendants(matching: .any)["artifact.divider"].firstMatch
-        let words = "This comment was not sent."
+        var words = "This comment was not sent."
 
         try waitForVisibleFrame(web.staticTexts["Page storage ready"].firstMatch, named: "verified artifact", timeout: 18)
         try waitForVisibleFrame(save, named: "artifact save action")
@@ -350,8 +350,33 @@ final class DirectOpenCodeTests: XCTestCase {
             XCTAssertTrue(changed, "The hinge must move the reader across the side-pane threshold.")
             XCTAssertTrue(live.waitForExistence(timeout: 8), "Moving the hinge must not reload the page.")
             try waitForVisibleFrame(draft, named: "unsent comment after moving the hinge", timeout: 8)
-            XCTAssertTrue(draft.isHittable, "The comment editor must stay usable.")
             XCTAssertEqual(draft.value as? String, words, "Moving the hinge must not change the unsent comment.")
+
+            // XCTest can report a visible control as unhittable after the display
+            // moves. Prove usability with input, not just that reported hit point.
+            let keyboard = app.keyboards.firstMatch
+            print("Duo comment: \(move), field \(draft.frame), keyboard \(keyboard.exists ? keyboard.frame : .zero), AX hit \(draft.isHittable), focus \(draft.hasFocus).")
+            if !draft.hasFocus {
+                let window = layoutWindow
+                var visible = window.frame.intersection(draft.frame)
+                if keyboard.exists, visible.intersects(keyboard.frame) {
+                    visible.size.height = max(0, keyboard.frame.minY - visible.minY)
+                }
+                XCTAssertFalse(visible.isEmpty, "Part of the comment editor must remain above the keyboard.")
+                let point = window.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: visible.midX - window.frame.minX, dy: visible.midY - window.frame.minY))
+                point.tap()
+            }
+            let marker = beside ? "?" : "!"
+            let before = words
+            app.typeText(marker)
+            let edited = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                guard let value = draft.value as? String else { return false }
+                return value.count == before.count + 1 && value.replacingOccurrences(of: marker, with: "") == before
+            }, object: nil)
+            let tookInput = await XCTWaiter.fulfillment(of: [edited], timeout: 8)
+            XCTAssertEqual(tookInput, .completed, "The same unsent editor must accept input after each move.")
+            words = try XCTUnwrap(draft.value as? String)
         }
 
         try await moveHinge("fold", beside: false)
