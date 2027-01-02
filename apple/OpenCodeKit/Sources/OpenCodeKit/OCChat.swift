@@ -300,6 +300,9 @@ final class OCTranscriptLayout {
     var scrollPhase = ScrollPhase.idle
     /// A delayed look for earlier rows after a non-touch scroll comes to rest.
     var earlierLook: Task<Void, Never>?
+    /// The reader's finger or a coasting swipe is moving the transcript. It lives here, not in view state,
+    /// so each scroll phase does not put the whole conversation together again.
+    var reading = false
     /// Where the reader's finger or scroll wheel began, to tell a deliberate move toward the end.
     var swipeStart: CGFloat?
     /// Until then a jump goes to a message whose place only the scroll view knows. The line is wherever that ends.
@@ -601,7 +604,6 @@ struct OCChat: View {
     /// Runs once the panel is gone, because two things can't open at the same time.
     @State private var afterPanel: OCComposerPanel.Action?
     @State private var follow = true
-    @State private var reading = false
     @State private var foldMotion: OCTranscriptFoldMotion?
     @State private var foldPadding: CGFloat = 0
     /// A deck changes below the tapped line, even when it is the last thing in the chat.
@@ -655,6 +657,11 @@ struct OCChat: View {
     /// Waiting cards on screen now. While one is, nothing needs to point at it.
     @State private var cardsInView: Set<String> = []
     @State private var reconnecting = false
+
+    private var reading: Bool {
+        get { layout.reading }
+        nonmutating set { layout.reading = newValue }
+    }
 
     private struct OCDecision: Identifiable {
         let id: String
@@ -2452,8 +2459,9 @@ struct OCChat: View {
                 #endif
             }
         }
-        .onScrollGeometryChange(for: OCTranscriptOrigin.self) { [reading, returnAnchor] geometry in
-            OCTranscriptOrigin(top: (geometry.contentOffset.y + geometry.contentInsets.top).rounded(),
+        .onScrollGeometryChange(for: OCTranscriptOrigin.self) { [returnAnchor] geometry in
+            let reading = layout.reading
+            return OCTranscriptOrigin(top: (geometry.contentOffset.y + geometry.contentInsets.top).rounded(),
                                inBounds: reading ? OCTranscriptPosition.inBoundsOffset(geometry).rounded() : nil,
                                returningEnd: returnAnchor == .bottom,
                                content: geometry.contentSize.height.rounded(), size: geometry.containerSize,
@@ -2854,8 +2862,8 @@ struct OCChat: View {
                 }
             }
         }
-        .onScrollGeometryChange(for:OCTranscriptPosition.self) { [following = follow && !reading, more] geometry in
-            OCTranscriptPosition(geometry, following: following, more: more)
+        .onScrollGeometryChange(for:OCTranscriptPosition.self) { [more] geometry in
+            OCTranscriptPosition(geometry, following: follow && !layout.reading, more: more)
         } action: { old, next in
             layout.current = next
             let resized = old.viewport != next.viewport || old.bottomInset != next.bottomInset

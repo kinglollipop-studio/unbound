@@ -505,6 +505,28 @@ struct OCChatReturnTests {
         #expect(try !stage.performsPress("message.quote.ask"), "Tapping the plan quote tries to find a message.")
     }
 
+    @Test func openingOnePartDoesNotInvalidateEveryBubble() async throws {
+        let session = try session("equality")
+        let reply = try row("reply", "assistant", at: 1, ["finish": "stop", "content": [["type": "text", "text": "Reading marker."]]])
+        let stage = try Stage(session, rows: [reply])
+        defer { stage.close() }
+        let child = OCTranscriptChildIndex(messages: [reply], children: [], parentID: session.id)
+        let reads = OCTranscriptDecisionReads()
+        func bubble(_ expanded: Set<String>, _ selected: String?) -> OCMessageView {
+            OCMessageView(inspect: { _ in }, message: reply, expanded: .constant(expanded), selecting: .constant(selected),
+                          expandedKeys: expanded, selectedKey: selected, reading: {}, taskIndex: child,
+                          workspace: stage.workspace, thread: stage.thread, reads: reads, activeChildren: [],
+                          connected: true, archived: false, isVisible: true, writing: false, followUps: [],
+                          onFollowUp: { _ in }, openChild: { _ in })
+        }
+        let partID = try #require(reply.parts.first).id
+        let plain = bubble([], nil)
+        #expect(plain == bubble(["another-message"], nil), "Opening another message rebuilt this bubble.")
+        #expect(plain == bubble([], "another-message"), "Selecting text in another message rebuilt this bubble.")
+        #expect(plain != bubble([partID], nil))
+        #expect(plain != bubble([], partID))
+    }
+
     @Test func aQuoteLeadsToItsMessageWhenThatIsNotLaidOut() async throws {
         let session = try session("quote")
         var rows = try replies(1...500)

@@ -856,10 +856,30 @@ private struct OCEarlierText: ViewModifier {
     }
 }
 
+extension OCMessageView {
+    /// The disclosure and selection keys that belong to this bubble alone.
+    private var ownKeys: [String] {
+        var keys = [message.id, "switch-" + message.id, "handoff-" + message.id, "earlier-" + message.id]
+        for part in message.parts {
+            keys.append(part.id)
+            keys.append("earlier-" + part.id)
+        }
+        return keys
+    }
+}
+
 /// Most changes in a conversation touch one message. The others keep what they already drew.
 extension OCMessageView: @MainActor Equatable {
     static func == (one: Self, other: Self) -> Bool {
-        one.message == other.message && one.expandedKeys == other.expandedKeys && one.selectedKey == other.selectedKey
+        guard one.message == other.message else { return false }
+        let keysChanged = one.expandedKeys != other.expandedKeys || one.selectedKey != other.selectedKey
+        let keys = keysChanged ? one.ownKeys : []
+        let expansionMatches = one.expandedKeys == other.expandedKeys
+            || keys.allSatisfy { one.expandedKeys.contains($0) == other.expandedKeys.contains($0) }
+        let oneSelected = one.selectedKey.flatMap { keys.contains($0) ? $0 : nil }
+        let otherSelected = other.selectedKey.flatMap { keys.contains($0) ? $0 : nil }
+        let selectionMatches = one.selectedKey == other.selectedKey || oneSelected == otherSelected
+        return expansionMatches && selectionMatches
             && one.connected == other.connected && one.archived == other.archived && one.isVisible == other.isVisible && one.sender == other.sender
             && one.allowsReply == other.allowsReply && one.allowsEdit == other.allowsEdit && one.edited == other.edited
             && one.offersDelete == other.offersDelete
