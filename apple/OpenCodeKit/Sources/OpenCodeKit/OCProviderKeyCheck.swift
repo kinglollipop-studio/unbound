@@ -171,6 +171,19 @@ final class OCProviderKeyChecks {
     }
 }
 
+extension OCProviderEntry {
+    /// Reads the saved check for this entry's active key connection.
+    @MainActor
+    func applyingKeyCheck(_ checks: OCProviderKeyChecks, server: String) -> Self {
+        guard let active = activeKeyConnection else { return self }
+        var checked = self
+        let record = checks.record(server: server, integrationID: id, credentialID: active.id)
+        checked.keyCheck = record?.state ?? .unchecked
+        checked.keyPrefixNote = record?.prefixNote
+        return checked
+    }
+}
+
 /// One small OpenCode generation with the cheapest eligible model, used after saving a key
 /// and when the owner asks to check a saved key.
 @MainActor

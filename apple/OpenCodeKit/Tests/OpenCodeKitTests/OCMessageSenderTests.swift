@@ -69,6 +69,26 @@ import Testing
         #expect(OCMessageSender.directions(to: "ses_task", in: [message]) == ["Start here.", "Then this."])
     }
 
+    @MainActor @Test func replyingToAnAgentMessageNamesItsSender() throws {
+        let note = OCAgentMessageRow.Entry(id: "msg_note", sender: "From Notes", text: "Check the notes.",
+                                           target: .init(messageID: "msg_note", partID: "msg_note"))
+        let noteQuote = try #require(note.replyQuote(date: nil))
+        #expect(noteQuote.name == "From Notes")
+        #expect(noteQuote.announcement == "Replying to a message from Notes")
+        #expect(noteQuote.prompt("Reviewed.") == "In reply to a message from Notes:\n> Check the notes.\n\nReviewed.")
+        let row: OCValue = ["metadata": [OCReplyTo.key: noteQuote.metadata]]
+        let read = try #require(OCReplyTo.read(row, text: noteQuote.prompt("Reviewed.")))
+        #expect(read.reply == noteQuote && read.reply.name == "From Notes")
+        #expect(try JSONDecoder().decode(OCReplyTo.self, from: JSONEncoder().encode(noteQuote)) == noteQuote)
+
+        let handoff = OCAgentMessageRow.Entry(id: "msg_handoff", sender: "Coordinator", text: "Start here.",
+                                              target: .init(messageID: "msg_handoff", partID: "msg_handoff"))
+        let handoffQuote = try #require(handoff.replyQuote(date: nil))
+        #expect(handoffQuote.name == "Coordinator")
+        #expect(handoffQuote.announcement == "Replying to a message from Coordinator")
+        #expect(handoffQuote.prompt("Done.") == "In reply to a message from Coordinator:\n> Start here.\n\nDone.")
+    }
+
     @Test func aStartedSuggestionLeavesOutTheRulesForTheAgent() {
         let sent = "The owner pressed Start on this suggestion from a background check.\n\n<suggestion>\nBook a table\nWhy: Dinner is on Friday.\n1. Find a place\n</suggestion>\n\nRules for the agent."
         #expect(OCTaskBrief.suggestion(sent) == "Book a table\n\nWhy: Dinner is on Friday.\n\n1. Find a place")

@@ -2069,15 +2069,10 @@ struct OCChat: View {
             OCPlacedSuggestions.place($0, in: messages, hasEarlier: thread.older != nil)
         } : nil
         let suggested = placedSuggestions(messages)
-        let quotes = rows.compactMap { row in
-            row.text.flatMap { OCSentText.read(row.raw, text: $0).reply }
-        }
-        let quoteTargets = Set(quotes.map(\.messageID))
-        let quoteParts = Set(quotes.map(\.partID))
         let coordinator = thread.session.parentID == nil
+        // Quotes navigate the finished projection; only transcript content can keep a row visible.
         let keeping = Set(messages.compactMap { message -> String? in
             let id = message.id
-            if id == quoted?.messageID || quoteTargets.contains(id) { return id }
             if placement.before[id] != nil { return id }
             if OCInternalMessages.keepsMetadata(on: message, updated: updates[id] != nil,
                                                 reacted: reactions[id].agent != nil, linked: !childLinks[id].isEmpty,
@@ -2099,7 +2094,6 @@ struct OCChat: View {
                                                     releasedParts: thread.releasedBackgroundParts, gaps: historyGaps,
                                                     watchingHandoff: watches ? priorPage?.visibleParts ?? [] : [],
                                                     correctionHistory: thread.messageDeletions.removedIDs.isEmpty ? nil : thread.transcriptRows,
-                                                    quotedParts: quoteParts,
                                                     taskLinks: childLinks.taskLinks(in:))
         let newest = OCTranscriptArrival.newest(in: projection.items, shown: shown)
         let newestReply = newest?.type == "assistant" ? newest?.id : nil

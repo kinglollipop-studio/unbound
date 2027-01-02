@@ -49,10 +49,10 @@ final class OCWelcomeAccounts {
         guard !Task.isCancelled else { return }
         // A sign-in that is under way reports its own result.
         if chatGPT != .waiting, chatGPTChanges == changes.chatGPT, let row = found.0 {
-            if row.isConnected { chatGPT = .signedIn } else if chatGPT == .signedIn { chatGPT = .signedOut }
+            if isConnected(row) { chatGPT = .signedIn } else if chatGPT == .signedIn { chatGPT = .signedOut }
         }
         if claude != .waiting, claude != .installing, claudeChanges == changes.claude, let row = found.1 {
-            if row.isConnected { claude = .signedIn } else if claude == .signedIn { claude = .signedOut }
+            if isConnected(row) { claude = .signedIn } else if claude == .signedIn { claude = .signedOut }
         }
         if let list = found.2, load == loadChanges {
             hasOther = Self.hasOtherAccount(in: list)
@@ -88,7 +88,7 @@ final class OCWelcomeAccounts {
 
     private func connectChatGPT() async throws -> Bool {
         let row = try await integration("openai")
-        if row.isConnected { return true }
+        if isConnected(row) { return true }
         guard let method = row.methods.first(where: \.isChatGPT), method.fields.isEmpty,
               let attempt = try await auth.connect(row.id, method: method, key: "", answers: [:],
                                                    browserOnServer: true) else { return false }
@@ -164,7 +164,7 @@ final class OCWelcomeAccounts {
     /// linking twice adds a second account, so a stale link goes first.
     private func linkClaude() async throws {
         let row = try await integration("claude-agent")
-        if row.isConnected { return }
+        if isConnected(row) { return }
         for old in row.connections { try await auth.changeCredential(old, remove: true) }
         guard let method = row.methods.first(where: \.isClaudeAgent) else {
             throw OCError("This OpenCode can’t use Claude Code.")
@@ -187,14 +187,20 @@ final class OCWelcomeAccounts {
 
     private func waitUntilConnected(_ id: String) async throws {
         for _ in 0..<20 {
-            if try await integration(id).isConnected { return }
+            if isConnected(try await integration(id)) { return }
             try await Task.sleep(for: pause)
         }
         throw OCError("OpenCode didn’t confirm the sign-in.")
     }
-}
 
-private extension OCIntegration {
-    var isConnected: Bool { !needsSignIn && connections.contains { !$0.needsSignIn } }
+    /// A saved key only counts once its check hasn't refused it.
+    private func isConnected(_ row: OCIntegration) -> Bool {
+        guard !row.needsSignIn, row.connections.contains(where: { !$0.needsSignIn }) else { return false }
+        guard let active = row.connections.first, !active.needsSignIn, active.kind == "key" else { return true }
+        let record = OCProviderKeyChecks.shared.record(server: auth.api.pendingTaskScope, integrationID: row.id,
+                                                       credentialID: active.id)
+        if record?.state == .refused { return false }
+        return true
+    }
 }
 #endif
