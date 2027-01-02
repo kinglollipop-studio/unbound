@@ -1,0 +1,12 @@
+[Unit]
+Description=Install the tested Unbound server update
+After=network-online.target unbound-server-update-recover.service
+Wants=network-online.target
+OnFailure=unbound-server-update-recover.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/unbound-server apply-signed-update
+TimeoutStartSec=infinity
+TimeoutStopSec=120
+UMask=0077

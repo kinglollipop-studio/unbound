@@ -22,7 +22,7 @@ To turn it off, go to **Settings → Server → Advanced → Experiments → Sha
 
 - **Mac download:** checks for new versions, downloads a signed update in the background and installs it when you quit the app. It asks only if macOS needs your permission or the app stays open for a long time. To update now, choose **Check for Updates…** in the app's own menu at the top left.
 - **An app you built:** doesn't update itself. [Build it again](build-the-app.md#run-it-on-your-iphone-ipad-or-mac).
-- **Linux server:** [one command](first-server-setup.md#update-your-server).
+- **Linux server:** [update your server](first-server-setup.md#update-your-server). Managed servers check a public file on GitHub for tested releases. GitHub receives a normal HTTPS request, not your chats, server settings or pairing credentials. Unbound sends no update telemetry.
 
 ## Alerts
 
