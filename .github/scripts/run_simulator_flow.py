@@ -381,9 +381,11 @@ def main():
                         help="Hinge fixture UI test to run")
     parser.add_argument("--record", type=Path,
                         help="Record the Duo outer display to this movie when the test calls /record-start and /record-stop")
+    parser.add_argument("--reduce-motion", action="store_true",
+                        help="The simulator's system Reduce Motion is already on; assert the artifact CSS status and swipe/Close without changing Settings")
     args = parser.parse_args()
-    if not args.hinge and (args.record is not None or args.test != FOLD_TEST):
-        parser.error("--test and --record require --hinge")
+    if not args.hinge and (args.record is not None or args.test != FOLD_TEST or args.reduce_motion):
+        parser.error("--test, --record and --reduce-motion require --hinge")
     os.umask(0o077)
     binary = STOCK["checked_binary"](args.binary)
     with stock_fixture(binary, args.workspace.resolve()) as fixture:
@@ -404,6 +406,8 @@ def main():
                 return
             environment = seed_fold(fixture, dark=args.test == COMPACT_TEST)
             environment["OC_TEST_DUO_UNFOLDED"] = "1"
+            if args.reduce_motion:
+                environment["OC_TEST_REDUCE_MOTION"] = "1"
             with hinge_control(args.hinge.resolve(strict=True), args.device, fixture, issued,
                                args.record.resolve() if args.record is not None else None) as control:
                 environment["OC_TEST_ARTIFACT_HINGE"] = control

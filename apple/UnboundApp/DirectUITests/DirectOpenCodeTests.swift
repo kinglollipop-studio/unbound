@@ -372,6 +372,9 @@ final class DirectOpenCodeTests: XCTestCase {
         guard control.scheme == "http", control.host == "127.0.0.1", control.port != nil else { throw Failure.missing }
         let artifact = try XCTUnwrap(environment["OC_TEST_FOLD_ARTIFACT"])
         let project = try XCTUnwrap(environment["OC_TEST_FOLD_PROJECT"])
+        // The system preference is already set before launch: normal motion by default,
+        // or Reduce Motion on for an opt-in runner with the system preference prepared.
+        let motionStatus = environment["OC_TEST_REDUCE_MOTION"] == "1" ? "Reduce Motion on" : "Reduce Motion off"
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .landscapeRight
         defer { XCUIDevice.shared.orientation = .portrait }
@@ -391,13 +394,12 @@ final class DirectOpenCodeTests: XCTestCase {
         try await command("record-start")
 
         let reader = app.descendants(matching: .any)["artifacts.detail"].firstMatch
-        func openReader(reducedMotion: Bool = false) throws {
+        func openReader() throws {
             try tapVisibleButton(cardID)
             let web = reader.webViews.firstMatch
             try waitForVisibleFrame(web.staticTexts["Page storage ready"].firstMatch,
                                     named: "the folded artifact reader", timeout: 24)
-            let preference = reducedMotion ? "Reduce Motion on" : "Reduce Motion off"
-            try waitForVisibleFrame(web.staticTexts[preference].firstMatch, named: preference)
+            try waitForVisibleFrame(web.staticTexts[motionStatus].firstMatch, named: "artifact CSS \(motionStatus)")
             XCTAssertFalse(app.descendants(matching: .any)["artifact.divider"].firstMatch.exists)
         }
 
@@ -420,47 +422,8 @@ final class DirectOpenCodeTests: XCTestCase {
         try tapVisibleButton("artifacts.detail.close")
         XCTAssertTrue(reader.waitForNonExistence(timeout: 8), "The Close button must return to the same card.")
         try waitForVisibleFrame(card, named: "the original card after Close")
-        print("Duo fixture: folded artifact opened, cancelled a short swipe, closed by swipe, and closed by button.")
-
-        // Use the actual system preference in this disposable simulator, not an app override.
-        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
-        settings.activate()
-        for label in ["Accessibility", "Motion"] {
-            let row = settings.staticTexts[label].firstMatch
-            for _ in 0..<7 {
-                if row.waitForExistence(timeout: 1), row.isHittable { break }
-                settings.swipeUp()
-            }
-            XCTAssertTrue(row.isHittable, "Settings must expose the \\(label) page.")
-            row.tap()
-        }
-        let reduce = settings.switches["Reduce Motion"].firstMatch
-        XCTAssertTrue(reduce.waitForExistence(timeout: 8))
-        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            guard reduce.exists, reduce.isEnabled, reduce.isHittable else { return false }
-            return !reduce.frame.isEmpty
-        }, object: reduce)
-        let isReady = await XCTWaiter.fulfillment(of: [ready], timeout: 8)
-        XCTAssertEqual(isReady, .completed, "The Reduce Motion switch must be visible, enabled, and hittable.")
-        XCTAssertEqual(reduce.value as? String, "0", "The normal-motion recording must start with Reduce Motion off.")
-        reduce.tap()
-        let turnedOn = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            guard let value = reduce.value as? String else { return false }
-            return value == "1"
-        }, object: reduce)
-        let toggled = await XCTWaiter.fulfillment(of: [turnedOn], timeout: 8)
-        XCTAssertEqual(toggled, .completed, "The system switch must turn Reduce Motion on.")
-        app.activate()
-
-        try await requireFoldedDuo()
-        try openReader(reducedMotion: true)
-        leadingDrag(to: 0.70)
-        XCTAssertTrue(reader.waitForNonExistence(timeout: 8), "Back swipe must still close with Reduce Motion on.")
-        try waitForVisibleFrame(card, named: "the original card after the reduced-motion swipe")
+        print("Duo fixture: folded artifact opened, cancelled a short swipe, closed by swipe, and closed by button (\(motionStatus)).")
         try await command("record-stop")
-        print("Duo fixture: reopened the folded artifact and swiped back with system Reduce Motion on.")
-        settings.activate()
-        if reduce.value as? String == "1" { reduce.tap() }
     }
 
     func testChromeTakeoverHoldsAcrossDuoLayouts() async throws {

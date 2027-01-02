@@ -326,8 +326,9 @@ jobs:
         run: |
           set -euo pipefail
           UDID=$(cat "$RUNNER_TEMP/device-id")
-          # Reach the unfolded inner display even if an earlier fixture failed mid-fold.
-          xcrun simctl spawn "$UDID" "$RUNNER_TEMP/duo_hinge" 180 0 0.6
+          # Reach and verify the unfolded inner display even if an earlier fixture failed mid-fold.
+          bash .github/scripts/duo_unfold.sh "$UDID" \
+            "$RUNNER_TEMP/duo-unfolded-chrome.png" "$RUNNER_TEMP/displays-chrome.json" "$RUNNER_TEMP/screenshot-chrome.txt"
           python3 -IB .github/scripts/run_simulator_flow.py \
             "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$UDID" \
             "$RUNNER_TEMP/chrome-fold" --hinge "$RUNNER_TEMP/duo_hinge" \
