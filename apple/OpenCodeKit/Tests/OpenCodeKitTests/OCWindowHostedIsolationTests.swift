@@ -26,12 +26,15 @@ struct OCWindowHostedIsolationTests {
                                                 "location": ["directory": "/fixture/beta"]])
         workspace.sessions = [firstSession, secondSession]
         workspace.select(firstSession)
-        let app = OpenCodeApplication()
-        app.server.learn.finish()
+        let selection = OCServerSelection(loadToken: { _ in nil }, transport: nil, defaults: nil)
+        let app = OpenCodeApplication(server: selection)
+        selection.resume(workspace.api, snapshot: nil)
+        selection.learn.finish()
         app.workspace = workspace
         app.tab = .chat
         defer {
             workspace.deactivate()
+            workspace.api.transport.retire()
             OCLaunchSnapshot.remove(profile: profile)
             UserDefaults.standard.removeObject(forKey: "unbound.selected." + profile)
             for id in [firstSession.id, secondSession.id] {
@@ -101,6 +104,8 @@ struct OCWindowHostedIsolationTests {
                 window.contentView = nil
                 window.close()
             }
+            app.sceneClosed(sceneA)
+            app.sceneClosed(sceneB)
         }
         let roomA = try #require(app.windowRoom(in: sceneA))
         let roomB = try #require(app.windowRoom(in: sceneB))
@@ -156,8 +161,10 @@ struct OCWindowHostedIsolationTests {
                                                 "location": ["directory": "/fixture/beta"]])
         workspace.sessions = [firstSession, secondSession]
         workspace.select(firstSession)
-        let app = OpenCodeApplication()
-        app.server.learn.finish()
+        let selection = OCServerSelection(loadToken: { _ in nil }, transport: nil, defaults: nil)
+        let app = OpenCodeApplication(server: selection)
+        selection.resume(workspace.api, snapshot: nil)
+        selection.learn.finish()
         app.workspace = workspace
         app.tab = .chat
         let item = OCArtifactItem(publication: "art_tall", linkTitle: "Tall page")
@@ -169,6 +176,7 @@ struct OCWindowHostedIsolationTests {
         ]]
         defer {
             workspace.deactivate()
+            workspace.api.transport.retire()
             OCArtifactOpeningCopy.forget(item, api: api)
             OCLaunchSnapshot.remove(profile: profile)
             UserDefaults.standard.removeObject(forKey: "unbound.selected." + profile)
@@ -293,6 +301,8 @@ struct OCWindowHostedIsolationTests {
                 window.contentView = nil
                 window.close()
             }
+            app.sceneClosed(sceneA)
+            app.sceneClosed(sceneB)
         }
         try await waitUntil("window B to report wide") {
             let room = app.windowRoom(in: sceneB)
