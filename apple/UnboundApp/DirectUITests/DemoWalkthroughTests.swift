@@ -5,6 +5,9 @@ import XCTest
 final class DemoWalkthroughTests: XCTestCase {
     private let app = XCUIApplication()
     private var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone && app.windows.firstMatch.frame.width < 600 }
+    /// The unfolded Duo is wide like an iPad but keeps the iPhone's tabs.
+    private var docked: Bool { any("dock.chat").exists }
+    private var window: XCUIElement { app.windows.firstMatch }
 
     /// `OC_DEMO_PAUSE` leaves each page up for a while, for a recording.
     private var pause: Double { Double(ProcessInfo.processInfo.environment["OC_DEMO_PAUSE"] ?? "") ?? 0.3 }
@@ -54,6 +57,7 @@ final class DemoWalkthroughTests: XCTestCase {
 
     private func openDemo(_ arguments: [String] = []) {
         app.launchArguments = ["-unbound.openCode.origins", "()"] + arguments
+        print("Reduce Motion is \(UIAccessibility.isReduceMotionEnabled ? "on" : "off")")
         app.launch()
         XCTAssertTrue(any("learn.sample").waitForExistence(timeout: 30), "The first screen offers the demo")
         look("01 First screen")
@@ -132,12 +136,12 @@ final class DemoWalkthroughTests: XCTestCase {
         look("15 Tests ran again", 2)
         let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tasks.row.'")).firstMatch
         // Beside the chat, the page took the place of the tasks.
-        if phone || !row.exists { touch(any("dock.tasks"), "dock.tasks") }
+        if docked || !row.exists { touch(any("dock.tasks"), "dock.tasks") }
         look("16 Tasks", 2)
         touch(row, "task row")
         look("17 Task", 2)
         touch(any("tasks.progress.back"), "tasks.progress.back")
-        if phone { tap("dock.chat") }
+        if docked { tap("dock.chat") }
         tap("conversation.settings")
         look("18 Settings", 2)
         finish()
@@ -183,7 +187,7 @@ final class DemoWalkthroughTests: XCTestCase {
         if button("3 working").waitForExistence(timeout: 10) {
             button("3 working").tap()
             look("40 Working list", 2)
-            app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.8)).tap()
+            window.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.8)).tap()
         }
         waitForReport()
         press(button("View code"), "View code")
@@ -192,7 +196,7 @@ final class DemoWalkthroughTests: XCTestCase {
         finish()
         press(button("Run tests"), "Run tests")
         look("42 Running again", 6)
-        if phone { tap("dock.tasks") }
+        if docked { tap("dock.tasks") }
         look("43 Tasks", 2)
         let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tasks.row.'")).firstMatch
         touch(row, "task row")
@@ -204,7 +208,7 @@ final class DemoWalkthroughTests: XCTestCase {
     func testPlacesAroundTheChat() {
         openDemo()
         continueAfterFailure = true
-        if phone {
+        if docked {
             tap("dock.make"); look("50 Artifacts", 2)
             tap("dock.computer"); look("51 Computer", 2)
             tap("dock.chat")
@@ -214,7 +218,7 @@ final class DemoWalkthroughTests: XCTestCase {
             openDemo()
         }
         tap("conversation.add"); look("52 Add", 2)
-        app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.3)).tap()
+        window.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.3)).tap()
         tap("conversation.project"); look("53 Project", 2)
         for id in ["demo.project.changes", "demo.project.permissions"] where any(id).waitForExistence(timeout: 2) {
             tap(id); look("54 " + (id as NSString).pathExtension, 2); back()
@@ -242,17 +246,17 @@ final class DemoWalkthroughTests: XCTestCase {
         continueAfterFailure = true
         tap("conversation.settings")
         look("60 Settings", 2)
-        if phone { app.swipeUp(); look("61 Settings below"); app.swipeDown(); app.swipeDown() }
+        if docked { app.swipeUp(); look("61 Settings below"); app.swipeDown(); app.swipeDown() }
         for title in ["General", "Appearance", "Permissions", "Notifications", "Models & agents", "Voice", "Proactive", "Connections", "Server", "Advanced", "Help"] {
             var row = hittable(title)
             for _ in 0..<5 where row == nil { app.swipeUp(velocity: .slow); row = hittable(title) }
             guard let row else { look("no row " + title); for _ in 0..<3 { app.swipeDown() }; continue }
             row.tap()
             look("62 " + title, 1.5)
-            if phone { back(); Thread.sleep(forTimeInterval: 0.7) }
+            if docked { back(); Thread.sleep(forTimeInterval: 0.7) }
         }
         // On iPad the list beside the page scrolls by itself.
-        let list = app.coordinate(withNormalizedOffset: .init(dx: phone ? 0.5 : 0.12, dy: 0.7))
+        let list = window.coordinate(withNormalizedOffset: .init(dx: phone ? 0.5 : 0.12, dy: 0.7))
         for _ in 0..<6 where hit("settings.demo.again") == nil {
             list.press(forDuration: 0.05, thenDragTo: list.withOffset(.init(dx: 0, dy: -260)))
         }
@@ -273,7 +277,7 @@ final class DemoWalkthroughTests: XCTestCase {
             app.terminate()
             openDemo()
         }
-        if phone { tap("dock.make") } else { touch(button("Artifacts"), "Artifacts") }
+        if docked { tap("dock.make") } else { touch(button("Artifacts"), "Artifacts") }
         let idea = any("artifacts.create.prompt")
         touch(idea, "artifact idea")
         Thread.sleep(forTimeInterval: 1)
@@ -282,7 +286,7 @@ final class DemoWalkthroughTests: XCTestCase {
         look("81 Make an artifact", 3)
         app.terminate()
         openDemo()
-        if phone { tap("dock.make") } else { touch(button("Artifacts"), "Artifacts") }
+        if docked { tap("dock.make") } else { touch(button("Artifacts"), "Artifacts") }
         touch(button("Browse project files"), "project files")
         look("82 Browse project files", 3)
         app.terminate()
@@ -303,7 +307,7 @@ final class DemoWalkthroughTests: XCTestCase {
         answerQuestion("Browse the shop")
         tap("opencode.permission.once", timeout: 30)
         waitForReport()
-        if phone { tap("dock.tasks") }
+        if docked { tap("dock.tasks") }
         touch(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tasks.row.'")).firstMatch, "task row")
         look("85 Task", 2)
         let reply = any("tasks.progress.replyField")
@@ -320,7 +324,7 @@ final class DemoWalkthroughTests: XCTestCase {
         answerQuestion("Browse the shop")
         tap("opencode.permission.once", timeout: 30)
         waitForReport()
-        if phone { tap("dock.tasks") }
+        if docked { tap("dock.tasks") }
         touch(any("tasks.composer"), "tasks.composer")
         Thread.sleep(forTimeInterval: 1)
         app.typeText("Add a gift card")
@@ -392,7 +396,7 @@ final class DemoWalkthroughTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Checkout.tsx"].firstMatch.waitForExistence(timeout: 20))
         try audit("code")
         finish()
-        if phone { tap("dock.tasks"); try audit("tasks"); tap("dock.chat") }
+        if docked { tap("dock.tasks"); try audit("tasks"); tap("dock.chat") }
         tap("conversation.settings")
         XCTAssertTrue(any("settings.demo.again").waitForExistence(timeout: 20) || app.staticTexts["General"].exists)
         try audit("settings")
