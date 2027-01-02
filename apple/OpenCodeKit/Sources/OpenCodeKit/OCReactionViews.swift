@@ -77,6 +77,57 @@ struct OCReactionMenuRow: View {
     }
 }
 
+extension View {
+    func ocReactionPopover(isPresented: Binding<Bool>, current: String?, press: OCPress, key: String,
+                           react: @escaping (String) -> Void) -> some View {
+        modifier(OCReactionPopover(isPresented: isPresented, current: current, press: press, key: key, react: react))
+    }
+}
+
+private struct OCReactionPopover: ViewModifier {
+    @Binding var isPresented: Bool
+    let current: String?
+    let press: OCPress
+    let key: String
+    let react: (String) -> Void
+    @State private var anchor: UnitPoint?
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                // Only ask for geometry on the way into the picker. In particular,
+                // idle transcript rows must not record frames during layout or scrolling.
+                if isPresented, anchor == nil {
+                    GeometryReader { proxy in
+                        Color.clear.onAppear {
+                            let bubble = CGRect(origin: .zero, size: proxy.size)
+                            let viewport = proxy.bounds(of: .scrollView(axis: .vertical))
+                            anchor = OCPress.visibleAnchor(of: bubble, in: viewport) ?? .center
+                            #if os(iOS)
+                            if !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isFullKeyboardAccessEnabled,
+                               let touch = press.anchor(in: key), let viewport,
+                               viewport.contains(CGPoint(x: touch.x * bubble.width, y: touch.y * bubble.height)) {
+                                anchor = touch
+                            }
+                            #endif
+                        }
+                    }
+                    .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+            .popover(isPresented: Binding(get: { isPresented && anchor != nil }, set: { isPresented = $0 }),
+                     attachmentAnchor: .point(anchor ?? .center)) {
+                OCReactionGrid(current: current) { emoji in
+                    isPresented = false
+                    react(emoji)
+                }
+                .presentationCompactAdaptation(.popover)
+            }
+            .onChange(of: isPresented) { _, showing in if !showing { anchor = nil } }
+            .onDisappear { anchor = nil }
+    }
+}
+
 /// Everything behind the plus.
 struct OCReactionGrid: View {
     let current: String?

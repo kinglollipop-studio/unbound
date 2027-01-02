@@ -313,14 +313,8 @@ private struct OCAgentMessageText: View {
                                active: !selecting) {
                     menu
                 }
-                .background { OCFrameProbe { press.remember(entry.id, frame: $0) } }
-                .popover(isPresented: $choosingEmoji,
-                         attachmentAnchor: press.anchor(in: entry.id).map { PopoverAttachmentAnchor.point($0) } ?? .rect(.bounds)) {
-                    OCReactionGrid(current: entry.ownerReaction) { emoji in
-                        choosingEmoji = false
-                        react(emoji)
-                    }
-                    .presentationCompactAdaptation(.popover)
+                .ocReactionPopover(isPresented: $choosingEmoji, current: entry.ownerReaction, press: press, key: entry.id) {
+                    react($0)
                 }
             if entry.reaction != nil || entry.ownerReaction != nil {
                 OCReactionPills(agent: entry.reaction, owner: entry.ownerReaction,

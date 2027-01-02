@@ -1,9 +1,6 @@
 import SwiftUI
 #if os(iOS)
-import UIKit
 import UIKit.UIGestureRecognizerSubclass
-#elseif os(macOS)
-import AppKit
 #endif
 
 /// Letters the app adds to a message, such as the status beside a pull request. They aren't in the message's own words.
@@ -26,7 +23,6 @@ final class OCPress {
     private(set) var height: CGFloat = 0
     private var touched: ContinuousClock.Instant?
     private var touchAnchor: UnitPoint?
-    private var frames: [String: () -> CGRect] = [:]
     var widths: [String: CGFloat] = [:]
     private var heights: [String: CGFloat] = [:]
     private var sideways: [String: OCSidewaysOffsets] = [:]
@@ -56,18 +52,10 @@ final class OCPress {
         heights[key] = size.height
     }
 
-    /// Keeps the bubble's place on screen without redrawing it for every scroll.
-    func remember(_ key: String, frame: @escaping () -> CGRect) {
-        frames[key] = frame
-    }
-
-    /// Where the last touch pressed this view, as a fraction of its size then; otherwise the middle of what shows.
-    func anchor(in key: String) -> UnitPoint? {
-        if self.key == key, let touched, ContinuousClock.now - touched < .seconds(5), let touchAnchor {
-            return touchAnchor
-        }
-        guard let frame = frames[key]?() else { return nil }
-        return Self.visibleAnchor(of: frame, in: OCWindowBox.bounds)
+    /// Use the fraction captured at touch-down, not a point from before this menu.
+    func anchor(in key: String, now: ContinuousClock.Instant = .now) -> UnitPoint? {
+        guard self.key == key, let touched, now - touched < .seconds(2) else { return nil }
+        return touchAnchor
     }
 
     /// The middle of the part of a bubble on screen, for a menu opened without a fresh touch on it.
@@ -84,36 +72,6 @@ final class OCPress {
         guard self.key == key, let touched, ContinuousClock.now - touched < .seconds(2),
               let height = heights[key], height > 0, height.isFinite, point.y.isFinite else { return nil }
         return min(1, max(0, point.y / height))
-    }
-}
-
-/// The part of the window a bubble can be seen in, in SwiftUI's global coordinates.
-@MainActor
-enum OCWindowBox {
-    static var bounds: CGRect? {
-        #if os(iOS)
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
-        let window = scene?.windows.first(where: \.isKeyWindow) ?? scene?.windows.first
-        return window.map { $0.convert($0.bounds, to: nil) }
-        #elseif os(macOS)
-        guard let window = NSApp.keyWindow ?? NSApp.mainWindow, let content = window.contentView else { return nil }
-        return CGRect(origin: .zero, size: content.bounds.size)
-        #else
-        return nil
-        #endif
-    }
-}
-
-/// Reads the bubble's place on screen only when a popover needs it.
-struct OCFrameProbe: View {
-    let keep: (@escaping () -> CGRect) -> Void
-
-    var body: some View {
-        GeometryReader { proxy in
-            Color.clear.onAppear { keep { proxy.frame(in: .global) } }
-        }
-        .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 

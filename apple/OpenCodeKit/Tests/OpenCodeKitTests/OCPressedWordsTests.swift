@@ -34,6 +34,14 @@ struct OCPressedWordsTests {
         #expect(abs(anchor.y - 0.25) < 0.001)
     }
 
+    @Test func anOldTouchCannotAnchorANewMenu() {
+        let press = OCPress()
+        press.measure(CGSize(width: 300, height: 600), in: "reply")
+        press.began("reply", at: CGPoint(x: 75, y: 150), height: 0)
+        #expect(press.anchor(in: "reply", now: .now.advanced(by: .seconds(3))) == nil)
+        #expect(press.anchor(in: "another message") == nil)
+    }
+
     @Test func aPlaceIsCountedInItsOwnBlock() {
         let reply = "# Notes\nRun **this** now.\n- One\n  - Two parts\n```sh\nls -l\n  pwd\n```\n> Said once"
         #expect(word(reply, part: [0, 0], offset: 2) == "Notes")

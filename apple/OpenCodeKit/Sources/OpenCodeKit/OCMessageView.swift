@@ -489,14 +489,9 @@ struct OCMessageView: View {
                     // While words are being selected, a long press belongs to the text.
                     menu(text, key: key, mine: mine, canReact: canReact)
                 }
-                .background { OCFrameProbe { press.remember(key, frame: $0) } }
-                .popover(isPresented: Binding(get: { choosingEmoji == key }, set: { if !$0 { choosingEmoji = nil } }),
-                         attachmentAnchor: press.anchor(in: key).map { PopoverAttachmentAnchor.point($0) } ?? .rect(.bounds)) {
-                    OCReactionGrid(current: owner) { emoji in
-                        choosingEmoji = nil
-                        react(emoji, text, key: key)
-                    }
-                    .presentationCompactAdaptation(.popover)
+                .ocReactionPopover(isPresented: Binding(get: { choosingEmoji == key }, set: { if !$0 { choosingEmoji = nil } }),
+                                   current: owner, press: press, key: key) {
+                    react($0, text, key: key)
                 }
                 #if os(iOS)
                 .modifier(OCReplySwipeBubble(reply: swipeReply(text, key: key, mine: mine)))
