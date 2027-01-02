@@ -6,6 +6,7 @@ final class DriveVideoMacTests: XCTestCase {
         let link = try XCTUnwrap(ProcessInfo.processInfo.environment["OC_TEST_DRIVE_PAIR"],
                                  "Use the isolated Drive video fixture.")
         let app = XCUIApplication()
+        app.launchEnvironment["OC_TEST_FILE_KEYCHAIN"] = "1"
         app.launchArguments = ["-unbound.openCode.selected", "isolated-fixture", "-unbound.openCode.origins", "()", "-unbound.setupChecklist.profile", "finished"]
         app.launch()
         app.activate()

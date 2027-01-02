@@ -239,25 +239,6 @@ jobs:
           manifest=$(find "$RUNNER_TEMP/DerivedData/Build/Products" -maxdepth 1 -name '*.xctestrun' | head -1)
           test -n "$manifest" && test -f "$manifest"
           echo "MAC_TEST_MANIFEST=$manifest" >> "$GITHUB_ENV"
-      - name: Allow the unsigned test app to save its pairing in the Keychain
-        run: |
-          set -euo pipefail
-          cat > "$RUNNER_TEMP/unbound-ui.entitlements" <<'PLIST'
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>com.apple.application-identifier</key>
-            <string>org.example.unbound</string>
-            <key>keychain-access-groups</key>
-            <array><string>org.example.unbound</string></array>
-            <key>com.apple.security.get-task-allow</key>
-            <true/>
-          </dict>
-          </plist>
-          PLIST
-          codesign --force --sign - --entitlements "$RUNNER_TEMP/unbound-ui.entitlements" \
-            "$RUNNER_TEMP/DerivedData/Build/Products/Debug/Unbound.app"
       - name: Fetch pinned stock OpenCode
         run: |
           set -euo pipefail
