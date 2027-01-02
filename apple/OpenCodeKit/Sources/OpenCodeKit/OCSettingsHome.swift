@@ -263,7 +263,7 @@ final class OCSettingsFacts {
         static func label(_ limits: OCUsageLimits?) -> String {
             guard let limits else { return String(localized: "Not set up") }
             if limits.plans.isEmpty, !limits.flatPlans.isEmpty {
-                return limits.flatPlans.map(\.name).formatted(.list(type: .and))
+                return limits.planGroups.map(\.name).formatted(.list(type: .and))
             }
             return String(localized: "No subscriptions")
         }
