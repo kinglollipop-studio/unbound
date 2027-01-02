@@ -84,8 +84,8 @@
 	<string>Unbound/Tools</string>
 	<key>UnboundPublicRepoURL</key>
 	<string>$(UNBOUND_PUBLIC_REPO_URL)</string>
-	<key>UnboundPushCapability</key>
-	<string>$(UNBOUND_PUSH_CAPABILITY)</string>
+	<key>UnboundPushEnvironment</key>
+	<string>$(UNBOUND_PUSH_ENVIRONMENT)</string>
 	<key>UnboundPushTopic</key>
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>UnboundStorageNamespace</key>

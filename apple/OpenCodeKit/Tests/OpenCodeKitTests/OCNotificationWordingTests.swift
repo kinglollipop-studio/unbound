@@ -31,26 +31,32 @@ struct OCNotificationWordingTests {
         #expect(OCAlertSetupCopy.insecure.localizedCaseInsensitiveContains("https"))
     }
 
-    @Test func buildCapabilityNeedsBothTopicAndGeneratedCapability() {
-        let noTopic = OCAlertBuild(pushTopic: nil, hasPushCapability: true)
-        let noCapability = OCAlertBuild(pushTopic: "net.fixture.App", hasPushCapability: false)
-        let ready = OCAlertBuild(pushTopic: "net.fixture.App", hasPushCapability: true)
+    @Test func buildEnvironmentNeedsProductionAndMatchingTopic() {
+        let noTopic = OCAlertBuild(pushTopic: nil, pushEnvironment: .production)
+        let development = OCAlertBuild(pushTopic: "net.fixture.App", pushEnvironment: .development)
+        let noEnvironment = OCAlertBuild(pushTopic: "net.fixture.App", pushEnvironment: nil)
+        let testFlight = OCAlertBuild(pushTopic: "net.fixture.App", pushEnvironment: .production)
         #expect(!noTopic.canDeliverAlerts)
-        #expect(!noCapability.canDeliverAlerts)
-        #expect(ready.canDeliverAlerts)
+        #expect(!development.canDeliverAlerts)
+        #expect(!noEnvironment.canDeliverAlerts)
+        #expect(testFlight.canDeliverAlerts)
     }
 
-    @Test func deliveryCombinesBuildCapabilityAndServerCompatibility() {
-        let ready = OCAlertBuild(pushTopic: "net.fixture.App", hasPushCapability: true)
-        let noTopic = OCAlertBuild(pushTopic: nil, hasPushCapability: true)
-        let noCapability = OCAlertBuild(pushTopic: "net.fixture.App", hasPushCapability: false)
+    @Test func deliveryRequiresProductionBuildAndHandlesEnrolledTransientFailure() {
+        let production = OCAlertBuild(pushTopic: "net.fixture.App", pushEnvironment: .production)
+        let development = OCAlertBuild(pushTopic: "net.fixture.App", pushEnvironment: .development)
+        let noTopic = OCAlertBuild(pushTopic: nil, pushEnvironment: .production)
+        let noEnvironment = OCAlertBuild(pushTopic: "net.fixture.App", pushEnvironment: nil)
 
         #expect(OCAlertSetupCopy.delivery(build: noTopic, server: .compatible) == .unavailable(.build))
-        #expect(OCAlertSetupCopy.delivery(build: noCapability, server: .compatible) == .unavailable(.build))
-        #expect(OCAlertSetupCopy.delivery(build: ready, server: .unknown) == .checking)
-        #expect(OCAlertSetupCopy.delivery(build: ready, server: .compatible) == .available)
-        #expect(OCAlertSetupCopy.delivery(build: ready, server: .incompatible) == .unavailable(.server))
-        #expect(OCAlertSetupCopy.delivery(build: ready, server: .unreachable) == .unavailable(.connection))
+        #expect(OCAlertSetupCopy.delivery(build: development, server: .compatible) == .unavailable(.build))
+        #expect(OCAlertSetupCopy.delivery(build: noEnvironment, server: .compatible) == .unavailable(.build))
+        #expect(OCAlertSetupCopy.delivery(build: production, server: .unknown) == .checking)
+        #expect(OCAlertSetupCopy.delivery(build: production, server: .compatible) == .available)
+        #expect(OCAlertSetupCopy.delivery(build: production, server: .incompatible) == .unavailable(.server))
+        #expect(OCAlertSetupCopy.delivery(build: production, server: .unreachable, enrolled: false) == .unavailable(.connection))
+        #expect(OCAlertSetupCopy.delivery(build: production, server: .unreachable, enrolled: true) == .available)
+        #expect(OCAlertSetupCopy.delivery(build: development, server: .unreachable, enrolled: true) == .unavailable(.build))
         #expect(OCAlertSetupCopy.sentence(for: .available) == nil)
         #expect(OCAlertSetupCopy.sentence(for: .checking) == nil)
         #expect(OCAlertSetupCopy.sentence(for: .unavailable(.build)) == OCAlertSetupCopy.buildUnavailable)
@@ -58,10 +64,20 @@ struct OCNotificationWordingTests {
         #expect(OCAlertSetupCopy.sentence(for: .unavailable(.connection)) == OCAlertSetupCopy.connectionUnavailable)
     }
 
-    @Test func profileTopicMustMatchBundleAndServerChecksUseThatTopic() throws {
+    @Test func profileTopicAndEnvironmentMatchTheBuildContract() {
         let selfBuilt = OCBuildProfile(info: [:], bundleIdentifier: "net.fixture.App")
-        let distributed = OCBuildProfile(info: ["UnboundPushTopic": "net.fixture.App"], bundleIdentifier: "net.fixture.App")
+        let testFlight = OCBuildProfile(info: [
+            "UnboundPushTopic": "net.fixture.App", "UnboundPushEnvironment": "production"
+        ], bundleIdentifier: "net.fixture.App")
+        let hardwareDevelopment = OCBuildProfile(info: [
+            "UnboundPushTopic": "net.fixture.App", "UnboundPushEnvironment": "development"
+        ], bundleIdentifier: "net.fixture.App")
         #expect(selfBuilt.pushTopic == nil)
-        #expect(distributed.pushTopic == "net.fixture.App")
+        #expect(selfBuilt.pushEnvironment == nil)
+        #expect(testFlight.pushTopic == "net.fixture.App")
+        #expect(testFlight.pushEnvironment == .production)
+        #expect(hardwareDevelopment.pushEnvironment == .development)
+        #expect(OCAlertBuild(pushTopic: testFlight.pushTopic, pushEnvironment: testFlight.pushEnvironment).canDeliverAlerts)
+        #expect(!OCAlertBuild(pushTopic: hardwareDevelopment.pushTopic, pushEnvironment: hardwareDevelopment.pushEnvironment).canDeliverAlerts)
     }
 }

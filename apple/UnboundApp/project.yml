@@ -67,9 +67,9 @@ targets:
         NSCameraUsageDescription: Scan a pairing code from your OpenCode server.
         # Push notifications are delivered only for this build's own bundle ID.
         UnboundPushTopic: $(PRODUCT_BUNDLE_IDENTIFIER)
-        # Generated from the build's declared push entitlement contract and
+        # Generated from the build's signed push entitlement environment and
         # verified against the archived signed entitlements before shipping.
-        UnboundPushCapability: $(UNBOUND_PUSH_CAPABILITY)
+        UnboundPushEnvironment: $(UNBOUND_PUSH_ENVIRONMENT)
         # Public repository links, such as the Recap setup guide in docs/recap.md.
         UnboundPublicRepoURL: $(UNBOUND_PUBLIC_REPO_URL)
         NSMicrophoneUsageDescription: Unbound uses your microphone for dictation and live calls.
@@ -122,8 +122,8 @@ targets:
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "103"
         "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]": Direct/UnboundPush$(UNBOUND_COMPANION_ENTITLEMENTS_SUFFIX).entitlements
-        UNBOUND_PUSH_CAPABILITY: NO
-        "UNBOUND_PUSH_CAPABILITY[sdk=iphoneos*]": YES
+        UNBOUND_PUSH_ENVIRONMENT: "none"
+        "UNBOUND_PUSH_ENVIRONMENT[sdk=iphoneos*]": "development"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ENABLE_APP_SANDBOX: NO
         CODE_SIGN_STYLE: Automatic

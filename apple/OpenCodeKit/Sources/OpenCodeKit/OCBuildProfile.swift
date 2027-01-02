@@ -1,6 +1,11 @@
 import CryptoKit
 import Foundation
 
+/// The APNs environment declared by the signed build's push contract.
+enum OCPushBuildEnvironment: String, Equatable, Sendable {
+    case development, production
+}
+
 /// Settings for this executable, not the Swift package or its containing app.
 /// A release may give the app and its extensions the same storage namespace.
 struct OCBuildProfile: Sendable {
@@ -11,9 +16,9 @@ struct OCBuildProfile: Sendable {
     let usesIsolatedMacStorage: Bool
     let allowsMacChromeBridge: Bool
     let pushTopic: String?
-    /// Declared by build tooling from the app's push entitlement contract and
-    /// verified against the archived signed entitlements before distribution.
-    let pushCapability: Bool
+    /// Declared by build tooling from the app's signed push entitlement
+    /// environment and verified against the archived signed entitlements.
+    let pushEnvironment: OCPushBuildEnvironment?
     let macToolsAgentPlist: String?
     let macToolsStoragePath: String?
     let publicRepoURL: URL?
@@ -103,17 +108,6 @@ struct OCBuildProfile: Sendable {
         return URL(string: publicRepoURL.absoluteString + "/releases/latest/download/appcast.xml")
     }
 
-    private static func flag(_ value: Any?) -> Bool {
-        if let value = value as? Bool { return value }
-        if let value = value as? String {
-            switch value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-            case "yes", "true", "1": return true
-            default: return false
-            }
-        }
-        return false
-    }
-
     private static func publicRepoFileURL(_ path: String, base: URL) -> URL? {
         let relative = String(path.drop(while: { $0 == "/" }))
         guard !relative.isEmpty, !relative.contains(where: \.isWhitespace) else { return nil }
@@ -141,7 +135,8 @@ struct OCBuildProfile: Sendable {
         let topic = identifier("UnboundPushTopic")
         // An APNs token belongs to this executable. The topic cannot select another one.
         pushTopic = topic == bundleIdentifier ? topic : nil
-        pushCapability = Self.flag(info["UnboundPushCapability"])
+        let environment = text("UnboundPushEnvironment")?.lowercased()
+        pushEnvironment = environment.flatMap(OCPushBuildEnvironment.init(rawValue:))
 
         let agent = identifier("UnboundMacToolsAgentPlist")
         let path = text("UnboundMacToolsStoragePath")
