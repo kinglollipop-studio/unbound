@@ -313,6 +313,7 @@ private struct OCAgentMessageText: View {
                                active: !selecting) {
                     menu
                 }
+                .background { OCFrameProbe { press.remember(entry.id, frame: $0) } }
                 .popover(isPresented: $choosingEmoji,
                          attachmentAnchor: press.anchor(in: entry.id).map { PopoverAttachmentAnchor.point($0) } ?? .rect(.bounds)) {
                     OCReactionGrid(current: entry.ownerReaction) { emoji in
@@ -333,7 +334,10 @@ private struct OCAgentMessageText: View {
         #endif
         .onChange(of: choosingEmoji) { _, choosing in openedParts?.choosing = choosing }
         .onDisappear {
-            if choosingEmoji { openedParts?.choosing = false }
+            if choosingEmoji {
+                openedParts?.choosing = false
+                choosingEmoji = false
+            }
             doneSelecting()
         }
     }

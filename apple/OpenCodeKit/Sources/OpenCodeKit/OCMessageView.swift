@@ -159,7 +159,12 @@ struct OCMessageView: View {
         if receivesLiveWords, !transcriptRests { shown.message = thread.displayingLiveWords(in: message) }
         return shown.rendered
             .onChange(of: choosingEmoji != nil) { _, choosing in openedParts?.choosing = choosing }
-            .onDisappear { if choosingEmoji != nil { openedParts?.choosing = false } }
+            .onDisappear {
+                if choosingEmoji != nil {
+                    openedParts?.choosing = false
+                    choosingEmoji = nil
+                }
+            }
     }
 
     private var rendered: some View {
@@ -484,6 +489,7 @@ struct OCMessageView: View {
                     // While words are being selected, a long press belongs to the text.
                     menu(text, key: key, mine: mine, canReact: canReact)
                 }
+                .background { OCFrameProbe { press.remember(key, frame: $0) } }
                 .popover(isPresented: Binding(get: { choosingEmoji == key }, set: { if !$0 { choosingEmoji = nil } }),
                          attachmentAnchor: press.anchor(in: key).map { PopoverAttachmentAnchor.point($0) } ?? .rect(.bounds)) {
                     OCReactionGrid(current: owner) { emoji in

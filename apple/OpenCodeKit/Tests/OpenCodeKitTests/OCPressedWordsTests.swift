@@ -13,6 +13,16 @@ struct OCPressedWordsTests {
             .map { (styled.string as NSString).substring(with: $0) }
     }
 
+    /// Without a fresh touch, a menu anchors to the part of the bubble that is on screen.
+    @Test func aMenuWithoutAFreshTouchAnchorsToTheVisiblePart() throws {
+        let frame = CGRect(x: 20, y: -1000, width: 500, height: 3000)
+        let window = CGRect(x: 0, y: 0, width: 800, height: 600)
+        let anchor = try #require(OCPress.visibleAnchor(of: frame, in: window))
+        #expect(abs(anchor.x - 0.5) < 0.001)
+        #expect(abs(anchor.y - 1300.0 / 3000.0) < 0.001)
+        #expect(OCPress.visibleAnchor(of: CGRect(x: 0, y: 700, width: 100, height: 100), in: window) == nil)
+    }
+
     /// A rotation, fold or resize after the press must not move the popover off the finger.
     @Test func aPressKeepsItsPlaceWhenTheBubbleResizes() throws {
         let press = OCPress()
