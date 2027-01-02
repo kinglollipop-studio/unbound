@@ -290,7 +290,6 @@ targets:
         SWIFT_VERSION: "6.0"
         PRODUCT_BUNDLE_IDENTIFIER: $(UNBOUND_APP_BUNDLE_ID).macuitests
         GENERATE_INFOPLIST_FILE: YES
-        CODE_SIGNING_ALLOWED: NO
 schemes:
   Unbound:
     build:
