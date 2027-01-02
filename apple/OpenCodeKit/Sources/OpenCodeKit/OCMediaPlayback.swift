@@ -1,26 +1,43 @@
 import Foundation
 #if os(iOS)
 import AVFAudio
+
+typealias OCPlaybackCategory = AVAudioSession.Category
+typealias OCPlaybackMode = AVAudioSession.Mode
+#else
+/// The Apple raw values, for platforms without AVAudioSession and for tests.
+struct OCPlaybackCategory: RawRepresentable, Hashable, Sendable {
+    let rawValue: String
+    static let playback = Self(rawValue: "AVAudioSessionCategoryPlayback")
+    static let record = Self(rawValue: "AVAudioSessionCategoryRecord")
+    static let playAndRecord = Self(rawValue: "AVAudioSessionCategoryPlayAndRecord")
+    static let multiRoute = Self(rawValue: "AVAudioSessionCategoryMultiRoute")
+    static let soloAmbient = Self(rawValue: "AVAudioSessionCategorySoloAmbient")
+    static let ambient = Self(rawValue: "AVAudioSessionCategoryAmbient")
+}
+
+struct OCPlaybackMode: RawRepresentable, Hashable, Sendable {
+    let rawValue: String
+    static let `default` = Self(rawValue: "AVAudioSessionModeDefault")
+    static let voiceChat = Self(rawValue: "AVAudioSessionModeVoiceChat")
+}
 #endif
 
 /// The pieces of an audio session the media players use, so session rules can
 /// be tested without a real device.
 struct OCPlaybackSessionState: Equatable {
-    var category: String
-    var mode: String
+    var category: OCPlaybackCategory
+    var mode: OCPlaybackMode
     var options: UInt
 
-    static let playbackCategory = "playback"
-    static let defaultMode = "default"
-    static let voiceChatMode = "voiceChat"
-    static let ambient = OCPlaybackSessionState(category: "soloAmbient", mode: defaultMode, options: 0)
-    static let playback = OCPlaybackSessionState(category: playbackCategory, mode: defaultMode, options: 0)
+    static let ambient = OCPlaybackSessionState(category: .soloAmbient, mode: .default, options: 0)
+    static let playback = OCPlaybackSessionState(category: .playback, mode: .default, options: 0)
 }
 
 @MainActor
 protocol OCPlaybackAudioSession: AnyObject {
     var state: OCPlaybackSessionState { get }
-    func setCategory(_ category: String, mode: String, options: UInt) throws
+    func setCategory(_ category: OCPlaybackCategory, mode: OCPlaybackMode, options: UInt) throws
     func setActive(_ active: Bool, notifyOthers: Bool) throws
 }
 
@@ -34,14 +51,11 @@ private final class OCDevicePlaybackSession: OCPlaybackAudioSession {
     private let session = AVAudioSession.sharedInstance()
 
     var state: OCPlaybackSessionState {
-        .init(category: session.category.rawValue, mode: session.mode.rawValue,
-              options: session.categoryOptions.rawValue)
+        .init(category: session.category, mode: session.mode, options: session.categoryOptions.rawValue)
     }
 
-    func setCategory(_ category: String, mode: String, options: UInt) throws {
-        try session.setCategory(AVAudioSession.Category(rawValue: category),
-                                mode: AVAudioSession.Mode(rawValue: mode),
-                                options: AVAudioSession.CategoryOptions(rawValue: options))
+    func setCategory(_ category: OCPlaybackCategory, mode: OCPlaybackMode, options: UInt) throws {
+        try session.setCategory(category, mode: mode, options: AVAudioSession.CategoryOptions(rawValue: options))
     }
 
     func setActive(_ active: Bool, notifyOthers: Bool) throws {
@@ -107,9 +121,11 @@ final class OCMediaPlaybackSession {
         finish()
     }
 
-    /// Stops whichever player is active, for example before dictation records.
+    /// Stops whichever player is active, for example before dictation records,
+    /// and gives the audio session back at once.
     func pauseActive() {
         let stop = pauseOwner
+        finish()
         stop?()
     }
 
@@ -125,18 +141,17 @@ final class OCMediaPlaybackSession {
         guard let session else { return }
         let original = session.state
         // A call or dictation owns the session until it finishes.
-        guard original.category != "record", original.category != "playAndRecord",
-              original.category != "multiRoute", original.mode != OCPlaybackSessionState.voiceChatMode else {
+        guard original.category != .record, original.category != .playAndRecord,
+              original.category != .multiRoute, original.mode != OCPlaybackMode.voiceChat else {
             throw OCMediaPlaybackError.microphoneInUse
         }
         func restoreOriginal() {
-            guard session.state.category == OCPlaybackSessionState.playbackCategory,
-                  session.state.mode == OCPlaybackSessionState.defaultMode,
+            guard session.state.category == .playback,
+                  session.state.mode == .default,
                   session.state.options == 0 else { return }
             try? session.setCategory(original.category, mode: original.mode, options: original.options)
         }
-        try session.setCategory(OCPlaybackSessionState.playbackCategory,
-                                mode: OCPlaybackSessionState.defaultMode, options: 0)
+        try session.setCategory(.playback, mode: .default, options: 0)
         do {
             try session.setActive(true, notifyOthers: false)
         } catch {
@@ -144,8 +159,8 @@ final class OCMediaPlaybackSession {
             throw error
         }
         restore = {
-            guard session.state.category == OCPlaybackSessionState.playbackCategory,
-                  session.state.mode == OCPlaybackSessionState.defaultMode,
+            guard session.state.category == .playback,
+                  session.state.mode == .default,
                   session.state.options == 0 else { return }
             try? session.setActive(false, notifyOthers: true)
             try? session.setCategory(original.category, mode: original.mode, options: original.options)

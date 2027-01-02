@@ -214,6 +214,11 @@ struct OCDriveInlineTests {
                                            mediaKind: nil, supportsPreview: true) == nil)
         #expect(OCDriveFileCard.previewKey(isVisible: true, onScreen: true, isWaiting: true, id: "w1", name: "Photo.png",
                                            mediaKind: media, supportsPreview: true) == nil)
+        #expect(!OCDriveFileCard.showsPreview(mediaKind: media, supportsPreview: nil),
+                "No preview box appears before the server says it supports previews.")
+        #expect(!OCDriveFileCard.showsPreview(mediaKind: media, supportsPreview: false))
+        #expect(OCDriveFileCard.showsPreview(mediaKind: media, supportsPreview: true))
+        #expect(!OCDriveFileCard.showsPreview(mediaKind: nil, supportsPreview: true))
     }
 
     @Test func cacheIsSeparatedByServerAndAccountAndClearedOnDisconnect() async throws {

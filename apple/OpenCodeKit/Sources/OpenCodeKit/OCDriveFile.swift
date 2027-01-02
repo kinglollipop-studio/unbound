@@ -139,6 +139,10 @@ struct OCDriveFileCard: View {
         return id + " " + name
     }
 
+    static func showsPreview(mediaKind: OCDriveMediaKind?, supportsPreview: Bool?) -> Bool {
+        mediaKind != nil && supportsPreview == true
+    }
+
     var body: some View {
         Group {
             if !now.isWaiting {
@@ -167,7 +171,7 @@ struct OCDriveFileCard: View {
                         }
                     }
                     .padding(.horizontal, 14).padding(.vertical, 12)
-                    if mediaKind != nil, supportsPreview != false {
+                    if Self.showsPreview(mediaKind: mediaKind, supportsPreview: supportsPreview) {
                         Button(action: openFile) {
                             previewBox
                         }

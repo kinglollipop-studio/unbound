@@ -274,6 +274,8 @@ targets:
       - path: DirectUITests
     dependencies:
       - target: Unbound
+      - package: OpenCodeKit
+        product: OpenCodeKit
     settings:
       base:
         SWIFT_VERSION: "6.0"

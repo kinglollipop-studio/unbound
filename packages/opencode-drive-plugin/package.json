@@ -1,6 +1,6 @@
 {
   "name": "@unbound/opencode-drive",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Lets conversations find, open, save and share files in the owner's Google Drive, on stock OpenCode 2.6.7.",
   "type": "module",
   "main": "./index.mjs",

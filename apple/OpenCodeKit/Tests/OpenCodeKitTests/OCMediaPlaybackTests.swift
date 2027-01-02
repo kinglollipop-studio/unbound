@@ -15,7 +15,7 @@ final class RecordingAudioSession: OCPlaybackAudioSession {
         self.state = state
     }
 
-    func setCategory(_ category: String, mode: String, options: UInt) throws {
+    func setCategory(_ category: OCPlaybackCategory, mode: OCPlaybackMode, options: UInt) throws {
         let next = OCPlaybackSessionState(category: category, mode: mode, options: options)
         categoryWrites.append(next)
         state = next
@@ -89,8 +89,8 @@ private struct ActivationRefused: Error {}
 
 @Test @MainActor func aRunningCallOrDictationKeepsItsSession() {
     for state in [
-        OCPlaybackSessionState(category: "playAndRecord", mode: "voiceChat", options: 9),
-        OCPlaybackSessionState(category: "record", mode: "default", options: 0)
+        OCPlaybackSessionState(category: .playAndRecord, mode: .voiceChat, options: 9),
+        OCPlaybackSessionState(category: .record, mode: .default, options: 0)
     ] {
         let device = RecordingAudioSession(state)
         device.isActive = true
@@ -113,6 +113,8 @@ private struct ActivationRefused: Error {}
     try session.begin(video) { paused = true }
     session.pauseActive()
     #expect(paused)
+    #expect(device.state == .ambient)
+    #expect(!device.isActive)
 }
 
 @Test @MainActor func refusedActivationRestoresTheEarlierCategory() {
@@ -156,7 +158,7 @@ private struct ActivationRefused: Error {}
 }
 
 @Test @MainActor func aCallKeepsItsSessionWhenAnAudioFileTriesToPlay() async throws {
-    let call = OCPlaybackSessionState(category: "playAndRecord", mode: "voiceChat", options: 9)
+    let call = OCPlaybackSessionState(category: .playAndRecord, mode: .voiceChat, options: 9)
     let device = RecordingAudioSession(call)
     device.isActive = true
     let session = OCMediaPlaybackSession(session: device)
