@@ -32,6 +32,8 @@ jobs:
             prefix: iPhone
           - kind: iPad
             prefix: iPad
+          - kind: Duo
+            prefix: iPhone Duo
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -120,6 +122,8 @@ jobs:
           test -f "$RUNNER_TEMP/drive-env.sh"
           cat "$RUNNER_TEMP/drive-env.sh" >> "$GITHUB_ENV"
       - name: Run the Drive picture test
+        env:
+          SHOT_SUFFIX: ${{ matrix.kind == 'Duo' && 'folded' || '' }}
         run: |
           set -euo pipefail
           manifest="$(dirname "$SIM_TEST_MANIFEST")/DrivePictures.xctestrun"
@@ -132,6 +136,38 @@ jobs:
               target.setdefault("EnvironmentVariables", {}).update({
                   "OC_TEST_DRIVE_PAIR": os.environ["OC_TEST_DRIVE_PAIR"],
                   "OC_TEST_DRIVE_CAPTURE": os.environ["OC_TEST_DRIVE_CAPTURE"],
+                  "OC_TEST_SHOT_SUFFIX": os.environ.get("SHOT_SUFFIX", ""),
+                  "OC_TEST_DUO_UNFOLDED": "",
+              })
+          open(sys.argv[2], "wb").write(plistlib.dumps(payload))
+          PY
+          xcodebuild test-without-building -xctestrun "$manifest" \
+            -destination "platform=iOS Simulator,id=$(cat "$RUNNER_TEMP/device-id")" \
+            -parallel-testing-enabled NO \
+            "-only-testing:UnboundUITests/DirectOpenCodeTests/testDriveInlinePictures"
+      - name: Unfold the iPhone Duo
+        if: matrix.kind == 'Duo'
+        run: |
+          set -euo pipefail
+          UDID=$(cat "$RUNNER_TEMP/device-id")
+          bash .github/scripts/duo_unfold.sh "$UDID" \
+            "$RUNNER_TEMP/duo-unfolded-app.png" "$RUNNER_TEMP/duo-displays-app.json" "$RUNNER_TEMP/duo-shot-check.txt"
+      - name: Run the Drive picture test on the unfolded Duo
+        if: matrix.kind == 'Duo'
+        run: |
+          set -euo pipefail
+          manifest="$(dirname "$SIM_TEST_MANIFEST")/DriveUnfolded.xctestrun"
+          PAIR_LINK="$OC_TEST_DRIVE_PAIR_2" python3 - "$SIM_TEST_MANIFEST" "$manifest" <<'PY'
+          import os, plistlib, sys
+          payload = plistlib.load(open(sys.argv[1], "rb"))
+          for key, target in payload.items():
+              if key == "__xctestrun_metadata__":
+                  continue
+              target.setdefault("EnvironmentVariables", {}).update({
+                  "OC_TEST_DRIVE_PAIR": os.environ["PAIR_LINK"],
+                  "OC_TEST_DRIVE_CAPTURE": os.environ["OC_TEST_DRIVE_CAPTURE"],
+                  "OC_TEST_SHOT_SUFFIX": "unfolded",
+                  "OC_TEST_DUO_UNFOLDED": "1",
               })
           open(sys.argv[2], "wb").write(plistlib.dumps(payload))
           PY

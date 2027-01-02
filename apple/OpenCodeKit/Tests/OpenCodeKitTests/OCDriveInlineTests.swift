@@ -1,6 +1,7 @@
 import Foundation
 #if os(macOS)
 import AppKit
+import ImageIO
 import PDFKit
 import SwiftUI
 #endif
@@ -432,6 +433,11 @@ extension OCDriveInlineTests {
         let photo = try Data(contentsOf: source.appending(path: "Photo.png"))
         let clip = try Data(contentsOf: source.appending(path: "Clip.mp4"))
         let plan = try Data(contentsOf: source.appending(path: "Plan.pdf"))
+        let photoSource = try #require(CGImageSourceCreateWithData(photo as CFData, nil))
+        let photoImage = try #require(CGImageSourceCreateImageAtIndex(photoSource, 0, nil))
+        let planURL = FileManager.default.temporaryDirectory.appending(path: "drive-fullscreen-\(UUID().uuidString).pdf")
+        try plan.write(to: planURL)
+        defer { try? FileManager.default.removeItem(at: planURL) }
         func info(_ id: String, _ name: String, _ mime: String, _ size: Int, _ url: String) -> OCValue {
             ["ok": true, "id": .string(id), "name": .string(name), "filename": .string(name),
              "mimeType": .string(mime), "size": .number(Decimal(size)), "url": .string(url),
@@ -548,6 +554,19 @@ extension OCDriveInlineTests {
             try documentImage.write(to: output.appending(path: "mac-\(name)-document.png"))
             let documentLayer = try await renderLayer(document, width: 760, height: 560, settle: 3)
             try documentLayer.write(to: output.appending(path: "mac-\(name)-document-layer.png"))
+
+            let fullPicture = OCFullScreenFrame(media: .picture(photoImage,
+                CGSize(width: photoImage.width, height: photoImage.height), label: "Photo.png"), close: {})
+                .environment(\.duetPalette, palette)
+                .environment(\.colorScheme, scheme)
+            let fullPictureImage = try await render(fullPicture, width: 960, height: 540, settle: 1.5)
+            try fullPictureImage.write(to: output.appending(path: "mac-\(name)-fullscreen-picture.png"))
+
+            let fullDocument = OCFullScreenFrame(media: .pdf(planURL), close: {})
+                .environment(\.duetPalette, palette)
+                .environment(\.colorScheme, scheme)
+            let fullDocumentImage = try await render(fullDocument, width: 960, height: 540, settle: 2)
+            try fullDocumentImage.write(to: output.appending(path: "mac-\(name)-fullscreen-document.png"))
             if let pdf = PDFDocument(data: plan), let page = pdf.page(at: 0),
                let tiff = page.thumbnail(of: CGSize(width: 728, height: 520), for: .mediaBox).tiffRepresentation,
                let pageRep = NSBitmapImageRep(data: tiff),
