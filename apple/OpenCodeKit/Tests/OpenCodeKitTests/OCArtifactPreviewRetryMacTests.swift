@@ -57,6 +57,27 @@ struct OCArtifactPreviewRetryMacTests {
         }
     }
 
+    @Test func aSavedPreviewRecoversWhenTheStreamReconnectsWhileHealthStaysOnline() async throws {
+        let fixture = try PreviewRetryFixture(deck: false, answersSession: "ses_author")
+        defer { fixture.close() }
+        let workspace = try #require(fixture.workspace)
+        workspace.isOnline = true
+        fixture.showDetail()
+        try await fixture.page("First preview")
+
+        fixture.update(title: "Live preview again")
+        fixture.setUnavailable(503)
+        fixture.showDetail(opening: 1)
+        _ = try await fixture.until("a saved preview with its retry button") {
+            fixture.control("artifacts.preview.retry")
+        }
+        fixture.setUnavailable(200)
+        workspace.visitorChanges.accept(["type": "server.connected"])
+
+        try await fixture.page("Live preview again")
+        #expect(workspace.isOnline)
+    }
+
     @Test func aVisitorInboxChecksItsSourceAgainOnReconnect() async throws {
         let fixture = try PreviewRetryFixture(deck: false, answersSession: "ses_author")
         defer { fixture.close() }
@@ -97,6 +118,10 @@ struct OCArtifactPreviewRetryMacTests {
         #expect(fixture.pages.contains { $0 === original })
         #expect(comments.text == "Keep this unsent note.")
         try await fixture.page("First preview")
+
+        comments.cancel()
+        comments.picking = false
+        try await fixture.page("Second preview", excluding: [original])
     }
 
     @Test func liveUpdatesDoNotDismissAnOpenSharePanel() async throws {
