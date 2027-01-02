@@ -967,3 +967,25 @@ private final class UsageLimitsWire: URLProtocol {
     #expect(limits.planGroups.first?.name == "Example")
     #expect(limits.planGroups.first?.credits.map(\.id) == ["example-paygo"])
 }
+@Test func workerPlacementNeedsTwoOpenScalePlansAndAFreshFallbackSetting() throws {
+    let openScale: OCValue = ["provider": "example-plan", "name": "Example Plan", "kind": "plan", "state": "ok",
+                              "billingUrl": "https://app.openscale.so/credits"]
+    let openScale2: OCValue = ["provider": "example-plan-2", "name": "Example Plan Two", "kind": "plan", "state": "ok",
+                               "billingUrl": "https://app.openscale.so/credits"]
+    let gateway: OCValue = ["provider": "example-gateway", "name": "Example Gateway", "kind": "plan", "state": "ok",
+                            "plan": ["name": "Gateway Plan"], "note": "No token limit"]
+    let pair = try #require(OCUsageLimits(["providers": [], "balances": [openScale, openScale2, gateway]]))
+    let single = try #require(OCUsageLimits(["providers": [], "balances": [openScale, gateway]]))
+    #expect(pair.openScalePlans.map(\.id) == ["example-plan", "example-plan-2"])
+    #expect(single.openScalePlans.map(\.id) == ["example-plan"])
+
+    let on = try #require(OCFallbackSettings(["revision": 3, "settings": ["placeOpenScaleWorkers": true]]))
+    let off = try #require(OCFallbackSettings(["revision": 3, "settings": ["placeOpenScaleWorkers": false]]))
+    let old = try #require(OCFallbackSettings(["revision": 3, "settings": [:]]))
+    #expect(pair.offersWorkerPlacement(fallbacks: on, fresh: true))
+    #expect(pair.offersWorkerPlacement(fallbacks: off, fresh: true))
+    #expect(!pair.offersWorkerPlacement(fallbacks: old, fresh: true))
+    #expect(!pair.offersWorkerPlacement(fallbacks: on, fresh: false))
+    #expect(!pair.offersWorkerPlacement(fallbacks: nil, fresh: true))
+    #expect(!single.offersWorkerPlacement(fallbacks: on, fresh: true))
+}

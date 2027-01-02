@@ -46,6 +46,8 @@ struct OCFallbackSettings: Sendable, Equatable {
     let planLimit: OCPlanLimit
     /// An older plugin ignores this choice and never lists it.
     let offersPlanLimit: Bool
+    /// Whether OpenScale worker placement can spill new workers to the other plan. Nil when the plugin doesn't offer it.
+    let placeOpenScaleWorkers: Bool?
     private let agents: [String: OCFallbackChoice]
     /// An old plugin can report the server choice, but can't edit a project's.
     let projectSessionID: String?
@@ -62,6 +64,7 @@ struct OCFallbackSettings: Sendable, Equatable {
         standard = OCModelReference(configured: settings["fallback"] ?? .null)
         planLimit = settings["planLimit"]?.string.flatMap(OCPlanLimit.init) ?? .ask
         offersPlanLimit = settings["planLimit"] != nil
+        placeOpenScaleWorkers = settings["placeOpenScaleWorkers"]?.bool
         agents = Self.choices(settings["agents"]?.object)
         projectAgents = Self.choices(projectSessionID == nil ? nil : native["projectAgents"].object)
     }
@@ -199,6 +202,15 @@ struct OCFallbackClient: Sendable {
         try await save(["planLimit": .string(choice.rawValue)], after: current, directory: directory)
     }
 
+    func setOpenScalePlacement(_ enabled: Bool, after current: OCFallbackSettings, directory: String) async throws -> OCFallbackSettings {
+        let saved = try await save(["placeOpenScaleWorkers": .bool(enabled)], after: current, directory: directory,
+                                   failure: String(localized: "This setting couldn't be saved. Try again."))
+        guard saved.placeOpenScaleWorkers == enabled else {
+            throw OCError("This setting couldn't be saved. Try again.")
+        }
+        return saved
+    }
+
     /// An older plugin can still tell us what this project inherits. Never send a scoped patch to it.
     func projectSettings(session: String, directory: String) async throws -> OCFallbackSettings? {
         do {
@@ -248,14 +260,15 @@ struct OCFallbackClient: Sendable {
         return saved
     }
 
-    private func save(_ patch: OCValue, after current: OCFallbackSettings, directory: String) async throws -> OCFallbackSettings {
+    private func save(_ patch: OCValue, after current: OCFallbackSettings, directory: String,
+                      failure: String = String(localized: "The fallback model couldn’t be saved.")) async throws -> OCFallbackSettings {
         guard current.revision >= 0 else { throw OCError("Refresh the backup models before saving.", status: 409) }
         let output = try await call("updateFallbacks", ["settings": patch, "expectedRevision": .number(Decimal(current.revision))], directory)
         if output["error"].string == "settings_conflict" {
             throw OCError("The fallback models changed on another device. Check them and try again.")
         }
         guard output["ok"].bool == true, let saved = OCFallbackSettings(output) else {
-            throw OCError("The fallback model couldn’t be saved.")
+            throw OCError(failure)
         }
         return saved
     }

@@ -2896,6 +2896,32 @@ final class DirectOpenCodeTests: XCTestCase {
             XCTAssertFalse(text(unused, "Counting since"), "An unknown peak start is left out.")
             XCTAssertFalse(text(unused, "Wait before an answer starts"), "A plan without recent answers has no wait to show.")
             capture("plans-and-limits-flat-plans-\(appearance)-second")
+
+            let placement = app.switches["usage.placeOpenScaleWorkers"].firstMatch
+            try revealSettingsControl(placement, named: "usage.placeOpenScaleWorkers")
+            XCTAssertEqual(placement.value as? String, "1", "Worker placement must start from the server’s setting.")
+            XCTAssertTrue(placement.label.contains("Use the other plan when one is full"),
+                          "Worker placement switch is missing its wording: \(placement.label)")
+            XCTAssertTrue(group.frame.contains(CGPoint(x: placement.frame.midX, y: placement.frame.midY)),
+                          "The placement switch belongs inside the provider entry.")
+            XCTAssertGreaterThan(placement.frame.minY, unused.frame.maxY, "The placement switch sits below the plans.")
+            capture("plans-and-limits-worker-placement-\(appearance)")
+            if appearance == "light" {
+                placement.tap()
+                let message = app.staticTexts["This setting couldn't be saved. Try again."].firstMatch
+                XCTAssertTrue(message.waitForExistence(timeout: 6), "A failed placement save must say so.")
+                XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "This setting couldn't be saved. Try again.")).count, 1,
+                               "The failed save says so once, at the switch.")
+                let backOn = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: placement)
+                XCTAssertEqual(XCTWaiter.wait(for: [backOn], timeout: 5), .completed, "A failed save must put the switch back.")
+                capture("plans-and-limits-worker-placement-error-\(appearance)")
+                try revealSettingsControl(placement, named: "usage.placeOpenScaleWorkers")
+                // The failed save moved the server revision; reloading it makes the very next tap work.
+                try setSettingsSwitch(placement, named: "worker-placement", to: false)
+                XCTAssertTrue(message.waitForNonExistence(timeout: 5))
+                try revealSettingsControl(placement, named: "usage.placeOpenScaleWorkers")
+                try setSettingsSwitch(placement, named: "worker-placement", to: true)
+            }
         }
 
         try check("light")
