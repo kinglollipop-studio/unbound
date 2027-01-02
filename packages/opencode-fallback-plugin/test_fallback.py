@@ -177,7 +177,7 @@ def scenario(opencode, part):
         plugin = HERE
         if quick:
             plugin = root / "plugin"; plugin.mkdir()
-            for file in ("package.json", "index.mjs", "pause.mjs"): (plugin / file).write_text((HERE / file).read_text())
+            for file in ("package.json", *(name for name in json.loads((HERE / "package.json").read_text())["files"] if name.endswith(".mjs"))): (plugin / file).write_text((HERE / file).read_text())
             for file, old, new in (("index.mjs", "const RETRY_AFTER = 10 * MINUTE", "const RETRY_AFTER = 2000"), ("index.mjs", "async setup(ctx) {", BREAKABLE % json.dumps(str(root / "break"))), ("pause.mjs", "const CHECK_EVERY = 5_000", "const CHECK_EVERY = 1000")):
                 source = (plugin / file).read_text(); assert source.count(old) == 1; (plugin / file).write_text(source.replace(old, new))
         (root / "probe/package.json").write_text(json.dumps({"name": "probe", "version": "1.0.0", "type": "module", "exports": {".": "./index.mjs", "./server": "./index.mjs"}}))
