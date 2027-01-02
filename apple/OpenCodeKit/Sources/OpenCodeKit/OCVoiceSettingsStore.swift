@@ -12,6 +12,7 @@ final class OCVoiceSettingsStore {
     private var documents: [String: Fields] = [:]
     @ObservationIgnored private var reading: [String: (id: UUID, task: Task<Bool, Never>, legacy: String?)] = [:]
     @ObservationIgnored private var saving: Set<String> = []
+    @ObservationIgnored private var saveWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
 
     init(defaults: UserDefaults) { self.defaults = defaults }
 
@@ -77,7 +78,6 @@ final class OCVoiceSettingsStore {
     @discardableResult
     func refresh(api: OCAPI, migratingStartIn legacy: String? = nil) -> Task<Bool, Never>? {
         let key = api.pendingTaskScope
-        guard !saving.contains(key) else { return nil }
         if let current = reading[key] {
             if let legacy = Self.destination(legacy) { reading[key]?.legacy = legacy }
             return current.task
@@ -85,6 +85,8 @@ final class OCVoiceSettingsStore {
         let id = UUID()
         let task = Task { [weak self] in
             guard let self else { return false }
+            await waitForSave(key)
+            guard !Task.isCancelled else { return false }
             defer { if reading[key]?.id == id { reading[key] = nil } }
             var loaded = false
             do {
@@ -130,7 +132,7 @@ final class OCVoiceSettingsStore {
     private func saveFields(api: OCAPI, update: (inout Fields) -> Void) async throws {
         let key = api.pendingTaskScope
         guard saving.insert(key).inserted else { throw OCError("Voice settings are already being saved. Try again.") }
-        defer { saving.remove(key) }
+        defer { finishSaving(key) }
         reading.removeValue(forKey: key)?.task.cancel()
 
         let file = try await Self.read(api: api)
@@ -164,6 +166,19 @@ final class OCVoiceSettingsStore {
         guard Self.fields(confirmed?.original) == fields else {
             throw OCError("OpenCode couldn’t confirm your voice settings were saved. Try again.")
         }
+    }
+
+    private func waitForSave(_ key: String) async {
+        guard saving.contains(key) else { return }
+        await withCheckedContinuation { continuation in
+            saveWaiters[key, default: []].append(continuation)
+        }
+    }
+
+    private func finishSaving(_ key: String) {
+        saving.remove(key)
+        let waiters = saveWaiters.removeValue(forKey: key) ?? []
+        for waiter in waiters { waiter.resume() }
     }
 
     private func cached(_ key: String) -> Fields? {

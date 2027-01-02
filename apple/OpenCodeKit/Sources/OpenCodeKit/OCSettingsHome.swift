@@ -465,8 +465,8 @@ struct OCSettingsHome: View {
                 guard workspace.isOnline else { return }
                 let legacy = OCVoiceOption.showsWidgetDestination
                     ? UserDefaults.standard.string(forKey: OCVoiceShortcutChoice.key) : nil
-                let loaded = await OCVoiceSettingsStore.shared.refresh(api: api, migratingStartIn: legacy)?.value ?? false
-                guard !Task.isCancelled else { return }
+                guard let loaded = await OCVoiceSettingsStore.shared.refresh(api: api, migratingStartIn: legacy)?.value,
+                      !Task.isCancelled else { return }
                 voiceEdits.loaded = loaded
                 voiceEdits.loadFailed = !loaded
             }

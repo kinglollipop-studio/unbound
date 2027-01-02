@@ -380,6 +380,46 @@ struct OCVoiceSettingsStoreTests {
         }
     }
 
+    @Test func refreshWaitsForAnInProgressSaveInsteadOfReportingFailure() async throws {
+        let writeStarted = Mutex(false)
+        let releaseWrite = DispatchSemaphore(value: 0)
+        let server = Mutex(Data(#"{"voice":"ash"}"#.utf8))
+        let fixture = LiveAPIFixture(body: .null, respond: { request in
+            switch request.url.path {
+            case "/api/config":
+                return (200, Data(#"[{"type":"directory","path":"/fixture/.config/opencode"}]"#.utf8))
+            case "/api/fs/read/unbound-voice.json":
+                return (200, server.withLock { $0 })
+            case "/api/experimental/fs/write":
+                writeStarted.withLock { $0 = true }
+                _ = releaseWrite.wait(timeout: .now() + 4)
+                server.withLock { content in content = request.body ?? Data() }
+                return (200, Data("{}".utf8))
+            default: return (404, Data())
+            }
+        })
+        let (store, _, defaults) = try stores()
+        defer { defaults() }
+        try await fixture.withAPI(directory: "/fixture") { live in
+            let api = live.api
+            guard let initial = store.refresh(api: api) else { Issue.record("Expected an initial read"); return }
+            _ = await initial.value
+
+            let save = Task { try await store.save(.init(voice: "cedar"), api: api) }
+            for _ in 0..<300 where !writeStarted.withLock({ $0 }) {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(writeStarted.withLock { $0 })
+            let refresh = store.refresh(api: api)
+            #expect(refresh != nil)
+            releaseWrite.signal()
+            try await save.value
+            let loaded = await refresh?.value
+            #expect(loaded == true)
+            #expect(store.snapshot(api: api).voice == "cedar")
+        }
+    }
+
     @Test func carriesAnExistingWidgetChoiceWithoutOverwritingAChoiceOrDamagedFile() async throws {
         let remote = Mutex(Optional<Data>.none)
         let fixture = LiveAPIFixture(body: .null, respond: { request in
