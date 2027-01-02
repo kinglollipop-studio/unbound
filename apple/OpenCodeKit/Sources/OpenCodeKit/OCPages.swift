@@ -118,6 +118,35 @@ extension View {
     }
 }
 
+/// A native link whose destination belongs to the current Settings stack.
+struct OCPageLink<Destination: View, Label: View>: View {
+    let destination: Destination
+    let label: Label
+
+    init(@ViewBuilder destination: () -> Destination, @ViewBuilder label: () -> Label) {
+        self.destination = destination()
+        self.label = label()
+    }
+
+    var body: some View {
+        NavigationLink { destination.ocTracksSubpage() } label: { label }
+    }
+}
+
+extension View {
+    func ocTracksSubpage() -> some View { modifier(OCTrackedSubpage()) }
+}
+
+private struct OCTrackedSubpage: ViewModifier {
+    @Environment(OCPageStack.self) private var stack: OCPageStack?
+    @State private var scope = OCPageStack.Scope()
+
+    func body(content: Content) -> some View {
+        // A destination can disappear under a deeper push without leaving the stack.
+        content.onAppear { scope.update(in: stack, pushed: true) }
+    }
+}
+
 private struct OCPageStackMember<Item: Identifiable>: ViewModifier {
     let item: Binding<Item?>
     @Environment(OCPageStack.self) private var stack: OCPageStack?

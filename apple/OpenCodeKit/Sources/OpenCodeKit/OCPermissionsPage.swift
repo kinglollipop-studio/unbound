@@ -473,6 +473,7 @@ private struct OCPermissionList: View {
             OCPermissionRulePage(place: book.local == nil ? nil : project?.sidebarTitle) { rule in
                 await book.add(rule, in: workspace, project: project) ? nil : book.issue
             }
+            .ocTracksSubpage()
         }
     }
 

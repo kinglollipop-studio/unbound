@@ -205,7 +205,7 @@ private struct OCProactiveForm: View {
             OCSettingsSwitch(title: String(localized: "Check-ins"), note: String(localized: "A message only when something needs you"),
                              isOn: switchFor(\.checksOn), id: "brief.checks")
             if settings.enabled, settings.checksOn {
-                NavigationLink { OCCheckTimes(editor: editor) } label: {
+                OCPageLink { OCCheckTimes(editor: editor) } label: {
                     OCSettingsLine(title: String(localized: "Times"),
                                    note: String(localized: "\(OCScheduleTiming.clocks(settings.checkTimes)) in \(zone)"))
                 }

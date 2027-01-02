@@ -174,7 +174,7 @@ struct OCScheduleEditor: View {
             }
             if draft.frequency != .interval {
                 #if os(iOS)
-                NavigationLink {
+                OCPageLink {
                     OCTimeZoneList(selection: $draft.timeZone)
                 } label: {
                     LabeledContent("Time zone", value: OCTimeZoneList.title(draft.timeZone))

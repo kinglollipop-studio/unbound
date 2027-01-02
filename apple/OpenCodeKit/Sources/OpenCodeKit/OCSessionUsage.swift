@@ -59,11 +59,11 @@ private struct OCSessionUsageForm: View {
                 if let info = model.usage { fullness(info) }
                 else if !model.loading && model.errorMessage == nil { Text("Nothing to show yet").foregroundStyle(palette.muted) }
                 if let directory = session.directory {
-                    NavigationLink("Change the context window") {
+                    OCPageLink {
                         OCContextWindowList(api: api, directory: directory, forProject: true)
                             .ocEscapeGoesBack()
                             .onDisappear { contextVisits += 1 }
-                    }
+                    } label: { Text("Change the context window") }
                     .accessibilityIdentifier("usage.context")
                 }
             } header: { Text("How full it is") } footer: {

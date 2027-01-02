@@ -122,7 +122,7 @@ struct OCDictationSettingsPage: View {
                     choiceRow(model.choice, title: model.openAI ? "OpenAI" : model.name, note: model.openAI ? model.name : nil,
                               id: "settings.dictation.cloud.\(model.choice.reference?.key ?? "")")
                 }
-                NavigationLink {
+                OCPageLink {
                     OCConnectionsPage(workspace: workspace, directory: directory, place: .pushed, claudeAccountCount: nil)
                         .onDisappear { revision += 1 }
                 } label: {

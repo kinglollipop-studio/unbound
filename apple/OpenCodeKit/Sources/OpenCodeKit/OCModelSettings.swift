@@ -891,7 +891,7 @@ private struct OCModelSettingsForm: View {
                 ? OCSettingsFacts.Usage.label(shared, online: true)
                 : OCSettingsFacts.Usage.label(limits)
             OCSettingsGroup {
-                NavigationLink {
+                OCPageLink {
                     OCUsagePage(api: api, directory: directory, initialLimits: shared?.limits ?? limits).ocEscapeGoesBack()
                         // A Mac keeps this page alive under it, so coming back alone wouldn't read again.
                         .onDisappear {
@@ -1022,7 +1022,7 @@ private struct OCModelSettingsForm: View {
             let names = roles.map(\.displayTitle).formatted(.list(type: .and))
             let note = roles.count == 1 ? String(localized: "\(project.name) also has its own role: \(names)")
                 : String(localized: "\(project.name) also has its own roles: \(names)")
-            NavigationLink { project.open(roles) } label: {
+            OCPageLink { project.open(roles) } label: {
                 HStack(spacing: 6) {
                     Text(verbatim: note).multilineTextAlignment(.leading)
                     Image(systemName: "chevron.forward").accessibilityHidden(true)
@@ -1085,7 +1085,7 @@ private struct OCModelSettingsForm: View {
     }
 
     private func media(_ preferences: OCModelPreferences) -> some View {
-        NavigationLink {
+        OCPageLink {
             OCMediaSettingsPage(api: api, project: forProject ? directory : nil, modelAgents: preferences.global.agents).ocEscapeGoesBack()
         } label: {
             OCSettingsLine(title: String(localized: "Pictures and videos"), note: String(localized: "The models that make them"))
@@ -1096,7 +1096,7 @@ private struct OCModelSettingsForm: View {
 
     @ViewBuilder private func windows(_ preferences: OCModelPreferences) -> some View {
         if !preferences.global.models.isEmpty {
-            NavigationLink {
+            OCPageLink {
                 OCContextWindowList(api: api, directory: directory, forProject: forProject, preferences: preferences).ocEscapeGoesBack()
             } label: {
                 OCSettingsLine(title: String(localized: "Context window"), note: String(localized: "How much each model remembers"))
@@ -1114,7 +1114,7 @@ private struct OCModelSettingsForm: View {
             let models = Set(agents.map { $0.model?.key })
             let value: String? = models.count > 1 ? String(localized: "Different models")
                 : agents.first?.model.map(preferences.global.displayName) ?? String(localized: "Automatic")
-            NavigationLink {
+            OCPageLink {
                 OCModelSettingsForm(api: api, directory: directory, forProject: forProject, background: true).ocEscapeGoesBack()
             } label: {
                 OCSettingsLine(title: String(localized: "Small jobs"), note: String(localized: "Titles and summaries"), value: value)
@@ -1844,6 +1844,7 @@ struct OCContextWindowList: View {
         .navigationDestination(item: $chosen) { option in
             OCContextWindowPage(api: api, option: option, project: forProject ? directory : nil,
                                 preview: contextSettings(option), requiresModelCheck: preferences?.file.displayOnly != false) { chosen = nil }
+                .ocTracksSubpage()
         }
     }
 

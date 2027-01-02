@@ -340,7 +340,7 @@ private struct OCSettingOptionsList: View {
 
     private var editAsText: some View {
         OCSettingsGroup {
-            NavigationLink { OCSettingsEditor(api: files.api, project: files.project).ocEscapeGoesBack() } label: {
+            OCPageLink { OCSettingsEditor(api: files.api, project: files.project).ocEscapeGoesBack() } label: {
                 OCSettingsLine(title: String(localized: "Edit as text"), note: String(localized: "For values without a control"))
             }
             .buttonStyle(.plain)

@@ -493,7 +493,7 @@ struct OCChannelUsage: View {
 
     private func linksSection(note: String?) -> some View {
         OCSettingsGroup(note: note) {
-            NavigationLink {
+            OCPageLink {
                 OCUsagePage(api: workspace.api, directory: directory, serverName: app.server.name,
                             initialLimits: allowance.usage(in: directory, server: workspace.api.scopeID)?.limits).ocEscapeGoesBack()
             } label: {
@@ -502,7 +502,7 @@ struct OCChannelUsage: View {
                                                                   online: workspace.isOnline))
             }
                 .buttonStyle(.plain).accessibilityIdentifier("channel.settings.limits")
-            NavigationLink {
+            OCPageLink {
                 OCProjectPage(app: app, workspace: workspace, thread: thread, route: .context).ocEscapeGoesBack()
             } label: { OCSettingsLine(title: String(localized: "Chat context"), value: fullness) }
                 .buttonStyle(.plain).accessibilityIdentifier("channel.settings.usage")

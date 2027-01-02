@@ -62,7 +62,7 @@ struct OCModelFallbackPage: View {
             }
         }
         .navigationDestination(item: $picking) { choice in
-            if let picker = (choice == .model ? model : fallback).picker { picker.ocEscapeGoesBack() }
+            if let picker = (choice == .model ? model : fallback).picker { picker.ocEscapeGoesBack().ocTracksSubpage() }
         }
         .onChange(of: modelSaved) { _, _ in if picking == .model { picking = nil } }
         .onChange(of: fallback.picker != nil) { _, available in

@@ -134,7 +134,7 @@ struct OCSettingLink: View {
     @Environment(\.duetPalette) private var palette
 
     var body: some View {
-        NavigationLink {
+        OCPageLink {
             OCSettingEntryPage(draft: draft, place: place, schema: schema, inherited: inherited, value: $value, isNew: false)
         } label: {
             OCSettingsLine(title: place.title, note: note ?? OCSettingWords.note(place.name),
@@ -298,6 +298,7 @@ private struct OCSettingEntries: View {
         .navigationDestination(isPresented: Binding(get: { opened != nil }, set: { if !$0 { opened = nil } })) {
             if let opened {
                 OCSettingEntryPage(draft: draft, place: place.entry(opened), schema: schema, inherited: nil, value: binding(opened), isNew: true)
+                    .ocTracksSubpage()
             }
         }
     }
@@ -324,7 +325,7 @@ private struct OCSettingEntries: View {
     private func link(_ name: String) -> some View {
         let entry = binding(name), main = inherited?.object[name]
         let shown = entry.wrappedValue ?? main
-        return NavigationLink {
+        return OCPageLink {
             OCSettingEntryPage(draft: draft, place: place.entry(name), schema: schema, inherited: main, value: entry, isNew: false)
         } label: {
             OCSettingsLine(title: name, note: OCSettingSummary.note(shown) ?? (entry.wrappedValue == nil ? String(localized: "From main Settings") : nil),

@@ -162,7 +162,7 @@ struct OCChannelSettings: View {
         if isMain {
             look { UnboundEmblemMedallion(size: 56, isWorking: thread.working) }
         } else {
-            NavigationLink {
+            OCPageLink {
                 OCEditChannelDesign(workspace: workspace, session: session) { previous, saved in
                     colorReturn.receipt.saved(from: previous, to: saved)
                 }
@@ -371,7 +371,7 @@ struct OCChannelSettings: View {
     private func page<Destination: View>(_ title: String, icon: String? = nil, id: String, note: String? = nil, value: String? = nil,
                                          next: String? = nil, warning: String? = nil,
                                          @ViewBuilder destination: () -> Destination) -> some View {
-        NavigationLink {
+        OCPageLink {
             destination().ocEscapeGoesBack().onDisappear { closed += 1 }
         } label: { OCSettingsLine(title: title, icon: icon, note: note, value: value, next: next, warning: warning) }
             .buttonStyle(.plain)
@@ -731,7 +731,7 @@ private struct OCChannelAdvanced: View {
         VStack(alignment: .leading, spacing: 8) {
             OCSettingsGroup("This chat") {
                 link(.activity, "Activity", note: "Steps, tools and changes along the way")
-                NavigationLink {
+                OCPageLink {
                     OCFindInProject(workspace: workspace, thread: thread) { app.openSearchResult($0, in: workspace) }
                         .navigationTitle("Search messages").ocEscapeGoesBack()
                         .ocProjectDoneToolbar(disabled: false)
@@ -765,7 +765,7 @@ private struct OCChannelAdvanced: View {
     }
 
     private func link(_ route: OCProjectRoute, _ title: String, note: String) -> some View {
-        NavigationLink {
+        OCPageLink {
             OCProjectPage(app: app, workspace: workspace, thread: thread, route: route).ocEscapeGoesBack()
         } label: { OCSettingsLine(title: title, note: note) }
         .buttonStyle(.plain)
