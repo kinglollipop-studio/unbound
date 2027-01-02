@@ -13,6 +13,17 @@ struct OCPressedWordsTests {
             .map { (styled.string as NSString).substring(with: $0) }
     }
 
+    /// A rotation, fold or resize after the press must not move the popover off the finger.
+    @Test func aPressKeepsItsPlaceWhenTheBubbleResizes() throws {
+        let press = OCPress()
+        press.measure(CGSize(width: 300, height: 600), in: "reply")
+        press.began("reply", at: CGPoint(x: 75, y: 150), height: 0)
+        press.measure(CGSize(width: 600, height: 1200), in: "reply")
+        let anchor = try #require(press.anchor(in: "reply"))
+        #expect(abs(anchor.x - 0.25) < 0.001)
+        #expect(abs(anchor.y - 0.25) < 0.001)
+    }
+
     @Test func aPlaceIsCountedInItsOwnBlock() {
         let reply = "# Notes\nRun **this** now.\n- One\n  - Two parts\n```sh\nls -l\n  pwd\n```\n> Said once"
         #expect(word(reply, part: [0, 0], offset: 2) == "Notes")
