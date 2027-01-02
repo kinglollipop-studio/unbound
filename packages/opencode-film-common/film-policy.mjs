@@ -11,6 +11,22 @@ export function filmEnvironment(parent = process.env) {
   return env;
 }
 
+const downloadVariables = [
+  "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+  "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+  "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
+  "npm_config_proxy", "npm_config_https_proxy", "npm_config_noproxy", "npm_config_cafile",
+  "NPM_CONFIG_PROXY", "NPM_CONFIG_HTTPS_PROXY", "NPM_CONFIG_NOPROXY", "NPM_CONFIG_CAFILE",
+];
+
+export function downloadEnvironment(parent = process.env) {
+  const env = filmEnvironment(parent);
+  for (const name of downloadVariables) {
+    if (typeof parent[name] === "string" && parent[name]) env[name] = parent[name];
+  }
+  return env;
+}
+
 export async function projectRoot(directory) {
   const root = await realpath(directory);
   if (!(await stat(root)).isDirectory()) throw new Error("Choose a project folder first.");
