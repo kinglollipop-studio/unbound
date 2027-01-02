@@ -800,6 +800,26 @@ struct OCLiveCallTests {
         #expect(!replacement.didEnterConnect)
     }
 
+    @Test(arguments: [401, 403, 429])
+    func reconnectStopsOnProviderRefusalWrappedInABrokerError(status: Int) async throws {
+        let replacement = LiveCallPeer()
+        let fixture = try LiveCallFixture(replacement: replacement)
+        defer { fixture.finish() }
+        try await makeLive(fixture)
+        fixture.call.reconnectBudget = .seconds(2)
+        fixture.wire.state.withLock {
+            $0.voiceFailure = ["fixtureHTTPStatus": 502, "_tag": "ProviderRequestError",
+                               "reason": "fixture refusal", "status": .number(Decimal(status))]
+        }
+
+        fixture.peer.onEvent?(.disconnected)
+        try await eventually { fixture.call.phase == .ended }
+        let reason = status == 429 ? "GPT Live reached its usage limit." : "Check your OpenAI connection in OpenCode."
+        #expect(fixture.call.issue == "Couldn’t reconnect. " + reason)
+        #expect(fixture.wire.state.withLock { $0.requests.filter { $0.path == "/api/experimental/voice/session" }.count } == 2)
+        #expect(!replacement.didEnterConnect)
+    }
+
     @Test func connectingStopsOnAServerErrorWithoutUsingTheReconnectWindow() async throws {
         let fixture = try LiveCallFixture()
         defer { fixture.finish() }
@@ -2574,6 +2594,7 @@ private final class LiveCallWire: Sendable {
         var losePromptReceipt = false
         var refusePrompt = false
         var voiceStatus: Int?
+        var voiceFailure: OCValue?
         var voiceStatuses: [Int] = []
         var voiceLosses = 0
         var holdForms = false
@@ -2635,6 +2656,7 @@ private final class LiveCallWire: Sendable {
                 if !state.voiceStatuses.isEmpty {
                     return ["fixtureHTTPStatus": .number(Decimal(state.voiceStatuses.removeFirst()))]
                 }
+                if let failure = state.voiceFailure { return failure }
                 if let status = state.voiceStatus { return ["fixtureHTTPStatus": .number(Decimal(status))] }
                 guard body?["model"] == "fixture/voice", body?["transport"]["sdp"].string == LiveCallFixture.offer else { return nil }
                 return ["data": ["transport": ["type": "webrtc", "sdp": .string(LiveCallFixture.answer)]]]
