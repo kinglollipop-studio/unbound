@@ -5458,7 +5458,7 @@ struct OCThreadTests {
 
     @Test @MainActor func aMessageGivenUpWhileOfflineGoesOutInOrderWhenTheConnectionReturns() async throws {
         let fixture = try makeFixture()
-        defer { cleanup(fixture) }
+        defer { OCThreadProtocol.releaseReceipt(); cleanup(fixture) }
         let thread = fixture.thread
         OCThreadProtocol.wire.withLock { $0.failAll = true }
         thread.composer.text = "First while offline"
@@ -5472,8 +5472,12 @@ struct OCThreadTests {
         #expect(thread.composer.queued?.map(\.text) == ["Second after it"])
         // The retry loop has given up, as it does after about a minute offline.
         thread.deliveryError = "Still offline. Your message is saved on this device."
-        OCThreadProtocol.wire.withLock { $0.failAll = false }
+        OCThreadProtocol.wire.withLock { $0.failAll = false; $0.gateNextReceipt = true }
         await thread.synchronize()
+        try await waitForDeliveryFixture { OCThreadProtocol.receiptGate.withLock { $0 != nil } }
+        #expect(thread.deliveryRetrying && thread.deliveryRetryIsSlow && thread.canStopTrying)
+        #expect(thread.deliveryError == "Reconnecting to confirm delivery…")
+        OCThreadProtocol.releaseReceipt()
         try await waitForDeliveryFixture { thread.composer.pending == nil && thread.composer.queued == nil && !thread.sending }
         let texts = OCThreadProtocol.wire.withLock { $0.promptBodies.compactMap { $0["text"].string } }
         #expect(texts == ["First while offline", "Second after it"])

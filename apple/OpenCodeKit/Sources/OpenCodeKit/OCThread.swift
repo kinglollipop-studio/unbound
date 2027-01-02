@@ -2967,7 +2967,7 @@ final class OCThread: Identifiable {
     private func transmit(_ item: OCOutgoing, after modelSave: Task<Bool, Never>?) async {
         guard !deactivated, !Task.isCancelled else { return }
         // Keep the retry explanation on screen while an automatic attempt is in flight.
-        if deliveryError != Self.reconnecting || retryTask == nil { deliveryError = nil }
+        if deliveryError != Self.reconnecting || !deliveryRetrying { deliveryError = nil }
         let hadMarker = composer.pending?.id == item.id && composer.pending?.postMayHaveStarted == true
         var attemptedPrompt = false
         do {
@@ -3163,14 +3163,17 @@ final class OCThread: Identifiable {
         let retry = UUID()
         retryID = retry
         deliveryRetrying = true
-        deliveryRetryIsSlow = false
         let grace = deliveryGrace
         let delays = retryDelays
         retryGraceTask?.cancel()
-        retryGraceTask = Task { [weak self] in
-            guard (try? await Task.sleep(for: grace)) != nil else { return }
-            guard let self, !Task.isCancelled, self.retryID == retry, self.deliveryRetrying else { return }
-            self.deliveryRetryIsSlow = true
+        if !deliveryRetryIsSlow {
+            retryGraceTask = Task { [weak self] in
+                guard (try? await Task.sleep(for: grace)) != nil else { return }
+                guard let self, !Task.isCancelled, self.retryID == retry, self.deliveryRetrying else { return }
+                self.deliveryRetryIsSlow = true
+            }
+        } else {
+            retryGraceTask = nil
         }
         retryTask = Task { [weak self] in
             defer {
@@ -3207,6 +3210,12 @@ final class OCThread: Identifiable {
         if let wake = deliverySnapshotWake, wake.epoch == epoch, wake.messageID == item.id { return }
         guard startTransmit(item) != nil else { return }
         deliverySnapshotWake = (epoch, item.id)
+        if deliveryError == Self.stillOffline {
+            // The card is already visible. Keep its controls while this receipt is pending.
+            deliveryError = Self.reconnecting
+            deliveryRetrying = true
+            deliveryRetryIsSlow = true
+        }
     }
 
     var waitsForConnection: Bool {
