@@ -50,7 +50,7 @@ enum OCServerUpdateSheetPlace: Equatable, Sendable {
 }
 
 /// What the app needs from the update client. The concrete client is the only production conformance.
-protocol OCServerUpdateTransport {
+protocol OCServerUpdateTransport: Sendable {
     func release(minimumKeyGeneration: Int) async throws -> OCServerUpdateRelease
     func status(api: OCAPI) async throws -> OCServerUpdateStatus
     func request(api: OCAPI) async throws -> Bool
