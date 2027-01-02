@@ -42,7 +42,7 @@ The first build can take 15 minutes or more. The last line prints the folder wit
 
    This includes the Home Screen widgets and the Watch app. Without a paid Apple developer team, leave them out with `./generate.sh --without-companions` (or `WITH_COMPANIONS=0 ./generate.sh`). Signing with a free Apple account hasn't been tried.
 3. Connect and unlock your iPhone or iPad and trust the Mac. In Xcode's toolbar, choose the **Unbound** scheme and next to it your device, or **My Mac**. Press **Run**. On an iPhone or iPad, turn on Developer Mode when it asks.
-4. Open Unbound, send the first message, and [connect it to your server](first-server-setup.md#3-connect-your-devices). On a Mac choose **Another computer**; **Use this Mac** needs the download.
+4. Open Unbound, choose **Connect your computer**, and [connect it to your server](first-server-setup.md#3-connect-your-devices). On a Mac choose **Another computer**; **Use this Mac** needs the download.
 
 Run `./generate.sh` again after you change targets, resources or Info.plist properties. `xcodegen generate` does the same as `./generate.sh` without options.
 
