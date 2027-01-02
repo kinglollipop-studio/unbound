@@ -169,6 +169,9 @@ struct OCVisitorReviewPanel: View {
         }
         .onChange(of: dismissInspector) { _, _ in inspector = nil }
         .onDisappear { onNoteFocus(false); onInspector(false) }
+        .modifier(OCArtifactBackLayer(layer: .visitor, dismiss: close))
+        .modifier(OCArtifactBackLayer(layer: .visitorDetail, active: detail != nil, dismiss: { review.showList() }))
+        .modifier(OCArtifactBackLayer(layer: .visitorInspector, active: inspector != nil, dismiss: { inspector = nil }))
         .ocOnEscape {
             if inspector != nil { inspector = nil }
             else if detail != nil { review.showList() } else { close() }
