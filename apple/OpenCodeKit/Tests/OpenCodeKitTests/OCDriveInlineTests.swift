@@ -41,12 +41,17 @@ struct OCDriveInlineTests {
             "https://drive.google.com/drive/folders/abc_123",
         ]
         for address in hosts {
-            #expect(try #require(OCDriveLink(try #require(URL(string: address)))).fileID == "abc_123", "\(address)")
+            let url = try #require(URL(string: address))
+            let link = try #require(OCDriveLink(url))
+            #expect(link.fileID == "abc_123", "\(address)")
         }
-        let published = try #require(OCDriveLink(try #require(URL(string: "https://docs.google.com/document/d/e/2PACX/pub"))))
+        let publishedURL = try #require(URL(string: "https://docs.google.com/document/d/e/2PACX/pub"))
+        let published = try #require(OCDriveLink(publishedURL))
         #expect(published.fileID == nil)
-        #expect(OCDriveLink(try #require(URL(string: "https://example.com/file/d/abc/view"))) == nil)
-        #expect(OCDriveLink(try #require(URL(string: "https://www.google.com/search?q=drive"))) == nil)
+        let outside = try #require(URL(string: "https://example.com/file/d/abc/view"))
+        #expect(OCDriveLink(outside) == nil)
+        let search = try #require(URL(string: "https://www.google.com/search?q=drive"))
+        #expect(OCDriveLink(search) == nil)
     }
 
     @Test func infoReadsTypeSizeAndAddress() throws {
@@ -218,10 +223,9 @@ private final class DriveWire: URLProtocol {
                 state.calls.append("fileStart:" + id)
                 return state.payload.count
             }
-            send(200, ["output": ["ok": true, "token": "inline-1-AAAAAA", "size": count,
+            send(200, ["output": ["ok": true, "token": "inline-1-AAAAAA", "size": .number(Decimal(count)),
                                   "filename": "Fixture.bin", "mimeType": "application/octet-stream"]])
         case "fileChunk":
-            let token = input["token"].string ?? ""
             let offset = input["offset"].int ?? 0
             let length = input["length"].int ?? 0
             let result = Self.state.withLock { state -> (Data, Int?) in
@@ -234,7 +238,7 @@ private final class DriveWire: URLProtocol {
             if result.1 != nil {
                 send(200, ["output": ["ok": false, "message": "Google Drive didn’t send a part of this file."]])
             } else {
-                send(200, ["output": ["ok": true, "base64": result.0.base64EncodedString(), "length": result.0.count]])
+                send(200, ["output": ["ok": true, "base64": .string(result.0.base64EncodedString()), "length": .number(Decimal(result.0.count))]])
             }
         case "fileFinish":
             let token = input["token"].string ?? ""
