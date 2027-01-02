@@ -6,18 +6,26 @@ final class DriveVideoMacTests: XCTestCase {
         let link = try XCTUnwrap(ProcessInfo.processInfo.environment["OC_TEST_DRIVE_PAIR"],
                                  "Use the isolated Drive video fixture.")
         let app = XCUIApplication()
-        app.launchArguments = ["-unbound.openCode.selected", "isolated-fixture", "-unbound.openCode.origins", "()"]
+        app.launchArguments = ["-unbound.openCode.selected", "isolated-fixture", "-unbound.openCode.origins", "()", "-unbound.setupChecklist.profile", "finished"]
         app.launch()
 
-        let field = app.secureTextFields["server.link"].firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 30), "The pairing field did not appear.")
+        let field = app.descendants(matching: .any)["server.link"].firstMatch
+        if !field.waitForExistence(timeout: 30) {
+            print(app.debugDescription)
+            XCTFail("The pairing field did not appear.")
+            return
+        }
         field.click()
         field.typeText(link)
-        let confirm = app.buttons["server.confirm"].firstMatch
+        let confirm = app.descendants(matching: .any)["server.confirm"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 15), "The pair button did not appear.")
         let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: confirm)
         XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 10), .completed, "The pair button stayed disabled.")
         confirm.click()
+        let reviewed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Pair with OpenCode"), object: confirm)
+        if XCTWaiter().wait(for: [reviewed], timeout: 8) == .completed {
+            confirm.click()
+        }
 
         let card = app.buttons["Clip.mp4"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 45), "The Drive video card did not appear.")
