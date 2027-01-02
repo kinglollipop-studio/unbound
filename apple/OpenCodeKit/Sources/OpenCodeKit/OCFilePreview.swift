@@ -402,6 +402,15 @@ struct OCFilePreview: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("files.preview.details")
+            #if os(macOS)
+            if fullScreenMedia != nil {
+                Button("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") { fullscreen = true }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("files.preview.fullscreen")
+                    .help("Full Screen")
+            }
+            #endif
             if readable, OCMarkdownPage.covers(fileName) {
                 Spacer(minLength: 0)
                 Picker("View", selection: $showSource) {
