@@ -33,6 +33,28 @@ struct OCSettingsLayoutTests {
         #expect(!OCSchedules.wideLayout(fits: false, current: true, detailOpen: false))
     }
 
+    @MainActor @Test func scheduleWideDetailReflowsOverTheListAt350ptAndBack() {
+        let opened = OCSchedules.wideLayout(fits: OCSchedules.fitsWide(900), current: false, detailOpen: false)
+        #expect(opened)
+        #expect(OCSchedules.detailPlacement(fitsWide: OCSchedules.fitsWide(900)) == .beside)
+
+        let narrowed = OCSchedules.wideLayout(fits: OCSchedules.fitsWide(350), current: opened, detailOpen: true)
+        #expect(narrowed)
+        #expect(OCSchedules.detailPlacement(fitsWide: OCSchedules.fitsWide(350)) == .over)
+
+        let expanded = OCSchedules.wideLayout(fits: OCSchedules.fitsWide(900), current: narrowed, detailOpen: true)
+        #expect(expanded)
+        #expect(OCSchedules.detailPlacement(fitsWide: OCSchedules.fitsWide(900)) == .beside)
+    }
+
+    @Test func scheduleWideDetailReflowsTheSameContentOverTheList() throws {
+        let schedules = try Self.source("OCSchedules.swift")
+        #expect(schedules.contains("AnyLayout(HStackLayout(spacing: 0))"))
+        #expect(schedules.contains("AnyLayout(ZStackLayout())"))
+        #expect(schedules.contains(".allowsHitTesting(alongside)"))
+        #expect(schedules.contains(".accessibilityHidden(!alongside)"))
+    }
+
     @Test func settingsPushedDestinationsTrackThemselves() throws {
         let picker = try Self.source("OCSessionModelPicker.swift")
         #expect(!picker.contains("NavigationLink {"))
