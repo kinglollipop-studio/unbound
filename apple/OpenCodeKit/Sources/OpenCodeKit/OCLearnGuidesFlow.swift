@@ -857,15 +857,18 @@ struct OCLearnGuidesFlow: View {
             faq: OCLearnHelpBuilder.faq(),
             canResume: visit.canResume,
             resumeLabel: visit.resumeLabel,
-            onAsk: { pendingHelp = .ask; showsHelp = false },
-            onResume: { pendingHelp = .resume; showsHelp = false },
-            onReplay: { pendingHelp = .replay; showsHelp = false },
-            onStart: { id in
-                pendingHelp = .destination(OCLearnHelpRouter.destination(for: id))
-                showsHelp = false
-            },
+            onAsk: { queueHelp(.ask) },
+            onResume: { queueHelp(.resume) },
+            onReplay: { queueHelp(.replay) },
+            onStart: { id in queueHelp(.destination(OCLearnHelpRouter.destination(for: id))) },
             onClose: { showsHelp = false })
         .environment(\.duetPalette, palette)
+    }
+
+    private func queueHelp(_ action: PendingHelp) {
+        app.voiceShortcutLaunch.userNavigated()
+        pendingHelp = action
+        showsHelp = false
     }
 
     private func runPendingHelp() {
@@ -897,7 +900,7 @@ struct OCLearnGuidesFlow: View {
             fail(nil)
             OCLearnHelpRouter.launchGuide(guide, visit: visit)
         default:
-            OCLearnHelpRouter.open(destination, app: app, workspace: workspace, visit: visit)
+            OCLearnHelpRouter.open(destination, app: app, workspace: workspace, visit: visit, choosing: false)
         }
     }
 }

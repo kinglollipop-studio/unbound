@@ -394,10 +394,10 @@ private struct OCWatchWindow<Content: View>: View {
         .onChange(of: watch.turn?.id) { _, id in
             if id != nil {
                 returns = watch.turn?.ask != nil
-                app.chooseTab(.sessions)
+                app.tab = .sessions
             } else if returns {
                 returns = false
-                app.chooseTab(.chat)
+                app.tab = .chat
             }
         }
         #endif

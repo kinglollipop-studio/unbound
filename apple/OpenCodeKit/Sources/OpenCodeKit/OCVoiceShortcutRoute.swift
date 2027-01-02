@@ -29,7 +29,7 @@ public final class OCVoiceShortcutLaunch {
         var canOpen: Bool { !endingCall && (liveCall || (online && hasDirectory)) }
     }
 
-    enum Result { case finished, awaitReconnect, waitForCall }
+    enum Result { case finished, awaitReconnect, waitForReadiness }
     private struct Attempt: Equatable {
         let scope: UUID
         let epoch: UInt64
@@ -97,7 +97,9 @@ public final class OCVoiceShortcutLaunch {
             guard let self, !Task.isCancelled, isCurrent(request) else { return }
             opening = nil
             if result == .finished { cancel() }
-            if result == .waitForCall, !connection.liveCall { attemptedFolder = nil }
+            if result == .waitForReadiness {
+                if connection.liveCall { attemptedCall = nil } else { attemptedFolder = nil }
+            }
         }
         opening = job
         return job
@@ -159,10 +161,15 @@ struct OCVoiceShortcutRoute: ViewModifier {
 
     private func openVoice(_ request: OCVoiceShortcutLaunch.Request,
                            on connection: OCVoiceShortcutLaunch.Connection) async -> OCVoiceShortcutLaunch.Result {
-        guard let workspace = app.workspace, workspace.profile == request.profile,
-              app.server.api?.scopeID == workspace.api.scopeID, connection.scope == workspace.api.scopeID,
-              !app.appInBackground, UIApplication.shared.applicationState == .active,
-              app.canOpenExternalDestination, launch.isCurrent(request) else { return .finished }
+        guard launch.isCurrent(request), let workspace = app.workspace, workspace.profile == request.profile,
+              app.server.api?.scopeID == workspace.api.scopeID, connection.scope == workspace.api.scopeID else {
+            return .finished
+        }
+        func canShow() -> Bool {
+            !app.appInBackground && UIApplication.shared.applicationState == .active
+                && app.canOpenExternalDestination && workspace.navigationGeneration != nil
+        }
+        guard canShow() else { return .waitForReadiness }
         func reopenCall() -> OCVoiceShortcutLaunch.Result {
             guard app.prepareExternalNavigation(in: workspace) else { return .finished }
             app.closeArtifact()
@@ -171,7 +178,7 @@ struct OCVoiceShortcutRoute: ViewModifier {
             return .finished
         }
         if workspace.voice?.isOn == true { return reopenCall() }
-        if workspace.voice?.phase == .ending { return .waitForCall }
+        if workspace.voice?.phase == .ending { return .waitForReadiness }
         // An attempt to reopen a call is not a directory lookup. A new
         // directory can become usable on this epoch after the call ends.
         guard !connection.liveCall, workspace.isOnline, workspace.hasDirectorySnapshot,
@@ -180,10 +187,8 @@ struct OCVoiceShortcutRoute: ViewModifier {
         let choice = workspace.voiceSettings?.startIn(api: workspace.api).flatMap(OCVoiceShortcutChoice.init(rawValue:))
             ?? OCVoiceShortcutChoice.saved()
         func stillWanted() -> Bool {
-            !Task.isCancelled && launch.isCurrent(request) && !app.appInBackground
-                && UIApplication.shared.applicationState == .active && app.canOpenExternalDestination
+            !Task.isCancelled && launch.isCurrent(request)
                 && app.workspace === workspace && app.server.api?.scopeID == workspace.api.scopeID
-                && workspace.navigationGeneration != nil
         }
 
         let target: OCSession?
@@ -195,11 +200,13 @@ struct OCVoiceShortcutRoute: ViewModifier {
                     fetch: { try await workspace.client.session($0) })
             }
         } catch {
-            return stillWanted() ? .awaitReconnect : .finished
+            guard stillWanted() else { return .finished }
+            return canShow() ? .awaitReconnect : .waitForReadiness
         }
         guard stillWanted() else { return .finished }
+        guard canShow() else { return .waitForReadiness }
         if workspace.voice?.isOn == true { return reopenCall() }
-        if workspace.voice?.phase == .ending { return .waitForCall }
+        if workspace.voice?.phase == .ending { return .waitForReadiness }
         guard workspace.isOnline, workspace.hasDirectorySnapshot,
               workspace.connectionEpoch == connection.epoch else { return .awaitReconnect }
         guard let target, app.prepareExternalNavigation(in: workspace) else { return .finished }
