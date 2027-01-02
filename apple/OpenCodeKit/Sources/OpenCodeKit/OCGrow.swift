@@ -144,6 +144,15 @@ extension View {
     }
 }
 
+extension OCArtifactItem {
+    /// The same publication can be shown more than once in a conversation.
+    var growSourceID: String {
+        let reader = OCOpened.artifact(self).id
+        guard let delivery else { return reader }
+        return reader + "." + delivery.session + "." + delivery.message
+    }
+}
+
 extension View {
     @ViewBuilder func ocArtifactGrowSource(_ id: String, visible: Bool = true) -> some View {
         #if os(iOS)
