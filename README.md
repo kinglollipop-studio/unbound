@@ -31,7 +31,9 @@ It keeps itself up to date: signed updates install when you quit the app.
 
 ### iPhone and iPad
 
-TestFlight by invitation is coming. Until then, [build the app yourself](docs/build-the-app.md) for iOS or iPadOS 27 or later. Your phone also needs a computer that stays on, such as the server below; it can't use the Mac app as its server.
+A public TestFlight is coming. **Want to try it before then?** Message [@MrKingLollipop on X](https://x.com/MrKingLollipop) or [ask here on GitHub](https://github.com/kinglollipop-studio/unbound/issues/new?template=testflight.yml) for access to the early TestFlight. You can also [build the app yourself](docs/build-the-app.md).
+
+You need iOS or iPadOS 27 or later. Early builds don't send alerts with your own server yet, so open the app to see replies. Your phone also needs a computer that stays on, such as the server below; it can't use the Mac app as its server.
 
 ### Linux server
 
