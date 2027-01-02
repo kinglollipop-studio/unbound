@@ -408,7 +408,7 @@ struct OCWatchAnswerTests {
         #expect(first.isEmpty)
         #expect(maskCalls.withLock { $0 } == 3)
 
-        let outcomes = await poller.poll(session: try session(), own: [prompt.id])
+        let outcomes = await poller.poll(session: session, own: [prompt.id])
         #expect(outcomes[prompt.id] == WatchTurn.Response("The order is ready.", requestID: prompt.id, replyID: reply.id))
     }
 
