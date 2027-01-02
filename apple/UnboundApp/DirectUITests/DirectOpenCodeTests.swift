@@ -1255,10 +1255,10 @@ final class DirectOpenCodeTests: XCTestCase {
             return layoutWindow.coordinate(withNormalizedOffset: .zero)
                 .withOffset(CGVector(dx: x - window.minX, dy: y - window.minY))
         }
-        func edgeSwipe(at y: CGFloat, to distance: CGFloat, velocity: XCUIGestureVelocity, hold: TimeInterval) {
-            let window = layoutWindow.frame
-            let start = windowPoint(window.minX + 4, y)
-            let end = windowPoint(window.minX + distance, y)
+        func edgeSwipe(from x: CGFloat, at y: CGFloat, to distance: CGFloat,
+                       velocity: XCUIGestureVelocity, hold: TimeInterval) {
+            let start = windowPoint(x, y)
+            let end = windowPoint(x + distance, y)
             start.press(forDuration: 0.06, thenDragTo: end, withVelocity: velocity, thenHoldForDuration: hold)
         }
         func record(_ path: String) {
@@ -1271,7 +1271,8 @@ final class DirectOpenCodeTests: XCTestCase {
         }
 
         try openTasks()
-        let row = try taskBoardControl("tasks.row." + task)
+        let row = app.buttons["tasks.row." + task].firstMatch
+        try waitForVisibleFrame(row, named: "task-row", timeout: 12)
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let title = app.staticTexts["tasks.progress.title"].firstMatch
         try waitForVisibleFrame(title, named: "task-page-heading", timeout: 12)
@@ -1282,15 +1283,21 @@ final class DirectOpenCodeTests: XCTestCase {
 
         let window = layoutWindow.frame
         let edgeY = window.midY
+        // A docked sidebar starts the page farther in; its own leading edge is what the gesture uses.
+        func pageEdge(_ anchor: XCUIElement) -> CGFloat {
+            let frame = anchor.frame
+            guard !frame.isEmpty else { return window.minX + 4 }
+            return max(window.minX + 4, frame.minX - 10)
+        }
         record("/record-start")
         // Letting go early returns to the same page with its content still in place.
-        edgeSwipe(at: edgeY, to: window.width * 0.22, velocity: .slow, hold: 0.3)
+        edgeSwipe(from: pageEdge(title), at: edgeY, to: window.width * 0.22, velocity: .slow, hold: 0.3)
         XCTAssertTrue(title.exists, "Releasing an edge swipe early must leave the task page open.")
         XCTAssertEqual(title.label, taskTitle)
         capture("swipe-back-01-cancelled")
 
         // A full swipe from the leading edge goes back to the task list.
-        edgeSwipe(at: edgeY, to: window.width * 0.78, velocity: .fast, hold: 0.05)
+        edgeSwipe(from: pageEdge(title), at: edgeY, to: window.width * 0.78, velocity: .fast, hold: 0.05)
         XCTAssertTrue(title.waitForNonExistence(timeout: 8), "The leading-edge swipe must return to the task list.")
         try waitForVisibleFrame(row, named: "task-row-after-swipe")
         record("/record-stop")
@@ -1310,7 +1317,8 @@ final class DirectOpenCodeTests: XCTestCase {
         try waitForVisibleFrame(changesBar, named: "task-changes-page", timeout: 12)
         capture("swipe-back-03-changes")
 
-        edgeSwipe(at: edgeY + 40, to: window.width * 0.78, velocity: .fast, hold: 0.05)
+        edgeSwipe(from: max(window.minX + 4, changesBar.frame.minX + 4), at: edgeY + 40,
+                  to: window.width * 0.78, velocity: .fast, hold: 0.05)
         XCTAssertTrue(changesBar.waitForNonExistence(timeout: 8), "The leading-edge swipe must leave Changes.")
         try waitForVisibleFrame(title, named: "task-page-after-changes", timeout: 8)
         XCTAssertEqual(title.label, taskTitle)
@@ -1321,14 +1329,14 @@ final class DirectOpenCodeTests: XCTestCase {
         let chatBack = app.buttons["chat.parent"].firstMatch
         try waitForVisibleFrame(chatBack, named: "task-chat-back", timeout: 12)
         capture("swipe-back-05-task-chat")
-        edgeSwipe(at: edgeY + 40, to: window.width * 0.78, velocity: .fast, hold: 0.05)
+        edgeSwipe(from: pageEdge(chatBack), at: edgeY + 40, to: window.width * 0.78, velocity: .fast, hold: 0.05)
         XCTAssertTrue(chatBack.waitForNonExistence(timeout: 8), "The edge swipe must leave the task's chat.")
         try waitForVisibleFrame(title, named: "task-page-after-chat", timeout: 8)
         XCTAssertEqual(title.label, taskTitle)
         capture("swipe-back-06-task-page-after-chat")
 
         // The task page's own edge swipe still returns to the list, and the list keeps its place.
-        edgeSwipe(at: edgeY, to: window.width * 0.78, velocity: .fast, hold: 0.05)
+        edgeSwipe(from: pageEdge(title), at: edgeY, to: window.width * 0.78, velocity: .fast, hold: 0.05)
         XCTAssertTrue(title.waitForNonExistence(timeout: 8), "The task page must still close by its edge swipe.")
         try waitForVisibleFrame(row, named: "task-row-restored")
         print("SWIPE-BACK task page, Changes and the task chat passed.")

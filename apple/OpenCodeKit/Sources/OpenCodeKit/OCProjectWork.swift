@@ -529,8 +529,8 @@ struct OCProjectWork: View {
     }
 
     private func closeProgress() {
-        guard let closing = page else { return }
         #if os(macOS)
+        guard let closing = page else { return }
         let home = place(of: closing)
         if home == grown || reduceMotion {
             withAnimation(slide) { page = nil }
@@ -540,6 +540,7 @@ struct OCProjectWork: View {
             Task { if page == closing { withAnimation(slide) { page = nil } } }
         }
         #else
+        guard page != nil else { return }
         // A pushed page leaves with the navigation stack's own animation.
         withAnimation(slide) { page = nil }
         #endif

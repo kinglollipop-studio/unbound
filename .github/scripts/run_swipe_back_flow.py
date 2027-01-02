@@ -13,6 +13,7 @@ import signal
 import subprocess
 import threading
 import time
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -25,7 +26,7 @@ CHAT_TEST = "testChatSwipesReplyOpenTasksAndRespectHorizontalScrolling"
 
 def seed_swipe_back(fixture):
     project = fixture.session("Everything", primary=True, order=0)
-    task_id = "ses_" + secrets.token_hex(12)
+    task_id = "ses_" + uuid.uuid4().hex
     fixture.request("POST", "/api/session", {
         "id": task_id,
         "parentID": project,
