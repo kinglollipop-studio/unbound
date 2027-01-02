@@ -289,6 +289,9 @@ private final class OCReadAcknowledgementListWire: URLProtocol {
         let body: OCValue
         let status: Int
         switch (request.httpMethod, url.path) {
+        case ("POST", "/api/rpc/unbound.server-update/getStatus"):
+            status = 400
+            body = ["_tag": "RpcError", "type": "rpc.method_not_found"]
         case ("POST", "/api/session/ses_opened/view"):
             status = 204
             body = .null

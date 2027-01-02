@@ -236,9 +236,13 @@ struct OCServerUpdateStateTests {
         let missingCounts = await missing.counts()
         #expect(missingCounts.status == 1)
 
+        // Leave room for the hosted runner to resume the MainActor between retries.
+        var activationTiming = fastTiming()
+        activationTiming.poll = .milliseconds(15)
+        activationTiming.rpcActivationWait = .seconds(1)
         let cold = UpdateTransportFixture(status: .ok(fixtureStatus()), release: .ok(fixtureRelease()))
         await cold.setStatus([.rpcUnavailable, .rpcUnavailable], steady: .ok(fixtureStatus()))
-        let coldController = try makeController(cold)
+        let coldController = try makeController(cold, timing: activationTiming)
         await coldController.refresh()
         #expect(coldController.phase == .available)
         let coldCounts = await cold.counts()
@@ -246,7 +250,7 @@ struct OCServerUpdateStateTests {
 
         let forever = UpdateTransportFixture(status: .ok(fixtureStatus()), release: .ok(fixtureRelease()))
         await forever.setStatus([], steady: .rpcUnavailable)
-        let foreverController = try makeController(forever)
+        let foreverController = try makeController(forever, timing: activationTiming)
         await foreverController.refresh()
         #expect(foreverController.phase == .unmanaged)
         let foreverCounts = await forever.counts()
