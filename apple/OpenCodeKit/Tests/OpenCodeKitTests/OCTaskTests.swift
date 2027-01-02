@@ -128,6 +128,30 @@ import Testing
         #expect(state.issue != nil)
     }
 
+    @Test @MainActor func aTaskLaunchCannotAcknowledgeWordsItsDraftCannotAccept() async throws {
+        let directory = try scratchDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let scope = OCTaskDraftScope(profile: "fixture", parentID: "ses_research")
+        let state = OCTaskDraftState.open(scope, draftDirectory: directory)
+        let destination = state.dictationDestination(start: { _ in })
+        state.text = "First task"
+        let sent = await state.submit { _ in
+            #expect(destination.text.wrappedValue == "First task")
+            destination.text.wrappedValue = "Kept words"
+            #expect(!destination.save(), "An in-flight launch cannot store these words.")
+            throw URLError(.timedOut)
+        }
+        #expect(!sent)
+        let pending = try #require(state.draft.pending)
+        destination.text.wrappedValue = "Kept words"
+        #expect(!destination.save(), "An unconfirmed launch cannot store these words either.")
+        #expect(state.text == "First task" && state.draft.pending == pending)
+        let confirmed = await state.submit { #expect($0 == pending) }
+        #expect(confirmed)
+        destination.text.wrappedValue = "Kept words"
+        #expect(destination.save() && state.text == "Kept words")
+    }
+
     @Test @MainActor func aFirstAttemptOfflineTaskReturnsItsWordsToTheEditableDraft() async throws {
         let directory = try scratchDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

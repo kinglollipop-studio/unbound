@@ -69,6 +69,34 @@ struct OCQuestionDictationTests {
         #expect(draft.submission.error == "Fixture request failed")
     }
 
+    @Test func anAcknowledgedAgentAnswerStaysSealedWhenItsEditorIsReopened() async throws {
+        let api = try makeAPI()
+        let raw = question(id: "stale-row-after-agent-answer")
+        let target = OCDecisionTarget(api: api, sessionID: "fixture-chat", item: raw)
+        let gate = AsyncStream<Void>.makeStream()
+        defer { gate.continuation.finish() }
+        let cardSend = OCFormSend.shared(for: target)
+        weak var oldDraft: OCQuestionAnswerDraft?
+        let operation: Task<Void, Never>
+        do {
+            let first = try #require(open(raw, api: api))
+            oldDraft = first
+            operation = try #require(first.startSubmission(.answer, operation: {
+                for await _ in gate.stream {}
+            }, onSuccess: {}))
+        }
+        #expect(open(raw, api: api)?.startSubmission(.answer, operation: {}, onSuccess: {}) == nil)
+        gate.continuation.finish()
+        await operation.value
+        #expect(oldDraft == nil)
+        #expect(cardSend.completed)
+        // A stale inbox callback can still hold the pending row after the editor is gone.
+        let reopened = open(raw, api: api)
+        #expect(reopened?.startSubmission(.answer, operation: {
+            Issue.record("An already-acknowledged question was sent again")
+        }, onSuccess: {}) == nil)
+    }
+
     @Test func nextWhileRecordingKeepsTheOriginalFieldAndAdvancesOnce() async throws {
         let api = try makeAPI()
         let raw = question(id: "next-while-recording")
