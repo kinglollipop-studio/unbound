@@ -334,7 +334,7 @@ struct OCThreadTests {
         #expect(thread.composer.editing?.correction.messageID == "msg_old")
         let question = OCReplyTo(messageID: "msg_question", partID: "msg_question-0", mine: false, text: "Which?", date: nil)
         if action == .laterWriting {
-            // A later write to the field is not part of the Send already in progress.
+            // A later write still edits the same message while Send waits.
             thread.composer.text = "Next change."
             thread.composer.files = []
         }
@@ -355,7 +355,9 @@ struct OCThreadTests {
             #expect(thread.composer.files.map(\.name) == ["edit.txt"])
             #expect(thread.composer.editing?.correction.messageID == "msg_old")
             thread.cancelEdit()
+            expected.replyTo = question
             #expect(thread.composer == expected)
+            #expect(try JSONDecoder().decode(OCDraftFile.self, from: Data(contentsOf: fixture.draftPath)) == expected)
             return
         }
         #expect(prompts.count == 1)
@@ -5142,8 +5144,7 @@ struct OCThreadTests {
             thread.composer.removePaste(paste.id)
             thread.flushDraft()
         case .quote:
-            thread.composer.replyTo = nil
-            thread.flushDraft()
+            thread.removeQuote()
         }
         gate.continuation.finish()
         await thread.dictation.settled()
@@ -5153,7 +5154,9 @@ struct OCThreadTests {
         let prompts = OCThreadProtocol.wire.withLock { $0.promptBodies }
         #expect(prompts.count == 1)
         let body = try #require(prompts.first)
-        #expect(body["text"].string == (action == .typing ? "Use it blue." : "Use blue."))
+        let expected = OCSentText.prompt(action == .typing ? "Use it blue." : "Use blue.",
+                                         pastes: action == .paste ? [] : [paste], replyTo: action == .quote ? nil : quote)
+        #expect(body["text"].string == expected)
         #expect(body["files"].array.map { $0["name"].string } == (action == .attachment ? [] : ["draft.txt"]))
         #expect((body["metadata"][OCSentText.pastesKey] != .null) == (action != .paste))
         #expect((body["metadata"][OCReplyTo.key] != .null) == (action != .quote))
@@ -5172,6 +5175,7 @@ struct OCThreadTests {
         let thread = try #require(workspace.thread)
         let recorder = StubDictationRecorder()
         recorder.audio = OCDictationTestAudio.speech(seconds: 1)
+        let captured = recorder.audio + OCDictationTestAudio.silence(seconds: 0.2)
         thread.dictation = OCDictation(control: OCDictationControl(recorder: recorder, liveInterval: .milliseconds(150)))
         let gate = AsyncStream<Void>.makeStream()
         defer { gate.continuation.finish() }
@@ -5179,17 +5183,22 @@ struct OCThreadTests {
         thread.dictation.start(scope: .init(server: fixture.client.api.scopeID, directory: thread.directory, context: thread.id),
                                to: workspace.dictationDestination(in: thread),
                                resolve: { OCModelReference(providerID: "fixture", modelID: "speech") },
-                               transcribe: { _, _ in
-                                   if recorder.stops == 0 { return "send to bob" }
+                               transcribe: { wav, _ in
+                                   // A cancelled preview request can enter the model after Stop.
+                                   // Only the whole recording should reach the final-pass gate.
+                                   if wav == OCVoiceWAV.file(recorder.audio) { return "send to bob" }
+                                   if wav != OCVoiceWAV.file(captured) { return "" }
                                    finalRead = true
                                    for await _ in gate.stream {}
                                    return "Send to Bob."
                                })
         try await waitForDeliveryFixture { thread.composer.text == "send to bob" }
+        #expect(thread.dictation.control.shownEnd == recorder.audio.count)
         thread.dictation.send()
         let complete = try #require(recorder.completion)
-        complete(.success(.init(pcm: recorder.audio)))
+        complete(.success(.init(pcm: captured)))
         try await waitForDeliveryFixture { finalRead }
+        try #require(thread.dictation.sending && thread.dictation.busy)
         thread.composer.text = edit
         thread.dictation.edited(edit)
         gate.continuation.finish()

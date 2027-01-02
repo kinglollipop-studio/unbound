@@ -2964,23 +2964,32 @@ struct OCDraftFile: Codable, Equatable, Sendable {
                         admittedQuestionIDs: admittedQuestionIDs, heldReturn: heldReturn,
                         unconfirmedHolds: unconfirmedHolds, artifactDraft: artifactDraft)
         if let editing { rest.written = editing.draft }
-        if let replyAfterSend {
-            if rest.visitorFeedback == nil { rest.replyTo = replyAfterSend }
-            else { rest.replyAfterSend = replyAfterSend }
-        }
+        rest.replyAfterSend = replyAfterSend
+        _ = rest.activateNextReply()
         return rest
     }
 
-    mutating func endEditing() {
-        guard let editing else { return }
+    /// A restored draft can take a reply chosen for it even if the edit
+    /// was cancelled rather than sent.
+    private mutating func activateNextReply() -> Bool {
+        guard let replyAfterSend, visitorFeedback == nil else { return false }
+        self.replyAfterSend = nil
+        replyTo = replyAfterSend
+        return true
+    }
+
+    @discardableResult
+    mutating func endEditing() -> Bool {
+        guard let editing else { return false }
         self.editing = nil
         written = editing.draft
+        return activateNextReply()
     }
 
     /// A quote belongs to the answer being written, and an edit to its changes. Without any they would only be in the way later.
     mutating func dropUnused() {
-        if let editing {
-            if isEmpty || editing.isUnchanged(in: self) { endEditing() }
+        if let editing, isEmpty || editing.isUnchanged(in: self) {
+            if endEditing() { return }
         }
         if isEmpty, editing == nil { replyTo = nil }
     }
