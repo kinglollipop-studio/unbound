@@ -422,19 +422,13 @@ final class OCDictation {
         switch outcome.result {
         case let .transcript(transcript):
             if let submission {
-                let captured = submission.text
+                // The draft in the box is still the message being sent: edits made after Send go with it.
                 let current = destination.text.wrappedValue
                 var live = words
                 var fresh = OCLiveDraft()
-                // If the draft changed underneath, repeated words are better than lost ones.
-                let text = transcript.isEmpty ? nil : live.apply(transcript, to: captured) ?? fresh.apply(transcript, to: captured)
-                var fallback: String?
-                if current != captured, !transcript.isEmpty {
-                    var currentLive = words
-                    var currentFresh = OCLiveDraft()
-                    fallback = currentLive.apply(transcript, to: current) ?? currentFresh.apply(transcript, to: current)
-                }
-                return deliver(text, fallback: fallback)
+                let text = transcript.isEmpty ? current
+                    : live.applyReplacingTail(transcript, to: current) ?? fresh.apply(transcript, to: current)
+                return deliver(text)
             }
             let draft = destination.text.wrappedValue
             var fresh = OCLiveDraft()
@@ -469,7 +463,7 @@ final class OCDictation {
         settle()
     }
 
-    private func deliver(_ text: String? = nil, fallback: String? = nil) {
+    private func deliver(_ text: String? = nil) {
         sending = false
         if let submission {
             self.submission = nil
@@ -477,9 +471,9 @@ final class OCDictation {
             if submission.submit(sentText) {
                 endKeeping(finished: true)
             } else {
-                // Keep the words that were about to be sent, also when the owner kept typing.
-                if let fallback, let destination, destination.text.wrappedValue != sentText {
-                    destination.text.wrappedValue = fallback
+                // Keep the final words, and anything the owner typed, in the draft.
+                if let destination, destination.text.wrappedValue != sentText {
+                    destination.text.wrappedValue = sentText
                     arrivals += 1
                 }
                 if save() { endKeeping(finished: true) } else { keepForNextRun() }

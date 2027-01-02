@@ -51,6 +51,8 @@ struct OCUnsentMessage: View {
     let pending: OCOutgoing
     let sending: Bool
     let slow: Bool
+    /// Automatic retries have gone on long enough to show the problem and what can be done now.
+    var retrying = false
     let problem: String?
     /// What can be done with it now. While its delivery is being confirmed, it can only be copied.
     let retry: (() -> Void)?
@@ -80,7 +82,7 @@ struct OCUnsentMessage: View {
                 Label {
                     Text(verbatim: failureHeading)
                         .font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
-                } icon: { Image(systemName: "exclamationmark.circle.fill") }
+                } icon: { Image(systemName: retrying ? "arrow.triangle.2.circlepath" : "exclamationmark.circle.fill") }
                     .foregroundStyle(palette.warn)
                 if showsWords { words }
                 Text(verbatim: problem ?? String(localized: "Confirming delivery…"))
@@ -125,7 +127,8 @@ struct OCUnsentMessage: View {
         }
         if let stop {
             stopButton(stop)
-        } else if let edit {
+        }
+        if let edit {
             OCCardButton("Edit", action: edit).accessibilityIdentifier("conversation.unsent.edit")
         }
         if let text = pending.copyableText {

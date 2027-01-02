@@ -275,4 +275,21 @@ struct OCLiveDraft: Codable, Sendable {
         inserted = transcript
         return before + inserted + after
     }
+
+    /// Replaces the live words in a draft the owner kept editing, such as typing right after them.
+    /// Keeps what the owner added and does not add the same spoken words a second time.
+    mutating func applyReplacingTail(_ transcript: String, to draft: String) -> String? {
+        if let applied = apply(transcript, to: draft) { return applied }
+        guard hasText, draft.hasPrefix(before + inserted) else { return nil }
+        let tail = String(draft.dropFirst((before + inserted).count))
+        if !transcript.isEmpty, !tail.isEmpty, tail.first?.isWhitespace == false, transcript.last?.isWhitespace == false {
+            before = before + transcript + " "
+            inserted = ""
+            after = tail
+            return before + tail
+        }
+        inserted = transcript
+        after = tail
+        return before + inserted + after
+    }
 }

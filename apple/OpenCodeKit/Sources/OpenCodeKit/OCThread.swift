@@ -328,6 +328,10 @@ final class OCThread: Identifiable {
     enum AttachmentSource: Equatable { case files, photos, paste }
     private(set) var attachmentError: (message: String, source: AttachmentSource)?
     var deliveryError: String?
+    /// The automatic delivery retries are still running for the pending message.
+    private(set) var deliveryRetrying = false
+    /// The retries have gone on long enough that the message needs its own explanation and controls.
+    private(set) var deliveryRetryIsSlow = false
     var loaded = false
     var connected = false
     private var sendingID: String?
@@ -494,7 +498,9 @@ final class OCThread: Identifiable {
         !transcribing.isEmpty && draft.files.contains { transcribing.contains($0.id) }
     }
     private func canSend(_ draft: OCDraftFile) -> Bool {
-        !deactivated && !draftReadFailed && !importing && !waitingForTranscript(in: draft) && !draft.isEmpty && (draft.editing == nil || draft.hasWords)
+        !deactivated && !draftReadFailed && !importing && !waitingForTranscript(in: draft) && !draft.isEmpty
+            && (draft.editing == nil || draft.hasWords)
+            && !(draft.editing != nil && dictation.control.canRetry)
     }
     var importing: Bool { pendingAttachments > 0 }
     private var pendingAttachments = 0
@@ -543,6 +549,9 @@ final class OCThread: Identifiable {
     @ObservationIgnored private var deactivated = false
     @ObservationIgnored private var retryTask: Task<Void, Never>?
     @ObservationIgnored private var retryID: UUID?
+    @ObservationIgnored private var retryGraceTask: Task<Void, Never>?
+    @ObservationIgnored private let deliveryGrace: Duration
+    @ObservationIgnored private let retryDelays: [Double]
     @ObservationIgnored private var retrying = false
     @ObservationIgnored private var questionRetry: Task<Void, Never>?
     @ObservationIgnored private var sendTask: Task<Void, Never>?
@@ -680,12 +689,15 @@ final class OCThread: Identifiable {
     private static let skillWithDraftError = "Choose Edit to send the skill and your message separately."
 
     init(client: OCSessionClient, session: OCSession, profile: String, enableHoldForFixture: Bool = false,
-         readActivity: (@MainActor () async throws -> Set<String>)? = nil) {
+         readActivity: (@MainActor () async throws -> Set<String>)? = nil,
+         deliveryGrace: Duration = .seconds(5), retryDelays: [Double] = [1, 2, 4, 8, 15, 30]) {
         self.client = client
         self.profile = profile
         self.session = session
         messageDeletions = .scoped(api: client.api, session: session)
         holdEnabled = enableHoldForFixture
+        self.deliveryGrace = deliveryGrace
+        self.retryDelays = retryDelays
         voiceCaptions = Self.voiceWriter(client: client, session: session)
         self.readActivity = readActivity
         id = session.id
@@ -966,8 +978,10 @@ final class OCThread: Identifiable {
     /// Opens a sent message in the message box, always as the owner last corrected it.
     func edit(_ message: OCMessage) {
         guard !deactivated, !messageDeletions.removedIDs.contains(message.id) else { return }
-        guard !dictation.busy, !importing else {
-            error = String(localized: "Finish what you’re adding to your draft, then edit the message.")
+        guard !dictation.busy, !dictation.control.canRetry, !importing else {
+            error = dictation.control.canRetry
+                ? String(localized: "Try again or discard the kept recording, then edit the message.")
+                : String(localized: "Finish what you’re adding to your draft, then edit the message.")
             return
         }
         let version = newest(message)
@@ -985,6 +999,10 @@ final class OCThread: Identifiable {
 
     func cancelEdit() {
         guard !dictation.busy, !importing else { return }
+        guard !dictation.control.canRetry else {
+            error = String(localized: "Try again or discard the kept recording, then edit the message.")
+            return
+        }
         endEdit()
     }
 
@@ -1738,6 +1756,7 @@ final class OCThread: Identifiable {
                 guard epoch == connectionEpoch, !Task.isCancelled else { continue }
                 await readServiceQuestions(epoch: epoch)
                 guard epoch == connectionEpoch, !Task.isCancelled else { continue }
+                let reconnected = !connected
                 if !connected { connected = true }
                 if !loaded { loaded = true }
                 if error != reactionProblem { error = reactionProblem }
@@ -1750,6 +1769,7 @@ final class OCThread: Identifiable {
                 await confirmTakeBack(in: queuedInputs, epoch: epoch)
                 guard !Task.isCancelled, epoch == connectionEpoch else { continue }
                 await readReplyTaskPrompts(in: rows, epoch: epoch)
+                if reconnected { resumeWaitingDelivery() }
             } catch {
                 needsWholePage = true
                 if !Task.isCancelled, epoch == connectionEpoch {
@@ -2084,21 +2104,28 @@ final class OCThread: Identifiable {
     /// Dictation has handed its words off once the message is on disk, not when OpenCode answers.
     func submitDictatedDraft() -> Bool { submitDraft().saved }
 
-    func submitDictatedDraft(_ captured: OCDraftFile, text: String) -> Bool {
-        let current = composer.hasSameMessage(as: captured)
-        if current { composer.text = text }
-        // Save the next quote, any newer writing and the current queue together with the chosen message.
-        var remainder = current ? composer.withoutMessage : composer
-        if let replyAfterDictation { remainder.quoteNext(replyAfterDictation) }
-        var draft = captured
+    /// Sends the draft as it stands when the last dictated words arrive. Edits made after Send
+    /// (typing, removing an attachment, paste or quote) belong to this message, and none of it stays behind.
+    func submitDictatedDraft(text: String) -> Bool {
+        var draft = composer
         draft.text = text
+        // What the owner added to another draft, and the current queue, stays exactly once.
+        var remainder = draft.withoutMessage
+        if let replyAfterDictation { remainder.quoteNext(replyAfterDictation) }
         return submit(draft, keeping: remainder).saved
+    }
+
+    /// A caller that kept the chosen draft still sends the live composer, so edits made while the
+    /// last words arrive are never dropped and the old draft is never left in the box.
+    func submitDictatedDraft(_ captured: OCDraftFile, text: String) -> Bool {
+        submitDictatedDraft(text: text)
     }
 
     func submitDraft(delivery: OCDelivery = .steer) -> (saved: Bool, delivery: Task<Void, Never>?) {
         dictation.discardQuietTake()
+        let unchangedEdit = composer.editing?.isUnchanged(in: composer) == true
         let result = submit(composer, keeping: composer.withoutMessage, delivery: delivery)
-        if result.saved { dictation.draftWasSent() }
+        if result.saved, !unchangedEdit { dictation.draftWasSent() }
         return result
     }
 
@@ -2637,7 +2664,10 @@ final class OCThread: Identifiable {
 
     private var canReviewDelivery: Bool { !deactivated && !sending && !confirmingStoppedDelivery && awaitsDelivery }
     var canRestoreUnsent: Bool {
-        guard canReviewDelivery, !awaitingReceipt, let item = pendingDelivery else { return false }
+        guard canReviewDelivery, let item = pendingDelivery else { return false }
+        // While retrying, a message whose POST never started is already safe to return to the draft.
+        let retryWithoutPost = deliveryError == Self.reconnecting && item.postMayHaveStarted != true
+        guard !awaitingReceipt || retryWithoutPost else { return false }
         return item.delivery != .queue || item.holdRejected == true
     }
     var canEditUnsent: Bool {
@@ -2877,7 +2907,8 @@ final class OCThread: Identifiable {
 
     private func transmit(_ item: OCOutgoing, after modelSave: Task<Bool, Never>?) async {
         guard !deactivated, !Task.isCancelled else { return }
-        deliveryError = nil
+        // Keep the retry explanation on screen while an automatic attempt is in flight.
+        if deliveryError != Self.reconnecting || retryTask == nil { deliveryError = nil }
         let hadMarker = composer.pending?.id == item.id && composer.pending?.postMayHaveStarted == true
         var attemptedPrompt = false
         do {
@@ -3049,6 +3080,10 @@ final class OCThread: Identifiable {
         retryTask?.cancel()
         retryTask = nil
         retryID = nil
+        retryGraceTask?.cancel()
+        retryGraceTask = nil
+        deliveryRetrying = false
+        deliveryRetryIsSlow = false
     }
 
     private func scheduleRetry() {
@@ -3056,14 +3091,28 @@ final class OCThread: Identifiable {
               deliveryError == nil || deliveryError == Self.reconnecting else { return }
         let retry = UUID()
         retryID = retry
+        deliveryRetrying = true
+        deliveryRetryIsSlow = false
+        let grace = deliveryGrace
+        let delays = retryDelays
+        retryGraceTask?.cancel()
+        retryGraceTask = Task { [weak self] in
+            guard (try? await Task.sleep(for: grace)) != nil else { return }
+            guard let self, !Task.isCancelled, self.retryID == retry, self.deliveryRetrying else { return }
+            self.deliveryRetryIsSlow = true
+        }
         retryTask = Task { [weak self] in
             defer {
                 if self?.retryID == retry {
                     self?.retryTask = nil
                     self?.retryID = nil
+                    self?.retryGraceTask?.cancel()
+                    self?.retryGraceTask = nil
+                    self?.deliveryRetrying = false
+                    self?.deliveryRetryIsSlow = false
                 }
             }
-            for delay in [1, 2, 4, 8, 15, 30] {
+            for delay in delays {
                 try? await Task.sleep(for: .seconds(delay))
                 guard let self, !Task.isCancelled, self.canAutomaticallyRetry(item) else { return }
                 // Reconnecting can start this loop, but its shorter limit ends there.
@@ -3077,6 +3126,15 @@ final class OCThread: Identifiable {
                 self?.deliveryError = Self.stillOffline
             }
         }
+    }
+
+    /// A working connection restarts the oldest message that is still waiting, exactly as it was saved.
+    /// Messages after it follow through the normal receipt path; a message the owner stopped stays stopped.
+    private func resumeWaitingDelivery() {
+        guard !deactivated, !retrying, !confirmingStoppedDelivery, !sending, sendTask == nil,
+              let item = composer.pending, !item.isCommand, item.delivery != .queue, item.stopped != true else { return }
+        guard deliveryError == Self.stillOffline || deliveryError == Self.reconnecting else { return }
+        startTransmit(item)
     }
 
     private func canAutomaticallyRetry(_ item: OCOutgoing) -> Bool {

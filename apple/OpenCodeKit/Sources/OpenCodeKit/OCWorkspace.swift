@@ -1088,7 +1088,7 @@ final class OCWorkspace {
                      }) {
             let draft = thread.composer
             return .init(text: draft.text) { text in
-                guard thread.submitDictatedDraft(draft, text: text) else { return false }
+                guard thread.submitDictatedDraft(text: text) else { return false }
                 Task { await self.refresh() }
                 return true
             }

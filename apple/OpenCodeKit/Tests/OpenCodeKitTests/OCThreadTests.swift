@@ -5216,6 +5216,48 @@ struct OCThreadTests {
         #expect(thread.canRestoreUnsent && thread.canEditUnsent)
     }
 
+    @Test @MainActor func deliveryRetryExplainsItselfAndOffersControlsAfterAShortGrace() async throws {
+        let fixture = try makeFixture(deliveryGrace: .milliseconds(300), retryDelays: [30])
+        defer { cleanup(fixture) }
+        let thread = fixture.thread
+        OCThreadProtocol.wire.withLock { $0.failAll = true }
+        thread.composer.text = "Wait for me"
+        let submitted = thread.submitDraft()
+        #expect(submitted.saved)
+        await submitted.delivery?.value
+        let pending = try #require(thread.composer.pending)
+        #expect(thread.deliveryRetrying && !thread.deliveryRetryIsSlow)
+        #expect(thread.deliveryError == "Reconnecting to confirm delivery…")
+        #expect(!pending.postMayHaveStarted)
+        #expect(thread.canStopTrying && thread.canEditUnsent)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(!thread.deliveryRetryIsSlow)
+        try await waitForDeliveryFixture { thread.deliveryRetryIsSlow }
+        #expect(thread.deliveryRetrying)
+        OCThreadProtocol.wire.withLock { $0.failAll = false }
+        await thread.stopTrying()
+        #expect(!thread.deliveryRetrying && !thread.deliveryRetryIsSlow)
+        #expect(thread.composer.pending?.stopped == true && thread.deliveryError == "Stopped trying.")
+        #expect(thread.canRestoreUnsent && thread.canEditUnsent)
+    }
+
+    @Test @MainActor func aShortDropoutStaysQuietAndSendsOnceWhenTheConnectionReturns() async throws {
+        let fixture = try makeFixture(deliveryGrace: .seconds(2), retryDelays: [30])
+        defer { cleanup(fixture) }
+        let thread = fixture.thread
+        OCThreadProtocol.wire.withLock { $0.failAll = true }
+        thread.composer.text = "After a short dropout"
+        let submitted = thread.submitDraft()
+        #expect(submitted.saved)
+        await submitted.delivery?.value
+        #expect(thread.deliveryRetrying && !thread.deliveryRetryIsSlow)
+        OCThreadProtocol.wire.withLock { $0.failAll = false }
+        await thread.synchronize()
+        try await waitForDeliveryFixture { thread.composer.pending == nil && !thread.sending }
+        #expect(!thread.deliveryRetrying && !thread.deliveryRetryIsSlow && thread.deliveryError == nil)
+        #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs.count } == 1)
+    }
+
     @Test @MainActor func aMessageGivenUpWhileOfflineGoesOutInOrderWhenTheConnectionReturns() async throws {
         let fixture = try makeFixture()
         defer { cleanup(fixture) }
@@ -5261,7 +5303,8 @@ struct OCThreadTests {
         #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs.isEmpty })
     }
 
-    @MainActor private func makeFixture(enableHold: Bool = false) throws -> Fixture {
+    @MainActor private func makeFixture(enableHold: Bool = false, deliveryGrace: Duration = .seconds(5),
+                                       retryDelays: [Double] = [1, 2, 4, 8, 15, 30]) throws -> Fixture {
         OCThreadProtocol.wire.withLock { $0 = .init() }
         let baseURL = try #require(URL(string: "https://fixture.invalid"))
         let configuration = URLSessionConfiguration.ephemeral
@@ -5272,7 +5315,8 @@ struct OCThreadTests {
                                           "location": ["directory": "/fixture/project"]])
         let profile = "fixture-\(UUID().uuidString)"
         let draftPath = OCDraftFile.path(profile: profile, id: session.id)
-        return (OCThread(client: client, session: session, profile: profile, enableHoldForFixture: enableHold),
+        return (OCThread(client: client, session: session, profile: profile, enableHoldForFixture: enableHold,
+                         deliveryGrace: deliveryGrace, retryDelays: retryDelays),
                 client, session, profile, draftPath)
     }
 

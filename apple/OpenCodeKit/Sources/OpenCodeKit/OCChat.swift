@@ -3408,8 +3408,10 @@ struct OCChat: View {
     }
 
     private func deliveryStatus(_ pending: OCOutgoing, showsWords: Bool) -> some View {
-        OCUnsentMessage(pending: pending, sending: thread.awaitingReceipt, slow: thread.sending && slowSend, problem: thread.deliveryError,
-                        retry: thread.canRestoreUnsent && !pending.isCommand ? { Task { await thread.retry(messageID: pending.id) } } : nil,
+        let retrying = thread.deliveryRetrying && thread.deliveryRetryIsSlow
+        return OCUnsentMessage(pending: pending, sending: thread.awaitingReceipt && !retrying, slow: thread.sending && slowSend,
+                        retrying: retrying, problem: thread.deliveryError,
+                        retry: !retrying && thread.canRestoreUnsent && !pending.isCommand ? { Task { await thread.retry(messageID: pending.id) } } : nil,
                         stop: thread.canStopTrying ? { Task { await thread.stopTrying(messageID: pending.id) } } : nil,
                         edit: thread.canEditUnsent ? { thread.restoreUnsent(messageID: pending.id) } : nil,
                         showsWords: showsWords, announcesFailure: !showsWords && isVisible && phase == .active)
