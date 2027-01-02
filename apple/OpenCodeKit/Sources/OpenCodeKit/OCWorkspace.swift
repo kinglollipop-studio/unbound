@@ -1732,7 +1732,7 @@ final class OCWorkspace {
         }
         if let visit = taskVisit {
             let item = visit.item.viewed(id, through: confirmed)
-            if item != visit.item { taskVisit = TaskVisit(origin: visit.origin, item: item, fromBoard: visit.fromBoard, choosing: false) }
+            if item != visit.item { taskVisit = TaskVisit(origin: visit.origin, item: item, fromBoard: visit.fromBoard) }
         }
         if let taskDirectory, let updated = taskDirectory.viewed(id, through: confirmed) {
             self.taskDirectory = updated
@@ -1844,6 +1844,7 @@ final class OCWorkspace {
     func update(_ session: OCSession, fields: OCValue, confirmed: ((OCSession) -> Void)? = nil) async throws {
         try Task.checkCancellation()
         guard !deactivated else { throw CancellationError() }
+        if fields["archived"] == .bool(true), activeID == session.id { noteUserNavigation() }
         try await api.send("PATCH", "/api/session/" + OCAPI.segment(session.id), body: fields)
         taskInventory.changed([session.id])
         try Task.checkCancellation()
@@ -1871,6 +1872,7 @@ final class OCWorkspace {
         defer { reloadTasks() }
         try Task.checkCancellation()
         guard !deactivated else { throw CancellationError() }
+        if isOpen(session.id) { noteUserNavigation() }
         try await api.send("DELETE", "/api/session/" + OCAPI.segment(session.id))
         taskInventory.expire()
         guard !deactivated else { throw CancellationError() }

@@ -2399,7 +2399,7 @@ struct OCWorkbench: View {
         guard let thread else { return nil }
         return {
             guard workspace.thread === thread, thread.submitArtifactIdea(action) else { return false }
-            app.tab = .chat
+            app.chooseTab(.chat)
             return true
         }
     }

@@ -112,6 +112,17 @@ struct OCVoiceShortcutLaunchTests {
         #expect(launch.pending == nil)
     }
 
+    @Test func temporaryPresentationWorkDoesNotSpendTheFolderAttempt() async throws {
+        let launch = OCVoiceShortcutLaunch()
+        launch.submit(profile: "https://fixture.invalid")
+        let ready = OCVoiceShortcutLaunch.Connection(scope: UUID(), epoch: 1, online: true, hasDirectory: true, liveCall: false)
+        let blocked = try #require(launch.start(in: ready) { _ in .waitForReadiness })
+        await blocked.value
+        let unblocked = try #require(launch.start(in: ready) { _ in .finished })
+        await unblocked.value
+        #expect(launch.pending == nil)
+    }
+
     @Test func coldLayoutChangesDoNotCountAsNavigationButAReaderOrTaskPageDoes() throws {
         let launch = OCVoiceShortcutLaunch()
         let profile = "https://fixture.invalid"
