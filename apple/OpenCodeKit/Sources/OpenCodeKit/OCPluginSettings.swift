@@ -38,7 +38,7 @@ struct OCPluginRow: View {
     }
 
     var body: some View {
-        NavigationLink {
+        OCPageLink {
             OCPluginDetail(api: api, directory: directory, item: plugin, state: state, featureTitle: title)
                 .onDisappear { state.clearIssue() }
         } label: {

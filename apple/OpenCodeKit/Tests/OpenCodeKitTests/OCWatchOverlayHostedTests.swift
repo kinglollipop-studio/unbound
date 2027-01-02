@@ -91,6 +91,26 @@ struct OCWatchOverlayHostedTests {
         try fixture.checkControls(docked: viewport.wide)
     }
 
+    @Test(arguments: WatchTypingViewport.allCases, WatchKeyboardRoomChange.allCases)
+    func watchLeavesAStaleKeyboardTuckWhenTheRoomChanges(_ viewport: WatchTypingViewport,
+                                                         _ change: WatchKeyboardRoomChange) async throws {
+        let fixture = try await WatchOverlayFixture(viewport.wide ? .docked : .compact, .dark, size: viewport.size)
+        defer { fixture.close() }
+        try fixture.seedScreenshot()
+        try #require(try await fixture.wait { fixture.frame("watch.open") != nil })
+
+        fixture.keyboard(true, height: 350)
+        try #require(try await fixture.wait { fixture.frame("watch.show") != nil && fixture.frame("watch.open") == nil })
+
+        // Folding, rotating or enlarging the window leaves the keyboard up but
+        // gives Watch a new room. The old tuck and held height must not carry over.
+        fixture.resize(to: change.size(from: viewport.size))
+        try #require(try await fixture.wait { fixture.frame("watch.open") != nil && fixture.frame("watch.show") == nil },
+                     "A \(change.rawValue) room must not inherit the previous keyboard tuck.")
+        try await fixture.settle()
+        try fixture.checkControls(docked: viewport.wide)
+    }
+
     @Test(arguments: WatchOverlayViewport.allCases, WatchOverlayAppearance.allCases)
     func watchDoesNotMoveTheTranscript(_ viewport: WatchOverlayViewport, _ appearance: WatchOverlayAppearance) async throws {
         let fixture = try await WatchOverlayFixture(viewport, appearance)
@@ -191,6 +211,19 @@ struct OCWatchOverlayHostedTests {
         #expect(try await fixture.wait { fixture.frame("watch.open") != nil && fixture.frame("watch.show") == nil })
 
         try await fixture.verifyManualTuck()
+    }
+}
+
+enum WatchKeyboardRoomChange: String, CaseIterable, Sendable {
+    case folded, enlarged
+
+    /// A width change stands for a fold or rotation; a height change stands
+    /// for a window enlargement. Both leave the keyboard visible.
+    func size(from size: CGSize) -> CGSize {
+        switch self {
+        case .folded: CGSize(width: size.width + 220, height: size.height)
+        case .enlarged: CGSize(width: size.width, height: size.height + 120)
+        }
     }
 }
 
@@ -338,6 +371,11 @@ private final class WatchOverlayFixture {
 
     func resize(height: CGFloat) {
         window.setContentSize(CGSize(width: host.bounds.width, height: height))
+        layout()
+    }
+
+    func resize(to size: CGSize) {
+        window.setContentSize(size)
         layout()
     }
 

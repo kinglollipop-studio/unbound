@@ -218,7 +218,7 @@ private struct OCRepositoryList: View {
             so tasks don’t get in each other’s way.
             """)) {
                 ForEach(project.rows) { row in
-                    NavigationLink {
+                    OCPageLink {
                         OCRepositoryDetail(project: project, id: row.id)
                             .onAppear { showingRepository = true }
                             .onDisappear { showingRepository = false }
@@ -298,7 +298,7 @@ private struct OCRepositoryList: View {
         let title = String(localized: "Account")
         switch project.account {
         case .signedIn(let name):
-            NavigationLink { OCGitHubAccount(github: project.github, name: name, signedOut: refreshChangedAccount) } label: {
+            OCPageLink { OCGitHubAccount(github: project.github, name: name, signedOut: refreshChangedAccount) } label: {
                 OCRepositoryLine(title: title, value: name, icon: "person", opens: true)
             }
             .buttonStyle(.plain)
@@ -370,7 +370,7 @@ private struct OCRepositoryDetail: View {
             if project.copyStatusIssue == nil { ProgressView().frame(maxWidth: .infinity) }
         case .ready(let updated):
             OCRepositoryGroup(note: String(localized: "Tasks fetch the latest version from GitHub before they start.")) {
-                NavigationLink { OCRepositoryBranches(project: project, id: row.id) } label: {
+                OCPageLink { OCRepositoryBranches(project: project, id: row.id) } label: {
                     OCRepositoryLine(title: String(localized: "Start new work from"),
                                      value: row.repository.branch ?? String(localized: "Default branch"),
                                      icon: "arrow.triangle.branch", opens: true)

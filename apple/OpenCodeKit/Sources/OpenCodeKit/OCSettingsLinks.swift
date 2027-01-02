@@ -281,4 +281,17 @@ struct OCSettingsNavigation: Equatable {
             connectionRoute = route
         }
     }
+
+    /// Keeps the split selection and the compact stack on the same page when
+    /// the window changes between the two layouts. A direct connection subroute
+    /// already selected stays pending for its page.
+    mutating func syncForLayout(showsSplit: Bool) {
+        if showsSplit {
+            if let page = compactPath.last, page != selection {
+                select(page)
+            }
+        } else {
+            compactPath = [selection]
+        }
+    }
 }

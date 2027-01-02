@@ -87,7 +87,7 @@ struct OCSettingRow: View {
 
     @ViewBuilder private func text(_ suggestions: [String]) -> some View {
         if place.name == "timezone" {
-            NavigationLink { OCTimeZonePage(follows: draft.followsTitle, value: $value) } label: {
+            OCPageLink { OCTimeZonePage(follows: draft.followsTitle, value: $value) } label: {
                 OCSettingsLine(title: place.title, note: note, value: OCSettingIndex.value("timezone", shown))
             }
             .buttonStyle(.plain)
@@ -204,7 +204,7 @@ struct OCSettingModelRow: View {
     var body: some View {
         let picked = value.flatMap(OCModelReference.init(configured:))
         let main = inherited.flatMap(OCModelReference.init(configured:))
-        NavigationLink {
+        OCPageLink {
             picker(using: draft).ocEscapeGoesBack()
         } label: {
             OCSettingsLine(title: place.title, value: (picked ?? main).map { draft.catalog?.displayName($0) ?? $0.title } ?? draft.followsTitle)

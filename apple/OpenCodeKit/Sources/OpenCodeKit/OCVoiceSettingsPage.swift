@@ -90,7 +90,7 @@ struct OCVoiceSettingsPage: View {
     var body: some View {
         OCSettingsScroll(title: String(localized: "Voice")) {
             OCSettingsGroup(String(localized: "Live calls"), note: String(localized: "Changes apply to your next call.")) {
-                NavigationLink {
+                OCPageLink {
                     OCVoicePicker(
                         selected: Binding(get: { current.settings.liveVoice ?? OCVoiceOption.marin.rawValue },
                                           set: { voice in update { $0.settings.voice = voice } }),

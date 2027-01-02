@@ -364,6 +364,7 @@ struct OCSettingsHome: View {
     @State private var loadedNativeSearch = false
     @State private var facts = OCSettingsFacts()
     @State private var edit = OCOpenEdit()
+    @State private var pageStack = OCPageStack()
     @State private var voiceEdits = OCVoiceSettingsEdits()
     @State private var voiceEditScope = OCOpenEdit.Scope()
     @State private var leaving: Way?
@@ -480,6 +481,7 @@ struct OCSettingsHome: View {
                 }
             }
             .environment(edit)
+            .environment(pageStack)
             .interactiveDismissDisabled(voiceExit != .dismiss)
             .onChange(of: voiceExit, initial: true) { _, _ in
                 voiceEditScope.update(in: edit, changed: voiceEdits.hasUnsavedChanges, saving: voiceEdits.saving) { [weak voiceEdits = voiceEdits] in
@@ -525,7 +527,7 @@ struct OCSettingsHome: View {
 
     private func leave(_ way: Way) {
         guard !edit.saving else { return }
-        if case .to(let page, let anchor) = way, anchor == nil, selectedJump == nil,
+        if case .to(let page, let anchor) = way, anchor == nil, selectedJump == nil, !usesStack,
            !OCSettingsSearch.changesPage(page, from: selection, query: advancedSearch, openQuery: advancedQuery) { return }
         if edit.changed { leaving = way } else { go(way) }
     }
@@ -619,20 +621,27 @@ struct OCSettingsHome: View {
             GeometryReader { page in
                 // At the largest text sizes a narrow list would break its words.
                 let fitsSplit = page.size.width >= 680 && !textSize.isAccessibilitySize
-                let showsSplit = Self.showsIPadSplit(preferred: fitsSplit, current: iPadSplit, edit: edit)
+                let showsSplit = Self.showsIPadSplit(preferred: fitsSplit, current: iPadSplit, edit: edit,
+                                                     subpage: pageStack.isPushed)
                 Group {
                     if showsSplit { split(sidebar: fitsSplit ? (page.size.width < 860 ? 250 : 290) : nil) }
                     else { stack }
                 }
-                .onChange(of: showsSplit, initial: true) { _, shown in iPadSplit = shown }
+                .onChange(of: showsSplit, initial: true) { _, shown in
+                    let previous = iPadSplit
+                    iPadSplit = shown
+                    if let previous, previous != shown {
+                        navigation.syncForLayout(showsSplit: shown)
+                    }
+                }
             }
         } else { stack }
         #endif
     }
 
-    static func showsIPadSplit(preferred: Bool, current: Bool?, edit: OCOpenEdit) -> Bool {
-        // Each layout owns a stack, so changing layouts would remove the editor.
-        if let current, edit.changed || edit.saving { return current }
+    static func showsIPadSplit(preferred: Bool, current: Bool?, edit: OCOpenEdit, subpage: Bool = false) -> Bool {
+        // Each layout owns a stack, so changing layouts would remove the editor or a pushed subpage.
+        if let current, edit.changed || edit.saving || subpage { return current }
         return preferred
     }
 
@@ -847,23 +856,26 @@ struct OCSettingsHome: View {
             #endif
             .toolbar { OCFinishToolbarItem { done } }
             .navigationDestination(for: OCSettingsPage.self) { page in
-                destination(page, beside: false)
+                destination(page, beside: false, anchor: selectedJump?.row)
+                    .environment(\.ocSettingsJump, selectedJump)
                     .ocEscapeGoesBack()
                     .toolbar { OCFinishToolbarItem { done } }
+            }
+            .onChange(of: navigation.compactPath) { _, path in
+                if let page = path.last {
+                    if navigation.selection != page { navigation.select(page) }
+                } else {
+                    selectedJump = nil
+                    if navigation.selection != .models { navigation.select(.models) }
+                }
             }
         }
     }
 
     private func link<Row: View>(_ page: OCSettingsPage, id: String, anchor: String? = nil, @ViewBuilder row: () -> Row) -> some View {
-        NavigationLink {
-            destination(page, beside: false, anchor: anchor)
-                .environment(\.ocSettingsJump, anchor.map { OCSettingsJump(row: $0) })
-                .ocEscapeGoesBack()
-                #if os(iOS)
-                .toolbar { OCFinishToolbarItem { done } }
-                #endif
-        } label: { row() }
-            .buttonStyle(.plain).accessibilityIdentifier(id)
+        Button { leave(.to(page, anchor: anchor)) } label: { row() }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier(id)
             .accessibilityValue(accessibleValue(page, for: id))
     }
 

@@ -49,6 +49,33 @@ final class OCOpenEdit {
     }
 }
 
+/// Pages pushed on top of a Settings page. While one is open, the settings
+/// layout keeps its current stack instead of rebuilding it on a resize.
+@MainActor @Observable
+final class OCPageStack {
+    @MainActor
+    final class Scope {
+        private let token = UUID()
+        private weak var stack: OCPageStack?
+
+        func update(in stack: OCPageStack?, pushed: Bool) {
+            if self.stack !== stack {
+                self.stack?.closed(token)
+                self.stack = stack
+            }
+            if pushed { stack?.opened(token) } else { stack?.closed(token) }
+        }
+
+        isolated deinit { stack?.closed(token) }
+    }
+
+    private var tokens: Set<UUID> = []
+    var isPushed: Bool { !tokens.isEmpty }
+
+    func opened(_ token: UUID) { tokens.insert(token) }
+    func closed(_ token: UUID) { tokens.remove(token) }
+}
+
 private struct OCPageItem<Item: Identifiable>: Hashable {
     let value: Item
 
@@ -61,11 +88,12 @@ extension View {
     /// Not for use inside a lazy stack or grid, where a page may never open.
     func ocPage<Item: Identifiable, Page: View>(_ item: Binding<Item?>, onClose: @escaping () -> Void = {},
                                                 @ViewBuilder page: @escaping (Item) -> Page) -> some View {
-        navigationDestination(item: Binding<OCPageItem<Item>?>(
-            get: { item.wrappedValue.map { OCPageItem(value: $0) } },
-            set: { item.wrappedValue = $0?.value }
-        )) { page($0.value) }
-        .onChange(of: item.wrappedValue?.id) { _, id in if id == nil { onClose() } }
+        modifier(OCPageStackMember(item: item))
+            .navigationDestination(item: Binding<OCPageItem<Item>?>(
+                get: { item.wrappedValue.map { OCPageItem(value: $0) } },
+                set: { item.wrappedValue = $0?.value }
+            )) { page($0.value) }
+            .onChange(of: item.wrappedValue?.id) { _, id in if id == nil { onClose() } }
     }
 
     /// A screen that can open as a page inside Settings, or in a window of its own elsewhere.
@@ -86,6 +114,55 @@ extension View {
         confirmationDialog("Discard your changes?", isPresented: isPresented, titleVisibility: .visible) {
             Button("Discard changes", role: .destructive, action: discard)
             Button("Keep editing", role: .cancel) {}
+        }
+    }
+}
+
+/// A native link whose destination belongs to the current Settings stack.
+struct OCPageLink<Destination: View, Label: View>: View {
+    let destination: Destination
+    let label: Label
+
+    init(@ViewBuilder destination: () -> Destination, @ViewBuilder label: () -> Label) {
+        self.destination = destination()
+        self.label = label()
+    }
+
+    var body: some View {
+        NavigationLink { destination.ocTracksSubpage() } label: { label }
+    }
+}
+
+extension View {
+    func ocTracksSubpage() -> some View { modifier(OCTrackedSubpage()) }
+}
+
+private struct OCTrackedSubpage: ViewModifier {
+    @Environment(OCPageStack.self) private var stack: OCPageStack?
+    @State private var scope: OCPageStack.Scope?
+
+    func body(content: Content) -> some View {
+        // A destination can disappear under a deeper push without leaving the stack.
+        // Keep the token only in the mounted destination, not the link's input value.
+        content.onAppear {
+            guard let stack else { return }
+            let current = scope ?? OCPageStack.Scope()
+            scope = current
+            current.update(in: stack, pushed: true)
+        }
+    }
+}
+
+private struct OCPageStackMember<Item: Identifiable>: ViewModifier {
+    let item: Binding<Item?>
+    @Environment(OCPageStack.self) private var stack: OCPageStack?
+    @State private var scope = OCPageStack.Scope()
+
+    func body(content: Content) -> some View {
+        content.onChange(of: item.wrappedValue?.id, initial: true) { _, id in
+            // The presenting view disappears when its destination is pushed.
+            // Only the pop (or removal of its view state) ends this scope.
+            scope.update(in: stack, pushed: id != nil)
         }
     }
 }

@@ -70,7 +70,7 @@ private struct OCServerForm: View {
     var body: some View {
         OCSettingFilesPage(api: api, title: String(localized: "Server")) { files, selection in
             OCSettingsGroup {
-                NavigationLink { OCServerView(selection: server, isPage: true).ocEscapeGoesBack() } label: {
+                OCPageLink { OCServerView(selection: server, isPage: true).ocEscapeGoesBack() } label: {
                     OCSettingsLine(title: server.name, value: workspace.isOnline ? String(localized: "Connected") : String(localized: "Not connected"),
                                    dot: workspace.isOnline ? palette.ok : palette.warn)
                 }
@@ -94,6 +94,7 @@ private struct OCServerForm: View {
                 .navigationDestination(isPresented: $choosingZone) {
                     OCTimeZoneList(selection: Binding { zone(files) ?? "" } set: { files.set("timezone", to: .string($0), home: home) })
                         .disabled(!files.canEdit || !files.pending.isEmpty)
+                        .ocTracksSubpage()
                 }
                 OCSettingFileRow(key: "update", files: files, selection: selection)
                 OCReloadConfiguration(api: api, waiting: workspace.waitingTitles, isRow: true)
@@ -105,7 +106,7 @@ private struct OCServerForm: View {
                     .accessibilityIdentifier("settings.about.opencode")
             }
             OCSettingsGroup {
-                NavigationLink {
+                OCPageLink {
                     OCServerSettings(api: api, directory: directory, serverName: server.name).ocEscapeGoesBack()
                         #if os(iOS)
                         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done", action: onDone) } }

@@ -48,6 +48,8 @@ private struct OCWatchWindow<Content: View>: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.ocWatchKeyboardVisible) private var keyboardVisible
     @State private var keyboardSpace = KeyboardSpace()
+    @State private var keyboardRoom: CGSize?
+    @State private var viewportSize: CGSize = .zero
     @State private var previous = OCWatchRoster()
     @State private var selection = OCWatchSelection()
     @State private var pictures: [OCWatchPreviewID: DecodedStill] = [:]
@@ -273,15 +275,23 @@ private struct OCWatchWindow<Content: View>: View {
                 let viewport = CGRect(origin: .zero, size: geometry.size)
                 let active = allBounds[chat]
                 let origin = (dockChatID ?? workspace.shownOrigin?.id).flatMap { allBounds[$0] }
-                if showsOverlay, let bounds = previewBounds(active: active, origin: origin) {
-                    let room = OCWatchOverlayRoom(in: viewport, parts: bounds, geometry: geometry,
-                                                  edgeInsets: edgeInsets, chatDockEdges: chatDockEdges)
-                    previews(in: room, landscape: viewport.width > viewport.height)
+                Group {
+                    if showsOverlay, let bounds = previewBounds(active: active, origin: origin) {
+                        let room = OCWatchOverlayRoom(in: viewport, parts: bounds, geometry: geometry,
+                                                      edgeInsets: edgeInsets, chatDockEdges: chatDockEdges)
+                        previews(in: room, landscape: viewport.width > viewport.height)
+                    }
+                }
+                .onChange(of: geometry.size, initial: true) { _, size in
+                    trackKeyboardRoom(size)
                 }
             }
         }
         .onChange(of: keyboardVisible) { _, visible in
-            if !visible { keyboardSpace = KeyboardSpace() }
+            if !visible {
+                keyboardSpace = KeyboardSpace()
+                if viewportSize != .zero { keyboardRoom = viewportSize }
+            }
         }
         .background { loadStills }
         .background { cycleLoader }
@@ -398,6 +408,25 @@ private struct OCWatchWindow<Content: View>: View {
     private struct KeyboardSpace: Equatable {
         var height: CGFloat?
         var tucked = false
+    }
+
+    private func trackKeyboardRoom(_ size: CGSize) {
+        viewportSize = size
+        guard !keyboardVisible else {
+            guard let room = keyboardRoom else {
+                keyboardRoom = size
+                return
+            }
+            // Folding, rotating or enlarging the window gives the keyboard
+            // session a new room. Keep the deliberate tuck only while the room
+            // stays the same width and no taller than before the keyboard.
+            if abs(size.width - room.width) > 0.5 || size.height > room.height + 0.5 {
+                keyboardSpace = KeyboardSpace()
+                keyboardRoom = CGSize(width: size.width, height: max(room.height, size.height))
+            }
+            return
+        }
+        keyboardRoom = size
     }
 
     private func previewBounds(active: OCWatchChatBounds.Parts?, origin: OCWatchChatBounds.Parts?) -> OCWatchChatBounds.Parts? {

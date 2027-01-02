@@ -1599,8 +1599,8 @@ struct OCWorkbench: View {
     @State private var pulling = false
     @GestureState private var touching = false
     @State private var editorFocused = false
-    /// The keyboard belongs to a task's chat on the right, beside the list of tasks or the main conversation.
-    @State private var typesBeside = false
+    /// A task composer owns its focus even when the task moves between the window and the right column.
+    @State private var taskEditorFocused = false
     /// How wide the owner made an open artifact, or zero.
     @AppStorage("unbound.artifacts.width") private var artifactWidth = 0.0
 
@@ -1620,7 +1620,7 @@ struct OCWorkbench: View {
             #if os(iOS)
             let compactChatEditing = OCChatEditingLayout.usesCompactChrome(
                 phone: UIDevice.current.userInterfaceIdiom == .phone, compactHeight: compactHeight,
-                focused: editorFocused && inChat && (app.tab == .chat || workspace.taskVisit != nil),
+                focused: (editorFocused || taskEditorFocused) && inChat && (app.tab == .chat || workspace.taskVisit != nil),
                 room: geo.size.height)
             #else
             let compactChatEditing = false
@@ -1645,13 +1645,13 @@ struct OCWorkbench: View {
             let insideTask = workspace.taskVisit != nil && (app.tab == .chat || app.tab == .tasks)
             // A task that is the conversation itself has nothing to stand beside.
             let taskBeside = insideTask && sideRoom && workspace.taskVisit?.isOwnChat != true && (app.tab == .chat || split)
-            let besideChat = split && app.tab == .tasks && workspace.thread != nil && !paneBeside && !taskBeside &&
+            let besideChat = split && app.tab == .tasks && workspace.boardThread != nil && !paneBeside && !taskBeside &&
                 !app.showsTaskListWithoutChat
             let onTaskPage = app.tab == .tasks && app.taskPage != nil && !showProgress
             // The keyboard leaves no room beside it, so the dock steps aside while writing on an open Duo.
             let showRail = rail && !artifactFills && (!insideTask || showProgress || taskBeside) && !onTaskPage && cover == nil && workspace.thread != nil &&
-                !((editorFocused || typesBeside) && (sideStatus || geo.size.height < 360))
-            let showDock = workspace.thread != nil && !insideTask && !onTaskPage && cover == nil && !split && !rail && !editorFocused
+                !((editorFocused || taskEditorFocused) && (sideStatus || geo.size.height < 360))
+            let showDock = workspace.thread != nil && !insideTask && !onTaskPage && cover == nil && !split && !rail && !editorFocused && !taskEditorFocused
             let panelWidth = min(410, max(size.isAccessibilitySize ? 380 : 320, (geo.size.width * 0.262).rounded()))
             let sidebarWidth = sideStatus ? min(326, max(218, (geo.size.width * 0.37).rounded()))
                                           : Self.sidebarWidth(in: geo.size.width)
@@ -1671,6 +1671,9 @@ struct OCWorkbench: View {
             let chatDockEdges = (visible || (showProgress && insideTask) ? HorizontalEdge.Set.leading : [])
                 .union(paneBeside || taskBeside || (besideChat && workspace.boardThread != nil) ? .trailing : [])
             let drawerWidth = min(352, geo.size.width * 0.88)
+            let workspaceWidth = max(0, geo.size.width - (visible ? sidebarWidth + 0.65 : 0))
+            let compactPaneWidth = taskBeside && split ? paneWidth
+                : taskBeside || (showProgress && insideTask) ? max(0, workspaceWidth - 1) / 2 : workspaceWidth
             ZStack(alignment:.leading) {
                 HStack(spacing:0) {
                     if visible {
@@ -1680,11 +1683,23 @@ struct OCWorkbench: View {
                         divider
                     }
                     VStack(spacing:0) {
-                        detail(wide:fitsSidebar, showMenu:!visible, tuckedSidebar: tuckedSidebar,
-                               split:split, progressSplit: showProgress,
-                               taskBeside: taskBeside, taskWidth: split || artifactBeside ? paneWidth : nil,
-                               taskCovered: paneBeside, cover: cover, hasTasksDock: showRail || showDock)
-                            .frame(maxWidth:.infinity,maxHeight:.infinity)
+                        HStack(spacing: 0) {
+                            detail(wide: fitsSidebar, showMenu: !visible, tuckedSidebar: tuckedSidebar,
+                                   split: split, progressSplit: showProgress, boardWidth: besideChat ? panelWidth : nil,
+                                   taskBeside: taskBeside, taskWidth: split || artifactBeside ? paneWidth : nil,
+                                   taskCovered: paneBeside, cover: cover, hasTasksDock: showRail || showDock)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            if openPane != nil && !taskBeside { Color.clear.frame(width: paneWidth) }
+                        }
+                        .ocCoversQuestionEditors(openPane != nil && app.paneExpanded)
+                        .overlay(alignment: .trailing) {
+                            if let pane = openPane ?? cover, let thread = app.paneThread {
+                                let beside = openPane != nil
+                                adaptivePane(pane, thread: thread, beside: beside, showMenu: !visible,
+                                             toggleSidebar: { toggleSidebar(wide: fitsSidebar, tucked: tuckedSidebar) })
+                                    .frame(width: beside ? (app.paneExpanded ? workspaceWidth : paneWidth) : compactPaneWidth)
+                            }
+                        }
                         // Chats and the task list show it above their message box.
                         // A task's own page and an empty chat have no message box to end live voice or dictation from.
                         if app.tab == .make || app.tab == .sessions || cover != nil ||
@@ -1701,24 +1716,8 @@ struct OCWorkbench: View {
                                 .ocWatchBounds(.dock, in: workspace.activeID ?? "", when: workspace.activeID != nil)
                         }
                     }
-                    if besideChat, let thread = workspace.boardThread {
-                        divider
-                        NavigationStack {
-                            OCProjectWork(workspace: workspace, thread: thread, panel: true,
-                                          page: Bindable(app).taskPage, requests: app.taskRequests, listReturns: app.taskListReturns,
-                                          widgetActivityVisit: app.widgetActivityVisit,
-                                          onSettings: { app.presentBoardSettings() }, onClose: { closeTasks(split: true) },
-                                          onOpenThread: {}, onOpenArtifact: { app.open(.artifact($0)) }, editorFocused: $editorFocused)
-                        }
-                        // Follow a child into chat without losing this channel’s
-                        // search, preview, or selected grouping in the task pane.
-                        .id(thread.id)
-                        .frame(width: panelWidth, alignment: .leading)
-                        .transition(.move(edge: .trailing))
-                        .accessibilityIdentifier("tasks.panel")
-                    }
-                    // Over an open task, a pane has its place already.
-                    if paneBeside && !taskBeside { Color.clear.frame(width: paneWidth) }
+                    // Over an open task, the right column has its place already.
+                    if artifactBeside && !taskBeside { Color.clear.frame(width: paneWidth) }
                     if showRail && !sideStatus {
                         VStack {
                             Spacer()
@@ -1733,22 +1732,11 @@ struct OCWorkbench: View {
                 #if os(iOS)
                 .ocGrowArea(artifactFrames)
                 #endif
-                .ocCoversQuestionEditors(app.sheet != nil || (openPane != nil && app.paneExpanded && app.paneThread != nil))
+                .ocCoversQuestionEditors(app.sheet != nil)
                 .accessibilityHidden(artifactFills)
                 .allowsHitTesting(!artifactFills)
                 .overlay(alignment: .trailing) {
-                    if let openPane, let thread = app.paneThread {
-                        // An overlay can grow over the conversation without laying out its transcript again.
-                        HStack(spacing: 0) {
-                            divider
-                            paneContent(openPane, thread: thread, expanded: Bindable(app).paneExpanded)
-                        }
-                        .frame(width: app.paneExpanded ? geo.size.width - (visible ? sidebarWidth + 0.65 : 0) : paneWidth)
-                        .background(palette.background.ignoresSafeArea())
-                        .accessibilityElement(children: .contain)
-                        .accessibilityIdentifier(openPane == .terminal ? "terminal.panel" : "connections.panel")
-                        .transition(.move(edge: .trailing))
-                    } else if showsArtifact, let artifact = app.artifact {
+                    if showsArtifact, let artifact = app.artifact {
                         // One mounted reader: filling the window must not end its editors, playback or WebKit.
                         OCOpenedItem(app: app, workspace: workspace, item: artifact, beside: sideRoom)
                             .id(app.artifactOpening)
@@ -1796,7 +1784,7 @@ struct OCWorkbench: View {
                 .onChange(of: cover) { _, cover in
                     guard cover != nil else { return }
                     editorFocused = false
-                    typesBeside = false
+                    taskEditorFocused = false
                 }
                 .overlay(alignment: .trailing) {
                     if showRail && sideStatus {
@@ -1860,7 +1848,7 @@ struct OCWorkbench: View {
                 }
                 if !pulling {
                     editorFocused = false
-                    typesBeside = false
+                    taskEditorFocused = false
                     pull.didSignalOpen = false
                     pulling = true
                 }
@@ -1912,10 +1900,9 @@ struct OCWorkbench: View {
                 if !Task.isCancelled { workspace.proposals.clearNotice() }
             }
             .onChange(of: tablet && split && geo.size.width >= (size.isAccessibilitySize ? 1290 : 1030) &&
-                        workspace.boardThread != nil, initial: true) { wasWide, isWide in
+                        workspace.boardThread != nil, initial: true) { _, isWide in
                 guard tablet, showsTasks, app.pane == nil else { return }
                 if isWide, app.tab == .chat, workspace.taskVisit == nil { app.tab = .tasks }
-                if wasWide, !isWide, app.tab == .tasks, workspace.thread != nil { app.tab = .chat }
             }
             .onChange(of:fitsSidebar) { _,_ in drawer = false }
             .onChange(of: app.sidebarRequests) { _, _ in toggleSidebar(wide: fitsSidebar, tucked: tuckedSidebar) }
@@ -1928,17 +1915,16 @@ struct OCWorkbench: View {
                 workspace.typing = request.focus
                 app.widgetChatRequest = nil
             }
-            .onChange(of: editorFocused) { _, focused in if focused { app.cancelArtifactReturn() } }
+            .onChange(of: editorFocused || taskEditorFocused) { _, focused in if focused { app.cancelArtifactReturn() } }
             .onChange(of:drawer) { _, value in
                 guard value else { return }
                 editorFocused = false
-                typesBeside = false
+                taskEditorFocused = false
                 #if os(iOS)
                 // A question's answer field has its own focus, and its keyboard would cover the sidebar.
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                 #endif
             }
-            .onChange(of: showProgress && insideTask || taskBeside) { _, beside in if !beside { typesBeside = false } }
             .onChange(of:app.tab) { previous, tab in
                 let visits: [DuetTab] = [.make, .sessions]
                 if visits.contains(tab) {
@@ -1949,6 +1935,7 @@ struct OCWorkbench: View {
                 }
                 if !workspace.proposals.busy { workspace.proposals.close() }
                 editorFocused = false
+                taskEditorFocused = false
                 drawer = false
                 if tab != .tasks { app.taskPage = nil }
                 // Shown again beside a task's chat, the panel returns to that task.
@@ -1972,7 +1959,7 @@ struct OCWorkbench: View {
                 workspace.proposals.close()
                 drawer = false
                 editorFocused = false
-                typesBeside = false
+                taskEditorFocused = false
                 if previous != nil && app.tab != .tasks && workspace.taskVisit == nil { app.tab = .chat }
                 if workspace.thread == nil { collapsed = false }
             }
@@ -2006,6 +1993,26 @@ struct OCWorkbench: View {
         if tablet && split && app.widgetActivityVisit == nil { showsTasks = false }
         // Beside the chat, a task's own chat stays. The list in its place takes the task with it.
         withAnimation(animation) { if split { app.tab = .chat } else { app.choose(.chat) } }
+    }
+
+    /// Keep the live terminal or connection editor in the same host while it changes width.
+    private func adaptivePane(_ pane: OCPane, thread: OCThread, beside: Bool, showMenu: Bool,
+                              toggleSidebar: @escaping () -> Void) -> some View {
+        HStack(spacing: 0) {
+            if beside { divider }
+            VStack(spacing: 0) {
+                if !beside {
+                    OCChatHeader(app: app, thread: thread, showMenu: showMenu, toggleSidebar: toggleSidebar)
+                }
+                paneContent(pane, thread: thread, expanded: beside ? Bindable(app).paneExpanded : nil)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .id(thread.id)
+        .background(palette.background.ignoresSafeArea())
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(beside ? (pane == .terminal ? "terminal.panel" : "connections.panel") : "pane.cover")
+        .transition(.move(edge: .trailing))
     }
 
     /// `expanded` is left out where the pane already has the whole place of the chat.
@@ -2133,7 +2140,8 @@ struct OCWorkbench: View {
     }
 
     @ViewBuilder private func detail(wide:Bool,showMenu:Bool,tuckedSidebar:Bool,split:Bool,progressSplit:Bool,
-                                     taskBeside:Bool,taskWidth:CGFloat?,taskCovered:Bool,cover:OCPane?,hasTasksDock:Bool) -> some View {
+                                     boardWidth: CGFloat?, taskBeside: Bool, taskWidth: CGFloat?,
+                                     taskCovered: Bool, cover: OCPane?, hasTasksDock: Bool) -> some View {
         let menu: (() -> Void)? = showMenu ? { toggleSidebar(wide:wide, tucked: tuckedSidebar) } : nil
         if let thread = workspace.thread {
             let visiting = workspace.taskVisit != nil && (app.tab == .chat || app.tab == .tasks)
@@ -2146,51 +2154,66 @@ struct OCWorkbench: View {
             let behind = visiting || cover != nil
             let rightWidth = taskBeside ? taskWidth : nil
             let taskVisible = cover == nil && !(taskBeside && taskCovered)
+            let boardBeside = boardWidth != nil
+            let boardVisible = boardBeside || !split || app.showsTaskListWithoutChat
+            let boardAvailable = boardVisible && (boardBeside || !behind || beside)
+            let layout = boardBeside ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(ZStackLayout())
             // Keep the open transcript mounted. Returning from a dock tab must not
             // collapse a long answer, move the reading position, or discard a draft.
             ZStack {
-                // Keep a real layout behind the opaque front surface. Setting
-                // a lazy scroll view to zero opacity can evict every visible
-                // row while its separate safe-area bars are still mounted.
-                HStack(spacing:1) {
-                    OCChat(app:app, workspace:workspace, thread:original, showMenu:showMenu,
-                           toggleSidebar:{ menu?() }, editorFocused:$editorFocused, isVisible: chatVisible,
-                           neighborTypes: taskBeside && typesBeside)
-                        .frame(minWidth:0, maxWidth:.infinity)
-                        .id(original.id)
-                        .allowsHitTesting(chatVisible)
-                        .accessibilityHidden(!chatVisible)
-                        .disabled(!chatVisible)
-                        // The keyboard of the conversation on the right leaves this one where it is.
-                        .ignoresSafeArea(taskBeside && typesBeside ? .keyboard : [], edges:.bottom)
-                    if taskBeside { rightHalf(taskWidth) }
-                }
-                switch app.tab {
-                case .chat: EmptyView()
-                case .tasks where split && !app.showsTaskListWithoutChat: EmptyView()
-                case .tasks:
-                    let origin = workspace.boardThread ?? thread
-                    NavigationStack {
-                        OCProjectWork(workspace:workspace, thread:origin, progressSplit:progressSplit,
-                                      besideChat:beside, typesBeside:beside && typesBeside, page:Bindable(app).taskPage, requests:app.taskRequests,
-                                      listReturns:app.taskListReturns, widgetActivityVisit:app.widgetActivityVisit, onSettings:{ app.presentBoardSettings() },
-                                      onClose:{ closeTasks(split:split) }, onOpenThread:{ app.tab = .chat },
-                                      onOpenConnections:{ app.openConnections() }, onOpenArtifact:{ app.open(.artifact($0)) }, editorFocused:$editorFocused,
-                                      taskPageApplication: hasTasksDock ? nil : app)
+                layout {
+                    ZStack {
+                        // Keep a real layout behind the opaque front surface. A lazy list at zero
+                        // opacity can lose the rows it is meant to keep in place.
+                        HStack(spacing: 1) {
+                            OCChat(app: app, workspace: workspace, thread: original, showMenu: showMenu,
+                                   toggleSidebar: { menu?() }, editorFocused: $editorFocused, isVisible: chatVisible,
+                                   neighborTypes: taskBeside && taskEditorFocused)
+                                .frame(minWidth: 0, maxWidth: .infinity)
+                                .id(original.id)
+                                .allowsHitTesting(chatVisible)
+                                .accessibilityHidden(!chatVisible)
+                                .disabled(!chatVisible)
+                                .ignoresSafeArea(taskBeside && taskEditorFocused ? .keyboard : [], edges: .bottom)
+                            if taskBeside { rightHalf(taskWidth) }
+                        }
+                        if app.tab == .make || app.tab == .sessions {
+                            place(app.tab, thread: thread, menu: menu)
+                        }
                     }
-                    .id(origin.id)
-                    .allowsHitTesting(!behind || beside)
-                    .accessibilityHidden(behind && !beside)
-                    .disabled(behind && !beside)
-                    .environment(\.ocOutOfSight, behind && !beside)
-                case .make, .sessions:
-                    place(app.tab, thread: thread, menu: menu)
+                    if app.tab == .tasks {
+                        let origin = workspace.boardThread ?? thread
+                        NavigationStack {
+                            OCProjectWork(workspace: workspace, thread: origin, panel: boardBeside,
+                                          progressSplit: progressSplit, besideChat: beside,
+                                          typesBeside: beside && taskEditorFocused, page: Bindable(app).taskPage,
+                                          requests: app.taskRequests, listReturns: app.taskListReturns,
+                                          widgetActivityVisit: app.widgetActivityVisit,
+                                          onSettings: { app.presentBoardSettings() },
+                                          onClose: { closeTasks(split: split) },
+                                          onOpenThread: { if !boardBeside { app.tab = .chat } },
+                                          onOpenConnections: { app.openConnections() },
+                                          onOpenArtifact: { app.open(.artifact($0)) },
+                                          editorFocused: $editorFocused,
+                                          taskPageApplication: boardBeside || hasTasksDock ? nil : app)
+                        }
+                        // The channel owns the board, not the side-by-side or compact layout.
+                        .id(origin.id)
+                        .frame(width: boardWidth, alignment: .leading)
+                        .overlay(alignment: .leading) { if boardBeside { divider.allowsHitTesting(false) } }
+                        .opacity(boardVisible ? 1 : 0)
+                        .allowsHitTesting(boardAvailable)
+                        .accessibilityHidden(!boardAvailable)
+                        .disabled(!boardAvailable)
+                        .environment(\.ocOutOfSight, !boardAvailable)
+                        .accessibilityIdentifier(boardBeside ? "tasks.panel" : "tasks.workspace")
+                    }
                 }
                 if visiting {
                     HStack(spacing:1) {
                         if beside || taskBeside { leftHalf }
                         OCChat(app:app, workspace:workspace, thread:thread, showMenu:showMenu && !taskBeside,
-                               toggleSidebar:{ menu?() }, editorFocused:beside || taskBeside ? $typesBeside : $editorFocused, isVisible:taskVisible,
+                               toggleSidebar:{ menu?() }, editorFocused:$taskEditorFocused, isVisible:taskVisible,
                                neighborTypes: (beside || taskBeside) && editorFocused)
                             .frame(minWidth:rightWidth ?? 0, maxWidth:rightWidth ?? .infinity)
                             .background(palette.background.ignoresSafeArea())
@@ -2202,22 +2225,6 @@ struct OCWorkbench: View {
                             .ignoresSafeArea(taskBeside && editorFocused ? .keyboard : [], edges:.bottom)
                     }
                     .transition(taskBeside ? .move(edge:.trailing) : .identity)
-                }
-                if let cover, let thread = app.paneThread {
-                    HStack(spacing:1) {
-                        if beside || taskBeside { leftHalf }
-                        VStack(spacing:0) {
-                            OCChatHeader(app:app, thread:thread, showMenu:showMenu, toggleSidebar:{ menu?() })
-                            paneContent(cover, thread:thread)
-                                .frame(maxWidth:.infinity, maxHeight:.infinity)
-                        }
-                        .frame(minWidth:rightWidth ?? 0, maxWidth:rightWidth ?? .infinity)
-                        .background(palette.background.ignoresSafeArea())
-                        .accessibilityElement(children:.contain)
-                        .accessibilityIdentifier("pane.cover")
-                    }
-                    .id(thread.id)
-                    .transition(.opacity)
                 }
             }
         } else if app.tab.isSidebarPlace {

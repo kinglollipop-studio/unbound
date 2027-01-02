@@ -559,7 +559,7 @@ struct OCDriveFolderPage: View {
         // The page that opens is of the same kind as this one. A destination for a kind of value is only
         // looked up once on the way down, so each page has a destination of its own.
         .navigationDestination(isPresented: Binding { next != nil } set: { if !$0 { next = nil } }) {
-            if let next { OCDriveFolderPage(choice: next, checkConnection: checkConnection, done: done).id(next.id) }
+            if let next { OCDriveFolderPage(choice: next, checkConnection: checkConnection, done: done).id(next.id).ocTracksSubpage() }
         }
     }
 

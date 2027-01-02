@@ -307,30 +307,29 @@ struct OCProjectWork: View {
                     .clipShape(OCSideClip(column: split ? 0 : geometry.safeAreaInsets.trailing))
                     .accessibilityHidden(task != nil && !split)
                 if split {
-                    Rectangle().fill(palette.border).frame(width: divider)
-                        .accessibilityHidden(true)
-                    Group {
-                        if let task { taskPages(task) } else { Color.clear }
-                    }
-                    .frame(width: listWidth)
-                    .clipped()
-                    .allowsHitTesting(!besideChat)
-                    .accessibilityHidden(besideChat)
-                    .ocCoversQuestionEditors(besideChat)
+                    Rectangle().fill(palette.border).frame(width: divider).accessibilityHidden(true)
+                    Color.clear.frame(width: listWidth).allowsHitTesting(false).accessibilityHidden(true)
                 }
             }
             .ocGrowArea(frames)
             #if os(macOS)
-            .onAppear { if panel { macLasso?.board = frames } }
+            .onChange(of: panel, initial: true) { _, panel in
+                if panel { macLasso?.board = frames }
+                else if macLasso?.board === frames { macLasso?.board = nil }
+            }
             #endif
-            .overlay {
-                // A page of its own would answer the system's back swipe, which gets in the way
-                // of swiping between tasks.
-                if !split, let task {
+            .overlay(alignment: .trailing) {
+                // One task page moves with the board. A host swap here would also dismiss its sheets.
+                if let task {
                     taskPages(task)
+                        .frame(width: listWidth)
                         .background(palette.background)
-                        .transition(reduceMotion ? .opacity : AnyTransition(OCGrowTransition(place: grown)))
-                        .ocOnEscape(!panel && workspace.taskVisit == nil, perform: closeProgress)
+                        .clipped()
+                        .allowsHitTesting(!besideChat)
+                        .accessibilityHidden(besideChat)
+                        .ocCoversQuestionEditors(besideChat)
+                        .transition(split || reduceMotion ? .opacity : AnyTransition(OCGrowTransition(place: grown)))
+                        .ocOnEscape(!split && !panel && workspace.taskVisit == nil, perform: closeProgress)
                 }
             }
         }

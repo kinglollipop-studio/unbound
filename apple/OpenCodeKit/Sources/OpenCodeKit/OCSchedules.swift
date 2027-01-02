@@ -500,7 +500,7 @@ private struct OCScheduleList: View {
                     #endif
             }
             .navigationDestination(isPresented: Binding { briefing && !wide } set: { if !$0, !wide { briefing = false } }) {
-                OCProactiveSettings(api: api, session: session)
+                OCProactiveSettings(api: api, session: session).ocTracksSubpage()
             }
             .onChange(of: briefing) { _, open in if !open { Task { await reload() } } }
     }

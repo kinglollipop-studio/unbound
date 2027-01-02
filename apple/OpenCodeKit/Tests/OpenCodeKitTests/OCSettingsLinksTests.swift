@@ -154,4 +154,48 @@ struct OCSettingsLinksTests {
         #expect(navigation.compactPath.isEmpty)
         #expect(navigation.connectionRoute == nil)
     }
+
+    @Test func layoutChangeKeepsTheCurrentPageInBothDirections() {
+        var route = OCSettingsNavigation(link: .page(.general))
+        // Split sidebar selections leave the compact path alone until the window narrows.
+        route.select(.connections)
+        route.compactPath = [.help]
+        route.syncForLayout(showsSplit: false)
+        #expect(route.selection == .connections)
+        #expect(route.compactPath == [.connections])
+
+        // A page pushed in the compact stack becomes the page shown beside the split list.
+        route.compactPath = [.lostDevice]
+        route.syncForLayout(showsSplit: true)
+        #expect(route.selection == .lostDevice)
+        #expect(route.compactPath == [.lostDevice])
+    }
+
+    @Test func layoutChangeKeepsDirectConnectionSubroutes() {
+        var route = OCSettingsNavigation(link: .connection(.provider("example")))
+        route.syncForLayout(showsSplit: true)
+        #expect(route.selection == .connections)
+        #expect(route.compactPath == [.connections])
+        #expect(route.connectionRoute == .provider("example"))
+        route.syncForLayout(showsSplit: false)
+        #expect(route.selection == .connections)
+        #expect(route.compactPath == [.connections])
+        #expect(route.connectionRoute == .provider("example"))
+    }
+
+    @Test func everySettingsRouteSurvivesLayoutChanges() {
+        let pages: [OCSettingsPage] = [
+            .general, .models, .voice, .dictation, .usage, .proactive, .instructions, .permissions,
+            .connections, .appearance, .notifications, .lostDevice, .server, .setupChecklist, .help, .advanced
+        ] + OCProjectRoute.allCases.map { OCSettingsPage.project($0) }
+        for page in pages {
+            var route = OCSettingsNavigation(link: .page(page))
+            route.syncForLayout(showsSplit: true)
+            #expect(route.selection == page)
+            #expect(route.compactPath == [page])
+            route.syncForLayout(showsSplit: false)
+            #expect(route.selection == page)
+            #expect(route.compactPath == [page])
+        }
+    }
 }

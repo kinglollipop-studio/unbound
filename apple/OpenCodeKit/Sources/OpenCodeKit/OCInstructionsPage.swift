@@ -23,7 +23,7 @@ struct OCInstructionsPage: View {
                 OCBuiltInGroup(api: api, directory: directory, note: String(localized: "Provided by this server. You can read them here."))
                 if session.parentID == nil {
                     OCSettingsGroup {
-                        NavigationLink {
+                        OCPageLink {
                             OCEntryEditor(api: api, sessionID: session.id, isCurrent: isCurrent).ocEscapeGoesBack()
                                 .onDisappear { closed += 1 }
                         } label: {
@@ -120,7 +120,7 @@ private struct OCInstructionCard: View {
                 case .failed(let reason): Text(verbatim: reason).foregroundStyle(palette.warn)
                 case nil: ProgressView().controlSize(.small).accessibilityLabel("Opening instructions…")
                 }
-                NavigationLink { OCGuidance(api: api, project: project).ocEscapeGoesBack().onDisappear(perform: onClose) } label: {
+                OCPageLink { OCGuidance(api: api, project: project).ocEscapeGoesBack().onDisappear(perform: onClose) } label: {
                     Text(verbatim: edit).fontWeight(.semibold).foregroundStyle(palette.accentInk)
                         .frame(minHeight: 44).contentShape(Rectangle())
                 }
@@ -163,7 +163,7 @@ private struct OCBuiltInGroup: View {
     }
 
     private func row(_ title: String, note: String, text: String) -> some View {
-        NavigationLink { OCBuiltInText(title: title, text: text).ocEscapeGoesBack() } label: { OCSettingsLine(title: title, note: note) }
+        OCPageLink { OCBuiltInText(title: title, text: text).ocEscapeGoesBack() } label: { OCSettingsLine(title: title, note: note) }
             .buttonStyle(.plain)
     }
 }
