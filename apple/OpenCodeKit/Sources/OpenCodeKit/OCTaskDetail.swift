@@ -470,7 +470,7 @@ struct OCTaskDetail: View {
                                 OCArtifactThumbnail(library: library, item: artifact, updated: nil,
                                                     revision: Int(truncatingIfNeeded: workspace.artifactRevision))
                                     .frame(height: 92)
-                                    .ocZoomSource(OCOpened.artifact(artifact).id)
+                                    .ocArtifactGrowSource(artifact.growSourceID)
                                 Text(verbatim: artifact.title).font(.footnote.weight(.medium)).lineLimit(1)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.horizontal, 10).padding(.vertical, 8)

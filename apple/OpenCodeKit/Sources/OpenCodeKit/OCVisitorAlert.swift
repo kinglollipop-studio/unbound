@@ -225,20 +225,20 @@ extension OpenCodeApplication {
         guard !Task.isCancelled, self.workspace === workspace, sheet == nil, !learnSheetOpen else { return false }
         // A chat the owner chose while this loaded is newer than the tap.
         if shown != nil, let navigation, workspace.navigationGeneration != navigation { return true }
+        let room = sceneID.flatMap { windowRoom(in: $0) }
         guard let found else {
-            showVisitorNotice(.unverified)
+            showVisitorNotice(.unverified, in: room)
             return true
         }
         workspace.openVerified(found.chat)
         guard !Task.isCancelled, self.workspace === workspace, workspace.activeID == found.chat.id else { return false }
-        let room = sceneID.flatMap { windowRoom(in: $0) }
         if room != nil, case .notice = found.content { closeArtifact() }
         uncoverChat(in: room)
         widgetChatRequest = .init(focus: nil)
         tab = .chat
         switch found.content {
         case .notice(let notice):
-            showVisitorNotice(notice)
+            showVisitorNotice(notice, in: room)
         case .artifact(let artifact):
             open(.artifact(keptVisitorArtifact(artifact, in: workspace)), publication: found.publication, room: room)
         case .comment(let artifact, let focus):

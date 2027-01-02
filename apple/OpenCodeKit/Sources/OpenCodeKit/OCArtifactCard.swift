@@ -236,6 +236,7 @@ struct OCArtifactGlance {
 struct OCArtifactCard: View {
     let artifact: OCTranscriptArtifact
     let workspace: OCWorkspace
+    let delivery: OCArtifactItem.Delivery
     let isVisible: Bool
     let open: (OCArtifactItem) -> Void
     @Environment(\.duetPalette) private var palette
@@ -284,6 +285,9 @@ struct OCArtifactCard: View {
     }
 
     private var title: String { glance?.item.title ?? artifact.title ?? "Artifact" }
+    private var cardItem: OCArtifactItem {
+        glance?.item ?? .init(publication: artifact.publication, linkTitle: title)
+    }
     private var shownReview: OCMockupReview.Version? {
         guard !gone, review?.updated == reviewLocation?.updated else { return nil }
         return review
@@ -328,7 +332,7 @@ struct OCArtifactCard: View {
             if pictureFailed { retriedPicture = pictureFailure?.name }
             attempt += 1
         } else {
-            open(glance?.item ?? .init(publication: artifact.publication, linkTitle: title))
+            open(cardItem)
         }
     }
 
@@ -341,8 +345,9 @@ struct OCArtifactCard: View {
                         .frame(maxWidth: .infinity).frame(height: 190, alignment: .top)
                         .background(palette.subtle)
                         .clipped()
+                        .ocArtifactGrowSource(cardItem.delivered(in: delivery.session, by: delivery.message).growSourceID,
+                                              visible: isVisible)
                         // Behind another page the card stays, and that page can have a picture of the same artifact.
-                        .ocZoomSource(isVisible ? glance.map { OCOpened.artifact($0.item).id } ?? artifact.id : "hidden." + artifact.id)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                     Rectangle().fill(palette.border).frame(height: 1)
@@ -732,7 +737,7 @@ struct OCOpenedArtifact: View {
                 .id(item.reviewFromQuestion)
                 .modifier(OCVisitorFeedback(workspace: workspace, item: current, showChat: showChat,
                                             focus: Bindable(app).visitorFocus, knownScope: app.visitorScope, folded: folded,
-                                            sharedSession: app.visitorReviewSession(for: workspace, item: current)))
+                                            sharedSession: app.visitorReviewSession))
                 #if os(iOS)
                 .modifier(OCArtifactKeyboardSpace())
                 #endif

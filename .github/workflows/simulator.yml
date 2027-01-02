@@ -24,6 +24,14 @@ on:
         description: Check the sidebar hides, reopens and finds Archived on each simulator
         type: boolean
         default: false
+      artifact_fold:
+        description: Also exercise artifact continuity across both Duo hinge moves
+        type: boolean
+        default: false
+      artifact_fold_record:
+        description: Record the folded compact artifact open and swipe-back on the Duo
+        type: boolean
+        default: false
   pull_request:
     types: [labeled]
 
@@ -51,10 +59,12 @@ jobs:
     timeout-minutes: 2
     outputs:
       commit: ${{ steps.revision.outputs.commit }}
+      devices: ${{ steps.revision.outputs.devices }}
     steps:
       - id: revision
         env:
           PR: ${{ inputs.pr }}
+          FOLD_ONLY: ${{ inputs.artifact_fold || inputs.artifact_fold_record }}
         run: |
           set -euo pipefail
           commit=$GITHUB_SHA
@@ -64,10 +74,16 @@ jobs:
           fi
           [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
           printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
+          if [[ "$FOLD_ONLY" == true ]]; then
+            printf '%s\n' 'devices=[{"kind":"Duo","prefix":"iPhone Duo"}]' >> "$GITHUB_OUTPUT"
+          else
+            printf '%s\n' 'devices=[{"kind":"iPhone","prefix":"iPhone"},{"kind":"iPad","prefix":"iPad"},{"kind":"Duo","prefix":"iPhone Duo"}]' >> "$GITHUB_OUTPUT"
+          fi
 
   unfold-duo:
     name: Prove iPhone Duo unfolds
     needs: select-revision
+    if: inputs.artifact_fold != true && inputs.artifact_fold_record != true
     runs-on: xcode-27
     timeout-minutes: 20
     steps:
@@ -104,13 +120,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - kind: iPhone
-            prefix: iPhone
-          - kind: iPad
-            prefix: iPad
-          - kind: Duo
-            prefix: iPhone Duo
+        include: ${{ fromJSON(needs.select-revision.outputs.devices) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -183,6 +193,7 @@ jobs:
           bash .github/scripts/duo_unfold.sh "$UDID" \
             "$RUNNER_TEMP/duo-unfolded-app.png" "$RUNNER_TEMP/displays-app.json" "$RUNNER_TEMP/screenshot-app.txt"
       - name: Run simulator smoke test
+        if: inputs.artifact_fold != true && inputs.artifact_fold_record != true
         env:
           SMOKE_TEST: ${{ matrix.kind == 'Duo' && 'testSimulatorTrialLaunchesUnfoldedDuo' || 'testSimulatorTrialLaunchesApp' }}
         run: |
@@ -194,7 +205,7 @@ jobs:
             "-only-testing:UnboundUITests/DirectOpenCodeTests/$SMOKE_TEST"
       - name: Fetch pinned stock OpenCode for the Duo fixtures
         id: stock
-        if: github.event_name == 'workflow_dispatch' && (inputs.emoji_grid || inputs.sidebar_edge || inputs.sidebar_close || (inputs.question_choice && matrix.kind == 'Duo'))
+        if: github.event_name == 'workflow_dispatch' && (inputs.emoji_grid || inputs.sidebar_edge || inputs.sidebar_close || ((inputs.question_choice || inputs.artifact_fold || inputs.artifact_fold_record) && matrix.kind == 'Duo'))
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/opencode-darwin-arm64.zip"
@@ -252,5 +263,32 @@ jobs:
         with:
           name: sidebar-close-${{ matrix.kind }}
           path: ${{ runner.temp }}/sidebar-close/screenshots
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Fold and unfold the Duo with an artifact open
+        if: github.event_name == 'workflow_dispatch' && inputs.artifact_fold && matrix.kind == 'Duo' && steps.stock.outcome == 'success'
+        run: |
+          python3 -IB .github/scripts/run_simulator_flow.py \
+            "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$(cat "$RUNNER_TEMP/device-id")" \
+            "$RUNNER_TEMP/artifact-fold" --hinge "$RUNNER_TEMP/duo_hinge"
+      - name: Open the compact artifact and swipe back on the folded Duo
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.artifact_fold_record && matrix.kind == 'Duo' && steps.stock.outcome == 'success'
+        run: |
+          set -euo pipefail
+          UDID=$(cat "$RUNNER_TEMP/device-id")
+          # Reach the unfolded inner display even if the continuity test failed mid-fold.
+          xcrun simctl spawn "$UDID" "$RUNNER_TEMP/duo_hinge" 180 0 0.6
+          python3 -IB .github/scripts/run_simulator_flow.py \
+            "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$UDID" \
+            "$RUNNER_TEMP/artifact-compact" --hinge "$RUNNER_TEMP/duo_hinge" \
+            --test testFoldedArtifactOpensFromCardAndSwipesBack \
+            --record "$RUNNER_TEMP/artifact-compact/folded-compact.mov"
+      - name: Keep the folded compact artifact recording
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.artifact_fold_record && matrix.kind == 'Duo'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: duo-folded-artifact-recording
+          path: ${{ runner.temp }}/artifact-compact/folded-compact.mov
           retention-days: 14
           if-no-files-found: warn

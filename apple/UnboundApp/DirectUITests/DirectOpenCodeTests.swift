@@ -192,8 +192,8 @@ final class DirectOpenCodeTests: XCTestCase {
 
     private func launchAndPair(_ key: String, screenshot: String? = nil, arguments: [String] = [],
                                verifyDisplayedAddress: Bool = false, pasteLink: Bool = false,
-                               showsFirstDay: Bool = false, pauseTutorial: Bool = false) throws {
-        let link = try XCTUnwrap(ProcessInfo.processInfo.environment[key],
+                               showsFirstDay: Bool = false, pauseTutorial: Bool = false, justIssuedLink: String? = nil) throws {
+        let link = try XCTUnwrap(justIssuedLink ?? ProcessInfo.processInfo.environment[key],
                                  "Run apple/Tests/StockOpenCode/run-ui.py with the required stock fixture.")
         let address = try XCTUnwrap(URLComponents(string: link), "Invalid isolated fixture link.")
         guard address.scheme == "http", address.host == "127.0.0.1", address.port != nil,
@@ -256,7 +256,11 @@ final class DirectOpenCodeTests: XCTestCase {
             }
             print("Verified complete secure pairing input and exact displayed loopback endpoint.")
         }
-        try tap("server.confirm")
+        if justIssuedLink != nil {
+            try tapVisibleButton("server.confirm")
+        } else {
+            try tap("server.confirm")
+        }
     }
 
     enum Failure: Error { case missing }
@@ -267,6 +271,233 @@ final class DirectOpenCodeTests: XCTestCase {
 
     func testSimulatorTrialLaunchesUnfoldedDuo() throws {
         try simulatorTrial(unfolded: true)
+    }
+
+    func testOpenArtifactKeepsItsDraftAndPageThroughBothHingeMoves() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["OC_TEST_ARTIFACT_HINGE"] != nil, "Use the isolated Duo hinge fixture.")
+        let control = try XCTUnwrap(environment["OC_TEST_ARTIFACT_HINGE"].flatMap(URL.init(string:)))
+        guard control.scheme == "http", control.host == "127.0.0.1", control.port != nil else { throw Failure.missing }
+        let artifact = try XCTUnwrap(environment["OC_TEST_FOLD_ARTIFACT"])
+        let project = try XCTUnwrap(environment["OC_TEST_FOLD_PROJECT"])
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeRight
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let cardID = try await pairAndShowDuoArtifactCard(control, project: project, artifact: artifact)
+        try tapVisibleButton(cardID, timeout: 24)
+        print("Duo fixture opened its artifact.")
+
+        let reader = app.descendants(matching: .any)["artifacts.detail"].firstMatch
+        let web = reader.webViews.firstMatch
+        let save = web.buttons["Save a page edit"].firstMatch
+        let live = web.staticTexts["Original page still running"].firstMatch
+        let draft = app.descendants(matching: .any)["artifacts.comments.text"].firstMatch
+        let divider = app.descendants(matching: .any)["artifact.divider"].firstMatch
+        var words = "This comment was not sent."
+
+        try waitForVisibleFrame(web.staticTexts["Page storage ready"].firstMatch, named: "verified artifact", timeout: 18)
+        try waitForVisibleFrame(save, named: "artifact save action")
+        XCTAssertTrue(divider.exists, "The original reader must be beside the workspace.")
+        save.tap()
+        try waitForVisibleFrame(web.staticTexts["Saved edit verified"].firstMatch, named: "saved page edit")
+        try waitForVisibleFrame(live, named: "ephemeral page state")
+        try tapVisibleButton("artifacts.detail.comment")
+        let target = web.staticTexts["A paragraph for a comment."].firstMatch
+        try waitForVisibleFrame(target, named: "comment target")
+        target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        try waitForControl(draft, named: "unsent comment editor")
+        draft.tap()
+        draft.typeText(words)
+        XCTAssertEqual(draft.value as? String, words)
+
+        func moveHinge(_ move: String, beside: Bool) async throws {
+            let (_, response) = try await URLSession.shared.data(from: control.appending(path: move))
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+            if beside {
+                try requireUnfoldedDuo()
+            } else {
+                try await requireFoldedDuo()
+            }
+            let changed = beside ? divider.waitForExistence(timeout: 8) : divider.waitForNonExistence(timeout: 8)
+            XCTAssertTrue(changed, "The hinge must move the reader across the side-pane threshold.")
+            XCTAssertTrue(live.waitForExistence(timeout: 8), "Moving the hinge must not reload the page.")
+            try waitForVisibleFrame(draft, named: "unsent comment after moving the hinge", timeout: 8)
+            XCTAssertEqual(draft.value as? String, words, "Moving the hinge must not change the unsent comment.")
+
+            // XCTest can report a visible control as unhittable after the display
+            // moves. Prove usability with input, not just that reported hit point.
+            let keyboard = app.keyboards.firstMatch
+            print("Duo comment: \(move), field \(draft.frame), keyboard \(keyboard.exists ? keyboard.frame : .zero), AX hit \(draft.isHittable), focus \(draft.hasFocus).")
+            if !draft.hasFocus {
+                let window = layoutWindow
+                var visible = window.frame.intersection(draft.frame)
+                if keyboard.exists, visible.intersects(keyboard.frame) {
+                    visible.size.height = max(0, keyboard.frame.minY - visible.minY)
+                }
+                XCTAssertFalse(visible.isEmpty, "Part of the comment editor must remain above the keyboard.")
+                let point = window.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: visible.midX - window.frame.minX, dy: visible.midY - window.frame.minY))
+                point.tap()
+            }
+            let marker = beside ? "?" : "!"
+            let before = words
+            app.typeText(marker)
+            let edited = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                guard let value = draft.value as? String else { return false }
+                return value.count == before.count + 1 && value.replacingOccurrences(of: marker, with: "") == before
+            }, object: nil)
+            let tookInput = await XCTWaiter.fulfillment(of: [edited], timeout: 8)
+            XCTAssertEqual(tookInput, .completed, "The same unsent editor must accept input after each move.")
+            words = try XCTUnwrap(draft.value as? String)
+        }
+
+        try await moveHinge("fold", beside: false)
+        try await moveHinge("unfold", beside: true)
+
+        // An actual close still removes the reader. Its saved change must be
+        // read back by a new page, unlike the ephemeral indicator above.
+        try tapVisibleButton("artifacts.detail.close")
+        XCTAssertTrue(reader.waitForNonExistence(timeout: 8))
+        try tapVisibleButton(cardID, timeout: 24)
+        try waitForVisibleFrame(web.staticTexts["Saved page edit restored"].firstMatch, named: "stored page edit")
+        XCTAssertFalse(live.exists, "The close/reopen is a real new page, unlike the folding changes.")
+    }
+
+    func testFoldedArtifactOpensFromCardAndSwipesBack() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["OC_TEST_ARTIFACT_HINGE"] != nil, "Use the isolated Duo recording fixture.")
+        let control = try XCTUnwrap(environment["OC_TEST_ARTIFACT_HINGE"].flatMap(URL.init(string:)))
+        guard control.scheme == "http", control.host == "127.0.0.1", control.port != nil else { throw Failure.missing }
+        let artifact = try XCTUnwrap(environment["OC_TEST_FOLD_ARTIFACT"])
+        let project = try XCTUnwrap(environment["OC_TEST_FOLD_PROJECT"])
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeRight
+        defer { XCUIDevice.shared.orientation = .portrait }
+        // Dark appearance makes any white interstitial frame easy to see in the recording.
+        let cardID = try await pairAndShowDuoArtifactCard(control, project: project, artifact: artifact,
+                                                        arguments: ["-unbound.appearance", "2"])
+
+        func command(_ path: String) async throws {
+            let (_, response) = try await URLSession.shared.data(from: control.appending(path: path))
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "The Duo fixture must handle \(path).")
+        }
+
+        try await command("fold")
+        try await requireFoldedDuo()
+        let card = app.buttons[cardID].firstMatch
+        try waitForVisibleFrame(card, named: "the card on the folded display", timeout: 24)
+        try await command("record-start")
+
+        let reader = app.descendants(matching: .any)["artifacts.detail"].firstMatch
+        func openReader(reducedMotion: Bool = false) throws {
+            try tapVisibleButton(cardID)
+            let web = reader.webViews.firstMatch
+            try waitForVisibleFrame(web.staticTexts["Page storage ready"].firstMatch,
+                                    named: "the folded artifact reader", timeout: 24)
+            let preference = reducedMotion ? "Reduce Motion on" : "Reduce Motion off"
+            try waitForVisibleFrame(web.staticTexts[preference].firstMatch, named: preference)
+            XCTAssertFalse(app.descendants(matching: .any)["artifact.divider"].firstMatch.exists)
+        }
+
+        func leadingDrag(to fraction: CGFloat) {
+            let window = layoutWindow
+            let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.44))
+                .withOffset(CGVector(dx: 8, dy: 0))
+            let end = window.coordinate(withNormalizedOffset: CGVector(dx: fraction, dy: 0.44))
+            start.press(forDuration: 0.06, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.15)
+        }
+
+        try openReader()
+        leadingDrag(to: 0.12)
+        XCTAssertTrue(reader.exists, "A short leading-edge pull must not close the reader.")
+        leadingDrag(to: 0.70)
+        XCTAssertTrue(reader.waitForNonExistence(timeout: 8), "The leading-edge swipe must close the reader.")
+        try waitForVisibleFrame(card, named: "the original card after swiping back")
+
+        try openReader()
+        try tapVisibleButton("artifacts.detail.close")
+        XCTAssertTrue(reader.waitForNonExistence(timeout: 8), "The Close button must return to the same card.")
+        try waitForVisibleFrame(card, named: "the original card after Close")
+        print("Duo fixture: folded artifact opened, cancelled a short swipe, closed by swipe, and closed by button.")
+
+        // Use the actual system preference in this disposable simulator, not an app override.
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        settings.activate()
+        for label in ["Accessibility", "Motion"] {
+            let row = settings.staticTexts[label].firstMatch
+            for _ in 0..<7 {
+                if row.waitForExistence(timeout: 1), row.isHittable { break }
+                settings.swipeUp()
+            }
+            XCTAssertTrue(row.isHittable, "Settings must expose the \\(label) page.")
+            row.tap()
+        }
+        let reduce = settings.switches["Reduce Motion"].firstMatch
+        XCTAssertTrue(reduce.waitForExistence(timeout: 8))
+        XCTAssertEqual(reduce.value as? String, "0", "The normal-motion recording must start with Reduce Motion off.")
+        reduce.tap()
+        XCTAssertEqual(reduce.value as? String, "1", "The system switch must turn Reduce Motion on.")
+        app.activate()
+
+        try await requireFoldedDuo()
+        try openReader(reducedMotion: true)
+        leadingDrag(to: 0.70)
+        XCTAssertTrue(reader.waitForNonExistence(timeout: 8), "Back swipe must still close with Reduce Motion on.")
+        try waitForVisibleFrame(card, named: "the original card after the reduced-motion swipe")
+        try await command("record-stop")
+        print("Duo fixture: reopened the folded artifact and swiped back with system Reduce Motion on.")
+        settings.activate()
+        if reduce.value as? String == "1" { reduce.tap() }
+    }
+
+    private func pairAndShowDuoArtifactCard(_ control: URL, project: String, artifact: String,
+                                           arguments: [String] = []) async throws -> String {
+        var pairingRequest = URLRequest(url: control.appending(path: "pair"))
+        pairingRequest.httpMethod = "POST"
+        let (invitation, response) = try await URLSession.shared.data(for: pairingRequest)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "The stock fixture must issue a fresh invite.")
+        let link = try XCTUnwrap(String(data: invitation, encoding: .utf8))
+        try launchAndPair("Duo fixture", arguments: arguments, pauseTutorial: true, justIssuedLink: link)
+        try requireUnfoldedDuo()
+        let settings = app.buttons["conversation.settings"].firstMatch
+        guard settings.waitForExistence(timeout: 18) else {
+            let stillReviewing = app.staticTexts["server.review-address"].firstMatch.exists
+            let expired = app.staticTexts.containing(NSPredicate(format: "label CONTAINS[cd] %@", "expired")).firstMatch.exists
+            print("Duo pairing: still reviewing = \(stillReviewing), expired message = \(expired).")
+            XCTFail("The Duo did not finish pairing with the isolated server.")
+            throw Failure.missing
+        }
+        print("Duo pairing: entered the connected workbench.")
+        try openPairedProject(project, title: "Artifact fold fixture")
+        let dock = app.buttons["dock.make"].firstMatch
+        let sidebar = app.buttons["sidebar.make"].firstMatch
+        let make = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            dock.isHittable || sidebar.isHittable
+        }, object: nil)
+        let foundMake = await XCTWaiter.fulfillment(of: [make], timeout: 12)
+        XCTAssertEqual(foundMake, .completed, "Make must be reachable after pairing.")
+        try tapVisibleButton(dock.isHittable ? "dock.make" : "sidebar.make")
+        let library = app.buttons["artifacts.files"].firstMatch
+        try waitForVisibleFrame(library, named: "the Make library in the selected project", timeout: 16)
+        let cardID = "artifacts.item." + artifact
+        let card = app.buttons[cardID].firstMatch
+        if !card.waitForExistence(timeout: 20) {
+            let error = app.descendants(matching: .any)["artifacts.error"].firstMatch
+            print("Duo fixture: Make opened but the card had not loaded; library error = \(error.exists).")
+            try tapVisibleButton("artifacts.refresh")
+        }
+        return cardID
+    }
+
+    private func requireFoldedDuo() async throws {
+        let folded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let frame = self.app.windows.firstMatch.frame
+            let short = min(frame.width, frame.height)
+            return short > 0 && short < 500 && max(frame.width, frame.height) < 700
+        }, object: app)
+        let result = await XCTWaiter.fulfillment(of: [folded], timeout: 12)
+        XCTAssertEqual(result, .completed, "The simulator did not switch to its outer window.")
+        print("Folded Duo window: \(app.windows.firstMatch.frame)")
     }
 
     private func requireUnfoldedDuo() throws {
@@ -5443,6 +5674,19 @@ final class DirectOpenCodeTests: XCTestCase {
         default:
             XCTFail("Unknown exact Settings capture case.")
         }
+    }
+
+    private func openPairedProject(_ project: String, title: String) throws {
+        let heading = app.buttons["conversation.project"].firstMatch
+        try waitForVisibleFrame(heading, named: "paired conversation", timeout: 24)
+        if heading.label == title { return }
+        let row = app.buttons["session." + project].firstMatch
+        let menu = app.buttons["conversation.sidebar"].firstMatch
+        if !row.waitForExistence(timeout: 6), menu.isHittable {
+            menu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
+        try tap("session." + project, timeout: 12)
+        XCTAssertTrue(waitForLabel(title, on: heading, timeout: 12), "The named fixture project must be open.")
     }
 
     private func openSnapshotProject(_ project: String) throws {

@@ -51,9 +51,9 @@ private func message(_ namespace: OCVisitorScope.Namespace?, push: String = "1",
     }
 
     func open(_ namespace: OCVisitorScope.Namespace = publicKind, push: String = "1",
-              patience: Duration = .seconds(8)) async throws -> Bool {
+              patience: Duration = .seconds(8), sceneID: UUID? = nil) async throws -> Bool {
         let alert = try #require(OCVisitorAlert(message(namespace, push: push)))
-        return await app.openVisitorAlert(alert, in: workspace, patience: patience)
+        return await app.openVisitorAlert(alert, in: workspace, sceneID: sceneID, patience: patience)
     }
 
     /// Something the owner already has open when the tap arrives.
@@ -221,27 +221,30 @@ func anAlertWhoseChatIsNotAnOpenMainChatOpensNothing(mode: String) async throws 
     #expect(tap.app.visitorNotice?.message == "OpenCode couldn’t verify its main chat.")
 }
 
-// An iPhone's artifact covers the whole screen, and the message with it.
+// On a compact phone, the notice takes the reader back to chat.
 @Test(arguments: ["unverified", "archived-main", "missing-artifact"]) @MainActor
-func theMessageWaitsForTheFullScreenArtifactToGo(mode: String) async throws {
+func theMessageClosesTheCompactArtifact(mode: String) async throws {
     let tap = try Tap(mode)
     defer { tap.finish() }
     tap.showArtifact()
-    tap.app.artifactCover = tap.workspace.api.scopeID
+    let compactWindow = UUID()
+    tap.app.updateWindowRoom(.init(), for: compactWindow)
+    tap.app.updateWindowRoom(.init(hasSideRoom: true), for: UUID())
 
-    #expect(try await tap.open())
+    #expect(try await tap.open(sceneID: compactWindow))
 
-    #expect(tap.app.artifact == nil && tap.app.visitorNotice == nil)
-    tap.app.artifactCoverClosed()
-    #expect(tap.app.visitorNotice != nil && tap.app.artifactCover == nil)
+    #expect(tap.app.artifact == nil && tap.app.visitorNotice != nil)
 }
 
 @Test @MainActor func anArtifactBesideTheChatStaysWhenNothingElseOpens() async throws {
     let tap = try Tap("archived-main")
     defer { tap.finish() }
     tap.showArtifact()
+    let wideWindow = UUID()
+    tap.app.updateWindowRoom(.init(hasSideRoom: true), for: wideWindow)
+    tap.app.updateWindowRoom(.init(), for: UUID())
 
-    #expect(try await tap.open())
+    #expect(try await tap.open(sceneID: wideWindow))
 
     #expect(tap.artifact?.source == .published("art_other") && tap.app.visitorNotice != nil)
 }

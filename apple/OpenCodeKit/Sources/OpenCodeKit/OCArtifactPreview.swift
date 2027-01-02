@@ -467,6 +467,8 @@ struct OCArtifactDetail: View {
     @State private var slides: Int?
     /// The showing of the share panel, built from the session itself so the first tap has its content.
     @State private var sharePanel: OCSharePresentation?
+    // UIKit can adapt a popover to another presentation as its size class changes.
+    @State private var shareInvite: OCNamedInviteDraft?
     /// The agent changed the artifact while it was open, so the old one stays until the new one is here.
     @State private var quiet = false
     @State private var newerVersionAvailable = false
@@ -498,7 +500,8 @@ struct OCArtifactDetail: View {
     @State private var answerBarHeight: CGFloat = 0
 
     var body: some View {
-        VStack(spacing: 0) {
+        let cached = original == nil ? savedOpeningCopy : nil
+        return VStack(spacing: 0) {
             if unavailablePublication == nil, let selected, !finished || showSource {
                 Group {
                     let path = earlierFile?.path ?? selected
@@ -548,12 +551,15 @@ struct OCArtifactDetail: View {
                 } else {
                     ProgressView("Opening…").frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-            } else if let problem = problem ?? (deckFailed ? deckProblem : nil) {
+            } else if deckFailed {
+                retryProblem(deckProblem) { revision += 1 }
+            } else if let problem, cached == nil {
                 retryProblem(problem) { revision += 1 }
             } else if let fileProblem {
                 ContentUnavailableView("Couldn’t open this file", systemImage: "doc", description: Text(fileProblem))
                     .accessibilityIdentifier("artifacts.detail.file-problem")
-            } else if loading, let copy = openingCopy {
+            } else if loading || problem != nil, let copy = cached ?? openingCopy {
+                if let problem { savedPreviewProblem(problem) }
                 // Before verification, the page can neither use private state nor make review actions.
                 OCArtifactFileBody(file: copy.file, path: copy.path, title: title, showSource: false, tables: [],
                                    read: library.pageReader(item, snapshot: copy.snapshot, previewFiles: nil, assets: .inlineSnapshot),
@@ -647,6 +653,12 @@ struct OCArtifactDetail: View {
         }
         #endif
         .task(id: revision) { await load() }
+        .onChange(of: openingConnection) { _, connection in
+            // Retry an unverified opening, not an already interactive reader.
+            guard connection?.online == true, original == nil, unavailablePublication == nil,
+                  case .published = item.source else { return }
+            revision += 1
+        }
         .task(id: needsOpeningPage) {
             let access = publicationAccessEpoch
             guard needsOpeningPage, showsDelivery?() != false,
@@ -655,7 +667,9 @@ struct OCArtifactDetail: View {
                   original == nil, matchesOpeningPath("index.html") else { return }
             openingPage = file
         }
-        .task(id: FollowRead(change: changes, ready: original != nil)) { await follow() }
+        .task(id: FollowRead(change: changes, ready: original != nil, resume: newerVersionAvailable && !protectsOpenWork)) {
+            await follow()
+        }
         .task(id: ReviewRead(location: reviewLocation, change: reviewChanges)) { await readReviews() }
         .task(id: reviewDeliveryRead) { [read = reviewDeliveryRead] in
             guard read.delivery != nil, read.location != nil, let actions else { return }
@@ -683,6 +697,29 @@ struct OCArtifactDetail: View {
         .ocHiddenInAppSwitcher()
     }
 
+    private func savedPreviewProblem(_ message: String) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { savedPreviewMessage(message); Spacer(minLength: 0); retryOpening }
+            VStack(alignment: .leading, spacing: 8) { savedPreviewMessage(message); retryOpening }
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .background(palette.surface)
+    }
+
+    private func savedPreviewMessage(_ message: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Showing a saved preview").font(.subheadline.weight(.semibold))
+            Text(message).font(.footnote).foregroundStyle(palette.muted)
+        }
+    }
+
+    private var retryOpening: some View {
+        Button("Try again") { revision += 1 }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("artifacts.preview.retry")
+    }
+
     private func retryProblem(_ message: String, retry: @escaping () -> Void) -> some View {
         ContentUnavailableView {
             Label("Couldn’t open this", systemImage: "exclamationmark.triangle")
@@ -700,9 +737,23 @@ struct OCArtifactDetail: View {
         let attempt: Int
     }
 
+    private struct OpeningConnection: Equatable {
+        let online: Bool
+        let epoch: UInt64
+        let greeting: UInt64
+    }
+
+    private var openingConnection: OpeningConnection? {
+        actions.map {
+            .init(online: $0.workspace.isOnline, epoch: $0.workspace.connectionEpoch,
+                  greeting: $0.workspace.visitorChanges.connectionRevision)
+        }
+    }
+
     private struct FollowRead: Equatable {
         let change: UInt64
         let ready: Bool
+        let resume: Bool
     }
 
     private struct DeckReading: Equatable {
@@ -737,7 +788,8 @@ struct OCArtifactDetail: View {
     }
 
     private var dockReady: Bool {
-        unavailablePublication == nil && !questionVersionMismatch && questionLookupProblem == nil
+        original != nil && problem == nil && unavailablePublication == nil
+            && !questionVersionMismatch && questionLookupProblem == nil
     }
 
     private var approvalDockShowing: Bool {
@@ -938,7 +990,7 @@ struct OCArtifactDetail: View {
             Button("Share", systemImage: "square.and.arrow.up") { openShare(snapshot: original.snapshot, file: original.file.url) }
                 .accessibilityIdentifier("artifacts.detail.share")
                 .popover(item: $sharePanel, arrowEdge: .bottom) { panel in
-                    OCSharePanel(sharing: panel.publicAccess, file: panel.file, namedModel: panel.namedAccess)
+                    OCSharePanel(sharing: panel.publicAccess, file: panel.file, namedModel: panel.namedAccess, inviteDraft: $shareInvite)
                 }
         }
     }
@@ -948,7 +1000,7 @@ struct OCArtifactDetail: View {
         let session: (publicAccess: OCArtifactSharing, namedAccess: OCNamedArtifactSharing)
         if let existing = shareSession, existing.publicAccess.item.source == item.source,
            existing.publicAccess.library.api.scopeID == library.api.scopeID,
-           existing.publicAccess.working || existing.publicAccess.savingComments || existing.namedAccess.mutationsBusy {
+           shareInvite != nil || existing.publicAccess.working || existing.publicAccess.savingComments || existing.namedAccess.mutationsBusy {
             session = existing
         } else {
             let sharing = OCArtifactSharing(library: library, item: renamed, version: version, channelColor: actions?.channelColor,
@@ -1396,12 +1448,16 @@ struct OCArtifactDetail: View {
             let content = try await library.publishedContent(item)
             guard !Task.isCancelled, access == publicationAccessEpoch, startingRevision == revision,
                   original?.file == opened, showsDelivery?() != false else { return }
-            if snapshot.shows(OCPublishedSnapshot(content["data"])) { coveredChanges = changes; return }
+            if snapshot.shows(OCPublishedSnapshot(content["data"])) {
+                coveredChanges = changes
+                newerVersionAvailable = false
+                return
+            }
             guard questionTarget == nil || choseAnotherReviewVersion, !keepOpenWorkspace() else { return }
             nextPublication = content
             quiet = true
             revision += 1
-        } catch let error as OCError where error.status == 404 || error.status == 403 || error.status == 401 {
+        } catch let error as OCError where [401, 403, 404, 410].contains(error.status ?? 0) {
             if !Task.isCancelled, access == publicationAccessEpoch, startingRevision == revision,
                original?.file == opened { publicationUnavailable(error) }
         } catch {
@@ -1413,7 +1469,8 @@ struct OCArtifactDetail: View {
         OCArtifactOpeningCopy.forget(item, api: library.api)
         // A successful reply already in flight is not a fresh authorization check.
         publicationAccessEpoch = UUID()
-        unavailablePublication = error.status == 404 ? String(localized: "This artifact was deleted.") : OCServerSelection.explain(error)
+        unavailablePublication = [404, 410].contains(error.status ?? 0)
+            ? String(localized: "This artifact was deleted.") : OCServerSelection.explain(error)
         fileLoadID = UUID()
         openingPage = nil
         original = nil
@@ -1427,14 +1484,19 @@ struct OCArtifactDetail: View {
         renderedReview = nil
         reviewLocation = nil
         sharePanel = nil
+        shareInvite = nil
         shareSession = nil
         loading = false
     }
 
+    private var protectsOpenWork: Bool {
+        pageState?.isInUse == true || comments?.hasDraft == true || comments?.picking == true
+            || comments?.part != nil || sharePanel != nil || shareInvite != nil || answers?.isVisible == true
+    }
+
     private func keepOpenWorkspace() -> Bool {
         // Replacing an editor without notice could overtake a save still on its way from WebKit.
-        guard pageState?.isInUse == true || (reviewVersion != nil && comments?.hasDraft == true)
-                || answers?.isVisible == true else { return false }
+        guard protectsOpenWork else { return false }
         newerVersionAvailable = true
         return true
     }
@@ -1507,8 +1569,12 @@ struct OCArtifactDetail: View {
                 unavailablePublication = nil
                 publicationItem = resolved
                 resolvedPublication?(resolved)
-                coveredChanges = changes
-                if quiet, let original, original.snapshot?.shows(snapshot) == true { return }
+                if !quiet { coveredChanges = changes }
+                if quiet, let original, original.snapshot?.shows(snapshot) == true {
+                    coveredChanges = changes
+                    newerVersionAvailable = false
+                    return
+                }
                 publishedSnapshot = snapshot
                 paths = Set(snapshot.files.keys).union(snapshot.omitted.keys)
                     .filter { OCArtifactPath.components($0) != nil }.sorted()
@@ -1526,13 +1592,12 @@ struct OCArtifactDetail: View {
             try Task.checkCancellation()
             if selected == path { await openFile(path, quiet: quiet, reusePreview: false) }
             else { selectFile(path) }
-        } catch let error as OCError where error.status == 404 || error.status == 403 || error.status == 401 {
+        } catch let error as OCError where [401, 403, 404, 410].contains(error.status ?? 0) {
             guard !Task.isCancelled, access == publicationAccessEpoch, showsDelivery?() != false else { return }
             publicationUnavailable(error)
         } catch {
             // What is on the screen stays when only its update failed.
             if !Task.isCancelled, fileLoadID == startingFileLoad, !quiet {
-                if savedOpeningCopy != nil { return }
                 problem = OCServerSelection.explain(error)
                 loading = false
             }
@@ -1549,6 +1614,7 @@ struct OCArtifactDetail: View {
         problem = nil
         fileProblem = nil
         sharePanel = nil
+        shareInvite = nil
         original = nil
         answers = nil
         pageState = nil
@@ -1569,6 +1635,7 @@ struct OCArtifactDetail: View {
             loading = true
             fileProblem = nil
             sharePanel = nil
+            shareInvite = nil
             original = nil
         }
         do {
@@ -1604,6 +1671,10 @@ struct OCArtifactDetail: View {
                 if original?.file != opened.file { sharePanel = nil }
                 previewFiles = files
                 (original, loading, fileProblem) = ((opened.file, opened.snapshot, id), false, nil)
+                if quiet {
+                    coveredChanges = changes
+                    newerVersionAvailable = false
+                }
                 if item.openingQuestion == nil, item.reviewFromQuestion == nil {
                     OCArtifactOpeningCopy(path: path, file: opened.file, snapshot: opened.snapshot).save(item, api: library.api)
                 }

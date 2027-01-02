@@ -112,30 +112,54 @@ struct OCVisitorReviewTests {
         #expect(review.selectionNote == "Keep this on the selection")
     }
 
-    @Test @MainActor func visitorDraftSelectionAndPlaceSurvivePresentationSwap() throws {
+    @Test @MainActor func reopeningAnArtifactDoesNotReuseTheClosedVisitorInbox() async throws {
+        let app = OpenCodeApplication()
+        let workspace = try OCWorkspace(api: OCAPI(baseURL: URL(string: "http://127.0.0.1:1")!, token: "fixture"),
+                                        profile: "visitor-reopen-\(UUID())")
+        defer { workspace.deactivate() }
+        let item = try #require(OCArtifactItem(published: ["id": "art_local", "entry": "index.html", "title": "Page"],
+                                              workspace: nil))
+        app.workspace = workspace
+        app.open(.artifact(item))
+        let previous = try #require(app.visitorReviewSession)
+        previous.showing = true
+        previous.review.open("old", done: false)
+        let client = OCVisitorCommentsAPI(api: workspace.api, scope: .init(artifactID: "art_local", directory: "/fixture"))
+        await previous.inbox.refresh(client)
+        #expect(previous.inbox.readRevision > 0)
+        app.closeArtifact()
+        #expect(app.visitorReviewSession == nil)
+
+        app.open(.artifact(item))
+        let reopened = try #require(app.visitorReviewSession)
+        #expect(!reopened.showing)
+        #expect(reopened.review.detail == nil)
+        #expect(reopened.inbox !== previous.inbox && reopened.namedInbox !== previous.namedInbox)
+        #expect(reopened.inbox.readRevision == 0 && reopened.inbox.listed.isEmpty)
+    }
+
+    @Test @MainActor func visitorDraftSelectionAndPlaceSurviveAWidthChange() throws {
         let app = OpenCodeApplication()
         let workspace = try OCWorkspace(api: OCAPI(baseURL: URL(string: "http://127.0.0.1:1")!, token: "fixture"),
                                         profile: "visitor-swap-\(UUID())")
         defer { workspace.deactivate() }
         let item = try #require(OCArtifactItem(published: ["id": "art_local", "entry": "index.html", "title": "Page",
                                                          "sessionID": "ses_verified"], workspace: nil))
-        let key = OCVisitorReview.DictationKey(profile: workspace.profile, artifact: item.pinID)
-        let session = app.visitorReviewSession(for: workspace, item: item)
+        app.workspace = workspace
+        app.open(.artifact(item))
+        let session = try #require(app.visitorReviewSession)
         session.review.open("north", done: false)
         session.review.editNote("Keep my note", in: .comment("north"))
         session.review.toggle("north")
         session.showing = true
-        let old = UUID(), replacement = UUID()
-        session.attach(old)
-        let next = app.visitorReviewSession(for: workspace, item: item)
-        next.attach(replacement)
-        session.detach(old, key: key)
+        app.hasSideRoom = true
+        let next = try #require(app.visitorReviewSession)
         #expect(next === session)
         #expect(next.inbox === session.inbox && next.namedInbox === session.namedInbox)
         #expect(next.showing && next.review.detail == "north" && next.review.selected == ["north"])
         #expect(next.review.note(.comment("north")) == "Keep my note")
-        next.detach(replacement, key: key)
-        let afterGap = app.visitorReviewSession(for: workspace, item: item)
+        app.hasSideRoom = false
+        let afterGap = try #require(app.visitorReviewSession)
         #expect(afterGap === session && afterGap.showing && afterGap.review.detail == "north")
         #expect(afterGap.review.selected == ["north"] && afterGap.review.note(.comment("north")) == "Keep my note")
     }

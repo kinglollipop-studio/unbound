@@ -144,6 +144,47 @@ extension View {
     }
 }
 
+extension OCArtifactItem {
+    /// The same publication can be shown more than once in a conversation.
+    var growSourceID: String {
+        let reader = OCOpened.artifact(self).id
+        guard let delivery else { return reader }
+        return reader + "." + delivery.session + "." + delivery.message
+    }
+}
+
+extension View {
+    @ViewBuilder func ocArtifactGrowSource(_ id: String, visible: Bool = true) -> some View {
+        #if os(iOS)
+        modifier(OCArtifactGrowSource(id: id, visible: visible))
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(iOS)
+extension EnvironmentValues {
+    @Entry var ocArtifactGrowFrames: OCRowFrames?
+}
+
+private struct OCArtifactGrowSource: ViewModifier {
+    let id: String
+    let visible: Bool
+    @Environment(\.ocArtifactGrowFrames) private var frames
+
+    func body(content: Content) -> some View {
+        content.background {
+            // Take a frame only at presentation, not on every scroll tick.
+            if visible, let frames {
+                Color.clear.ocGrows(id, in: frames).id(id)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+    }
+}
+#endif
+
 private struct OCFrameNote: View {
     let keep: (UUID, @escaping () -> CGRect, @escaping (((CGRect) -> Void)?) -> Void) -> Void
     let forget: (UUID) -> Void
@@ -194,17 +235,23 @@ struct OCGrowTransition: Transition {
         static func edge(of page: CGSize) -> Self {
             .init(scale: 1, offset: .init(width: page.width, height: 0), height: page.height, page: page, fades: false)
         }
+
+        static func stationary(in page: CGSize) -> Self {
+            .init(scale: 1, offset: .zero, height: page.height, page: page, fades: false)
+        }
     }
 
     let place: Place
     var radius: CGFloat = 20
+    var extendsSlideIntoSafeArea = false
 
     // One path for every case. A branch here would build the open page again whenever `place` changes.
     func body(content: Content, phase: TransitionPhase) -> some View {
         let open = phase.isIdentity
         content
             .clipShape(Window(height: open ? place.page.height : place.height,
-                              radius: open || !place.fades ? 0 : radius / place.scale, whole: open))
+                              radius: open || !place.fades ? 0 : radius / place.scale,
+                              whole: open || (extendsSlideIntoSafeArea && !place.fades)))
             .scaleEffect(open ? 1 : place.scale, anchor: .topLeading)
             .offset(open ? .zero : place.offset)
             .opacity(open || !place.fades ? 1 : 0)
@@ -232,56 +279,9 @@ struct OCGrowTransition: Transition {
 extension OCGrowTransition.Place {
     /// Nil when the row isn't fully inside the page's area.
     init?(row: CGRect, page: CGRect) {
-        guard page.width > 0, page.height > 0, row.width > 0, row.height > 0,
-              row.minY >= page.minY, row.maxY <= page.maxY else { return nil }
+        guard !page.isEmpty, !row.isEmpty, page.contains(row) else { return nil }
         let scale = row.width / page.width
         self.init(scale: scale, offset: .init(width: row.minX - page.minX, height: row.minY - page.minY),
                   height: min(page.height, row.height / scale), page: page.size)
     }
 }
-
-extension View {
-    /// Marks the picture that an artifact zooms out of on iPhone and iPad.
-    @ViewBuilder func ocZoomSource(_ id: String) -> some View {
-        #if os(iOS)
-        modifier(OCZoomSource(id: id))
-        #else
-        self
-        #endif
-    }
-
-    /// Opens a full-screen artifact out of the picture marked with the same id.
-    @ViewBuilder func ocZooms(from id: some Hashable, in space: Namespace.ID) -> some View {
-        #if os(iOS)
-        modifier(OCZoom(id: id, space: space))
-        #else
-        self
-        #endif
-    }
-}
-
-extension EnvironmentValues {
-    /// Joins an artifact's picture, wherever it is in the window, to the artifact that opens over it.
-    @Entry var ocZoomSpace: Namespace.ID?
-}
-
-#if os(iOS)
-private struct OCZoomSource: ViewModifier {
-    let id: String
-    @Environment(\.ocZoomSpace) private var space
-
-    func body(content: Content) -> some View {
-        if let space { content.matchedTransitionSource(id: id, in: space) } else { content }
-    }
-}
-
-private struct OCZoom<ID: Hashable>: ViewModifier {
-    let id: ID
-    let space: Namespace.ID
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func body(content: Content) -> some View {
-        if reduceMotion { content } else { content.navigationTransition(.zoom(sourceID: id, in: space)) }
-    }
-}
-#endif

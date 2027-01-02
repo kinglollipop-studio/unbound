@@ -54,24 +54,9 @@ public final class OpenCodeApplication {
     /// The verified comment scope of an alert, so its inbox starts without another publication read.
     var visitorScope: OCVisitorScope?
     var visitorNotice: OCVisitorNotice?
-    /// The connection whose artifact covers an iPhone's screen, until that cover is gone.
-    @ObservationIgnored var artifactCover: UUID?
-    @ObservationIgnored private var waitingNotice: OCVisitorNotice?
-
-    /// The alert can't show over an iPhone's full-screen artifact, so that closes first.
-    func showVisitorNotice(_ notice: OCVisitorNotice) {
-        guard let artifactCover, artifactCover == workspace?.api.scopeID else {
-            visitorNotice = notice
-            return
-        }
-        waitingNotice = notice
-        closeArtifact()
-    }
-
-    func artifactCoverClosed() {
-        artifactCover = nil
-        guard let notice = waitingNotice else { return }
-        waitingNotice = nil
+    /// A visitor alert that cannot open a comment still gives the tapped compact window back to chat.
+    func showVisitorNotice(_ notice: OCVisitorNotice, in room: OCWindowRoom?) {
+        if hasCompactArtifact(in: room) { closeArtifact() }
         visitorNotice = notice
     }
     var widgetNeedsChannel: String?
@@ -118,9 +103,9 @@ public final class OpenCodeApplication {
         didSet { if artifactExpanded != oldValue { checkpointArtifact() } }
     }
     @ObservationIgnored private(set) var artifactReading: OCArtifactReading?
-    @ObservationIgnored private var visitorReviewSessions: [String: OCVisitorReviewSession] = [:]
+    private(set) var visitorReviewSession: OCVisitorReviewSession?
     @ObservationIgnored private var artifactOpenedIn: String?
-    @ObservationIgnored private(set) var artifactOpening: UUID?
+    private(set) var artifactOpening: UUID?
     @ObservationIgnored private var pendingArtifact: OCArtifactReturn?
     @ObservationIgnored private var allowsArtifactRestore = true
     private var windowRooms: [UUID: OCWindowRoom] = [:]
@@ -280,6 +265,16 @@ public final class OpenCodeApplication {
         guard learnSetupScreen == .finishOutsideTutorial else { return }
         server.learn.finish()
         server.setupChecklist.finish(for: server.selectedKey)
+    }
+
+    func showsArtifact(in room: OCWindowRoom) -> Bool {
+        artifact != nil && workspace?.thread != nil && tab != .sessions
+            && (!room.hasPaneRoom || shownPane == nil)
+    }
+
+    func hasCompactArtifact(in room: OCWindowRoom?) -> Bool {
+        guard let room, !room.hasSideRoom else { return false }
+        return showsArtifact(in: room)
     }
 
     /// Something on top hides the conversation, so a reply that arrives there wasn't seen.
@@ -619,19 +614,12 @@ public final class OpenCodeApplication {
         visitorScope = nil
         artifact = nil
         artifactReading = nil
+        visitorReviewSession?.finish()
+        visitorReviewSession = nil
         artifactOpenedIn = nil
         artifactOpening = nil
         artifactExpanded = false
         workspace?.saveArtifact(nil)
-    }
-
-    /// Keep a visitor review open and its drafts across the folded and unfolded reader trees.
-    func visitorReviewSession(for workspace: OCWorkspace, item: OCArtifactItem) -> OCVisitorReviewSession {
-        let key = "\(workspace.api.scopeID.uuidString)|\(workspace.profile)|\(item.pinID)"
-        if let existing = visitorReviewSessions[key] { return existing }
-        let created = OCVisitorReviewSession()
-        visitorReviewSessions[key] = created
-        return created
     }
 
     func artifactBelongs(to conversationID: String?) -> Bool {
@@ -640,7 +628,13 @@ public final class OpenCodeApplication {
 
     private func setArtifactReading(ifArtifact item: OCOpened, saved: OCArtifactReturn.Reading = .init(),
                                     publication: OCValue? = nil) {
-        guard case .artifact = item else { artifactReading = nil; return }
+        visitorReviewSession?.finish()
+        guard case .artifact = item else {
+            artifactReading = nil
+            visitorReviewSession = nil
+            return
+        }
+        visitorReviewSession = OCVisitorReviewSession()
         let reading = OCArtifactReading(saved, publication: publication)
         reading.changed = { [weak self, weak reading] in
             if let reading, self?.artifactReading === reading { self?.checkpointArtifact() }
@@ -811,7 +805,7 @@ public final class OpenCodeApplication {
 
     private var canPresentPanel: Bool { workspace != nil && queuedLink == nil }
 
-    // A full-screen cover must finish closing before a sheet can be presented.
+    // A full-screen panel must finish closing before a different sheet can be presented.
     func present(_ destination: OCPanel, in thread: OCThread? = nil,
                  settingsPage: OCSettingsPage? = nil, settingsLink: OCSettingsLink? = nil, room: OCWindowRoom? = nil, choosing: Bool = true) {
         queuedHelpOpen = nil
@@ -974,7 +968,7 @@ public final class OpenCodeApplication {
     func openChatSettingsLink(_ url: URL, from thread: OCThread, room: OCWindowRoom? = nil) -> Bool {
         guard let destination = OCSettingsLink(url: url),
               let workspace, workspace.thread === thread || workspace.boardThread === thread,
-              tab == .chat || tab == .tasks, !coversChat(in: room), room?.hasSideRoom == true || artifactCover == nil,
+              tab == .chat || tab == .tasks, !coversChat(in: room),
               canPresentPanel, link == nil, queuedPanel == nil else { return false }
         if case .page(.project(let route)) = destination {
             guard route.canOpen(in: thread.session),
@@ -1391,8 +1385,12 @@ public struct UnboundRoot: View {
                     && app.voiceShortcutLaunch.deferredArtifactRequest(for: workspace.profile) == nil
                 OCWorkbench(app: app, workspace: workspace, sceneID: sceneID)
                     .environment(\.ocDecisionApp, app)
-                    .safeAreaInset(edge: .top, spacing: 0) { learnCoach(workspace) }
-                    .overlay { learnOverlay(workspace) }
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        if !app.hasCompactArtifact(in: app.windowRoom(in: sceneID)) { learnCoach(workspace) }
+                    }
+                    .overlay {
+                        if !app.hasCompactArtifact(in: app.windowRoom(in: sceneID)) { learnOverlay(workspace) }
+                    }
                     .modifier(OCWorkspaceTaskReader(workspace: workspace))
                     .task(id: snooze) {
                         guard let snooze else { return }
@@ -1604,6 +1602,19 @@ private struct OCDrawerShift: ViewModifier {
 }
 
 #if os(iOS)
+@Observable @MainActor private final class OCArtifactPull {
+    var distance: CGFloat = 0
+}
+
+private struct OCArtifactPullOffset: ViewModifier {
+    let pull: OCArtifactPull
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        content.offset(x: active ? pull.distance : 0)
+    }
+}
+
 /// Pulls the sidebar out from the leading edge, and pushes it back from anywhere. A SwiftUI drag leaves the button
 /// under the finger pressed, so lifting the finger would also open that row or picture. This one takes the touch away
 /// from it once the swipe begins.
@@ -1730,17 +1741,17 @@ struct OCWorkbench: View {
     @Environment(\.duetPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var size
-    @Environment(\.scenePhase) private var phase
     #if os(iOS)
     @Environment(\.verticalSizeClass) private var verticalSize
+    @State private var artifactFrames = OCRowFrames()
+    @State private var artifactPull = OCArtifactPull()
+    @State private var swipingArtifact = false
     private var compactHeight: Bool { verticalSize == .compact }
     #else
     private let compactHeight = false
     @State private var macLasso = OCMacLasso()
     #endif
     @AppStorage("unbound.tablet.taskPanel") private var showsTasks = true
-    @AppStorage("unbound.appearance") private var appearance = 0
-    private var forcedScheme: ColorScheme? { appearance == 0 ? nil : appearance == 2 ? .dark : .light }
     private var tablet: Bool {
         #if os(iOS)
         UIDevice.current.userInterfaceIdiom == .pad
@@ -1763,7 +1774,6 @@ struct OCWorkbench: View {
     @State private var windowRoom: OCWindowRoom?
     /// How wide the owner made an open artifact, or zero.
     @AppStorage("unbound.artifacts.width") private var artifactWidth = 0.0
-    @Namespace private var zooms
 
     private var animation: Animation? { reduceMotion ? nil : .snappy(duration:0.22) }
 
@@ -1792,13 +1802,10 @@ struct OCWorkbench: View {
             // An artifact or a task opens on the right of its conversation, which stays on the left. A closed iPhone has no room for both.
             let sideRoom = OCSidePane.hasRoom(geo.size.width, sideStatus: sideStatus, isLow: compactHeight, largeText: size.isAccessibilitySize)
             let room = OCWindowRoom(hasSideRoom: sideRoom, hasPaneRoom: paneRoom, split: split)
-            let showsArtifact = app.artifact != nil && workspace.thread != nil && app.tab != .sessions
-            #if os(iOS)
-            let presentedArtifact = showsArtifact && !sideRoom ? app.artifact : nil
-            let opening = presentedArtifact == nil ? nil : app.artifactOpening
-            #endif
+            let showsArtifact = app.showsArtifact(in: room)
+            let compactArtifact = showsArtifact && !sideRoom
             let artifactBeside = sideRoom && showsArtifact
-            let artifactFills = showsArtifact && (!sideRoom || app.artifactExpanded)
+            let artifactFills = compactArtifact || showsArtifact && app.artifactExpanded
             let paneBeside = openPane != nil || artifactBeside
             let paneWidth = artifactBeside
                 ? OCSidePane.readerWidth(artifactWidth, in: geo.size.width, sideStatus: sideStatus, tablet: tablet)
@@ -1895,8 +1902,12 @@ struct OCWorkbench: View {
                 }
                 .environment(\.ocCovered, artifactFills || (drawer || pulling) && !fitsSidebar)
                 .environment(\.ocUnderArtifact, artifactFills)
+                #if os(iOS)
+                .ocGrowArea(artifactFrames)
+                #endif
                 .ocCoversQuestionEditors(app.sheet != nil || (openPane != nil && app.paneExpanded && app.paneThread != nil))
                 .accessibilityHidden(artifactFills)
+                .allowsHitTesting(!artifactFills)
                 .overlay(alignment: .trailing) {
                     if let openPane, let thread = app.paneThread {
                         // An overlay can grow over the conversation without laying out its transcript again.
@@ -1909,16 +1920,30 @@ struct OCWorkbench: View {
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier(openPane == .terminal ? "terminal.panel" : "connections.panel")
                         .transition(.move(edge: .trailing))
-                    } else if artifactBeside || Self.onMac && showsArtifact, let artifact = app.artifact {
+                    } else if showsArtifact, let artifact = app.artifact {
+                        // One mounted reader: filling the window must not end its editors, playback or WebKit.
                         OCOpenedItem(app: app, workspace: workspace, item: artifact, beside: sideRoom)
-                            .id(artifact.id)
+                            .id(app.artifactOpening)
                             .environment(\.ocArtifactToolbarInHeader,
                                           sideStatus && !tablet && !artifactFills && app.tab == .chat && cover == nil)
                             .modifier(OCArtifactPanel(width: paneWidth, window: geo.size.width, fills: artifactFills,
                                                       chosen: $artifactWidth))
                             .accessibilityElement(children: .contain)
                             .accessibilityIdentifier("artifact.panel")
+                            .accessibilityAddTraits(artifactFills ? .isModal : [])
+                            .accessibilityAction(.escape) { if artifactFills { app.leaveArtifact(in: room) } }
+                            #if os(iOS)
+                            .modifier(OCArtifactPullOffset(pull: artifactPull, active: compactArtifact && !reduceMotion))
+                            .onAppear {
+                                if compactArtifact, UIAccessibility.isVoiceOverRunning {
+                                    UIAccessibility.post(notification: .screenChanged, argument: nil)
+                                }
+                            }
+                            .transition(artifactTransition(artifact, compact: compactArtifact,
+                                size: .init(width: artifactFills ? geo.size.width : paneWidth, height: geo.size.height)))
+                            #else
                             .transition(.move(edge: .trailing))
+                            #endif
                     }
                 }
                 .animation(animation, value: app.pane)
@@ -1927,23 +1952,13 @@ struct OCWorkbench: View {
                 .animation(animation, value: app.artifactExpanded)
                 .animation(animation, value: taskBeside)
                 #if os(iOS)
-                .fullScreenCover(item: Binding {
-                    presentedArtifact
-                } set: {
-                    guard $0 == nil, phase == .active, let opening else { return }
-                    // UIKit can finish the old compact cover after the panel has moved beside chat.
-                    Task { @MainActor in
-                        if phase == .active, windowRoom?.hasSideRoom == false, app.artifactOpening == opening { app.closeArtifact() }
+                .onChange(of: compactArtifact) { _, compact in
+                    if !compact {
+                        artifactPull.distance = 0
+                        swipingArtifact = false
                     }
-                }, onDismiss: { app.artifactCoverClosed() }) { item in
-                    OCOpenedItem(app: app, workspace: workspace, item: item, beside: false)
-                        .environment(\.ocWindowRoom, room)
-                        .id(item.id)
-                        .onAppear { app.artifactCover = workspace.api.scopeID }
-                        // Also brings the system's swipes that close it.
-                        .ocZooms(from: item.id, in: zooms)
-                        .preferredColorScheme(forcedScheme)
                 }
+                .environment(\.ocArtifactGrowFrames, artifactFrames)
                 #endif
                 .onChange(of: room, initial: true) { _, room in
                     windowRoom = room
@@ -1969,11 +1984,10 @@ struct OCWorkbench: View {
                 .environment(\.ocSplitWorkbench, split)
                 .environment(\.ocCompactChatEditing, compactChatEditing)
                 .environment(\.ocHasTasksDock, showRail || showDock)
-                .environment(\.ocCovered, (drawer || pulling) && !fitsSidebar)
-                .environment(\.ocZoomSpace, zooms)
-                .allowsHitTesting(!drawer || fitsSidebar)
-                .accessibilityHidden(drawer && !fitsSidebar)
-                if (drawer || pulling) && !fitsSidebar {
+                .environment(\.ocCovered, (drawer || pulling) && !fitsSidebar && !artifactFills)
+                .allowsHitTesting(!drawer || fitsSidebar || artifactFills)
+                .accessibilityHidden(drawer && !fitsSidebar && !artifactFills)
+                if (drawer || pulling) && !fitsSidebar && !artifactFills {
                     Color.black.opacity(0.28).ignoresSafeArea()
                         .modifier(OCDrawerDim(pull: pull))
                         .onTapGesture { withAnimation(animation) { drawer = false } }
@@ -2010,9 +2024,16 @@ struct OCWorkbench: View {
             #if os(macOS)
             .simultaneousGesture(edgePan(drawerWidth), including: fitsSidebar ? .subviews : .all)
             #else
-            .gesture(OCDrawerSwipe(isOpen: drawer) {
-                !canShowSidebarBeside && (drawer || opensSidebar)
+            .gesture(OCDrawerSwipe(isOpen: drawer && !compactArtifact) {
+                compactArtifact || !canShowSidebarBeside && (drawer || opensSidebar)
             } moved: { distance in
+                if compactArtifact {
+                    if !reduceMotion {
+                        swipingArtifact = true
+                        artifactPull.distance = max(0, min(geo.size.width, distance))
+                    }
+                    return
+                }
                 if !pulling {
                     editorFocused = false
                     typesBeside = false
@@ -2023,6 +2044,15 @@ struct OCWorkbench: View {
                 pull.open = progress
                 signalDrawerOpen(when: progress > OCDrawerPull.commitProgress)
             } ended: { going in
+                if compactArtifact {
+                    if let going, going > drawerWidth * OCDrawerPull.commitProgress {
+                        app.leaveArtifact(in: room)
+                    } else if swipingArtifact {
+                        withAnimation(animation) { artifactPull.distance = 0 }
+                        swipingArtifact = false
+                    }
+                    return
+                }
                 guard pulling else { return }
                 let opens = pull.settlesOpen(startedOpen: drawer, projectedDistance: going, width: drawerWidth)
                 // A flick can commit on momentum without crossing the halfway mark under the finger.
@@ -2041,7 +2071,7 @@ struct OCWorkbench: View {
                 if value != nil { editorFocused = false; drawer = false }
             }
             .overlayPreferenceValue(OCInlineRequestIDs.self, alignment: .top) { requests in
-                if requests.isEmpty, let notice = workspace.proposals.notice {
+                if !compactArtifact, requests.isEmpty, let notice = workspace.proposals.notice {
                     Label(notice, systemImage: "checkmark.circle")
                         .foregroundStyle(palette.ink)
                         .font(.subheadline.weight(.medium))
@@ -2123,13 +2153,6 @@ struct OCWorkbench: View {
         }
     }
 
-    #if os(macOS)
-    /// A Mac has no full-screen cover, so the panel itself fills a narrow window.
-    private static let onMac = true
-    #else
-    private static let onMac = false
-    #endif
-
     private static func sidebarWidth(in width: CGFloat) -> CGFloat {
         #if os(macOS)
         min(290, max(264, (width * 0.22).rounded()))
@@ -2139,6 +2162,20 @@ struct OCWorkbench: View {
     }
 
     /// Only the panel beside the chat is remembered as hidden, not the page in its place.
+    #if os(iOS)
+    private func artifactTransition(_ item: OCOpened, compact: Bool, size: CGSize) -> OCGrowTransition {
+        // Always use the same modifier on the mounted reader, even if a resize changes its destination.
+        if reduceMotion { return .init(place: .stationary(in: size), extendsSlideIntoSafeArea: true) }
+        // A back swipe follows the finger. A button can return to its visible card.
+        if compact, !swipingArtifact, case .artifact(let artifact) = item {
+            let card = artifactFrames.place(of: artifact.growSourceID)
+            if card.fades { return .init(place: card) }
+        }
+        // Wide panes and entries without a visible card keep their trailing slide.
+        return .init(place: .edge(of: size), extendsSlideIntoSafeArea: true)
+    }
+    #endif
+
     private func closeTasks(split: Bool) {
         if tablet && split && app.widgetActivityVisit == nil { showsTasks = false }
         // Beside the chat, a task's own chat stays. The list in its place takes the task with it.

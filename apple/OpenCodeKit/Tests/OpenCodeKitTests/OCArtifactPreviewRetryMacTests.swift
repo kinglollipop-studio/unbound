@@ -25,7 +25,150 @@ struct OCArtifactPreviewRetryMacTests {
         }
     }
 
-    @Test(arguments: [401, 403, 404])
+    @Test(arguments: [false, true])
+    func aSavedPreviewOffersRetryAndRegainsLiveControls(_ reconnect: Bool) async throws {
+        let fixture = try PreviewRetryFixture(deck: false, answersSession: "ses_author")
+        defer { fixture.close() }
+        let workspace = try #require(fixture.workspace)
+        workspace.isOnline = true
+        fixture.showDetail()
+        try await fixture.page("First preview")
+        _ = try await fixture.until("the verified page's Share button") {
+            fixture.control("artifacts.detail.share")
+        }
+
+        fixture.update(title: "Live preview again")
+        fixture.setUnavailable(503)
+        workspace.isOnline = !reconnect
+        fixture.showDetail(opening: 1)
+        let retry = try await fixture.until("a retry alongside the saved page") {
+            fixture.control("artifacts.preview.retry")
+        }
+        try await fixture.page("First preview")
+        #expect(fixture.control("artifacts.detail.share") == nil)
+
+        fixture.setUnavailable(200)
+        if reconnect { workspace.isOnline = true }
+        else { try #require(fixture.press(retry)) }
+
+        try await fixture.page("Live preview again")
+        _ = try await fixture.until("Share after verification succeeds again") {
+            fixture.control("artifacts.detail.share")
+        }
+    }
+
+    @Test func aSavedPreviewRecoversWhenTheStreamReconnectsWhileHealthStaysOnline() async throws {
+        let fixture = try PreviewRetryFixture(deck: false, answersSession: "ses_author")
+        defer { fixture.close() }
+        let workspace = try #require(fixture.workspace)
+        workspace.isOnline = true
+        fixture.showDetail()
+        try await fixture.page("First preview")
+
+        fixture.update(title: "Live preview again")
+        fixture.setUnavailable(503)
+        fixture.showDetail(opening: 1)
+        _ = try await fixture.until("a saved preview with its retry button") {
+            fixture.control("artifacts.preview.retry")
+        }
+        fixture.setUnavailable(200)
+        workspace.visitorChanges.accept(["type": "server.connected"])
+
+        try await fixture.page("Live preview again")
+        #expect(workspace.isOnline)
+    }
+
+    @Test func aVisitorInboxChecksItsSourceAgainOnReconnect() async throws {
+        let fixture = try PreviewRetryFixture(deck: false, answersSession: "ses_author")
+        defer { fixture.close() }
+        let workspace = try #require(fixture.workspace)
+        fixture.setUnavailable(503)
+        fixture.host.rootView = AnyView(Color.clear
+            .modifier(OCVisitorFeedback(workspace: workspace, item: fixture.item, showChat: {})))
+        _ = try await fixture.until("the visitor comments failure bar") {
+            fixture.control("artifacts.visitor-comments")
+        }
+        let reads = fixture.reads
+        fixture.setUnavailable(200)
+        workspace.isOnline = true
+        let _: Bool = try await fixture.until("a fresh read that clears the failed visitor comments bar") {
+            fixture.reads > reads && fixture.control("artifacts.visitor-comments") == nil ? true : nil
+        }
+    }
+
+    @Test func anOwnerCommentKeepsThePageOnTheVersionItWasWrittenOn() async throws {
+        let fixture = try PreviewRetryFixture(deck: false, answersSession: "ses_author")
+        defer { fixture.close() }
+        let comments = OCArtifactComments.open(fixture.item, profile: fixture.hostName)
+        defer { comments.cancel() }
+        fixture.showDetail()
+        try await fixture.page("First preview")
+        let original = try #require(fixture.pages.last)
+        comments.beginPicking(publicationUpdated: nil)
+        comments.choose(.wholePage("index.html"))
+        comments.text = "Keep this unsent note."
+        #expect(comments.hasDraft)
+
+        // The old reader's page must stay mounted during the change check.
+        let reads = fixture.reads
+        fixture.update(title: "Second preview")
+        fixture.showDetail(changes: 1)
+        let _: Bool = try await fixture.until("the artifact change check") { fixture.reads > reads ? true : nil }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(fixture.pages.contains { $0 === original })
+        #expect(comments.text == "Keep this unsent note.")
+        try await fixture.page("First preview")
+
+        comments.cancel()
+        comments.picking = false
+        try await fixture.page("Second preview", excluding: [original])
+    }
+
+    @Test func liveUpdatesDoNotDismissAnOpenSharePanel() async throws {
+        let fixture = try PreviewRetryFixture(deck: false)
+        defer { fixture.close() }
+        fixture.showDetail()
+        try await fixture.page("First preview")
+        let share = try await fixture.until("the Share button") {
+            fixture.control("artifacts.detail.share")
+        }
+        try #require(fixture.press(share))
+        _ = try await fixture.until("the open Share panel") {
+            fixture.control("artifacts.share", actionable: false)
+        }
+
+        let reads = fixture.reads
+        fixture.update(title: "Second preview")
+        fixture.showDetail(changes: 1)
+        let _: Bool = try await fixture.until("the artifact change check") { fixture.reads > reads ? true : nil }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(fixture.control("artifacts.share", actionable: false) != nil)
+        try await fixture.page("First preview")
+    }
+
+    @Test func changingVisitorDockWidthDoesNotDismantleItsEditor() async throws {
+        let fixture = try PreviewRetryFixture(deck: false)
+        defer { fixture.close() }
+        var arrivals = 0
+        var departures = 0
+        func show(floating: Bool) {
+            fixture.host.rootView = AnyView(Color.clear.modifier(OCVisitorReaderDock {
+                TextField("Owner note", text: .constant(""))
+                    .onAppear { arrivals += 1 }
+                    .onDisappear { departures += 1 }
+            } floating: { floating } typing: { true } paper: { nil } opened: { true }))
+        }
+        show(floating: true)
+        let _: Bool = try await fixture.until("the opened dock") { arrivals == 1 ? true : nil }
+        show(floating: false)
+        try await Task.sleep(for: .milliseconds(300))
+        show(floating: true)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(arrivals == 1)
+        #expect(departures == 0)
+    }
+
+    @Test(arguments: [401, 403, 404, 410])
     func aPublicationThatBecomesUnavailableWithholdsPreviewAndShare(_ status: Int) async throws {
         let fixture = try PreviewRetryFixture(deck: false)
         defer { fixture.close() }
@@ -51,7 +194,8 @@ struct OCArtifactPreviewRetryMacTests {
         var opened: OCArtifactItem.Source?
         fixture.host.rootView = AnyView(ScrollView {
             OCArtifactCard(artifact: .init(publication: "art_preview", title: "Fixture"),
-                           workspace: workspace, isVisible: true, open: { opened = $0.source })
+                           workspace: workspace, delivery: .init(session: "ses_preview", message: "msg_preview"),
+                           isVisible: true, open: { opened = $0.source })
         })
 
         let first = try await fixture.until("the conversation page") { fixture.pages.first }
@@ -85,7 +229,8 @@ struct OCArtifactPreviewRetryMacTests {
         var opened: OCArtifactItem.Source?
         fixture.host.rootView = AnyView(ScrollView {
             OCArtifactCard(artifact: .init(publication: "art_preview", title: "Fixture"),
-                           workspace: workspace, isVisible: true, open: { opened = $0.source })
+                           workspace: workspace, delivery: .init(session: "ses_preview", message: "msg_preview"),
+                           isVisible: true, open: { opened = $0.source })
         })
 
         let first = try await fixture.until("the conversation page") { fixture.pages.first }
@@ -277,11 +422,11 @@ struct OCArtifactPreviewRetryMacTests {
 
     func setUnavailable(_ status: Int) { PreviewRetryWire.fixtures.withLock { $0[hostName]?.status = status } }
 
-    func showDetail(changes: UInt64 = 0, readingPath: String? = nil) {
+    func showDetail(changes: UInt64 = 0, readingPath: String? = nil, opening: Int = 0) {
         let reading = readingPath.map { OCArtifactReading(.init(path: $0)) }
         host.rootView = AnyView(OCArtifactDetail(library: OCArtifactLibrary(api: api), item: item, actions: actions,
                                                  changes: changes, pane: OCArtifactPane(close: {}))
-            .environment(\.ocArtifactReading, reading).id(readingPath))
+            .environment(\.ocArtifactReading, reading).id(readingPath).id(opening))
     }
 
     var pages: [WKWebView] {
@@ -310,7 +455,11 @@ struct OCArtifactPreviewRetryMacTests {
             }
             return nil
         }
-        return find(window, depth: 0) ?? find(host, depth: 0)
+        if let element = find(window, depth: 0) ?? find(host, depth: 0) { return element }
+        for child in window.childWindows ?? [] {
+            if let element = find(child, depth: 0) { return element }
+        }
+        return nil
     }
 
     func press(_ element: NSObject) -> Bool {
