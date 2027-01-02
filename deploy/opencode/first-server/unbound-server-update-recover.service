@@ -1,0 +1,10 @@
+[Unit]
+Description=Restore the last healthy Unbound server after an interrupted update
+ConditionPathExists=/etc/unbound-opencode/update-backup
+After=unbound-opencode.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/unbound-server recover-signed-update
+TimeoutStartSec=infinity
+UMask=0077
