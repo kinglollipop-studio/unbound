@@ -296,15 +296,14 @@ extension OCWorkspace {
                 let busy = Set((taskDirectory?.tasks ?? []).filter(\.isOpen).compactMap(\.session.directory))
                 let folders = candidates.intersection(locations).subtracting(done)
                     .filter { taskLocationScope?.closed.contains($0) != true }
-                var waiting = (folders.intersection(busy).sorted() + folders.subtracting(busy).sorted())[...]
+                let waiting = folders.intersection(busy).sorted() + folders.subtracting(busy).sorted()
                 done.formUnion(folders)
                 await withTaskGroup(of: Void.self) { group in
-                    func next() {
-                        guard current(), let directory = waiting.popFirst() else { return }
+                    for (index, directory) in waiting.enumerated() {
+                        if index >= 5 { _ = await group.next() }
+                        guard current() else { return }
                         group.addTask { await self.readVisibleWorkerDecisions(in: directory, thread: thread, round: round, stillOpening: current) }
                     }
-                    for _ in 0..<5 { next() }
-                    while await group.next() != nil { next() }
                 }
             }
             await scan(childrenFolders().union(knownLocations.keys).union([folder]))
