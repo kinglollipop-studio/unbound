@@ -191,6 +191,32 @@ test("flat plans report live waiting, answering and the day's peak without readi
   assert.equal(saved.at(-1).peaks["openscale-plan-2"].peak, 0)
   assert.equal(saved.at(-1).requests, undefined, "active counts are not persisted")
 })
+test("OpenScale reports live counts without a usage plugin or invented totals", async (t) => {
+  delete globalThis[Symbol.for(ID)]
+  t.after(() => delete globalThis[Symbol.for(ID)])
+  t.mock.timers.enable({ apis: ["setInterval", "Date"], now: NOW })
+  t.mock.method(globalThis, "fetch", openScaleFetch())
+
+  const providerID = "openscale-plan"
+  const harness = fixture([
+    { id: providerID, name: "OpenScale Unlimited", settings: { apiKey: "sk-openscale-plan-fixture", baseURL: "https://api.openscale.so/v1" } },
+  ])
+  const { default: plugin } = await import("./index.mjs?plan-live-no-report=" + Date.now())
+  t.after(await plugin.setup(harness.ctx))
+  await harness.ready
+  await harness.api().listLimits({ timeZone: ZONE })
+  await harness.hook("model.request", { sessionID: "s1", kind: "primary", model: { providerID, id: "m" } })
+  const row = async () => (await harness.api().listLimits({ timeZone: ZONE })).balances.find((row) => row.provider === providerID)
+  assert.deepEqual((await row()).usage, {
+    counted: "server",
+    timeZone: ZONE,
+    live: { limit: 16, answering: 0, waiting: 1, peak: 0, peakSince: NOW },
+  })
+
+  harness.ctx.app.version = "2.6.7"
+  assert.equal((await row()).usage, undefined, "older engines must not report invented counts")
+})
+
 test("other flat plans keep counted usage without the OpenScale agent limit", async (t) => {
   delete globalThis[Symbol.for(ID)]
   t.after(() => delete globalThis[Symbol.for(ID)])

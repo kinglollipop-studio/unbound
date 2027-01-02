@@ -440,7 +440,7 @@ struct OCFlatPlanUsageCard: View {
                 Divider().overlay(palette.border)
                 row(String(localized: "Pay-as-you-go balance"), wallet)
             }
-            if let usage = balance.usage {
+            if let usage = balance.usage, usage.today != nil || (fresh && usage.live != nil) {
                 Divider().overlay(palette.border)
                 if fresh, let live = usage.live {
                     VStack(alignment: .leading, spacing: 4) {
@@ -455,11 +455,13 @@ struct OCFlatPlanUsageCard: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    Divider().overlay(palette.border)
                 }
-                VStack(alignment: .leading, spacing: 12) {
-                    period(String(localized: "Today"), usage.today)
-                    period(String(localized: "Last 7 days"), usage.last7Days)
+                if let today = usage.today, let week = usage.last7Days {
+                    if fresh && usage.live != nil { Divider().overlay(palette.border) }
+                    VStack(alignment: .leading, spacing: 12) {
+                        period(String(localized: "Today"), today)
+                        period(String(localized: "Last 7 days"), week)
+                    }
                 }
                 if let wait = usage.wait {
                     Divider().overlay(palette.border)
@@ -638,14 +640,16 @@ struct OCGroupedPlanSection: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 24) {
-                        period(String(localized: "Today"), usage.today)
-                        period(String(localized: "Last 7 days"), usage.last7Days)
-                    }
-                    VStack(alignment: .leading, spacing: 10) {
-                        period(String(localized: "Today"), usage.today)
-                        period(String(localized: "Last 7 days"), usage.last7Days)
+                if let today = usage.today, let week = usage.last7Days {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .top, spacing: 24) {
+                            period(String(localized: "Today"), today)
+                            period(String(localized: "Last 7 days"), week)
+                        }
+                        VStack(alignment: .leading, spacing: 10) {
+                            period(String(localized: "Today"), today)
+                            period(String(localized: "Last 7 days"), week)
+                        }
                     }
                 }
                 if let wait = usage.wait {

@@ -398,25 +398,33 @@ struct OCProviderBalance: Sendable, Equatable, Identifiable {
 
         let counted: String
         let timeZone: String?
-        let today: Totals
-        let last7Days: Totals
+        let today: Totals?
+        let last7Days: Totals?
         let wait: Wait?
         let live: Live?
 
         init?(_ native: OCValue) {
-            guard case .object = native, let counted = native["counted"].string, counted == "server",
-                  let today = Totals(native["today"]),
-                  let week = Totals(native["last7Days"]) else { return nil }
+            guard case .object = native, let counted = native["counted"].string, counted == "server" else { return nil }
+            let today = Totals(native["today"])
+            let week = Totals(native["last7Days"])
+            let live = Live(native["live"])
+            let hasTotals = today != nil && week != nil
+            guard hasTotals || live != nil else { return nil }
             self.counted = counted
             timeZone = native["timeZone"].string
-            self.today = today
-            last7Days = week
+            self.today = hasTotals ? today : nil
+            last7Days = hasTotals ? week : nil
             wait = Wait(native["wait"])
-            live = Live(native["live"])
+            self.live = live
         }
 
         fileprivate func native(includeLive: Bool = true) -> OCValue {
-            var values: OCValue = ["counted": .string(counted), "today": today.native, "last7Days": last7Days.native]
+            guard today != nil || (includeLive && live != nil) else { return .null }
+            var values: OCValue = ["counted": .string(counted)]
+            if let today, let last7Days {
+                values["today"] = today.native
+                values["last7Days"] = last7Days.native
+            }
             if let timeZone { values["timeZone"] = .string(timeZone) }
             if let wait { values["wait"] = wait.native }
             if includeLive, let live { values["live"] = live.native }

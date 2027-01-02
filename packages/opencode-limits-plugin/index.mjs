@@ -1020,20 +1020,22 @@ export default {
           await refreshPlanIds(exclude)
           const timeZone = await timeZoneOf(input?.timeZone)
           const report = await usageReport(timeZone)
-          if (report) {
-            const state = await planUsage()
+          const liveSupported = reportsLive(ctx.app?.version)
+          if (report || liveSupported) {
+            const state = report ? await planUsage() : null
             const now = Date.now()
-            pruneWaits(state, now)
-            const models = rows(await ctx.model.list().catch(() => []))
-            const liveSupported = reportsLive(ctx.app?.version)
+            if (state) pruneWaits(state, now)
+            const models = report ? rows(await ctx.model.list().catch(() => [])) : []
             const agents = liveSupported ? await planAgentsNow(exclude) : {}
             enriched = list.map((row) => {
               if (row.kind !== "plan") return row
-              const usage = planUsageSummary(state, report, row.provider, { now, timeZone, models })
-              if (!usage) return row
-              if (!liveSupported || !shared.openScalePlanIds?.has(row.provider)) return { ...row, usage }
+              const usage = report ? planUsageSummary(state, report, row.provider, { now, timeZone, models }) : null
+              if (!liveSupported || !shared.openScalePlanIds?.has(row.provider)) return usage ? { ...row, usage } : row
               const limit = Object.hasOwn(agents, row.provider) ? agents[row.provider] : undefined
-              return { ...row, usage: { ...usage, live: live.snapshot(row.provider, { now, timeZone, limit }) } }
+              return { ...row, usage: {
+                ...(usage ?? { counted: "server", timeZone }),
+                live: live.snapshot(row.provider, { now, timeZone, limit }),
+              } }
             })
             if (live.isDirty()) await flushLive(false)
           }

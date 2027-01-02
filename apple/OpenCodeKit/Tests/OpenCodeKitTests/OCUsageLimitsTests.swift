@@ -765,14 +765,16 @@ private final class UsageLimitsWire: URLProtocol {
                   "wait": ["averageMs": 2_100, "samples": 38, "minutes": 15]],
     ]))
     let usage = try #require(plan.usage)
+    let today = try #require(usage.today)
+    let week = try #require(usage.last7Days)
     #expect(usage.counted == "server" && usage.timeZone == "America/New_York")
-    #expect(usage.today.answers == 42 && usage.today.tokens == 231_000_000)
-    #expect(usage.today.answersText(locale: enUS) == "42")
-    #expect(usage.today.tokensText(locale: enUS) == "231M")
-    #expect(usage.today.costText(locale: enUS) == "$12.10")
-    #expect(usage.last7Days.answersText(locale: enUS) == "1,204")
-    #expect(usage.last7Days.tokensText(locale: enUS) == "9.2B")
-    #expect(usage.last7Days.costText(locale: enUS) == "$176.30")
+    #expect(today.answers == 42 && today.tokens == 231_000_000)
+    #expect(today.answersText(locale: enUS) == "42")
+    #expect(today.tokensText(locale: enUS) == "231M")
+    #expect(today.costText(locale: enUS) == "$12.10")
+    #expect(week.answersText(locale: enUS) == "1,204")
+    #expect(week.tokensText(locale: enUS) == "9.2B")
+    #expect(week.costText(locale: enUS) == "$176.30")
     #expect(usage.wait?.waitText(locale: enUS) == "2.1 s")
 }
 
@@ -786,10 +788,12 @@ private final class UsageLimitsWire: URLProtocol {
                   "last7Days": ["answers": 0, "tokens": 0]],
     ]))
     let usage = try #require(plan.usage)
-    #expect(usage.today.answersText(locale: enUS) == "0")
-    #expect(usage.today.tokensText(locale: enUS) == "0")
-    #expect(usage.today.costText(locale: enUS) == "$0.00")
-    #expect(usage.last7Days.costText(locale: enUS) == nil)
+    let today = try #require(usage.today)
+    let week = try #require(usage.last7Days)
+    #expect(today.answersText(locale: enUS) == "0")
+    #expect(today.tokensText(locale: enUS) == "0")
+    #expect(today.costText(locale: enUS) == "$0.00")
+    #expect(week.costText(locale: enUS) == nil)
     #expect(usage.wait == nil)
 }
 
@@ -832,7 +836,7 @@ private final class UsageLimitsWire: URLProtocol {
     #expect(restored.flatPlans.map(\.id) == ["openscale-plan", "openscale-plan-2"])
     #expect(restored.flatPlans.first?.usage == limits.flatPlans.first?.usage)
     #expect(restored.flatPlans.last?.usage == limits.flatPlans.last?.usage)
-    #expect(restored.flatPlans.first?.usage?.today.costText(locale: Locale(identifier: "en_US")) == "$12.10")
+    #expect(restored.flatPlans.first?.usage?.today?.costText(locale: Locale(identifier: "en_US")) == "$12.10")
 }
 
 @MainActor @Test func settingsRowNamesFlatPlansInsteadOfSayingNoSubscriptions() throws {
@@ -909,6 +913,21 @@ private final class UsageLimitsWire: URLProtocol {
     #expect(malformed.usage != nil && malformed.usage?.live == nil, "Bad live counts don't hide counted usage.")
 }
 
+@Test func aPublicPlanShowsLiveCountsWithoutInventingHistoricalTotals() throws {
+    let limits = try #require(OCUsageLimits(["providers": [], "balances": [
+        ["provider": "openscale-plan", "name": "OpenScale Unlimited", "kind": "plan", "state": "ok",
+         "usage": ["counted": "server", "timeZone": "America/New_York",
+                   "live": ["limit": 16, "answering": 3, "waiting": 2, "peak": 12]]],
+    ]]))
+    let usage = try #require(limits.flatPlans.first?.usage)
+    #expect(usage.live?.answering == 3)
+    #expect(usage.today == nil)
+    #expect(usage.last7Days == nil)
+    let data = try JSONEncoder().encode(OCUsageDisplayCopy(limits))
+    let restored = try #require(try JSONDecoder().decode(OCUsageDisplayCopy.self, from: data).limits)
+    #expect(restored.flatPlans.first?.usage == nil, "There are no totals to show offline.")
+}
+
 @Test func savedDisplayCopyLeavesOutLiveAgentCounts() throws {
     let limits = try #require(OCUsageLimits(["providers": [], "balances": [
         ["provider": "example-plan", "name": "Example Plan", "kind": "plan", "state": "ok",
@@ -924,8 +943,8 @@ private final class UsageLimitsWire: URLProtocol {
     let data = try JSONEncoder().encode(OCUsageDisplayCopy(limits))
     let restored = try #require(try JSONDecoder().decode(OCUsageDisplayCopy.self, from: data).limits)
     #expect(restored.flatPlans.first?.usage?.live == nil, "Live counts must not come from an offline saved copy.")
-    #expect(restored.flatPlans.first?.usage?.today.answersText(locale: Locale(identifier: "en_US")) == "42")
-    #expect(restored.flatPlans.first?.usage?.last7Days.tokensText(locale: Locale(identifier: "en_US")) == "9.2B")
+    #expect(restored.flatPlans.first?.usage?.today?.answersText(locale: Locale(identifier: "en_US")) == "42")
+    #expect(restored.flatPlans.first?.usage?.last7Days?.tokensText(locale: Locale(identifier: "en_US")) == "9.2B")
 }
 
 @Test func plansOfOneProviderShareAnEntryWithTheirOwnBalances() throws {

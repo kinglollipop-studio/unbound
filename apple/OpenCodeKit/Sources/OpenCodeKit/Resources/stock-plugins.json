@@ -57,7 +57,7 @@
     "pin": "0.2.6",
     "publisher": "Unbound",
     "notice": "Reads plan usage from services you signed in to. It never changes a model, a request or a reply.",
-    "bundleSHA256": "04e9fe87faffa61453b9443efc06a69e959291ce65581eed6481b9e5552f9915"
+    "bundleSHA256": "fb840187d47c573dec0fda78b8a1d365812375d6a3bab4624f7d3c4cf8f98ca7"
   },
   {
     "id": "unbound.onscreen",
