@@ -2,6 +2,7 @@ import SwiftUI
 import Observation
 
 struct OCPanelView: View {
+    @Environment(\.ocWindowRoom) private var room
     let app: OpenCodeApplication
     let workspace: OCWorkspace
     let panel: OCPanel
@@ -85,7 +86,7 @@ struct OCPanelView: View {
                 }.disabled(thread.draftReadFailed).navigationTitle("Commands & skills")
             case .schedules: OCSchedules(api:api,session:thread.session,changed:workspace.reloadTaskSchedules)
             case .search:
-                OCFindInProject(workspace: workspace, thread: thread) { app.openSearchResult($0, in: workspace) }
+                OCFindInProject(workspace: workspace, thread: thread) { app.openSearchResult($0, in: workspace, room: room) }
                     .navigationTitle("Search messages")
             case .changes: OCSessionChanges(api:api,sessionID:thread.id).navigationTitle("Changes")
             default: OCChannelSettings(app:app,workspace:workspace,thread:thread)

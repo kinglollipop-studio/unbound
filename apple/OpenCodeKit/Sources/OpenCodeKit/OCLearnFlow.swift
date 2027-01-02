@@ -38,6 +38,7 @@ struct OCLearnFlow: View {
     @State private var pendingProvider: OCProviderEntry?
     @State private var localBusy = false
     @State private var scanOwner = UUID()
+    @State private var sheetOwner = UUID()
 
     private struct LocalModelSetup: Identifiable {
         let id = UUID()
@@ -98,10 +99,6 @@ struct OCLearnFlow: View {
     var body: some View {
         content
             .background(palette.background.ignoresSafeArea())
-            .task(id: app.workspace?.api.scopeID) {
-                guard let workspace else { return }
-                await workspace.follow()
-            }
             .task(id: connectionKey) {
                 await connectionBecameReady()
             }
@@ -120,7 +117,7 @@ struct OCLearnFlow: View {
                 visit.update { $0.setupPage = value.rawValue }
             }
             .onChange(of: localSheetOpen, initial: true) { _, open in
-                app.learnSheetOpen = open
+                app.setLearnSheetOpen(open, by: sheetOwner)
             }
             .onChange(of: app.server.api?.scopeID) { previous, current in
                 guard OCLearnFlowDecision.clearsOpenProviderForm(shownOnServer: previous, currentServer: current) else { return }
@@ -140,7 +137,7 @@ struct OCLearnFlow: View {
             .onDisappear {
                 sendTask?.cancel()
                 providerList.cancel()
-                app.learnSheetOpen = false
+                app.setLearnSheetOpen(false, by: sheetOwner)
             }
             .confirmationDialog("Leave the tutorial?", isPresented: $showsLeave, titleVisibility: .visible) {
                 Button("Leave", role: .destructive) { pause() }
@@ -195,11 +192,11 @@ struct OCLearnFlow: View {
                 }
                 .environment(\.duetPalette, palette)
             }
-            .modifier(OCLearnNotificationLifecycle(app: app, workspace: workspace))
     }
 
     private var localSheetOpen: Bool {
         scanning || showsHelp || signInEntry != nil || showOtherProviders || localSetup != nil
+            || pendingHelpDestination != nil || pendingProvider != nil || pickedLocalModel != nil
     }
 
     private var allProviderEntries: [OCProviderEntry] {
@@ -698,36 +695,6 @@ struct OCLearnFlow: View {
         }
     }
 
-}
-
-/// Keeps notification taps and approval actions alive while the tutorial flow
-/// (fresh setup or Replay) is on screen, using the same handlers as the app.
-/// When #1357's root OCNotificationHost lands, drop this modifier and let that
-/// one host cover OCLearnFlow; keep approvalSwitchFailed in the shared server
-/// opener and pauseLearnForChat in the shared session opener.
-private struct OCLearnNotificationLifecycle: ViewModifier {
-    let app: OpenCodeApplication
-    let workspace: OCWorkspace?
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        #if os(iOS)
-        if let workspace {
-            content.ocNotificationLifecycle(
-                api: workspace.api, isOnline: workspace.isOnline, conversationID: nil,
-                canOpen: app.sheet == nil && !app.learnSheetOpen,
-                makeRoom: { if app.sheet?.yieldsToNotification == true { app.dismissPanel() } },
-                openServer: { app.openNotificationServer($0, from: workspace) },
-                openSession: { sessionID, alert, _ in
-                    await app.openNotificationSession(sessionID, alert: alert, in: workspace)
-                })
-        } else {
-            content
-        }
-        #else
-        content
-        #endif
-    }
 }
 
 private struct OCLearnAllProvidersSheet: View {

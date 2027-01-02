@@ -494,9 +494,9 @@ struct OCLearnTests {
         #expect(OCLearnAlertEvidence.countsAsAlertProof(identifier: "push-1", pushTrigger: true))
         #expect(!OCLearnAlertEvidence.countsAsAlertProof(identifier: "local-1", pushTrigger: false))
         #expect(!OCLearnAlertEvidence.countsAsAlertProof(
-            identifier: OCLearnAlertEvidence.approvalOutcomePrefix + "1", pushTrigger: true))
+            identifier: OCApprovalNotifications.outcomeIdentifierPrefix + "1", pushTrigger: true))
         #expect(!OCLearnAlertEvidence.countsAsAlertProof(
-            identifier: OCLearnAlertEvidence.approvalOutcomePrefix + "1", pushTrigger: false))
+            identifier: OCApprovalNotifications.outcomeIdentifierPrefix + "1", pushTrigger: false))
         #expect(OCLearnAlerts.isReady(.ready))
         for status in [OCSetupChecklistStatus.Notifications.checking, .notEnabled, .notOnMac,
                        .needsSecureConnection, .denied, .paused, .unavailable, .relayUnavailable] {
@@ -749,7 +749,7 @@ struct OCLearnTests {
         #expect(app.server.learn.isUntouchedSetup)
         // Without a workspace, the genuine first-run setup still covers the app.
         #expect(app.learnSetupScreen == .tutorial)
-        #expect(app.coversChat)
+        #expect(app.coversChat(in: nil))
         let api = try OCAPI(baseURL: #require(URL(string: "https://fixture.invalid")),
                             token: "fixture-only", transport: URLSession(configuration: .ephemeral))
         let workspace = OCWorkspace(api: api, profile: "learn-fixture-" + UUID().uuidString)
@@ -760,13 +760,57 @@ struct OCLearnTests {
         defer { workspace.deactivate() }
         #expect(app.hasExistingChats)
         #expect(app.learnSetupScreen == .app)
-        #expect(!app.coversChat)
+        #expect(!app.coversChat(in: nil))
         // The decision waits for the first directory read, so nothing is
         // finished or covered while that read is still pending.
         app.settleLearnSetup()
         #expect(!app.server.learn.progress.finished)
         #expect(app.server.learn.showsSetup)
         #expect(app.learnSetupScreen == .app)
+    }
+
+    @Test func anOutsideRouteWaitsForAnOpenSettingsSheetBeforePausingAGuide() throws {
+        let server = OCServerSelection(loadToken: { _ in nil }, transport: nil, defaults: defaults())
+        let app = OpenCodeApplication(server: server)
+        let api = try OCAPI(baseURL: #require(URL(string: "https://fixture.invalid")),
+                            token: "fixture-only", transport: URLSession(configuration: .ephemeral))
+        server.resume(api, snapshot: nil)
+        let workspace = OCWorkspace(api: api, profile: "learn-fixture-" + UUID().uuidString)
+        app.workspace = workspace
+        defer { workspace.deactivate(); api.transport.retire() }
+        server.learn.update { $0.phase = .guide }
+        app.present(.settings)
+        try #require(app.sheet == .settings && server.learn.active)
+
+        #expect(!app.prepareExternalNavigation(in: workspace))
+        #expect(app.sheet == .settings)
+        #expect(server.learn.active)
+
+        app.dismissPanel()
+        app.panelClosed(in: api.scopeID)
+        #expect(app.prepareExternalNavigation(in: workspace))
+        #expect(server.learn.canResume)
+        #expect(!app.coversChat(in: nil))
+    }
+
+    @Test func outsideRoutesWaitForSettingsToHandOffToHelp() throws {
+        let server = OCServerSelection(loadToken: { _ in nil }, transport: nil, defaults: defaults())
+        let app = OpenCodeApplication(server: server)
+        let api = try OCAPI(baseURL: #require(URL(string: "https://fixture.invalid")),
+                            token: "fixture-only", transport: URLSession(configuration: .ephemeral))
+        server.resume(api, snapshot: nil)
+        let workspace = OCWorkspace(api: api, profile: "learn-fixture-" + UUID().uuidString)
+        app.workspace = workspace
+        defer { workspace.deactivate(); api.transport.retire() }
+
+        app.present(.settings)
+        app.queuedHelpOpen = .settings(.server)
+        app.dismissPanel()
+        #expect(!app.canOpenExternalDestination)
+        #expect(!app.prepareExternalNavigation(in: workspace))
+        app.panelClosed(in: api.scopeID)
+        #expect(app.sheet == .settings)
+        #expect(!app.canOpenExternalDestination)
     }
 
     @Test func pairingByLinkShowsTheNormalAppUntilTheFirstReadDecides() throws {
@@ -778,7 +822,7 @@ struct OCLearnTests {
         app.reviewPairing(try OCPairingReview("https://fixture.invalid/#pair=fixture"))
         #expect(app.incomingLink != nil)
         #expect(app.learnSetupScreen == .app)
-        #expect(!app.coversChat)
+        #expect(!app.coversChat(in: nil))
         // The pairing link never finishes setup by itself; only the read does.
         app.settleLearnSetup()
         #expect(!app.server.learn.progress.finished)
@@ -794,7 +838,7 @@ struct OCLearnTests {
         #expect(!server.learn.showsSetup)
         let app = OpenCodeApplication(server: server)
         #expect(app.learnSetupScreen == .app)
-        #expect(!app.coversChat)
+        #expect(!app.coversChat(in: nil))
     }
 
     @Test func savedServerWithUntouchedProgressShowsTheNormalOpeningScreen() async {
@@ -811,13 +855,13 @@ struct OCLearnTests {
         #expect(server.opening)
         #expect(server.hasKnownOrConnectingServer)
         #expect(app.learnSetupScreen == .app)
-        #expect(!app.coversChat)
+        #expect(!app.coversChat(in: nil))
         // A locked device keeps the normal opening screen and never shows the
         // tutorial over it; the untouched progress is kept for when it unlocks.
         await server.restore()
         #expect(server.opening)
         #expect(app.learnSetupScreen == .app)
-        #expect(!app.coversChat)
+        #expect(!app.coversChat(in: nil))
         #expect(!server.learn.progress.finished)
     }
 
@@ -835,7 +879,7 @@ struct OCLearnTests {
         #expect(server.error != nil)
         #expect(!server.opening)
         #expect(app.learnSetupScreen == .app)
-        #expect(!app.coversChat)
+        #expect(!app.coversChat(in: nil))
         #expect(!server.learn.progress.finished)
     }
 
@@ -853,7 +897,7 @@ struct OCLearnTests {
         // The active tutorial stays in it even while the connection is being
         // resolved and once the server turns out to have no chats.
         #expect(app.learnSetupScreen == .tutorial)
-        #expect(app.coversChat)
+        #expect(app.coversChat(in: nil))
         #expect(OCLearnFlowDecision.connectionReady(
             currentStep: "pair", handled: false, hasChats: false,
             replaying: false, isLocal: false) == .goToProvider)
@@ -889,11 +933,11 @@ struct OCLearnTests {
         app.server.learn.resume()
         #expect(app.server.learn.showsSetup && !app.server.learn.isUntouchedSetup)
         #expect(app.learnSetupScreen == .tutorial)
-        #expect(app.coversChat)
+        #expect(app.coversChat(in: nil))
         app.server.learn.replay()
         #expect(app.server.learn.showsSetup && !app.server.learn.isUntouchedSetup)
         #expect(app.learnSetupScreen == .tutorial)
-        #expect(app.coversChat)
+        #expect(app.coversChat(in: nil))
         app.settleLearnSetup()
         #expect(!app.server.learn.progress.finished)
     }

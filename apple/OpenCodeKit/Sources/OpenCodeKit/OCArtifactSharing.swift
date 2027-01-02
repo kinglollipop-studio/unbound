@@ -663,7 +663,6 @@ struct OCSharePanel: View {
             }
         }
         .interactiveDismissDisabled(invite != nil)
-        .modifier(OCArtifactSwipeGuard(blocked: true))
         .task(id: visitorChanges?.shareRevision) {
             guard !sharing.working, !sharing.savingComments, !named.mutationsBusy else { return }
             async let publicRead: Void = sharing.look()

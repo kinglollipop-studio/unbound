@@ -166,8 +166,10 @@ targets:
           - OCBuildProfile.swift
           - OCPushIdentity.swift
           - OCPushMessage.swift
+          - OCPushRequest.swift
           - OCPushSummary.swift
           - OCReplyMarkup.swift
+          - OCApprovalActions.swift
     info:
       path: NotificationService/Info.plist
       properties:

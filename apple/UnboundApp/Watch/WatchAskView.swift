@@ -21,6 +21,25 @@ struct WatchAskView: View {
                 WatchNotice(symbol: "checkmark", title: "Allowed once, not always", text: onlyOnce) {
                     Button("Done") { dismiss() }.buttonStyle(WatchButtonStyle())
                 }
+            } else if model.askLookup(askID) == .checking {
+                // An alert's request is verified against the pending list before it can be answered,
+                // even when this Watch still remembers it as waiting.
+                ProgressView().accessibilityLabel("Loading request")
+            } else if model.askLookup(askID) == .otherServer {
+                WatchNotice(symbol: "exclamationmark.triangle", title: "Another server",
+                            text: model.problem ?? OCApprovalOutcome.otherServer) {
+                    Button { Task { await model.connect() } } label: {
+                        if model.linking { ProgressView().tint(WatchStyle.onLight).accessibilityLabel("Connecting") } else { Text("Connect again") }
+                    }
+                    .buttonStyle(WatchButtonStyle(kind: .main))
+                    .disabled(model.linking)
+                    Button("Done") { dismiss() }.buttonStyle(WatchButtonStyle())
+                }
+            } else if case .failed(let message)? = model.askLookup(askID) {
+                WatchNotice(symbol: "exclamationmark.triangle", title: "Couldn’t open", text: message) {
+                    Button("Try again") { model.retryApprovalLookup(askID) }.buttonStyle(WatchButtonStyle(kind: .main))
+                    Button("Done") { dismiss() }.buttonStyle(WatchButtonStyle())
+                }
             } else if let ask {
                 ScrollView { request(ask) }
             } else {
@@ -28,6 +47,7 @@ struct WatchAskView: View {
             }
         }
         .navigationTitle(ask?.chat ?? "Unbound")
+        .onDisappear { model.dismissApprovalLookup(askID) }
     }
 
     private func request(_ ask: WatchAsk) -> some View {

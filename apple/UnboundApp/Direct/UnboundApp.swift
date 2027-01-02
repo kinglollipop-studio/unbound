@@ -67,6 +67,7 @@ struct UnboundWindowApp: App {
 
 /// The same shortcuts on the Mac and on an iPad keyboard.
 struct UnboundCommands: Commands {
+    @FocusedValue(\.ocNavigationScene) private var scene
     let app: OpenCodeApplication
 
     var body: some Commands {
@@ -87,7 +88,7 @@ struct UnboundCommands: Commands {
         #endif
         CommandMenu("Go") {
             ForEach(Array(OpenCodeApplication.Place.allCases.enumerated()), id: \.element) { index, place in
-                Button(place.rawValue) { app.show(place) }
+                Button(place.rawValue) { app.show(place, in: scene) }
                     .keyboardShortcut(KeyEquivalent(Character(String(index + 1))))
             }
             Divider()
@@ -101,7 +102,7 @@ struct UnboundCommands: Commands {
     @ViewBuilder private var viewCommands: some View {
         Button("Show or Hide Sidebar") { app.toggleSidebar() }
             .keyboardShortcut("s", modifiers: [.command, .control]).disabled(!app.canToggleSidebar)
-        Button("Terminal") { app.terminal() }
+        Button("Terminal") { app.terminal(in: scene) }
             .keyboardShortcut("`", modifiers: .control).disabled(!app.canNavigate)
         #if os(iOS)
         // Command-F is the iPad's own Find, and two owners of one shortcut stop the app.
