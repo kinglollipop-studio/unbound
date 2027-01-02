@@ -114,7 +114,9 @@ extension OCWorkspace {
 
     /// What was open when the connection went away stays on screen, until the server says that it is settled.
     func keepApprovals() {
-        for chat in [thread, shownOrigin].compactMap({ $0 }) where chat.session.archivedAt == nil {
+        var visited = Set<ObjectIdentifier>()
+        for chat in [thread, shownOrigin].compactMap({ $0 }) + readerThreads {
+            guard visited.insert(ObjectIdentifier(chat)).inserted, chat.session.archivedAt == nil else { continue }
             // A task's own page can be open. Its requests still belong to the channel.
             let channel = taskDirectory?.channel(for: chat.id)?.id ?? chat.session.parentID ?? chat.id
             for row in chat.permissions {

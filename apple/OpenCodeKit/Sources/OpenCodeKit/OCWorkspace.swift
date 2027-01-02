@@ -88,7 +88,7 @@ final class OCWorkspace {
     }
 
     private var readerChats: [UUID: ReaderChat] = [:]
-    private var readerThreads: [OCThread] { readerChats.values.flatMap(\.threads) }
+    var readerThreads: [OCThread] { readerChats.values.flatMap(\.threads) }
 
     func readerChat(in scene: UUID?) -> OCThread? {
         scene.flatMap { readerChats[$0]?.thread }

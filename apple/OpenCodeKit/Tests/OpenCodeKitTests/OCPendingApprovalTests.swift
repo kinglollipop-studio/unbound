@@ -266,6 +266,107 @@ struct OCPendingApprovalTests {
         #expect(workspace.pendingApprovals(in: "ses_channel").map(\.state) == [.readable])
     }
 
+    @Test(arguments: [false, true])
+    func aReaderOnlyChatAndTaskOriginKeepTheirApprovalsThroughABreak(disconnect: Bool) async throws {
+        let server = try await SlowServer { _, _ in .init(body: ["data": []], delay: 30) }
+        let (workspace, transport) = try open(server)
+        defer { close(workspace, transport) }
+        let channel = try session("ses_channel"), helper = try session("ses_helper", parent: "ses_channel", folder: "/worktree")
+        let other = try session("ses_other"), reader = try session("ses_reader")
+        workspace.sessions = [channel, helper, other, reader]
+
+        workspace.select(reader)
+        let readerChat = try #require(workspace.thread)
+        workspace.keepReaderChat(readerChat, in: UUID())
+        workspace.select(channel)
+        let decision = try #require(OCTaskDecision(sessionID: helper.id, kind: .permission, raw: Self.ask))
+        let task = OCTaskRecord(session: helper, channel: channel, status: .needsYou, decision: decision)
+        workspace.openTask(task, fromBoard: true)
+        let origin = try #require(workspace.taskVisit?.origin)
+        let taskChat = try #require(workspace.thread)
+        workspace.keepReaderChat(taskChat, visit: workspace.taskVisit, in: UUID())
+        workspace.select(other)
+        #expect(workspace.thread?.id == other.id && workspace.shownOrigin == nil)
+
+        let readerAsk: OCValue = ["id": "per_reader", "sessionID": .string(reader.id), "action": "shell",
+                                  "resources": ["npm test"], "save": ["npm test *"]]
+        let upgradeRow: OCValue = ["id": "per_upgrade", "sessionID": .string(reader.id), "action": "shell",
+                                   "resources": ["npm test", "rm -rf build"], "save": ["npm test *"]]
+        readerChat.permissions = [readerAsk, upgradeRow]
+        let upgradeRequest = OCPushRequest(conversationID: reader.id, sessionID: reader.id, requestID: "per_upgrade", kind: .permission)
+        let partialRequest = OCPushRequest(conversationID: reader.id, sessionID: reader.id, requestID: "per_partial", kind: .permission)
+        let partialAlert: OCValue = ["id": "per_partial", "sessionID": .string(reader.id), "action": "shell",
+                                     "resources": ["npm test"], "save": ["npm test *"]]
+        workspace.show([
+            OCPendingApproval(request: upgradeRequest, raw: ["id": "per_upgrade", "sessionID": .string(reader.id),
+                                                             "action": "shell", "resources": ["npm test"]], state: .partial),
+            OCPendingApproval(request: partialRequest, raw: partialAlert, state: .partial)
+        ])
+        workspace.earlyTaskDecisions[decision.id] = .init(task: task, decisions: [decision], parents: [origin.id])
+
+        if disconnect {
+            workspace.markDisconnected()
+        } else {
+            workspace.enterBackground(requiresVoiceStopControl: false)
+            workspace.enterForeground()
+        }
+
+        #expect(readerChat.permissions.isEmpty && workspace.earlyTaskDecisions.isEmpty)
+        #expect(workspace.pendingApprovals.count == 4)
+        let readerApprovals = workspace.pendingApprovals(in: reader.id)
+        #expect(readerApprovals.count == 3)
+        let keptReader = try #require(readerApprovals.first { $0.request.requestID == "per_reader" })
+        #expect(keptReader.raw == readerAsk && keptReader.state == .readable)
+        #expect(!workspace.isSettled(reader.id, "per_reader"))
+        #expect(!workspace.permissionSlot(sessionID: reader.id, requestID: "per_reader").submission.isBusy)
+        let upgraded = try #require(readerApprovals.first { $0.request.requestID == "per_upgrade" })
+        #expect(upgraded.raw == upgradeRow && upgraded.state == .readable)
+        let stillPartial = try #require(readerApprovals.first { $0.request.requestID == "per_partial" })
+        #expect(stillPartial.raw == partialAlert && stillPartial.state == .partial)
+        #expect(!workspace.isSettled(reader.id, "per_partial"))
+
+        let keptTask = try #require(workspace.pendingApprovals(in: channel.id).first)
+        #expect(workspace.pendingApprovals(in: channel.id).count == 1)
+        #expect(keptTask.request.sessionID == helper.id && keptTask.request.requestID == "per_ask")
+        #expect(keptTask.raw == Self.ask && keptTask.state == .readable)
+        #expect(!workspace.isSettled(helper.id, "per_ask"))
+    }
+
+    @Test(arguments: [false, true])
+    func aBreakLeavesSettledAndHiddenApprovalsUnchanged(disconnect: Bool) async throws {
+        let server = try await SlowServer { _, _ in .init(body: ["data": []], delay: 30) }
+        let (workspace, transport) = try open(server)
+        defer { close(workspace, transport) }
+        let channel = try session("ses_channel"), helper = try session("ses_helper", parent: "ses_channel", folder: "/worktree")
+        let reader = try session("ses_reader")
+        workspace.sessions = [channel, helper, reader]
+
+        workspace.select(reader)
+        let readerChat = try #require(workspace.thread)
+        workspace.keepReaderChat(readerChat, in: UUID())
+        let settledRow: OCValue = ["id": "per_settled", "sessionID": .string(reader.id), "action": "shell",
+                                   "resources": ["npm test"], "save": ["npm test *"]]
+        readerChat.permissions = [settledRow]
+        workspace.settleApproval(reader.id, requestID: "per_settled")
+
+        workspace.select(channel)
+        let channelChat = try #require(workspace.thread)
+        let hiddenRow: OCValue = ["id": "per_hidden", "sessionID": .string(channel.id), "action": "shell",
+                                  "resources": ["npm test"], "save": ["npm test *"]]
+        channelChat.permissions = [hiddenRow]
+        let decision = try #require(OCTaskDecision(sessionID: helper.id, kind: .permission, raw: Self.ask))
+        let task = OCTaskRecord(session: helper, channel: channel, status: .needsYou, decision: decision)
+        workspace.openTask(task, fromBoard: true)
+        #expect(workspace.shownOrigin == nil)
+
+        if disconnect { workspace.markDisconnected() } else { workspace.enterBackground(requiresVoiceStopControl: false) }
+
+        #expect(workspace.pendingApprovals.isEmpty)
+        #expect(workspace.isSettled(reader.id, "per_settled"))
+        #expect(!workspace.isSettled(channel.id, "per_hidden"))
+        #expect(readerChat.permissions.isEmpty && channelChat.permissions.isEmpty)
+    }
+
     /// Every answer takes a second. Before, a helper's request took six or more of them in a row.
     @Test(arguments: [false, true])
     func aKnownHelpersRequestTakesTwoAnswersAlsoWhenTheStreamOpensMeanwhile(connects: Bool) async throws {
