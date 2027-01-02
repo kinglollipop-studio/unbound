@@ -5571,6 +5571,85 @@ final class DirectOpenCodeTests: XCTestCase {
         XCTAssertTrue(app.buttons["channel.settings.done"].firstMatch.waitForNonExistence(timeout: 8))
     }
 
+    private func saveDriveSnapshot(_ name: String) async throws {
+        let image = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot: image)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        guard let mailbox = ProcessInfo.processInfo.environment["OC_TEST_DRIVE_CAPTURE"],
+              let base = URL(string: mailbox) else { return }
+        var request = URLRequest(url: base.appendingPathComponent(name))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 8
+        request.httpBody = image.pngRepresentation
+        let (_, response) = try await URLSession.shared.data(for: request)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204, "Could not save the Drive picture.")
+    }
+
+    func testDriveInlinePictures() async throws {
+        continueAfterFailure = false
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["OC_TEST_DRIVE_PAIR"] != nil,
+                          "Use the isolated Drive pictures fixture.")
+        func reveal(_ label: String) -> XCUIElement {
+            let target = app.buttons[label].firstMatch
+            for _ in 0..<10 where !(target.exists && target.isHittable) {
+                app.swipeUp()
+            }
+            return target
+        }
+        func finishPreview() throws {
+            let done = app.buttons["Done"].firstMatch
+            try waitForControl(done, named: "drive-preview-done", timeout: 10)
+            done.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(done.waitForNonExistence(timeout: 8))
+        }
+        func shoot(_ appearance: String) async throws {
+            let settings = app.buttons["conversation.settings"].firstMatch
+            guard settings.waitForExistence(timeout: 25) else {
+                capture("drive-missing-\(appearance)")
+                XCTFail("Couldn’t reach the paired conversation.")
+                throw Failure.missing
+            }
+            let photo = reveal("Photo.png")
+            XCTAssertTrue(photo.waitForExistence(timeout: 15), "The picture card is missing.")
+            try await Task.sleep(for: .seconds(2))
+            try await saveDriveSnapshot("drive-card-\(appearance)")
+            photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            let picture = app.descendants(matching: .any)["files.preview.image"].firstMatch
+            XCTAssertTrue(picture.waitForExistence(timeout: 20), "The picture did not open inside Unbound.")
+            try await Task.sleep(for: .seconds(1))
+            try await saveDriveSnapshot("drive-picture-\(appearance)")
+            XCTAssertTrue(app.buttons["files.preview.open-drive"].firstMatch.exists
+                          || app.buttons["Open in Drive"].firstMatch.exists, "Open in Drive is missing.")
+            try finishPreview()
+
+            let video = reveal("Clip.mp4")
+            XCTAssertTrue(video.waitForExistence(timeout: 15), "The video card is missing.")
+            video.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            let player = app.descendants(matching: .any)["files.video"].firstMatch
+            XCTAssertTrue(player.waitForExistence(timeout: 25), "The video did not open inside Unbound.")
+            try await Task.sleep(for: .seconds(2))
+            try await saveDriveSnapshot("drive-video-\(appearance)")
+            try finishPreview()
+
+            let document = reveal("Plan notes")
+            XCTAssertTrue(document.waitForExistence(timeout: 15), "The document card is missing.")
+            document.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            let preview = app.descendants(matching: .any)["files.preview"].firstMatch
+            XCTAssertTrue(preview.waitForExistence(timeout: 20), "The document did not open as a PDF.")
+            try await Task.sleep(for: .seconds(2))
+            try await saveDriveSnapshot("drive-document-\(appearance)")
+            try finishPreview()
+        }
+        try launchAndPair("OC_TEST_DRIVE_PAIR", arguments: ["-unbound.appearance", "<integer>1</integer>"])
+        try await shoot("light")
+        app.terminate()
+        app.launchArguments = ["-unbound.appearance", "2"]
+        app.launch()
+        try await shoot("dark")
+    }
+
     func testChatFileLinkPlaysAudio() throws {
         continueAfterFailure = false
         try XCTSkipUnless(ProcessInfo.processInfo.environment["OC_TEST_CHAT_AUDIO_PAIR"] != nil,

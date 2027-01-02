@@ -1,4 +1,8 @@
 import Foundation
+#if os(macOS)
+import AppKit
+import SwiftUI
+#endif
 import Synchronization
 import Testing
 import UniformTypeIdentifiers
@@ -180,8 +184,14 @@ struct OCDriveInlineTests {
 }
 
 private final class DriveWire: URLProtocol {
+    struct Item {
+        let info: OCValue
+        let data: Data
+    }
     struct State {
         var payload = Data()
+        var items: [String: Item] = [:]
+        var active: Data?
         var methodMissing = false
         var failAt: Int?
         var calls: [String] = []
@@ -191,6 +201,10 @@ private final class DriveWire: URLProtocol {
 
     static func reset(payload: Data = Data(), methodMissing: Bool = false, failAt: Int? = nil) {
         state.withLock { $0 = State(payload: payload, methodMissing: methodMissing, failAt: failAt, calls: []) }
+    }
+
+    static func reset(items: [String: Item]) {
+        state.withLock { $0 = State(items: items, calls: []) }
     }
 
     static func calls() -> [String] { state.withLock { $0.calls } }
@@ -215,34 +229,51 @@ private final class DriveWire: URLProtocol {
         }
         switch method {
         case "fileInfo":
-            send(200, ["output": ["ok": true, "id": "f1", "name": "Fixture.bin", "filename": "Fixture.bin",
-                                  "mimeType": "application/octet-stream", "size": 3]])
+            let id = input["id"].string ?? ""
+            let found = Self.state.withLock { $0.items[id] }
+            if let found {
+                send(200, ["output": found.info])
+            } else {
+                send(200, ["output": ["ok": true, "id": "f1", "name": "Fixture.bin", "filename": "Fixture.bin",
+                                      "mimeType": "application/octet-stream", "size": 3]])
+            }
         case "fileStart":
             let id = input["id"].string ?? ""
-            let count = Self.state.withLock { state -> Int in
+            let started = Self.state.withLock { state -> (Data, OCValue) in
                 state.calls.append("fileStart:" + id)
-                return state.payload.count
+                let item = state.items[id]
+                let data = item?.data ?? state.payload
+                state.active = data
+                return (data, item?.info ?? ["ok": true, "id": id, "name": "Fixture.bin", "filename": "Fixture.bin",
+                                              "mimeType": "application/octet-stream"])
             }
-            send(200, ["output": ["ok": true, "token": "inline-1-AAAAAA", "size": .number(Decimal(count)),
-                                  "filename": "Fixture.bin", "mimeType": "application/octet-stream"]])
+            let info = started.1
+            send(200, ["output": ["ok": true, "token": "inline-1-AAAAAA", "size": .number(Decimal(started.0.count)),
+                                  "filename": info["filename"].string ?? "Fixture.bin",
+                                  "mimeType": info["mimeType"].string ?? "application/octet-stream"]])
         case "fileChunk":
             let offset = input["offset"].int ?? 0
             let length = input["length"].int ?? 0
             let result = Self.state.withLock { state -> (Data, Int?) in
                 state.calls.append("fileChunk:\(offset)")
+                let data = state.active ?? state.payload
                 if let failAt = state.failAt, offset == failAt { return (Data(), failAt) }
-                let start = min(offset, state.payload.count)
-                let end = min(start + length, state.payload.count)
-                return (state.payload.subdata(in: start..<end), nil)
+                let start = min(offset, data.count)
+                let end = min(start + length, data.count)
+                return (data.subdata(in: start..<end), nil)
             }
             if result.1 != nil {
                 send(200, ["output": ["ok": false, "message": "Google Drive didn’t send a part of this file."]])
             } else {
-                send(200, ["output": ["ok": true, "base64": .string(result.0.base64EncodedString()), "length": .number(Decimal(result.0.count))]])
+                send(200, ["output": ["ok": true, "base64": .string(result.0.base64EncodedString()),
+                                      "length": .number(Decimal(result.0.count))]])
             }
         case "fileFinish":
             let token = input["token"].string ?? ""
-            Self.state.withLock { $0.calls.append("fileFinish:" + token) }
+            Self.state.withLock { state in
+                state.calls.append("fileFinish:" + token)
+                state.active = nil
+            }
             send(200, ["output": ["ok": true, "done": true]])
         default:
             send(200, ["output": ["ok": true]])
@@ -283,3 +314,87 @@ private final class DriveWire: URLProtocol {
         client?.urlProtocolDidFinishLoading(self)
     }
 }
+
+#if os(macOS)
+extension OCDriveInlineTests {
+    @Test @MainActor func macDrivePicturesLookRightInLightAndDark() async throws {
+        guard let directory = ProcessInfo.processInfo.environment["OC_DRIVE_SCREENSHOTS_DIR"],
+              let assets = ProcessInfo.processInfo.environment["OC_DRIVE_SCREENSHOTS_ASSETS"] else { return }
+        let output = URL(fileURLWithPath: directory, isDirectory: true)
+        let source = URL(fileURLWithPath: assets, isDirectory: true)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let photo = try Data(contentsOf: source.appending(path: "Photo.png"))
+        let clip = try Data(contentsOf: source.appending(path: "Clip.mp4"))
+        let plan = try Data(contentsOf: source.appending(path: "Plan.pdf"))
+        func info(_ id: String, _ name: String, _ mime: String, _ size: Int, _ url: String) -> OCValue {
+            ["ok": true, "id": .string(id), "name": .string(name), "filename": .string(name),
+             "mimeType": .string(mime), "size": .number(Decimal(size)), "url": .string(url),
+             "modifiedTime": "2026-01-01T00:00:00Z"]
+        }
+        let photoInfo = info("shot-photo", "Photo.png", "image/png", photo.count, "https://drive.google.com/file/d/shot-photo/view")
+        let clipInfo = info("shot-clip", "Clip.mp4", "video/mp4", clip.count, "https://drive.google.com/file/d/shot-clip/view")
+        let planInfo = info("shot-plan", "Plan notes.pdf", "application/pdf", plan.count, "https://drive.google.com/file/d/shot-plan/view")
+        let api = try makeAPI()
+        let drive = OCGoogleDrive(api: api, directory: "/fixture")
+        let items: [String: DriveWire.Item] = [
+            "shot-photo": .init(info: photoInfo, data: photo),
+            "shot-clip": .init(info: clipInfo, data: clip),
+            "shot-plan": .init(info: planInfo, data: plan),
+        ]
+        let photoOpen = OCDriveOpen(url: URL(string: "https://drive.google.com/file/d/shot-photo/view"),
+                                    name: "Photo.png", fileID: "shot-photo", info: OCDriveInfo(photoInfo), failure: nil)
+        let clipOpen = OCDriveOpen(url: URL(string: "https://drive.google.com/file/d/shot-clip/view"),
+                                   name: "Clip.mp4", fileID: "shot-clip", info: OCDriveInfo(clipInfo), failure: nil)
+        let planOpen = OCDriveOpen(url: URL(string: "https://drive.google.com/file/d/shot-plan/view"),
+                                   name: "Plan notes.pdf", fileID: "shot-plan", info: OCDriveInfo(planInfo), failure: nil)
+
+        func render<V: View>(_ view: V, width: CGFloat, height: CGFloat, settle: TimeInterval) async throws -> Data {
+            let size = CGSize(width: width, height: height)
+            let host = NSHostingView(rootView: view.frame(width: width, height: height))
+            let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: -6_000, y: 0), size: size),
+                                  styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            window.orderFrontRegardless()
+            defer { window.contentView = nil; window.close() }
+            let deadline = ContinuousClock.now + .seconds(settle)
+            while ContinuousClock.now < deadline {
+                host.layoutSubtreeIfNeeded()
+                window.displayIfNeeded()
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            return try #require(rep.representation(using: .png, properties: [:]))
+        }
+
+        for dark in [false, true] {
+            let name = dark ? "dark" : "light"
+            let palette: DuetPalette = dark ? .dark : .light
+            let scheme: ColorScheme = dark ? .dark : .light
+            DriveWire.reset(items: items)
+            let card = try #require(OCDriveFile(["action": "saved", "id": "shot-photo", "name": "Photo.png",
+                                                 "size": .number(Decimal(photo.count)), "folder": "Website",
+                                                 "url": "https://drive.google.com/file/d/shot-photo/view"]))
+            let cardView = ScrollView {
+                OCDriveFileCard(file: card, drive: drive, isVisible: true, onOpen: { _ in })
+                    .padding(20)
+            }
+            .background(palette.background)
+            .environment(\.duetPalette, palette)
+            .environment(\.colorScheme, scheme)
+            let cardImage = try await render(cardView, width: 380, height: 300, settle: 2.5)
+            try cardImage.write(to: output.appending(path: "mac-\(name)-card.png"))
+
+            for (scene, open) in [("picture", photoOpen), ("video", clipOpen), ("document", planOpen)] {
+                let panel = OCDrivePanel(drive: drive, open: open)
+                    .background(palette.background)
+                    .environment(\.duetPalette, palette)
+                    .environment(\.colorScheme, scheme)
+                let image = try await render(panel, width: 760, height: 560, settle: 3)
+                try image.write(to: output.appending(path: "mac-\(name)-\(scene).png"))
+            }
+        }
+    }
+}
+#endif

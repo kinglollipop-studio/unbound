@@ -184,11 +184,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--opencode", required=True)
+    parser.add_argument("--opencode", default="")
     parser.add_argument("--root", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--env", required=True)
+    parser.add_argument("--assets")
     options = parser.parse_args()
+    if options.assets:
+        assets = Path(options.assets); assets.mkdir(parents=True, exist_ok=True)
+        (assets / "Photo.png").write_bytes(base64.b64decode(PHOTO))
+        (assets / "Clip.mp4").write_bytes(base64.b64decode(CLIP))
+        (assets / "Plan.pdf").write_bytes(base64.b64decode(PLAN))
+        return
     root = Path(options.root).resolve(); root.mkdir(parents=True, exist_ok=True)
     output = Path(options.output).resolve(); output.mkdir(parents=True, exist_ok=True)
     project = root / "Website"; home = root / "home"; drive = root / "drive"
