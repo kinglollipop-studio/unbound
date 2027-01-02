@@ -54,8 +54,8 @@ import Testing
     }
 
     @Test func anApprovalFollowsTheAnswerThatCameBeforeIt() throws {
-        func message(_ id: String, _ content: [OCValue]) -> OCMessage {
-            OCMessage(.object(["id": .string(id), "type": "assistant", "content": .array(content)]))
+        func message(_ id: String, _ content: [OCValue]) throws -> OCMessage {
+            try OCMessage(raw: .object(["id": .string(id), "type": "assistant", "content": .array(content)]))
         }
         func receipt(after: String?) -> OCPermissionReceipt {
             OCPermissionReceipt(place: "ses_a", after: after, subject: "npm test", outcome: .alreadySaved)
@@ -63,7 +63,7 @@ import Testing
         let question: OCValue = ["id": "call_1", "type": "tool", "name": "question",
                                  "state": ["status": "completed", "input": ["questions": [["question": "Where to?", "options": []]]],
                                            "metadata": ["answers": [["Shop"]]]]]
-        let rows = [message("before", []), message("asked", [question]), message("later", [])]
+        let rows = [try message("before", []), try message("asked", [question]), try message("later", [])]
         let sent = try #require(rows[1].parts.first.flatMap { OCSentDecisions($0) })
         let line = OCPlacedDecisions(decisions: sent, sessionID: "ses_a", place: "ses_a", after: "asked", task: nil)
         let early = receipt(after: "before"), same = receipt(after: "asked"), late = receipt(after: "later")
