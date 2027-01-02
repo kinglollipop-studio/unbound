@@ -9,7 +9,14 @@
     "pin": "0.3.11",
     "publisher": "Unbound",
     "notice": "Installs the included package on your server. It adds the Make Artifacts skill, records local revisions, and supports version-specific mockup reviews on OpenCode 2.6.7. Models can also draw in replies and animate videos.",
-    "bundleSHA256": "f5b88b0f07b4f17f82c651a35c51185934ccf45aaf9960541c31097d670f97ce"
+    "bundleSHA256": "f5b88b0f07b4f17f82c651a35c51185934ccf45aaf9960541c31097d670f97ce",
+    "previousVersions": [
+      {
+        "target": "private-packages/0.3.10-32abcdf105cb1906a3b4ecca0373b326e2d7b79635aaa574fa4a3b61bb7f09ed/unbound-opencode-artifacts-0.3.10.tgz",
+        "pin": "0.3.10",
+        "version": "0.3.10"
+      }
+    ]
   },
   {
     "id": "unbound.coordinator",
@@ -45,7 +52,14 @@
     "pin": "0.2.16",
     "publisher": "Unbound",
     "notice": "Changes models only after you choose a fallback. The fallback model can cost money or run at another provider.",
-    "bundleSHA256": "6c2f88f5125831ad36d33ebcf9ceb1a0def1769307748cc0cee1fed8ffa54eb2"
+    "bundleSHA256": "6c2f88f5125831ad36d33ebcf9ceb1a0def1769307748cc0cee1fed8ffa54eb2",
+    "previousVersions": [
+      {
+        "target": "private-packages/0.2.15-326f5b28c2f081c0e4a34c03c1033bc3c95b44fb42f8b5313eb912d1b6966b66/unbound-opencode-fallback-0.2.15.tgz",
+        "pin": "0.2.15",
+        "version": "0.2.15"
+      }
+    ]
   },
   {
     "id": "unbound.limits",
@@ -57,7 +71,14 @@
     "pin": "0.2.4",
     "publisher": "Unbound",
     "notice": "Reads plan usage from services you signed in to. It never changes a model, a request or a reply.",
-    "bundleSHA256": "3bd06b1d3b3aa8d6fb3248a68e682ced5c8e016e25751c103b3338b58454ff33"
+    "bundleSHA256": "3bd06b1d3b3aa8d6fb3248a68e682ced5c8e016e25751c103b3338b58454ff33",
+    "previousVersions": [
+      {
+        "target": "private-packages/0.2.3-6dcc33859b600362defef8c0f16183351f10e76829bc922f1c1673b72ad15d88/unbound-opencode-limits-0.2.3.tgz",
+        "pin": "0.2.3",
+        "version": "0.2.3"
+      }
+    ]
   },
   {
     "id": "unbound.onscreen",
@@ -69,7 +90,14 @@
     "pin": "0.2.30",
     "publisher": "Unbound",
     "notice": "Holds back only alerts for a conversation that is open on one of your devices. Other conversations alert as usual.",
-    "bundleSHA256": "009629f66626e2b9724b697033c593da44036407849ddc31f13479513563d89c"
+    "bundleSHA256": "009629f66626e2b9724b697033c593da44036407849ddc31f13479513563d89c",
+    "previousVersions": [
+      {
+        "target": "private-packages/0.2.29-c284e407c7f625cae03ebdad207e2d797e92a022fdf43ce2d5c2407b43dc0d17/unbound-opencode-onscreen-0.2.29.tgz",
+        "pin": "0.2.29",
+        "version": "0.2.29"
+      }
+    ]
   },
   {
     "id": "unbound.nanolize",
@@ -115,7 +143,14 @@
     "notice": "Adds automatic Kotlin and Android guidance to outgoing requests and registers 22 skills.",
     "pin": "5a99f9e086b7cbef7d3dc09eed52c8ab48c8f697",
     "publisher": "Community",
-    "target": "chrisbanes-skills@git+https://github.com/chrisbanes/skills.git#5a99f9e086b7cbef7d3dc09eed52c8ab48c8f697"
+    "target": "chrisbanes-skills@git+https://github.com/chrisbanes/skills.git#5a99f9e086b7cbef7d3dc09eed52c8ab48c8f697",
+    "previousVersions": [
+      {
+        "target": "chrisbanes-skills@git+https://github.com/chrisbanes/skills.git#336d64c170d5edbe8e09f1dd1b063828c229c5d6",
+        "pin": "336d64c170d5edbe8e09f1dd1b063828c229c5d6",
+        "version": "2026.12.20"
+      }
+    ]
   },
   {
     "id": "tartinerlabs.design",
@@ -126,7 +161,14 @@
     "notice": "Registers a collection of skills. Some workflows need additional tools or account access.",
     "pin": "40607c9cdda25818ade4380d7cc0dd057e950265",
     "publisher": "Community",
-    "target": "github:tartinerlabs/skills#40607c9cdda25818ade4380d7cc0dd057e950265::path:plugins/design"
+    "target": "github:tartinerlabs/skills#40607c9cdda25818ade4380d7cc0dd057e950265::path:plugins/design",
+    "previousVersions": [
+      {
+        "target": "github:tartinerlabs/skills#727b66921bd6653304dcaf3d3e0d3b84cb6bdc52::path:plugins/design",
+        "pin": "727b66921bd6653304dcaf3d3e0d3b84cb6bdc52",
+        "version": "2.30.0"
+      }
+    ]
   },
   {
     "id": "tartinerlabs.workflow",
@@ -137,7 +179,14 @@
     "notice": "Registers a collection of skills. Some workflows need additional tools or account access.",
     "pin": "40607c9cdda25818ade4380d7cc0dd057e950265",
     "publisher": "Community",
-    "target": "github:tartinerlabs/skills#40607c9cdda25818ade4380d7cc0dd057e950265::path:plugins/workflow"
+    "target": "github:tartinerlabs/skills#40607c9cdda25818ade4380d7cc0dd057e950265::path:plugins/workflow",
+    "previousVersions": [
+      {
+        "target": "github:tartinerlabs/skills#727b66921bd6653304dcaf3d3e0d3b84cb6bdc52::path:plugins/workflow",
+        "pin": "727b66921bd6653304dcaf3d3e0d3b84cb6bdc52",
+        "version": "2.30.0"
+      }
+    ]
   },
   {
     "id": "tartinerlabs.quality",
@@ -148,7 +197,14 @@
     "notice": "Registers a collection of skills. Some workflows need additional tools or account access.",
     "pin": "40607c9cdda25818ade4380d7cc0dd057e950265",
     "publisher": "Community",
-    "target": "github:tartinerlabs/skills#40607c9cdda25818ade4380d7cc0dd057e950265::path:plugins/quality"
+    "target": "github:tartinerlabs/skills#40607c9cdda25818ade4380d7cc0dd057e950265::path:plugins/quality",
+    "previousVersions": [
+      {
+        "target": "github:tartinerlabs/skills#727b66921bd6653304dcaf3d3e0d3b84cb6bdc52::path:plugins/quality",
+        "pin": "727b66921bd6653304dcaf3d3e0d3b84cb6bdc52",
+        "version": "2.30.0"
+      }
+    ]
   },
   {
     "id": "tartinerlabs.tooling",
@@ -159,7 +215,14 @@
     "notice": "Registers a collection of skills. Some workflows need additional tools or account access.",
     "pin": "40607c9cdda25818ade4380d7cc0dd057e950265",
     "publisher": "Community",
-    "target": "github:tartinerlabs/skills#40607c9cdda25818ade4380d7cc0dd057e950265::path:plugins/tooling"
+    "target": "github:tartinerlabs/skills#40607c9cdda25818ade4380d7cc0dd057e950265::path:plugins/tooling",
+    "previousVersions": [
+      {
+        "target": "github:tartinerlabs/skills#727b66921bd6653304dcaf3d3e0d3b84cb6bdc52::path:plugins/tooling",
+        "pin": "727b66921bd6653304dcaf3d3e0d3b84cb6bdc52",
+        "version": "2.30.0"
+      }
+    ]
   },
   {
     "id": "tartinerlabs.business",
@@ -170,7 +233,14 @@
     "notice": "Registers a collection of skills. Some workflows need additional tools or account access.",
     "pin": "40607c9cdda25818ade4380d7cc0dd057e950265",
     "publisher": "Community",
-    "target": "github:tartinerlabs/skills#40607c9cdda25818ade4380d7cc0dd057e950265::path:plugins/business"
+    "target": "github:tartinerlabs/skills#40607c9cdda25818ade4380d7cc0dd057e950265::path:plugins/business",
+    "previousVersions": [
+      {
+        "target": "github:tartinerlabs/skills#727b66921bd6653304dcaf3d3e0d3b84cb6bdc52::path:plugins/business",
+        "pin": "727b66921bd6653304dcaf3d3e0d3b84cb6bdc52",
+        "version": "2.30.0"
+      }
+    ]
   },
   {
     "id": "nax-spec-kit",
@@ -181,7 +251,14 @@
     "notice": "Registers three skills, including a local spec-to-prd compiler that needs Node 20 or newer. The nax CLI is optional for drafting and review, and required for nax linting and plan generation.",
     "pin": "e4636770fd3371945b0bb39114f2c3fc4fa3d510",
     "publisher": "Community",
-    "target": "nax-spec-kit@git+https://github.com/nathapp-io/nax-spec-kit-skills.git#e4636770fd3371945b0bb39114f2c3fc4fa3d510"
+    "target": "nax-spec-kit@git+https://github.com/nathapp-io/nax-spec-kit-skills.git#e4636770fd3371945b0bb39114f2c3fc4fa3d510",
+    "previousVersions": [
+      {
+        "target": "nax-spec-kit@git+https://github.com/nathapp-io/nax-spec-kit-skills.git#a61788fd2c693a15509b8076c298a848033889d3",
+        "pin": "a61788fd2c693a15509b8076c298a848033889d3",
+        "version": "0.4.17"
+      }
+    ]
   },
   {
     "id": "monkey-skills-deconstruct-toolkit",
@@ -292,7 +369,14 @@
     "target": "@slkiser/opencode-quota@6.7.2",
     "source": "https://www.npmjs.com/package/@slkiser/opencode-quota/v/6.7.2",
     "version": "6.7.2",
-    "publisher": "Community"
+    "publisher": "Community",
+    "previousVersions": [
+      {
+        "target": "@slkiser/opencode-quota@6.6.0",
+        "pin": "6.6.0",
+        "version": "6.6.0"
+      }
+    ]
   },
   {
     "id": "opencode-dcp",
@@ -328,7 +412,14 @@
     "target": "github:anomalyco/opencode#0bca64a044e2313bc4120aabb9b7eef995dcee1c::path:packages/plugins/figma",
     "source": "https://github.com/anomalyco/opencode/tree/0bca64a044e2313bc4120aabb9b7eef995dcee1c/packages/plugins/figma",
     "version": "2.7.0",
-    "publisher": "OpenCode"
+    "publisher": "OpenCode",
+    "previousVersions": [
+      {
+        "target": "github:anomalyco/opencode#bd15a6c20e7fc1af357e209f5627f184e644c40c::path:packages/plugins/figma",
+        "pin": "bd15a6c20e7fc1af357e209f5627f184e644c40c",
+        "version": "2.6.6"
+      }
+    ]
   },
   {
     "id": "ponytail",
@@ -352,7 +443,14 @@
     "target": "cc-safety-net@2.15.0",
     "source": "https://www.npmjs.com/package/cc-safety-net/v/2.15.0",
     "version": "2.15.0",
-    "publisher": "Community"
+    "publisher": "Community",
+    "previousVersions": [
+      {
+        "target": "cc-safety-net@2.10.2",
+        "pin": "2.10.2",
+        "version": "2.10.2"
+      }
+    ]
   },
   {
     "id": "ensemble",
@@ -376,7 +474,14 @@
     "target": "oh-my-opencode-slim@3.0.11",
     "source": "https://www.npmjs.com/package/oh-my-opencode-slim/v/3.0.11",
     "version": "3.0.11",
-    "publisher": "Community"
+    "publisher": "Community",
+    "previousVersions": [
+      {
+        "target": "oh-my-opencode-slim@3.0.9",
+        "pin": "3.0.9",
+        "version": "3.0.9"
+      }
+    ]
   },
   {
     "id": "opencode-mem",
@@ -388,7 +493,14 @@
     "target": "opencode-mem@3.3.2",
     "source": "https://www.npmjs.com/package/opencode-mem/v/3.3.2",
     "version": "3.3.2",
-    "publisher": "Community"
+    "publisher": "Community",
+    "previousVersions": [
+      {
+        "target": "opencode-mem@3.2.0",
+        "pin": "3.2.0",
+        "version": "3.2.0"
+      }
+    ]
   },
   {
     "id": "opencode-magic-context",
@@ -400,7 +512,14 @@
     "target": "@cortexkit/opencode-magic-context@0.49.187",
     "source": "https://www.npmjs.com/package/@cortexkit/opencode-magic-context/v/0.49.187",
     "version": "0.49.187",
-    "publisher": "Community"
+    "publisher": "Community",
+    "previousVersions": [
+      {
+        "target": "@cortexkit/opencode-magic-context@0.49.154",
+        "pin": "0.49.154",
+        "version": "0.49.154"
+      }
+    ]
   },
   {
     "id": "opencode.s3-artifacts",
@@ -412,7 +531,14 @@
     "target": "github:anomalyco/opencode#0bca64a044e2313bc4120aabb9b7eef995dcee1c::path:packages/plugins/s3-artifacts",
     "source": "https://github.com/anomalyco/opencode/tree/0bca64a044e2313bc4120aabb9b7eef995dcee1c/packages/plugins/s3-artifacts",
     "version": "2.7.0",
-    "publisher": "OpenCode"
+    "publisher": "OpenCode",
+    "previousVersions": [
+      {
+        "target": "github:anomalyco/opencode#bd15a6c20e7fc1af357e209f5627f184e644c40c::path:packages/plugins/s3-artifacts",
+        "pin": "bd15a6c20e7fc1af357e209f5627f184e644c40c",
+        "version": "2.6.6"
+      }
+    ]
   },
   {
     "id": "opencode.cloudflare-artifacts",
@@ -424,7 +550,14 @@
     "target": "github:anomalyco/opencode#0bca64a044e2313bc4120aabb9b7eef995dcee1c::path:packages/plugins/cloudflare-artifacts",
     "source": "https://github.com/anomalyco/opencode/tree/0bca64a044e2313bc4120aabb9b7eef995dcee1c/packages/plugins/cloudflare-artifacts",
     "version": "2.7.0",
-    "publisher": "OpenCode"
+    "publisher": "OpenCode",
+    "previousVersions": [
+      {
+        "target": "github:anomalyco/opencode#bd15a6c20e7fc1af357e209f5627f184e644c40c::path:packages/plugins/cloudflare-artifacts",
+        "pin": "bd15a6c20e7fc1af357e209f5627f184e644c40c",
+        "version": "2.6.6"
+      }
+    ]
   },
   {
     "id": "opencode.vercel-artifacts",
@@ -436,7 +569,14 @@
     "target": "github:anomalyco/opencode#0bca64a044e2313bc4120aabb9b7eef995dcee1c::path:packages/plugins/vercel-artifacts",
     "source": "https://github.com/anomalyco/opencode/tree/0bca64a044e2313bc4120aabb9b7eef995dcee1c/packages/plugins/vercel-artifacts",
     "version": "2.7.0",
-    "publisher": "OpenCode"
+    "publisher": "OpenCode",
+    "previousVersions": [
+      {
+        "target": "github:anomalyco/opencode#bd15a6c20e7fc1af357e209f5627f184e644c40c::path:packages/plugins/vercel-artifacts",
+        "pin": "bd15a6c20e7fc1af357e209f5627f184e644c40c",
+        "version": "2.6.6"
+      }
+    ]
   },
   {
     "id": "unbound.bloodshot",
@@ -449,7 +589,14 @@
     "publisher": "Unbound",
     "notice": "Adds a Bloodshot skill and tool that writes, checks and renders your own films. The first film takes longer because the app downloads the tool and the compiler it needs first: about 1.1 GB, usually a few minutes. No account is needed. Short previews render here; full-size 3D renders are best on a Mac with Apple Silicon.",
     "bundleSHA256": "3d5c7c1f242c9065249d258afb0c094ec16c238d48a4e10f743a25715f4c62b9",
-    "category": "Design & media"
+    "category": "Design & media",
+    "previousVersions": [
+      {
+        "target": "private-packages/0.1.0-50f9b9f5ba9adcc839ab73cf3cac45b9a86d03bda95a535a9c8479cae3430674/unbound-opencode-bloodshot-0.1.0.tgz",
+        "pin": "0.1.0",
+        "version": "0.1.0"
+      }
+    ]
   },
   {
     "id": "unbound.openfilm",
@@ -462,7 +609,14 @@
     "publisher": "Unbound",
     "notice": "Adds an OpenFilm skill and tool that writes, checks and renders your own films and motion graphics. The first film takes longer because the app downloads the tool and the files it needs first: about 600 MB, usually a few minutes. No account is needed. Short previews render here; full-length or high-resolution films are best on a Mac with room.",
     "bundleSHA256": "a9a8169fd0fc96495812f57d63b88cee37f5d2f1debc44ec85bb797b65910a17",
-    "category": "Design & media"
+    "category": "Design & media",
+    "previousVersions": [
+      {
+        "target": "private-packages/0.1.0-8a551f15e4f37c30772a26e0e2c4919f5869e343c58e58a83f96cb3d7b314fa6/unbound-opencode-openfilm-0.1.0.tgz",
+        "pin": "0.1.0",
+        "version": "0.1.0"
+      }
+    ]
   },
   {
     "id": "unbound.help",
@@ -474,6 +628,18 @@
     "pin": "0.1.16",
     "publisher": "Unbound",
     "notice": "Adds the Unbound help skill. When you ask how to set up or use Unbound, the agent reads the matching guide, checks what it can read-only, and points to the exact settings page. It has no account, tool or extra cost.",
-    "bundleSHA256": "720c823c71a13d12db00a5fa4407c8fe48e1b0df44d75a3dff0af139ce3b74b9"
+    "bundleSHA256": "720c823c71a13d12db00a5fa4407c8fe48e1b0df44d75a3dff0af139ce3b74b9",
+    "previousVersions": [
+      {
+        "target": "private-packages/0.1.15-afd558e0ef02f0dcf7ece1f16267f316ab7893e43d27dfa9b7d9b220a7779f03/unbound-opencode-help-0.1.15.tgz",
+        "pin": "0.1.15",
+        "version": "0.1.15"
+      },
+      {
+        "target": "private-packages/0.1.14-b7555aa4eccb6abb23e88312cd290837d9b3bffa1ee2a5aeb5529df224a2b54f/unbound-opencode-help-0.1.14.tgz",
+        "pin": "0.1.14",
+        "version": "0.1.14"
+      }
+    ]
   }
 ]

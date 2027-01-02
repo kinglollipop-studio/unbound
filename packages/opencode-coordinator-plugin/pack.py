@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import re
+import runpy
 import subprocess
 import tarfile
 from pathlib import Path
@@ -85,34 +86,36 @@ def archive_name():
     return f"unbound-opencode-coordinator-{json.loads((HERE / 'package.json').read_text())['version']}.tgz"
 
 
-def app_files():
+def app_files(against=None):
     """What the Mac app gives a new workspace from this repository, by resource name."""
     archive = pack()
-    catalog = (APP / "stock-plugins.json").read_text()
-    entry = re.compile(r'("id": "unbound\.coordinator".*?"bundleSHA256": ")[0-9a-f]{64}', re.DOTALL)
-    catalog, count = entry.subn(lambda match: match[1] + hashlib.sha256(archive).hexdigest(), catalog)
-    if count != 1:
-        raise SystemExit("stock-plugins.json doesn't list the coordinator once.")
-    return {archive_name(): archive, "stock-plugins.json": catalog.encode()}
-
-
-def stale():
-    return [name for name, data in app_files().items() if not (APP / name).is_file() or (APP / name).read_bytes() != data]
+    filename = archive_name()
+    catalogue = runpy.run_path(str(ROOT / "scripts/update_stock_plugins.py"))
+    options = {"against": against} if against is not None else {}
+    return {filename: archive, "stock-plugins.json": catalogue["update_bundle_catalog"](
+        ROOT, "unbound.coordinator", filename, archive, **options,
+    )}
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--output", type=Path, help="A new file, or a folder to put the archive in")
-    action.add_argument("--app", action="store_true", help="Update the Mac app's copies of the plugin and the instructions")
+    action.add_argument("--app", action="store_true", help="Update the Mac app's archive and catalogue")
     action.add_argument("--check", action="store_true", help="Fail if one of the app's copies is out of date")
+    parser.add_argument("--against", help="Git revision with the shipped catalogue (default: origin/main)")
     args = parser.parse_args()
     if args.app or args.check:
-        names = stale()
+        try:
+            candidates = app_files(args.against)
+        except (KeyError, OSError, TypeError, ValueError, tarfile.TarError) as error:
+            raise SystemExit(f"Stock plugin catalogue: {error}") from error
+        names = [name for name, data in candidates.items()
+                 if not (APP / name).is_file() or (APP / name).read_bytes() != data]
         if args.check and names:
             raise SystemExit(f"Run pack.py --app. Out of date: {', '.join(names)}")
-        for name, data in app_files().items():
-            (APP / name).write_bytes(data)
+        for name in names:
+            (APP / name).write_bytes(candidates[name])
         print("Updated: " + ", ".join(names) if names else "Up to date")
         raise SystemExit
     data = pack()
