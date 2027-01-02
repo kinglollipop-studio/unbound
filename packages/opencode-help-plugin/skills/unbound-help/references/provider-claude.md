@@ -12,7 +12,7 @@ You need: Internet/browser, eligible Claude Code login, Claude Code installed/up
 - In the tutorial: **Choose your AI** → **Claude Agent** → **Use Claude Code sign-in**, and choose **Claude Agent** again when it says **Ready**. Claude Code must already be on the computer that does the work.
 - On a Mac where you left the tutorial with **Later**: **Claude** → **Sign in**. If Claude Code is missing, that row offers **Install and sign in**; if it is old, **Update and sign in**.
 - Follow the browser and wait for **Signed in** / **Ready to use** → **Continue**.
-- Later, from **Settings** → **Connections** → **Models** → **Claude Agent** (also reachable from **Setup checklist** → **Connect an AI provider**), choose **Use Claude Code sign-in** (or **Replace Claude Code sign-in** when offered; this replaces the host login, not just this device's choice).
+- Later, from **Settings** → **Connections** → **Sign in to a model provider** → **Claude Agent** (also reachable from **Setup checklist** → **Connect an AI provider**), choose **Use Claude Code sign-in** (or **Replace Claude Code sign-in** when offered; this replaces the host login, not just this device's choice).
 - In the **Sign in to Claude Code** terminal sheet, choose **Open sign-in in browser** (or click the terminal link), approve in Claude, copy the code, close the browser sheet to return to the terminal sheet, paste the code at the prompt, and press Return.
 - Unbound closes the terminal sheet and returns to the **Claude Agent** screen; wait for **Connected**. If **Claude Code signed in** appears without **Connected**, or **Check sign-in again** appears, choose **Check sign-in again**.
 - Return to **Setup checklist** and check the **AI provider** row. Send a test with a Claude Agent model.

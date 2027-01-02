@@ -10,7 +10,7 @@ You need: Browser, eligible ChatGPT account/workspace, and an OpenCode host with
 
 ## Steps
 - In the tutorial: **Choose your AI** → **OpenAI**, sign in with ChatGPT in the browser, and choose **OpenAI** again when it says **Ready**. On a Mac where you left the tutorial with **Later**: **ChatGPT** → **Sign in**, then **Continue**.
-- Later or from a paired server: **Settings** → **Connections** → **Models** (or **Settings** → **Setup checklist** → **AI provider** → **Connect an AI provider**), find **OpenAI** under **Model providers**, and follow the browser or device-code prompt.
+- Later or from a paired server: **Settings** → **Connections** → **Sign in to a model provider** (or **Settings** → **Setup checklist** → **AI provider** → **Connect an AI provider**), find **OpenAI** under **Model providers**, and follow the browser or device-code prompt.
 - If offered for a headless server, choose **Sign in with a device code** → **Copy** → **Open sign-in**, finish in the browser, then return to the app; some flows use **Finish sign-in**. Return to **Setup checklist** and check the **AI provider** row.
 
 ## Check that it worked
