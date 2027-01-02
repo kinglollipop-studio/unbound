@@ -48,6 +48,8 @@ targets:
       - path: Resources/CallFeedback
         type: folder
         buildPhase: resources
+      - path: PrivacyInfo.xcprivacy
+        buildPhase: resources
     info:
       path: Info.plist
       properties:
@@ -156,6 +158,9 @@ targets:
       - path: NotificationService
         excludes:
           - "*.entitlements"
+          - PrivacyInfo.xcprivacy
+      - path: NotificationService/PrivacyInfo.xcprivacy
+        buildPhase: resources
       # Only what opening a notification needs. The full package would exceed
       # the memory a notification extension is allowed.
       - path: ../OpenCodeKit/Sources/OpenCodeKit
@@ -195,6 +200,9 @@ targets:
       - path: ShareExtension
         excludes:
           - "*.entitlements"
+          - PrivacyInfo.xcprivacy
+      - path: ShareExtension/PrivacyInfo.xcprivacy
+        buildPhase: resources
     dependencies:
       - package: OpenCodeKit
         product: OpenCodeKit
@@ -241,6 +249,9 @@ targets:
       - path: LiveActivity
         excludes:
           - UnboundVoiceWidget.swift
+          - PrivacyInfo.xcprivacy
+      - path: LiveActivity/PrivacyInfo.xcprivacy
+        buildPhase: resources
       # The app starts the Live Activity and runs its Stop button.
       - path: Microphone
         includes:
