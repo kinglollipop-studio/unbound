@@ -240,3 +240,45 @@ test("the billing warning follows the actual endpoint and excludes flat plans", 
   const overridden = { variants: [{ id: "low", settings: { baseURL: "http://127.0.0.1/v1" } }] }
   assert.equal(meteredModelHost(openScale, overridden, { ...modelRef, variant: "low" }, payg), false)
 })
+test("a notice that can't be saved doesn't hold up the worker", async () => {
+  const directory = "/fixture/model-routing/slow-notice"
+  const location = { directory }
+  const root = { id: "slow-main", location, time: { created: 1 }, metadata: { "unbound.sidebar": { project: true } } }
+  const sessions = new Map([[root.id, root], ["slow", { id: "slow", parentID: root.id, agent: "general", location,
+    time: { created: 1, busy: 1 }, model: model("old") }]])
+  let selected = "old", selection, asked = 0, save
+  const hooks = {}, seen = new Map(), saved = new Promise((resolve) => { save = resolve })
+  const routing = await setupSettingsRouting({
+    location, agent: { list: async () => ({ data: [] }) }, tool: { hook: async () => {} },
+    storage: { get: async (key) => seen.get(key), set: async (key, value) => { seen.set(key, value) }, remove: async (key) => { seen.delete(key) } },
+    session: { hook: async (name, call) => { hooks[name] = call } },
+    event: { subscribe: async function* () { await saved; yield { type: "config.updated", location, created: Date.now() } } },
+  }, {
+    native: {
+      config: async () => [{ type: "document", path: directory + "/opencode.json", info: { agents: { general: { model: "fixture/" + selected } } } }],
+      selection: async () => selection, active: async () => ["slow"], queued: async () => false,
+    },
+    getSession: async (id) => sessions.get(id), rootOf: async () => root,
+    onNotice: () => { asked++; return new Promise(() => {}) },
+    switchModel: async (value, target) => {
+      sessions.set(value.id, { ...value, model: target })
+      selection = { id: "switch", type: "model-switched", time: { created: Date.now() + 5 }, previous: value.model, model: target }
+      return target
+    },
+  })
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 50)) // the first look sets the baseline
+    selected = "new"
+    save()
+    for (let n = 0; n < 50 && !asked; n++) await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.equal(asked, 1)
+    let timer
+    const late = new Promise((resolve) => { timer = setTimeout(resolve, 5000, "late") })
+    const first = await Promise.race([hooks["experimental.step"]({ sessionID: "slow" }).then(() => "went on"), late])
+    clearTimeout(timer)
+    assert.equal(first, "went on")
+    assert.equal(sessions.get("slow").model.id, "new")
+  } finally {
+    routing.stop()
+  }
+})

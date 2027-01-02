@@ -232,6 +232,12 @@ export async function setupSettingsRouting(ctx, {
     })
   }
 
+  // A receipt can arrive later than its switch; a slow catalog must not hold
+  // a step indefinitely. Leave recording in progress when the budget expires.
+  const recordByDeadline = (input) => Promise.race([
+    recordSwitch(input), delay(2000, undefined, { signal: stop.signal, ref: false }),
+  ]).catch(warn)
+
   // The app already applies the saved Coordinator selection to its main chat.
   // Let that write share the same session lock and receipt path as the sweep;
   // a native model picker must never be inferred to be a settings save.
@@ -263,8 +269,8 @@ export async function setupSettingsRouting(ctx, {
       await ctx.storage.set(sessionKey(root.id), { since: route.since, agent, scope })
       if (route.since && (root.time?.created ?? Infinity) < route.since) {
         const queued = wasQueued(root.id, route.since)
-        await recordSwitch({ session: currentRoot, root, agent, route, previous: selection, target, queued,
-          active: underway && currentRoot.time.busy <= route.since, includeIdleMain: true }).catch(warn)
+        await recordByDeadline({ session: currentRoot, root, agent, route, previous: selection, target, queued,
+          active: underway && currentRoot.time.busy <= route.since, includeIdleMain: true })
       }
       return { ok: true }
     })
@@ -344,7 +350,7 @@ export async function setupSettingsRouting(ctx, {
         if (target) {
           const activeAtChange = (running || underway) && (latest.time?.busy ?? 0) <= route.since
           const queuedAtChange = wasQueued(id, route.since)
-          await recordSwitch({ session: latest, root, agent, route, previous: selection, target,
+          await recordByDeadline({ session: latest, root, agent, route, previous: selection, target,
             active: activeAtChange, queued: queuedAtChange })
         }
         return

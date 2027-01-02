@@ -519,7 +519,8 @@ export default {
       getModelSettingsNotice: async (input) => {
         try {
           const root = await noticeProject(input?.projectSessionID)
-          return routing ? await notices.read(root.id) : { notice: null }
+          if (!routing) return { notice: null }
+          return await notices.read(root.id, async (sessionID) => Boolean(await readForRestore(sessionID)))
         } catch { return { ok: false, error: "notice_unavailable" } }
       },
       keepModelSettingsNotice: async (input) => {

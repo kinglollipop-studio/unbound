@@ -175,8 +175,23 @@ export function createModelSettingsNotices({ storage, restore, changed = async (
     })
   }
 
-  async function read(root) {
-    return project(await load(root))
+  // Deleted work cannot be restored. Once a restore begins, keep the exact
+  // confirmed set so retries can still report what happened.
+  async function read(root, exists) {
+    const shown = await load(root)
+    if (!exists || shown?.notice?.state !== "ready" || shown.notice.startedAt != null) return project(shown)
+    const gone = new Set()
+    for (const { sessionID } of shown.notice.items) if (!await exists(sessionID)) gone.add(sessionID)
+    if (!gone.size) return project(shown)
+    return serialize(shared.ledgers, root, async () => {
+      const raw = await load(root)
+      if (raw?.notice?.id !== shown.notice.id || raw.notice.state !== "ready" || raw.notice.startedAt != null) return project(raw)
+      const remaining = raw.notice.items.filter(({ sessionID }) => !gone.has(sessionID))
+      if (remaining.length === raw.notice.items.length) return project(raw)
+      raw.notice = remaining.length ? { ...raw.notice, items: remaining, revision: raw.notice.revision + 1 } : null
+      await storage.set(keyOf(root), raw)
+      return project(raw)
+    })
   }
 
   async function keep({ projectSessionID: root, noticeID, revision } = {}) {

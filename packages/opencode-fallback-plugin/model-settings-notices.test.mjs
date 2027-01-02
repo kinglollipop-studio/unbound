@@ -476,3 +476,17 @@ test("a newer settings round is not lost while the prior restore is in flight", 
   assert.deepEqual(outcome.notice, fresh)
   assert.deepEqual(restore.calls.map(({ item }) => item.sessionID), ["old-a"])
 })
+
+test("a deleted worker is removed from the actionable receipt without expanding a stale tap", async () => {
+  const restore = recorder()
+  const { notices } = ledger({ restore })
+  await notices.record(ROOT, entry({ sessionID: "gone", kind: "running", selectionID: "gone-selection" }))
+  const initial = (await notices.record(ROOT, entry({ sessionID: "live", kind: "running", selectionID: "live-selection" }))).notice
+  const survivors = (await notices.read(ROOT, async (sessionID) => sessionID === "live")).notice
+  assert.deepEqual(survivors.items.map(({ sessionID }) => sessionID), ["live"])
+  assert.equal(survivors.revision, initial.revision + 1)
+  assert.equal((await notices.keep({ projectSessionID: ROOT, noticeID: initial.id, revision: initial.revision })).error, "notice_conflict")
+  assert.equal(restore.calls.length, 0)
+  assert.deepEqual(await notices.read(ROOT, async () => false), { notice: null })
+  assert.deepEqual(await notices.read(ROOT), { notice: null })
+})
