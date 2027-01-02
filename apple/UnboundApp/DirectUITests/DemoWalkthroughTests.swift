@@ -20,7 +20,12 @@ final class DemoWalkthroughTests: XCTestCase {
     private func any(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 
     private func tap(_ id: String, timeout: TimeInterval = 15, file: StaticString = #filePath, line: UInt = #line) {
-        press(any(id), id, timeout: timeout, file: file, line: line)
+        guard any(id).waitForExistence(timeout: timeout) else {
+            look("missing " + id)
+            return XCTFail("Missing \(id)", file: file, line: line)
+        }
+        // A name can also be on the group around the control, so take the part that can be tapped.
+        press(hit(id) ?? any(id), id, timeout: timeout, file: file, line: line)
     }
 
     private func press(_ target: XCUIElement, _ name: String, timeout: TimeInterval = 15,
@@ -137,8 +142,8 @@ final class DemoWalkthroughTests: XCTestCase {
         look("31 Code change", 2)
     }
 
-    /// Opens every place that the demo leads to, and keeps a picture of each.
-    func testEveryPlace() {
+    /// The code, the tests and the task pages.
+    func testTasksAndCode() {
         openDemo()
         continueAfterFailure = true
         tap("demo.example")
@@ -156,38 +161,79 @@ final class DemoWalkthroughTests: XCTestCase {
         finish()
         press(button("Run tests"), "Run tests")
         look("42 Running again", 6)
-        if phone { tap("dock.tasks") } else { tap("sidebar.tasks") }
+        if phone { tap("dock.tasks") }
         look("43 Tasks", 2)
         let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tasks.row.'")).firstMatch
-        if row.waitForExistence(timeout: 5) {
-            row.tap()
-            look("44 Task", 3)
-            tap("tasks.progress.back")
-        }
-        let add = any("tasks.composer")
-        press(add, "tasks.composer")
+        press(row, "task row")
+        look("44 Task", 3)
+        tap("tasks.progress.back")
+        tap("tasks.composer")
         Thread.sleep(forTimeInterval: 1)
-        add.typeText("Add a gift card")
+        app.typeText("Add a gift card")
         tap("tasks.submit")
-        look("43b Adding a task", 3)
-        app.swipeDown(velocity: .fast)
-        tap(phone ? "dock.make" : "sidebar.make")
-        look("45 Artifacts", 2)
-        if phone { tap("dock.computer"); look("46 Computer", 2); tap("dock.chat") }
-        tap("conversation.add"); look("47 Add", 2)
+        look("45 Adding a task", 3)
+    }
+
+    /// Every place around the chat.
+    func testPlacesAroundTheChat() {
+        openDemo()
+        continueAfterFailure = true
+        if phone {
+            tap("dock.make"); look("50 Artifacts", 2)
+            tap("dock.computer"); look("51 Computer", 2)
+            tap("dock.chat")
+        } else {
+            for name in ["Artifacts", "Computer"] { press(button(name), name); look("50 " + name, 2); if button("Driftwood").isHittable { button("Driftwood").tap() } }
+        }
+        tap("conversation.add"); look("52 Add", 2)
         app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.3)).tap()
-        tap("conversation.connections"); look("48 Connections", 2)
-        finish()
-        tap("conversation.project"); look("49 Project", 2)
-        for id in ["demo.project.changes", "demo.project.permissions"] where any(id).exists {
-            tap(id); look("50 " + id, 2); back()
+        tap("conversation.project"); look("53 Project", 2)
+        for id in ["demo.project.changes", "demo.project.permissions"] where any(id).waitForExistence(timeout: 2) {
+            tap(id); look("54 " + (id as NSString).pathExtension, 2); back()
         }
         finish()
-        if phone { tap("conversation.sidebar"); look("51 Sidebar", 2); app.coordinate(withNormalizedOffset: .init(dx: 0.97, dy: 0.5)).tap() }
-        settings()
+        if phone {
+            tap("conversation.sidebar"); look("55 Sidebar", 2)
+            for id in ["sidebar.new", "sidebar.search"] where any(id).exists { tap(id); look("56 " + (id as NSString).pathExtension, 2) }
+        } else {
+            for name in ["New project", "Archived", "All projects"] { press(button(name), name); look("56 " + name, 2); finish() }
+        }
+    }
+
+    func testConnections() {
+        openDemo()
+        tap("conversation.connections"); look("57 Connections", 2)
+        finish()
+        tap("demo.exit")
+    }
+
+    func testSettings() {
+        openDemo()
+        continueAfterFailure = true
+        tap("conversation.settings")
+        look("60 Settings", 2)
+        if phone { app.swipeUp(); look("61 Settings below"); app.swipeDown(); app.swipeDown() }
+        for title in ["General", "Appearance", "Permissions", "Notifications", "Models & agents", "Voice", "Proactive", "Connections", "Server", "Advanced", "Help"] {
+            var row = hittable(title)
+            for _ in 0..<5 where row == nil { app.swipeUp(velocity: .slow); row = hittable(title) }
+            guard let row else { look("no row " + title); for _ in 0..<3 { app.swipeDown() }; continue }
+            row.tap()
+            look("62 " + title, 1.5)
+            if phone { back(); Thread.sleep(forTimeInterval: 0.7) }
+        }
+        for _ in 0..<5 where hit("settings.demo.again") == nil { app.swipeDown() }
         tap("settings.demo.again")
         XCTAssertTrue(any("demo.example").waitForExistence(timeout: 20), "Start over empties the demo")
         look("70 Started over")
+    }
+
+    private func hittable(_ title: String) -> XCUIElement? {
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND NOT identifier BEGINSWITH 'conversation.'", title))
+            .allElementsBoundByIndex.first { $0.isHittable }
+    }
+
+    private func hit(_ id: String) -> XCUIElement? {
+        app.descendants(matching: .any).matching(identifier: id).allElementsBoundByIndex.first { $0.isHittable }
     }
 
     private func back() {
@@ -208,20 +254,5 @@ final class DemoWalkthroughTests: XCTestCase {
         }
         look("no way to close")
         app.swipeDown(velocity: .fast)
-    }
-
-    private func settings() {
-        tap("conversation.settings")
-        look("60 Settings", 2)
-        if phone { app.swipeUp(); look("61 Settings below"); app.swipeDown() }
-        for title in ["General", "Appearance", "Permissions", "Notifications", "Models & agents", "Voice", "Proactive", "Connections", "Server", "Advanced", "Help"] {
-            let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
-            for _ in 0..<4 where !(row.exists && row.isHittable) { app.swipeUp(velocity: .slow) }
-            guard row.exists, row.isHittable else { look("no row " + title); app.swipeDown(); app.swipeDown(); continue }
-            row.tap()
-            look("62 " + title, 1.5)
-            if phone { back() }
-        }
-        for _ in 0..<4 where !any("settings.demo.again").isHittable { app.swipeDown() }
     }
 }

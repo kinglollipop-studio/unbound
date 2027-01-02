@@ -343,7 +343,7 @@ struct OCDemoOpening: View {
                     }
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
-                    Image(systemName: "arrow.up").font(.body.weight(.semibold)).foregroundStyle(palette.background)
+                    Image(systemName: "arrow.up").font(.system(size: 17, weight: .semibold)).foregroundStyle(palette.background)
                         .frame(width: 34, height: 34).background(palette.ink, in: Circle())
                 }
                 .padding(16)
