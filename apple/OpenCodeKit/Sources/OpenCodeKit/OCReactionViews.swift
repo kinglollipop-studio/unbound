@@ -104,7 +104,7 @@ private struct OCReactionPopover: ViewModifier {
                             let viewport = proxy.bounds(of: .scrollView(axis: .vertical))
                             let visible = OCPress.visibleAnchor(of: bubble, in: viewport) ?? .center
                             #if os(iOS)
-                            if !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isFullKeyboardAccessEnabled,
+                            if !UIAccessibility.isVoiceOverRunning,
                                let touch = press.anchor(in: key), let viewport,
                                viewport.contains(CGPoint(x: touch.x * bubble.width, y: touch.y * bubble.height)) {
                                 anchor = touch
