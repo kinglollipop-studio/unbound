@@ -18,7 +18,7 @@ private final class Tripwire: URLProtocol {
 /// The demos share one place for what they save, so they run one at a time.
 @Suite(.serialized) @MainActor
 struct OCDemoTests {
-    private struct Run {
+    @MainActor private struct Run {
         let demo: OCDemo
         let workspace: OCWorkspace
         let thread: OCThread
