@@ -341,6 +341,9 @@ struct OCArtifactCard: View {
                         .frame(maxWidth: .infinity).frame(height: 190, alignment: .top)
                         .background(palette.subtle)
                         .clipped()
+                        .ocArtifactGrowSource(OCOpened.artifact(
+                            glance?.item ?? .init(publication: artifact.publication, linkTitle: title)
+                        ).id, visible: isVisible)
                         // Behind another page the card stays, and that page can have a picture of the same artifact.
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)

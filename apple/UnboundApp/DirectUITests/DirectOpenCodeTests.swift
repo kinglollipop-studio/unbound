@@ -280,40 +280,7 @@ final class DirectOpenCodeTests: XCTestCase {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .landscapeRight
         defer { XCUIDevice.shared.orientation = .portrait }
-        var pairingRequest = URLRequest(url: control.appending(path: "pair"))
-        pairingRequest.httpMethod = "POST"
-        let (invitation, response) = try await URLSession.shared.data(for: pairingRequest)
-        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "The stock fixture must issue a fresh invite.")
-        let link = try XCTUnwrap(String(data: invitation, encoding: .utf8))
-        try launchAndPair("Duo fixture", pauseTutorial: true, justIssuedLink: link)
-        try requireUnfoldedDuo()
-        let settings = app.buttons["conversation.settings"].firstMatch
-        guard settings.waitForExistence(timeout: 18) else {
-            let stillReviewing = app.staticTexts["server.review-address"].firstMatch.exists
-            let expired = app.staticTexts.containing(NSPredicate(format: "label CONTAINS[cd] %@", "expired")).firstMatch.exists
-            print("Duo pairing: still reviewing = \(stillReviewing), expired message = \(expired).")
-            XCTFail("The Duo did not finish pairing with the isolated server.")
-            throw Failure.missing
-        }
-        print("Duo pairing: entered the connected workbench.")
-        try openPairedProject(project, title: "Artifact fold fixture")
-        let dock = app.buttons["dock.make"].firstMatch
-        let sidebar = app.buttons["sidebar.make"].firstMatch
-        let make = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            dock.isHittable || sidebar.isHittable
-        }, object: nil)
-        let foundMake = await XCTWaiter.fulfillment(of: [make], timeout: 12)
-        XCTAssertEqual(foundMake, .completed, "Make must be reachable after pairing.")
-        try tapVisibleButton(dock.isHittable ? "dock.make" : "sidebar.make")
-        let library = app.buttons["artifacts.files"].firstMatch
-        try waitForVisibleFrame(library, named: "the Make library in the selected project", timeout: 16)
-        let cardID = "artifacts.item." + artifact
-        let card = app.buttons[cardID].firstMatch
-        if !card.waitForExistence(timeout: 20) {
-            let error = app.descendants(matching: .any)["artifacts.error"].firstMatch
-            print("Duo fixture: Make opened but the card had not loaded; library error = \(error.exists).")
-            try tapVisibleButton("artifacts.refresh")
-        }
+        let cardID = try await pairAndShowDuoArtifactCard(control, project: project, artifact: artifact)
         try tapVisibleButton(cardID, timeout: 24)
         print("Duo fixture opened its artifact.")
 
@@ -346,14 +313,7 @@ final class DirectOpenCodeTests: XCTestCase {
             if beside {
                 try requireUnfoldedDuo()
             } else {
-                let folded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                    let frame = self.app.windows.firstMatch.frame
-                    let short = min(frame.width, frame.height)
-                    return short > 0 && short < 500 && max(frame.width, frame.height) < 700
-                }, object: app)
-                let result = await XCTWaiter.fulfillment(of: [folded], timeout: 12)
-                XCTAssertEqual(result, .completed, "The simulator did not switch to its outer window.")
-                print("Folded Duo window: \(app.windows.firstMatch.frame)")
+                try await requireFoldedDuo()
             }
             let changed = beside ? divider.waitForExistence(timeout: 8) : divider.waitForNonExistence(timeout: 8)
             XCTAssertTrue(changed, "The hinge must move the reader across the side-pane threshold.")
@@ -398,6 +358,112 @@ final class DirectOpenCodeTests: XCTestCase {
         try tapVisibleButton(cardID, timeout: 24)
         try waitForVisibleFrame(web.staticTexts["Saved page edit restored"].firstMatch, named: "stored page edit")
         XCTAssertFalse(live.exists, "The close/reopen is a real new page, unlike the folding changes.")
+    }
+
+    func testFoldedArtifactOpensFromCardAndSwipesBack() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["OC_TEST_ARTIFACT_HINGE"] != nil, "Use the isolated Duo recording fixture.")
+        let control = try XCTUnwrap(environment["OC_TEST_ARTIFACT_HINGE"].flatMap(URL.init(string:)))
+        guard control.scheme == "http", control.host == "127.0.0.1", control.port != nil else { throw Failure.missing }
+        let artifact = try XCTUnwrap(environment["OC_TEST_FOLD_ARTIFACT"])
+        let project = try XCTUnwrap(environment["OC_TEST_FOLD_PROJECT"])
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeRight
+        defer { XCUIDevice.shared.orientation = .portrait }
+        // Dark appearance makes any white interstitial frame easy to see in the recording.
+        let cardID = try await pairAndShowDuoArtifactCard(control, project: project, artifact: artifact,
+                                                        arguments: ["-unbound.appearance", "2"])
+
+        func command(_ path: String) async throws {
+            let (_, response) = try await URLSession.shared.data(from: control.appending(path: path))
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "The Duo fixture must handle \(path).")
+        }
+
+        try await command("fold")
+        try await requireFoldedDuo()
+        let card = app.buttons[cardID].firstMatch
+        try waitForVisibleFrame(card, named: "the card on the folded display", timeout: 24)
+        try await command("record-start")
+
+        let reader = app.descendants(matching: .any)["artifacts.detail"].firstMatch
+        func openReader() throws {
+            try tapVisibleButton(cardID)
+            try waitForVisibleFrame(reader.webViews.staticTexts["Page storage ready"].firstMatch,
+                                    named: "the folded artifact reader", timeout: 24)
+            XCTAssertFalse(app.descendants(matching: .any)["artifact.divider"].firstMatch.exists)
+        }
+
+        func leadingDrag(to fraction: CGFloat) {
+            let window = layoutWindow
+            let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.44))
+                .withOffset(CGVector(dx: 8, dy: 0))
+            let end = window.coordinate(withNormalizedOffset: CGVector(dx: fraction, dy: 0.44))
+            start.press(forDuration: 0.06, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.15)
+        }
+
+        try openReader()
+        leadingDrag(to: 0.12)
+        XCTAssertTrue(reader.exists, "A short leading-edge pull must not close the reader.")
+        leadingDrag(to: 0.70)
+        XCTAssertTrue(reader.waitForNonExistence(timeout: 8), "The leading-edge swipe must close the reader.")
+        try waitForVisibleFrame(card, named: "the original card after swiping back")
+
+        try openReader()
+        try tapVisibleButton("artifacts.detail.close")
+        XCTAssertTrue(reader.waitForNonExistence(timeout: 8), "The Close button must return to the same card.")
+        try waitForVisibleFrame(card, named: "the original card after Close")
+        try await command("record-stop")
+        print("Duo fixture: folded artifact opened, cancelled a short swipe, closed by swipe, and closed by button.")
+    }
+
+    private func pairAndShowDuoArtifactCard(_ control: URL, project: String, artifact: String,
+                                           arguments: [String] = []) async throws -> String {
+        var pairingRequest = URLRequest(url: control.appending(path: "pair"))
+        pairingRequest.httpMethod = "POST"
+        let (invitation, response) = try await URLSession.shared.data(for: pairingRequest)
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "The stock fixture must issue a fresh invite.")
+        let link = try XCTUnwrap(String(data: invitation, encoding: .utf8))
+        try launchAndPair("Duo fixture", arguments: arguments, pauseTutorial: true, justIssuedLink: link)
+        try requireUnfoldedDuo()
+        let settings = app.buttons["conversation.settings"].firstMatch
+        guard settings.waitForExistence(timeout: 18) else {
+            let stillReviewing = app.staticTexts["server.review-address"].firstMatch.exists
+            let expired = app.staticTexts.containing(NSPredicate(format: "label CONTAINS[cd] %@", "expired")).firstMatch.exists
+            print("Duo pairing: still reviewing = \(stillReviewing), expired message = \(expired).")
+            XCTFail("The Duo did not finish pairing with the isolated server.")
+            throw Failure.missing
+        }
+        print("Duo pairing: entered the connected workbench.")
+        try openPairedProject(project, title: "Artifact fold fixture")
+        let dock = app.buttons["dock.make"].firstMatch
+        let sidebar = app.buttons["sidebar.make"].firstMatch
+        let make = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            dock.isHittable || sidebar.isHittable
+        }, object: nil)
+        let foundMake = await XCTWaiter.fulfillment(of: [make], timeout: 12)
+        XCTAssertEqual(foundMake, .completed, "Make must be reachable after pairing.")
+        try tapVisibleButton(dock.isHittable ? "dock.make" : "sidebar.make")
+        let library = app.buttons["artifacts.files"].firstMatch
+        try waitForVisibleFrame(library, named: "the Make library in the selected project", timeout: 16)
+        let cardID = "artifacts.item." + artifact
+        let card = app.buttons[cardID].firstMatch
+        if !card.waitForExistence(timeout: 20) {
+            let error = app.descendants(matching: .any)["artifacts.error"].firstMatch
+            print("Duo fixture: Make opened but the card had not loaded; library error = \(error.exists).")
+            try tapVisibleButton("artifacts.refresh")
+        }
+        return cardID
+    }
+
+    private func requireFoldedDuo() async throws {
+        let folded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let frame = self.app.windows.firstMatch.frame
+            let short = min(frame.width, frame.height)
+            return short > 0 && short < 500 && max(frame.width, frame.height) < 700
+        }, object: app)
+        let result = await XCTWaiter.fulfillment(of: [folded], timeout: 12)
+        XCTAssertEqual(result, .completed, "The simulator did not switch to its outer window.")
+        print("Folded Duo window: \(app.windows.firstMatch.frame)")
     }
 
     private func requireUnfoldedDuo() throws {
