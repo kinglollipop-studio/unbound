@@ -75,8 +75,8 @@ struct OCVoiceShortcutRoute: ViewModifier {
         if workspace.voice?.hasMicrophone == true {
             guard app.prepareExternalNavigation(in: workspace) else { return }
             let room = app.windowRoom(in: sceneID)
-            if room != nil { app.closeArtifact() }
-            app.widgetChatRequest = .init(focus: nil)
+            if let room { app.closeArtifact(in: room) }
+            app.widgetChatRequest = .init(focus: nil, sceneID: room?.sceneID)
             app.openVoice(split: false, room: room)
             return
         }
@@ -98,9 +98,9 @@ struct OCVoiceShortcutRoute: ViewModifier {
         workspace.select(row, clearingUnread: false)
         guard let thread = workspace.thread, thread.id == row.id else { return }
         let room = app.windowRoom(in: sceneID)
-        if room != nil { app.closeArtifact() }
+        if let room { app.closeArtifact(in: room) }
         app.uncoverChat(in: room)
-        app.widgetChatRequest = .init(focus: nil)
+        app.widgetChatRequest = .init(focus: nil, sceneID: room?.sceneID)
         app.showLatest()
         workspace.startVoice(in: thread, makePeer: makePeer)
     }

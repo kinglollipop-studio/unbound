@@ -52,6 +52,7 @@ struct OCVisitorFeedback: ViewModifier {
     @State private var publicSupportsState = false
     @State private var activeReleases: (read: ReleaseRead, values: [Publication: OCVisitorCommentsAPI.ActiveRelease])?
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.ocWindowRoom) private var room
 
     private struct Visit: Equatable {
         let server: UUID
@@ -60,6 +61,16 @@ struct OCVisitorFeedback: ViewModifier {
 
     private struct FocusRead: Equatable {
         let id: String?
+        let ready: Bool
+    }
+
+    private struct SelectionPruneRead: Equatable {
+        let rows: [OCVisitorReview.SelectionRow]
+        let showsDone: Bool
+        let loading: Bool
+        let hasMore: Bool
+        let failed: Bool
+        let available: Bool
         let ready: Bool
     }
 
@@ -99,7 +110,9 @@ struct OCVisitorFeedback: ViewModifier {
 
     private var seenKey: String { "unbound.visitor-comments.seen.\(workspace.profile).\(item.pinID)" }
 
-    private var dictationKey: OCVisitorReview.DictationKey { .init(profile: workspace.profile, artifact: item.pinID) }
+    private var dictationKey: OCVisitorReview.DictationKey {
+        .init(profile: workspace.profile, artifact: item.pinID, sceneID: room?.sceneID)
+    }
 
     private var releaseRead: ReleaseRead {
         .init(scope: workspace.isOnline ? currentClient?.scope : nil,
@@ -114,6 +127,9 @@ struct OCVisitorFeedback: ViewModifier {
     func body(content: Content) -> some View {
         let rows = displayedRows
         let pins = pagePins(rows)
+        let prune = SelectionPruneRead(rows: rows.map { .init(id: $0.id, done: $0.done) },
+                                       showsDone: review.showsDone, loading: loading, hasMore: hasMore,
+                                       failed: failed, available: available, ready: currentClient != nil)
         content
             .environment(workspace.visitorChanges)
             .environment(\.ocArtifactCommentCovered, showing)
@@ -141,8 +157,10 @@ struct OCVisitorFeedback: ViewModifier {
             .onChange(of: review.seen) { _, seen in
                 UserDefaults.standard.set(Array(seen.sorted().suffix(2_048)), forKey: seenKey)
             }
-            .onChange(of: rows.map(\.id)) { _, _ in pruneSelection() }
-            .onChange(of: rows.filter(\.done).map(\.id)) { _, _ in pruneSelection() }
+            .onChange(of: prune, initial: true) { _, read in
+                review.pruneSelection(read.rows, loading: read.loading, hasMore: read.hasMore,
+                                      failed: read.failed, available: read.available, ready: read.ready)
+            }
             .onAppear { session.attach(instanceID, key: dictationKey) }
             .task(id: Read(visit: visit, retry: retry, online: workspace.isOnline, connection: workspace.connectionEpoch,
                            greeting: workspace.visitorChanges.connectionRevision)) {
@@ -250,12 +268,6 @@ struct OCVisitorFeedback: ViewModifier {
         noteFocused = false
         inspectorOpen = false
         review.showList()
-    }
-
-    private func pruneSelection() {
-        guard !failed, !loading, !hasMore else { return }
-        let eligible = displayedRows.lazy.filter { $0.done == review.showsDone }.map(\.id)
-        review.retainSelection(Set(eligible))
     }
 
     private func follow(_ next: Visit) async {
@@ -464,13 +476,38 @@ struct OCVisitorFeedback: ViewModifier {
     }
 
     private func send(_ rows: [OCVisitorReviewRow], _ group: Bool) {
-        guard attempt == nil, moving == nil, selectingAll == nil, !rows.isEmpty, !rows.contains(where: \.unavailable),
-              let client = currentClient else { return }
+        guard attempt == nil, moving == nil, selectingAll == nil else { return }
+        guard !rows.isEmpty else {
+            problem = String(localized: "No selected visitor comments are ready to send.")
+            return
+        }
+        guard let client = currentClient else {
+            problem = String(localized: "Visitor comments are still loading. Try again in a moment.")
+            return
+        }
+        guard !rows.contains(where: \.unavailable) else {
+            problem = String(localized: "Refresh the selected comments before sending.")
+            return
+        }
         let ids = Set(rows.map(\.id))
         if group {
-            guard ids == review.selected, !ids.contains(where: review.blocksGroupSend) else { return }
+            let ready = Set(displayedRows.lazy.filter { row in
+                row.done == review.showsDone && !row.unavailable && review.selected.contains(row.id)
+            }.map(\.id))
+            // Do not silently turn a stale tap into a smaller batch after a refresh.
+            guard ids.isSubset(of: ready) else {
+                problem = String(localized: "The selection changed. Review the selected comments and try again.")
+                return
+            }
+            guard !ids.contains(where: review.blocksGroupSend) else {
+                problem = String(localized: "Finish the note for each selected comment before sending.")
+                return
+            }
         } else {
-            guard rows.count == 1, rows.first?.id == review.detail else { return }
+            guard rows.count == 1, rows.first?.id == review.detail else {
+                problem = String(localized: "Open the comment again before sending.")
+                return
+            }
         }
         let sheetVisit = OCVisitorVisit()
         let artifactVisit = handoff
@@ -489,7 +526,8 @@ struct OCVisitorFeedback: ViewModifier {
                 }
                 try artifactVisit.check()
                 try sheetVisit.check()
-                review.sent(rows.map(\.id), isSelection: group)
+                review.sent(ids, isSelection: group)
+                if group { review.retainSelection([]) }
                 review.releaseDictation(dictationKey)
                 close()
                 workspace.select(chat)

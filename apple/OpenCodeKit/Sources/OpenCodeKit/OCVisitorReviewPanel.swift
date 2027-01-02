@@ -75,7 +75,7 @@ struct OCVisitorReviewPanel: View {
     }
 
     private var tab: [OCVisitorReviewRow] { rows.filter { $0.done == review.showsDone } }
-    private var selection: [OCVisitorReviewRow] { rows.filter { review.selected.contains($0.id) } }
+    private var selection: [OCVisitorReviewRow] { tab.filter { review.selected.contains($0.id) } }
     private var detail: OCVisitorReviewRow? { rows.first { $0.id == review.detail } }
     private var busy: Bool { sending || moving != nil }
 
@@ -83,6 +83,7 @@ struct OCVisitorReviewPanel: View {
 
     var body: some View {
         let corner: CGFloat = folded ? 26 : 24
+        let pending = review.selected.subtracting(Set(rows.map(\.id)))
         let shape = UnevenRoundedRectangle(topLeadingRadius: corner, bottomLeadingRadius: folded ? 0 : corner,
                                            bottomTrailingRadius: folded ? 0 : corner, topTrailingRadius: corner)
         VStack(alignment: .leading, spacing: 0) {
@@ -105,6 +106,12 @@ struct OCVisitorReviewPanel: View {
                     VStack(alignment: .trailing, spacing: 4) { statusPicker; if selecting { selectAll } }
                 }
                 .padding(.horizontal, 18).padding(.bottom, 8)
+                if !pending.isEmpty {
+                    Text("Some selected comments haven’t loaded yet and won’t be included until they appear.")
+                        .font(.caption).foregroundStyle(paint.muted)
+                        .padding(.horizontal, 18).padding(.bottom, 8)
+                        .accessibilityIdentifier("artifacts.visitor-comments.selection-pending")
+                }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(tab) { row in listRow(row) }
@@ -162,6 +169,9 @@ struct OCVisitorReviewPanel: View {
         }
         .onChange(of: dismissInspector) { _, _ in inspector = nil }
         .onDisappear { onNoteFocus(false); onInspector(false) }
+        .modifier(OCArtifactBackLayer(layer: .visitor, dismiss: close))
+        .modifier(OCArtifactBackLayer(layer: .visitorDetail, active: detail != nil, dismiss: { review.showList() }))
+        .modifier(OCArtifactBackLayer(layer: .visitorInspector, active: inspector != nil, dismiss: { inspector = nil }))
         .ocOnEscape {
             if inspector != nil { inspector = nil }
             else if detail != nil { review.showList() } else { close() }
@@ -186,7 +196,7 @@ struct OCVisitorReviewPanel: View {
                         .accessibilityIdentifier("artifacts.visitor-comments.actions")
                         .accessibilityFocused($inspectorFocus, equals: .actions)
                 } else {
-                    Text(selecting ? "\(review.selected.count) selected" : "Visitor comments")
+                    Text(selecting ? "\(selection.count) selected" : "Visitor comments")
                         .font(.headline).accessibilityAddTraits(.isHeader)
                         .accessibilityFocused($headingFocused)
                         .padding(.leading, 5)
@@ -444,6 +454,9 @@ struct OCVisitorReviewPanel: View {
             if let incomplete {
                 Button("Finish the note for comment \(incomplete.number)") { open(incomplete) }
                     .buttonStyle(.plain).font(.caption).foregroundStyle(paint.brand)
+            } else if comments.contains(where: \.unavailable) {
+                Text(group ? "Refresh the selected comments before sending." : "Refresh this comment before sending.")
+                    .font(.caption2).foregroundStyle(paint.warn).multilineTextAlignment(.center)
             } else {
                 Text("Chat will suggest changes, not edit the page.")
                     .font(.caption2).foregroundStyle(paint.muted).multilineTextAlignment(.center)

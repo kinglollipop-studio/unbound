@@ -757,8 +757,7 @@ struct OCOpenedArtifact: View {
     }
 
     private func showChat() {
-        app.uncoverChat(in: sceneRoom)
-        app.tab = .chat
+        app.showConversation(for: opening, in: sceneRoom)
         // A modal covers chat even when the window would have room for a side pane.
         if pane.expanded == nil { pane.close() }
     }

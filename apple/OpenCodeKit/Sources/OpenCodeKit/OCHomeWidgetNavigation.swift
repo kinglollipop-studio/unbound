@@ -94,7 +94,7 @@ struct OCHomeWidgetNavigation: ViewModifier {
             makeRoom(in: workspace, room: room)
             app.openSearchResult(row, in: workspace, room: room)
             app.showLatest()
-            app.widgetChatRequest = .init(focus: route.action == .message ? favorite : nil)
+            app.widgetChatRequest = .init(focus: route.action == .message ? favorite : nil, sceneID: sceneID)
         case .needs, .activity:
             let current = workspace.boardThread?.session
             guard let destination = (workspace.taskDirectory?.channels ?? workspace.sessions).first(where: {
@@ -104,7 +104,7 @@ struct OCHomeWidgetNavigation: ViewModifier {
             let room = app.windowRoom(in: sceneID)
             makeRoom(in: workspace, room: room)
             workspace.select(destination, clearingUnread: false)
-            app.widgetChatRequest = .init(focus: nil)
+            app.widgetChatRequest = .init(focus: nil, sceneID: sceneID)
             if route.action == .needs {
                 app.showLatest()
                 app.widgetNeedsChannel = destination.id
@@ -116,10 +116,10 @@ struct OCHomeWidgetNavigation: ViewModifier {
 
     private func makeRoom(in workspace: OCWorkspace, room: OCWindowRoom?) {
         workspace.typing = nil
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         if let room {
+            app.keepReaderChat(nil, in: room)
             app.hidePane(in: room)
-            app.closeArtifact()
+            app.closeArtifact(in: room)
         }
     }
 }

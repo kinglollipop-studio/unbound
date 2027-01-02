@@ -96,6 +96,24 @@ struct OCArtifactPreviewRetryMacTests {
         }
     }
 
+    @Test func anOpenVisitorPanelKeepsTheCurrentVersionUntilItCloses() async throws {
+        let fixture = try PreviewRetryFixture(deck: false)
+        defer { fixture.close() }
+        fixture.showDetail(visitorPanelOpen: true)
+        try await fixture.page("First preview")
+        let original = try #require(fixture.pages.last)
+        let reads = fixture.reads
+        fixture.update(title: "Second preview")
+        fixture.showDetail(changes: 1, visitorPanelOpen: true)
+        let _: Bool = try await fixture.until("the artifact change check") { fixture.reads > reads ? true : nil }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(fixture.pages.contains { $0 === original }, "Reloading replaced the page while the visitor panel was open.")
+        try await fixture.page("First preview")
+
+        fixture.showDetail(changes: 1, visitorPanelOpen: false)
+        try await fixture.page("Second preview", excluding: [original])
+    }
+
     @Test func anOwnerCommentKeepsThePageOnTheVersionItWasWrittenOn() async throws {
         let fixture = try PreviewRetryFixture(deck: false, answersSession: "ses_author")
         defer { fixture.close() }
@@ -422,11 +440,14 @@ struct OCArtifactPreviewRetryMacTests {
 
     func setUnavailable(_ status: Int) { PreviewRetryWire.fixtures.withLock { $0[hostName]?.status = status } }
 
-    func showDetail(changes: UInt64 = 0, readingPath: String? = nil, opening: Int = 0) {
+    func showDetail(changes: UInt64 = 0, readingPath: String? = nil, opening: Int = 0,
+                    visitorPanelOpen: Bool = false) {
         let reading = readingPath.map { OCArtifactReading(.init(path: $0)) }
         host.rootView = AnyView(OCArtifactDetail(library: OCArtifactLibrary(api: api), item: item, actions: actions,
                                                  changes: changes, pane: OCArtifactPane(close: {}))
-            .environment(\.ocArtifactReading, reading).id(readingPath).id(opening))
+            .environment(\.ocArtifactReading, reading)
+            .environment(\.ocArtifactCommentCovered, visitorPanelOpen)
+            .id(readingPath).id(opening))
     }
 
     var pages: [WKWebView] {

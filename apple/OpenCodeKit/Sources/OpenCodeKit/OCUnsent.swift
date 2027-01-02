@@ -77,27 +77,30 @@ private final class OCEscapeTarget {
     var moveByArrow: ((Int) -> Void)?
     var coversEditor = false
 
-    private static var front: OCEscapeTarget? { shown.last(where: \.isActive) }
+    private static func front(in window: UIWindow?) -> OCEscapeTarget? {
+        guard let window else { return nil }
+        return shown.last { $0.probe.window === window && $0.isActive }
+    }
 
     func show() {
         Self.shown.removeAll { $0 === self }
         Self.shown.append(self)
         focusForKeys()
-        Self.listen()
+        Self.listen(in: probe.window)
     }
 
     func hide() {
         Self.shown.removeAll { $0 === self }
         if probe.isFirstResponder { probe.resignFirstResponder() }
-        Self.listen()
+        Self.listen(in: probe.window)
     }
 
-    /// Coming back from a page or a sheet leaves the keyboard with nobody, and iPadOS then
-    /// closes the whole sheet on Escape, unsaved changes included. The front page takes it back.
-    private static func listen() {
-        Task {
+    /// A dismissal can briefly leave the keyboard with nobody. Only that window takes it back.
+    private static func listen(in window: UIWindow?) {
+        guard let window else { return }
+        Task { @MainActor [weak window] in
             try? await Task.sleep(for: .milliseconds(600))
-            front?.takeFocus()
+            front(in: window)?.takeFocus()
         }
     }
 
@@ -106,44 +109,47 @@ private final class OCEscapeTarget {
     func focusForKeys() {
         guard moveByArrow != nil || probe.physicalEscape else { return }
         Task { @MainActor [weak self] in
-            guard let self, Self.front === self else { return }
+            guard let self, Self.front(in: probe.window) === self else { return }
             takeFocus()
             // UIKit can move focus again at the end of the presentation.
             probe.controller?.transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] _ in
-                guard let self, Self.front === self else { return }
+                guard let self, Self.front(in: probe.window) === self else { return }
                 takeFocus()
             }
         }
     }
 
     static func focusForKeys(attached probe: OCEscapeResponder) {
-        guard let front, front.probe === probe else { return }
+        guard let front = front(in: probe.window), front.probe === probe else { return }
         front.focusForKeys()
+        listen(in: probe.window)
     }
 
     private func takeFocus() {
-        guard !probe.isFirstResponder, coversEditor || !OCEscapeResponder.isTyping else { return }
+        guard let window = probe.window, !probe.isFirstResponder,
+              coversEditor || !OCEscapeResponder.isTyping(in: window) else { return }
         probe.becomeFirstResponder()
     }
 
-    static func press() {
-        guard let front, !front.probe.physicalEscape || front.probe.isFirstResponder else { return }
+    static func press(in window: UIWindow?) {
+        guard let front = front(in: window), !front.probe.physicalEscape || front.probe.isFirstResponder else { return }
         front.perform?()
     }
 
     static func press(from probe: OCEscapeResponder) -> Bool {
-        guard probe.isFirstResponder, let front, front.probe === probe, let perform = front.perform else { return false }
+        guard probe.isFirstResponder, let front = front(in: probe.window), front.probe === probe,
+              let perform = front.perform else { return false }
         perform()
         return true
     }
 
     static func acceptsArrows(from probe: OCEscapeResponder) -> Bool {
-        guard let front, front.probe === probe else { return false }
+        guard let front = front(in: probe.window), front.probe === probe else { return false }
         return front.moveByArrow != nil
     }
 
     static func page(_ step: Int, from probe: OCEscapeResponder) {
-        guard probe.isFirstResponder, let front, front.probe === probe else { return }
+        guard probe.isFirstResponder, let front = front(in: probe.window), front.probe === probe else { return }
         front.moveByArrow?(step)
     }
 
@@ -151,7 +157,8 @@ private final class OCEscapeTarget {
 
     /// A question over the page keeps the key from the page, so nothing is discarded unasked.
     private var isInFront: Bool {
-        guard probe.window?.isKeyWindow == true, let controller = probe.controller else { return false }
+        guard let window = probe.window, window.isKeyWindow, let controller = probe.controller else { return false }
+        if let scene = window.windowScene, scene.activationState != .foregroundActive { return false }
         return controller.presentedViewController == nil
     }
 }
@@ -160,7 +167,10 @@ final class OCEscapeResponder: UIView {
     private static weak var first: UIResponder?
     fileprivate var physicalEscape = false
 
-    static var isTyping: Bool { current is any UITextInput }
+    static func isTyping(in window: UIWindow) -> Bool {
+        guard let input = current as? UIView, input.window === window else { return false }
+        return input is any UITextInput
+    }
 
     /// What has the keyboard now.
     static var current: UIResponder? {
@@ -215,7 +225,7 @@ final class OCEscapeResponder: UIView {
         }
     }
 
-    @objc private func goBack() { OCEscapeTarget.press() }
+    @objc private func goBack() { OCEscapeTarget.press(in: window) }
     @objc private func previousPicture() { OCEscapeTarget.page(-1, from: self) }
     @objc private func nextPicture() { OCEscapeTarget.page(1, from: self) }
 }
@@ -240,16 +250,19 @@ private struct OCEscapeKey: ViewModifier {
     let physicalEscape: Bool
     let perform: () -> Void
     @Environment(\.scenePhase) private var phase
+    @Environment(\.ocCovered) private var covered
     @State private var target = OCEscapeTarget()
 
+    private var available: Bool { enabled && !covered }
+
     func body(content: Content) -> some View {
-        target.perform = enabled ? perform : nil
-        target.moveByArrow = enabled ? moveByArrow : nil
-        target.coversEditor = enabled && coversEditor
-        target.probe.physicalEscape = enabled && physicalEscape
+        target.perform = available ? perform : nil
+        target.moveByArrow = available ? moveByArrow : nil
+        target.coversEditor = available && coversEditor
+        target.probe.physicalEscape = available && physicalEscape
         return content
             .background {
-                if enabled {
+                if available {
                     let probe = OCEscapeProbe(view: target.probe).accessibilityHidden(true)
                     if moveByArrow != nil || physicalEscape {
                         probe
@@ -267,14 +280,14 @@ private struct OCEscapeKey: ViewModifier {
                         probe
                     }
                     if !physicalEscape {
-                        Button("Back") { OCEscapeTarget.press() }
+                        Button("Back") { OCEscapeTarget.press(in: target.probe.window) }
                             .keyboardShortcut(.cancelAction)
                             .buttonStyle(.plain).opacity(0).allowsHitTesting(false).accessibilityHidden(true)
                     }
                 }
             }
-            .onAppear { if enabled { target.show() } }
-            .onChange(of: enabled) { _, active in
+            .onAppear { if available { target.show() } }
+            .onChange(of: available) { _, active in
                 if active { target.show() } else { target.hide() }
             }
             .onChange(of: coversEditor) { _, _ in target.focusForKeys() }
