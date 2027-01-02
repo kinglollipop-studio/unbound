@@ -13,6 +13,8 @@ Usage:
 
 Set GITHUB_TOKEN for a higher GitHub API limit (the schedule's token is ideal).
 That token is sent only to api.github.com, never to a connection endpoint.
+An HTTP 429 waits for Retry-After and retries once, capped at 3600 seconds
+(override with UNBOUND_RETRY_MAX_WAIT).
 """
 
 from __future__ import annotations
@@ -64,12 +66,40 @@ class Response:
     url: str
 
 
+def _retry_after_seconds(value: str | None, now: dt.datetime | None = None) -> float:
+    """Read a Retry-After header (seconds or HTTP date), clamped to a non-negative wait."""
+    if not value:
+        return 1.0
+    value = value.strip()
+    try:
+        return max(0.0, float(value))
+    except ValueError:
+        pass
+    try:
+        when = dt.datetime.strptime(value, "%a, %d %b %Y %H:%M:%S %Z").replace(tzinfo=dt.timezone.utc)
+    except ValueError:
+        try:
+            from email.utils import parsedate_to_datetime
+            when = parsedate_to_datetime(value)
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=dt.timezone.utc)
+        except (TypeError, ValueError, OverflowError):
+            return 1.0
+    return max(0.0, (when - (now or dt.datetime.now(dt.timezone.utc))).total_seconds())
+
+
 class Http:
     """Small urllib client.  It never attaches stored credentials by itself."""
 
-    def __init__(self, timeout: float = 20.0, retries: int = 1):
+    def __init__(self, timeout: float = 20.0, retries: int = 1, max_retry_wait: float | None = None):
         self.timeout = timeout
         self.retries = retries
+        if max_retry_wait is None:
+            try:
+                max_retry_wait = float(os.environ.get("UNBOUND_RETRY_MAX_WAIT", "3600"))
+            except ValueError:
+                max_retry_wait = 3600.0
+        self.max_retry_wait = max(0.0, max_retry_wait)
 
     def request(self, method: str, url: str, headers: dict[str, str] | None = None,
                 body: bytes | str | None = None, max_bytes: int = 2_000_000) -> Response:
@@ -91,10 +121,16 @@ class Http:
             except urllib.error.HTTPError as error:
                 raw = error.read(max_bytes + 1)
                 response = Response(error.code, {k.lower(): v for k, v in error.headers.items()}, raw, url)
-                # 429 and 5xx are worth one retry; ordinary 4xx answers are final.
+                # A 429 waits as the server asks (capped) and retries once. 5xx gets one short retry.
                 if error.code not in {429, 500, 502, 503, 504} or attempt + 1 == attempts:
                     return response
                 last_error = LookupError(f"HTTP {error.code} from {url}")
+                if error.code == 429:
+                    wait = min(_retry_after_seconds(response.headers.get("retry-after")), self.max_retry_wait)
+                else:
+                    wait = 1.0
+                time.sleep(wait)
+                continue
             except (urllib.error.URLError, TimeoutError, OSError) as error:
                 last_error = LookupError(f"network error from {url}: {error}")
                 if attempt + 1 == attempts:

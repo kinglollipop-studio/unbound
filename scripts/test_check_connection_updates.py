@@ -8,7 +8,9 @@ import datetime as dt
 import json
 import tempfile
 import sys
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -336,6 +338,46 @@ class UpdateCheckTests(unittest.TestCase):
         self.assertIn("expected a public endpoint", reasons["mcp.public-demo"])
         self.assertIn("mcp.auth-demo", reasons)
         self.assertIn("sign-in offer is missing", reasons["mcp.auth-demo"])
+
+
+class RetryTests(unittest.TestCase):
+    def test_429_waits_and_retries_once(self):
+        hits = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                hits.append(self.path)
+                if len(hits) == 1:
+                    self.send_response(429)
+                    self.send_header("Retry-After", "0")
+                    self.end_headers()
+                    self.wfile.write(b"wait")
+                else:
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"ok")
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            client = check.Http(retries=1, max_retry_wait=1)
+            result = client.request("GET", f"http://127.0.0.1:{server.server_port}/fixture")
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(2)
+        self.assertEqual(result.status, 200)
+        self.assertEqual(result.body, b"ok")
+        self.assertEqual(len(hits), 2)
+
+    def test_retry_after_accepts_seconds_and_http_date(self):
+        self.assertEqual(check._retry_after_seconds("3"), 3.0)
+        now = dt.datetime(2026, 3, 1, 12, 0, 0, tzinfo=dt.timezone.utc)
+        self.assertEqual(check._retry_after_seconds("Sun, 01 Mar 2026 12:00:05 GMT", now), 5.0)
 
 
 if __name__ == "__main__":
