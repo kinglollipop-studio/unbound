@@ -1,0 +1,130 @@
+name: Connections update simulator pictures
+
+on:
+  push:
+    branches: [tmp/connections-update-final-proof]
+    paths:
+      - .github/workflows/connections-update-pictures.yml
+      - .github/scripts/run_plugin_update_pictures.py
+      - apple/UnboundApp/DirectUITests/DirectOpenCodeTests.swift
+
+permissions:
+  contents: read
+
+concurrency:
+  group: connections-update-pictures-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+  XCODEGEN_VERSION: 2.49.1
+  XCODEGEN_SHA256: ff0f326038509375ba0406181d6c3c395250c0a451e0a4cf4e7f918a6ee27529
+
+jobs:
+  pictures:
+    name: Connections Update (${{ matrix.kind }})
+    runs-on: xcode-27
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kind: iPhone
+            prefix: iPhone
+            variants: iphone-light iphone-dark
+          - kind: iPad
+            prefix: iPad
+            variants: ipad-light
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned XcodeGen
+        env:
+          XCODEGEN_VERSION: ${{ env.XCODEGEN_VERSION }}
+          XCODEGEN_SHA256: ${{ env.XCODEGEN_SHA256 }}
+        run: |
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          archive="$RUNNER_TEMP/xcodegen.zip"
+          curl --fail --silent --show-error --location --retry 2 \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.artifactbundle.zip" \
+            --output "$archive"
+          printf '%s  %s\n' "$XCODEGEN_SHA256" "$archive" | shasum -a 256 --check
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen.artifactbundle/xcodegen-$XCODEGEN_VERSION-macosx/bin" >> "$GITHUB_PATH"
+      - name: Generate the neutral unsigned project
+        working-directory: apple/UnboundApp
+        run: ./generate.sh --with-companions
+      - name: Resolve the pinned Swift packages before building
+        working-directory: apple/UnboundApp
+        run: |
+          xcodebuild -resolvePackageDependencies -project Unbound.xcodeproj -scheme Unbound \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -packageCachePath "$RUNNER_TEMP/PackageCache" \
+            -onlyUsePackageVersionsFromResolvedFile
+          python3 -I -c '
+          import json
+          import sys
+          expected, resolved = (json.load(open(path))["pins"] for path in sys.argv[1:])
+          if resolved != expected:
+              sys.exit("Resolved packages do not match the committed pins.")
+          ' Package.resolved Unbound.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+      - name: Choose and boot an available simulator
+        env:
+          PREFIX: ${{ matrix.prefix }}
+        run: |
+          set -euo pipefail
+          UDID=$(python3 -I "$GITHUB_WORKSPACE/.github/scripts/select_simulator.py" "$PREFIX")
+          echo "$UDID" > "$RUNNER_TEMP/device-id"
+          xcrun simctl list runtimes
+          echo "Selected $PREFIX simulator: $UDID"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+      - name: Build simulator test products
+        id: build
+        working-directory: apple/UnboundApp
+        run: |
+          set -euo pipefail
+          xcodebuild build-for-testing -project Unbound.xcodeproj -scheme Unbound -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -packageCachePath "$RUNNER_TEMP/PackageCache" \
+            -disableAutomaticPackageResolution -jobs 3 ARCHS="$(uname -m)" CODE_SIGN_IDENTITY=-
+          manifests=("$RUNNER_TEMP"/DerivedData/Build/Products/Unbound_*.xctestrun)
+          test "${#manifests[@]}" -eq 1 && test -f "${manifests[0]}"
+          printf 'SIM_TEST_MANIFEST=%s\n' "${manifests[0]}" >> "$GITHUB_ENV"
+      - name: Fetch pinned stock OpenCode for the isolated fixture
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/opencode-darwin-arm64.zip"
+          curl --fail --silent --show-error --location --retry 2 \
+            https://github.com/anomalyco/opencode/releases/download/v2.6.7/opencode-darwin-arm64.zip \
+            --output "$archive"
+          printf '%s  %s\n' d9e33dc8611784f98bfdf290a43fa3cd08c6c3da81e241bea583fe09c728ce51 "$archive" | shasum -a 256 --check
+          unzip -q "$archive" -d "$RUNNER_TEMP/stock-opencode"
+      - name: Capture native plugin update screenshots with a synthetic Unbound Quiet Alerts fixture
+        env:
+          VARIANTS: ${{ matrix.variants }}
+        run: |
+          set -euo pipefail
+          UDID=$(cat "$RUNNER_TEMP/device-id")
+          for variant in $VARIANTS; do
+            python3 -IB .github/scripts/run_plugin_update_pictures.py \
+              "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$UDID" \
+              "$RUNNER_TEMP/fixture-$variant" "$RUNNER_TEMP/plugin-update-pictures" "$variant" --plugin unbound.onscreen
+          done
+      - name: Upload verified simulator pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: connections-update-fixture-${{ matrix.kind }}
+          path: ${{ runner.temp }}/plugin-update-pictures/*.png
+          retention-days: 7
+          if-no-files-found: error
