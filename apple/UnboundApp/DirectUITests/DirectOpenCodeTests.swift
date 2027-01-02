@@ -1249,6 +1249,7 @@ final class DirectOpenCodeTests: XCTestCase {
         let taskTitle = try XCTUnwrap(fixture["OC_TEST_SWIPE_BACK_TASK_TITLE"])
         XCUIDevice.shared.orientation = .portrait
         try launchAndPair("OC_TEST_SWIPE_BACK_PAIR", pauseTutorial: true)
+        try waitForVisibleFrame(app.buttons["conversation.project"].firstMatch, named: "paired conversation", timeout: 24)
 
         func windowPoint(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
             let window = layoutWindow.frame
