@@ -2402,7 +2402,7 @@ final class DirectOpenCodeTests: XCTestCase {
             capture("plans-and-limits-worker-placement-\(appearance)")
             if appearance == "light" {
                 placement.tap()
-                let message = app.staticTexts["The worker placement setting couldn’t be saved."].firstMatch
+                let message = app.staticTexts["This setting couldn't be saved. Try again."].firstMatch
                 XCTAssertTrue(message.waitForExistence(timeout: 6), "A failed placement save must say so.")
                 let backOn = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: placement)
                 XCTAssertEqual(XCTWaiter.wait(for: [backOn], timeout: 5), .completed, "A failed save must put the switch back.")

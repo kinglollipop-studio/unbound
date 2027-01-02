@@ -204,9 +204,9 @@ struct OCFallbackClient: Sendable {
 
     func setOpenScalePlacement(_ enabled: Bool, after current: OCFallbackSettings, directory: String) async throws -> OCFallbackSettings {
         let saved = try await save(["placeOpenScaleWorkers": .bool(enabled)], after: current, directory: directory,
-                                   failure: String(localized: "The worker placement setting couldn’t be saved."))
+                                   failure: String(localized: "This setting couldn't be saved. Try again."))
         guard saved.placeOpenScaleWorkers == enabled else {
-            throw OCError("The worker placement setting couldn’t be verified.")
+            throw OCError("This setting couldn't be saved. Try again.")
         }
         return saved
     }
