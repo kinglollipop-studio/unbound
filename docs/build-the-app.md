@@ -1,6 +1,6 @@
 # Build the app
 
-Build Unbound from source for a Mac, iPhone or iPad. If you only want to use it on a Mac, look at [Start here](../README.md#start-here) first.
+Build Unbound from source for a Mac, iPhone or iPad. If you only want to use it on a Mac, check first whether the [Mac download](../README.md#mac) is out.
 
 An app you build yourself differs from the Mac download in two ways: it has no OpenCode of its own, so it connects to [a server](first-server-setup.md), and it doesn't update itself.
 
@@ -31,8 +31,8 @@ The last line prints the folder with the finished `Unbound.app`. This only check
 
 ## Run it on your iPhone, iPad or Mac
 
-1. Open [`apple/UnboundApp/project.yml`](../apple/UnboundApp/project.yml). Under `settings.base`, set `DEVELOPMENT_TEAM` to your team and `UNBOUND_APP_BUNDLE_ID` to an identifier of your own, such as `com.example.unbound`. The App Group, the Keychain group and the other targets follow from it. The defaults are neutral examples that build only without signing.
-2. Generate the project and open it:
+1. Clone the repository as above. In [`apple/UnboundApp/project.yml`](../apple/UnboundApp/project.yml), under `settings.base`, set `DEVELOPMENT_TEAM` to your ten-character Apple Team ID (on [your developer account](https://developer.apple.com/account) under **Membership details**) and `UNBOUND_APP_BUNDLE_ID` to an identifier of your own, such as `com.example.unbound`. The App Group, the Keychain group and the other targets follow from it. The defaults are neutral examples that build only without signing.
+2. From the `unbound` folder, generate the project and open it:
 
    ```sh
    cd apple/UnboundApp
@@ -41,7 +41,7 @@ The last line prints the folder with the finished `Unbound.app`. This only check
    ```
 
    This includes the Home Screen widgets and the Watch app. Without a paid Apple developer team, leave them out with `./generate.sh --without-companions` (or `WITH_COMPANIONS=0 ./generate.sh`). Signing with a free Apple account hasn't been tried.
-3. Connect and unlock your iPhone or iPad and trust the Mac, or choose **My Mac**. Select the **Unbound** scheme and press **Run**. On an iPhone or iPad, turn on Developer Mode when it asks.
+3. Connect and unlock your iPhone or iPad and trust the Mac. In Xcode's toolbar, choose the **Unbound** scheme and next to it your device, or **My Mac**. Press **Run**. On an iPhone or iPad, turn on Developer Mode when it asks.
 4. Open Unbound, send the first message, and [connect it to your server](first-server-setup.md#3-connect-your-devices). On a Mac choose **Another computer**; **Use this Mac** needs the download.
 
 Run `./generate.sh` again after you change targets, resources or Info.plist properties. `xcodegen generate` does the same as `./generate.sh` without options.

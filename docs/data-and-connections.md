@@ -10,7 +10,7 @@ On the device, the app keeps your sign-in to the server in the Keychain, and you
 
 A paired device can open every session on that server and work with its files. A project folder is not a wall between people. Give everyone who needs separate access their own server, operating system account and workspace.
 
-A pairing link is like a password. It works once, for one device, and expires after a few minutes.
+A pairing link is like a password. It works once, for one device, and expires after five minutes.
 
 ## Shared home memory
 

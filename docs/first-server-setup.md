@@ -4,9 +4,9 @@ OpenCode does the work on a Linux computer that stays on. Unbound on your iPhone
 
 You need:
 
-- **An empty Linux computer or rented server** with Ubuntu 24.04 LTS or Debian 13, internet, and an administrator account (`sudo` or `root`). If you rent, 2 vCPUs, 4 GB of memory and 20 GB of disk is a reasonable start for an online AI; that is a suggestion, not a tested minimum. Large projects and local models need more.
+- **An empty Linux computer or rented server** with Ubuntu 24.04 LTS or Debian 13, internet, and an administrator account (`sudo` or `root`). If you rent, 2 vCPUs, 4 GB of memory and 20 GB of disk is a reasonable start for an online AI; that is a suggestion, not a tested minimum. Large projects, local models and model downloads need more. Check the final rental price first.
 - **Unbound** on the device you want to connect. See [Start here](../README.md#start-here).
-- **A Tailscale account.** The [free Personal plan](https://tailscale.com/pricing) is enough for your own devices.
+- **A Tailscale account.** The [free Personal plan](https://tailscale.com/pricing) is enough for your own devices and noncommercial use.
 - **An AI you already use**, or a local model. Its provider may charge you.
 
 Don't use a computer that already runs OpenCode, serves something over Tailscale HTTPS on port 443, or uses port 4096. Prefer to do it by hand? Follow the [manual steps](first-server.md).
@@ -19,7 +19,7 @@ Do this first, because the pairing link in step 3 is valid for only five minutes
 
 ## 2. Run setup on the server
 
-Open a terminal on the server. For a rented server that is the web console or the SSH command your provider gives you ([Akamai/Linode](https://techdocs.akamai.com/cloud-computing/docs/access-your-system-console-using-lish): **Launch LISH Console**, [DigitalOcean](https://docs.digitalocean.com/products/droplets/how-to/connect-with-console/): **Web Console**). Then run:
+Open a terminal on the server. For a rented server that is the web console or the SSH command your provider gives you ([Akamai/Linode](https://techdocs.akamai.com/cloud-computing/docs/access-your-system-console-using-lish): **Launch LISH Console**, [DigitalOcean](https://docs.digitalocean.com/products/droplets/how-to/connect-with-console/): **Web Console**). On many rented servers you sign in as `root` with the password you chose when you created it. Paste this into that terminal, not into a browser's address bar or into Unbound:
 
 ```sh
 git clone https://github.com/kinglollipop-studio/unbound && bash unbound/deploy/opencode/first-server/setup.sh
@@ -33,7 +33,7 @@ sudo apt-get update && sudo apt-get install -y git ca-certificates
 
 Signed in as `root`? Leave out `sudo`, here and below. Keep the `unbound` folder: retries and updates run from it.
 
-Setup downloads about 130 MB and asks for two things:
+Setup installs the tools it needs, Tailscale and OpenCode, about 130 MB in all. It may ask for your Linux password first. Then it asks for two things:
 
 1. **Open this link to sign in to Tailscale, then return here.** Open the link in any browser, sign in with the same Tailscale account, and approve the new computer if asked. Setup waits three minutes.
 2. Only if it is still off: **In the Tailscale admin console, open DNS → HTTPS Certificates, turn on HTTPS certificates, then press Enter here.** Turn on **MagicDNS** first if the console asks. Tailscale then publishes the server's name in public certificate records; the server itself stays private.
@@ -52,7 +52,7 @@ The link works once, for one device, for five minutes. For a new one, run `sudo 
 
 On **Is this your computer?**, compare the address with the `https://…ts.net` address in the terminal. If they match, choose **Connect this device**. If not, choose **Use another link**.
 
-**Unbound is already set up on the device:** open **Settings → Server**, choose the server listed there and find **Pair with a server**. Use **Scan pairing code**, or paste the link into **Pairing link** and choose **Continue**. Compare the address, then choose **Pair with OpenCode**.
+**Unbound is already set up on the device:** open **Settings → Server**, choose the server listed there and find **Pair with a server**. On an iPhone or iPad use **Scan pairing code**; otherwise paste the link into **Pairing link** and choose **Continue**. Compare the address, then choose **Pair with OpenCode**.
 
 **One more device later:** run `sudo unbound-server pair` again, or choose **Settings → Server → Pair another device** on a device that is already connected.
 

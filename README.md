@@ -13,7 +13,7 @@ OpenCode does the work on a computer you choose. Unbound is how you talk to it.
 
 ### Mac
 
-<p><b>The Mac download isn't published yet.</b> Until it is, you can <a href="docs/build-the-app.md">build the app yourself</a>.</p><!-- Delete this whole line when the release is published; the steps below then appear.
+<p><b>The Mac download isn't published yet.</b> Until it is, you can <a href="docs/build-the-app.md">build the app yourself</a> and connect it to the Linux server below.</p><!-- Delete this whole line when the release is published; the steps below then appear.
 1. Download the ZIP from the [latest release](https://github.com/kinglollipop-studio/unbound/releases/latest), open it and move **Unbound for Mac** to **Applications**.
 2. Open it and send the message that is waiting there.
 3. Choose **Use this Mac**, then sign in to the AI you already use. Unbound brings OpenCode along, so you don't need a server.
@@ -33,16 +33,16 @@ Use an empty computer or rented server with Ubuntu 24.04 or Debian 13:
 git clone https://github.com/kinglollipop-studio/unbound && bash unbound/deploy/opencode/first-server/setup.sh
 ```
 
-It asks you to sign in to Tailscale, a private network between your own devices, and then shows a QR code to scan in Unbound. The [server guide](docs/first-server-setup.md) has every step.
+It installs OpenCode and Tailscale, a private network between your own devices. It asks you to sign in to Tailscale, then shows a QR code to scan in Unbound. The [server guide](docs/first-server-setup.md) has every step.
 
 ## What you need
 
 | To | You need |
 | --- | --- |
-| Work on one Mac | An Apple silicon Mac with macOS 27 or later, and an AI account or a local model |
+| Use the Mac download | An Apple silicon Mac with macOS 27 or later, and an AI account or a local model |
 | Work from your iPhone or iPad | iOS or iPadOS 27 or later, and a computer that stays on |
 | Run a server | Ubuntu 24.04 or Debian 13, and a free Tailscale account |
-| Build the app | An Apple silicon Mac with Xcode 27 and XcodeGen |
+| Build the app yourself | An Apple silicon Mac with Xcode 27 and XcodeGen, and a server to connect to |
 
 ## What it costs
 
