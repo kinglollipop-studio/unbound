@@ -51,7 +51,10 @@ final class DemoWalkthroughTests: XCTestCase {
     private func type(_ words: String) {
         let box = any("conversation.composer")
         press(box, "message box")
+        // The message box moves up with the keyboard, so wait until both are still.
+        Thread.sleep(forTimeInterval: 1)
         box.typeText(words)
+        Thread.sleep(forTimeInterval: 1)
         tap("conversation.send")
     }
 
@@ -87,10 +90,20 @@ final class DemoWalkthroughTests: XCTestCase {
         look("07 Shop preview", 2)
         let dark = page.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'light' OR label CONTAINS[c] 'dark'")).firstMatch
         if dark.waitForExistence(timeout: 5) { dark.tap(); look("08 Shop preview switched", 2) }
-        if any("artifacts.comments.add").waitForExistence(timeout: 3) {
-            tap("artifacts.comments.add")
-            look("09 Comment")
-        }
+        tap("artifacts.detail.comment")
+        look("09 Choose what to comment on")
+        press(page.staticTexts["Harbor mug"].firstMatch, "Harbor mug")
+        let note = any("artifacts.comments.text")
+        press(note, "comment box")
+        Thread.sleep(forTimeInterval: 1)
+        note.typeText("Show the sage mug too")
+        look("10 Comment")
+        tap("artifacts.comments.add")
+        look("11 Comment added")
+        tap("artifacts.comments.send")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Your comment is on the shop preview'"))
+            .firstMatch.waitForExistence(timeout: 20), "The comment gets an answer in the chat")
+        look("12 Comment answered", 2)
     }
 
     func testEveryWayOut() {
@@ -116,5 +129,79 @@ final class DemoWalkthroughTests: XCTestCase {
         look("30 Tests left out")
         press(button("View code"), "View code")
         look("31 Code change", 2)
+    }
+
+    /// Opens every place that the demo leads to, and keeps a picture of each.
+    func testEveryPlace() {
+        openDemo()
+        continueAfterFailure = true
+        tap("demo.example")
+        answerQuestion("Browse the shop")
+        tap("opencode.permission.always", timeout: 30)
+        if button("3 working").waitForExistence(timeout: 10) {
+            button("3 working").tap()
+            look("40 Working list", 2)
+            app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.8)).tap()
+        }
+        waitForReport()
+        press(button("View code"), "View code")
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'One line added'"))
+            .firstMatch.waitForExistence(timeout: 30))
+        look("41 Code", 3)
+        press(button("Run tests"), "Run tests")
+        look("42 Running again", 6)
+        if phone { tap("dock.tasks") } else { tap("sidebar.tasks") }
+        look("43 Tasks", 2)
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tasks.row.'")).firstMatch
+        if row.waitForExistence(timeout: 5) { row.tap(); look("44 Task", 3); back() }
+        tap(phone ? "dock.make" : "sidebar.make")
+        look("45 Artifacts", 2)
+        if phone { tap("dock.computer"); look("46 Computer", 2); tap("dock.chat") }
+        tap("conversation.add"); look("47 Add", 2)
+        app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.15)).tap()
+        tap("conversation.connections"); look("48 Connections", 2)
+        finish()
+        tap("conversation.project"); look("49 Project", 2)
+        for id in ["demo.project.changes", "demo.project.permissions"] where any(id).exists {
+            tap(id); look("50 " + id, 2); back()
+        }
+        finish()
+        if phone { tap("conversation.sidebar"); look("51 Sidebar", 2); app.coordinate(withNormalizedOffset: .init(dx: 0.97, dy: 0.5)).tap() }
+        settings()
+        tap("settings.demo.again")
+        XCTAssertTrue(any("demo.example").waitForExistence(timeout: 20), "Start over empties the demo")
+        look("70 Started over")
+    }
+
+    private func back() {
+        for name in ["Back", "Settings", "Driftwood", "Tasks", "Close"] {
+            let way = app.buttons.matching(NSPredicate(format: "label ==[c] %@", name)).allElementsBoundByIndex.first { $0.isHittable && $0.frame.minY < 220 }
+            if let way { return way.tap() }
+        }
+        look("no way back")
+    }
+
+    private func finish() {
+        for label in ["Done", "Close"] {
+            let close = app.buttons[label].firstMatch
+            if close.exists, close.isHittable { return close.tap() }
+        }
+        look("no way to close")
+        app.swipeDown(velocity: .fast)
+    }
+
+    private func settings() {
+        tap("conversation.settings")
+        look("60 Settings", 2)
+        if phone { app.swipeUp(); look("61 Settings below"); app.swipeDown() }
+        for title in ["General", "Appearance", "Permissions", "Notifications", "Models & agents", "Voice", "Proactive", "Connections", "Server", "Advanced", "Help"] {
+            let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+            for _ in 0..<4 where !(row.exists && row.isHittable) { app.swipeUp(velocity: .slow) }
+            guard row.exists, row.isHittable else { look("no row " + title); app.swipeDown(); app.swipeDown(); continue }
+            row.tap()
+            look("62 " + title, 1.5)
+            if phone { back() }
+        }
+        for _ in 0..<4 where !any("settings.demo.again").isHittable { app.swipeDown() }
     }
 }
