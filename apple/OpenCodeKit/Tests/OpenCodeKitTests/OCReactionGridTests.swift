@@ -8,7 +8,10 @@ import Testing
     @Test func foldingTheBubbleClosesItsPicker() async throws {
         let stage = PickerStage()
         defer { stage.window.close() }
-        try await stage.open()
+        try await stage.settle()
+        // The action and the fold land in the same update. No presented AppKit
+        // popover exists to dismiss itself or reset the message's binding.
+        stage.showing = true
         stage.bubbleExists = false
         try await stage.settle()
         #expect(!stage.showing)
