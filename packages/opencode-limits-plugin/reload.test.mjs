@@ -7,7 +7,7 @@ import test from "node:test"
 const ID = "unbound.limits"
 // These fixtures list a flat plan; the mock RPC has no usage service, so its usage is omitted.
 const OLDER_VERSION = "0.2.2"
-const OLD_FILES = ["package.json", "index.mjs", "claude.mjs", "pace.mjs", "readers.mjs", "provider-credits.mjs", "plan-usage.mjs", "routerplus.mjs"]
+const OLD_FILES = ["package.json", "index.mjs", "claude.mjs", "pace.mjs", "readers.mjs", "provider-credits.mjs", "plan-usage.mjs", "live.mjs", "routerplus.mjs"]
 
 function context(providers, capture) {
   const hooks = {}

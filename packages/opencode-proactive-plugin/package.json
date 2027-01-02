@@ -1,6 +1,6 @@
 {
   "name": "@unbound/opencode-proactive",
-  "version": "0.7.10",
+  "version": "0.7.15",
   "description": "Opt-in Morning Brief, Catch me up, Suggested Tasks, and silent Code Mode checks for stock OpenCode.",
   "type": "module",
   "main": "./index.mjs",
