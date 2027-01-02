@@ -144,17 +144,27 @@ enum OCDriveMediaKind: Sendable {
 enum OCDriveActiveFiles {
     private static let counts = Mutex<[String: Int]>([:])
 
-    static func retain(_ url: URL) { counts.withLock { $0[url.path, default: 0] += 1 } }
+    /// Folder listings may return a symlinked temporary path differently from the one we stored.
+    private static func path(_ url: URL) -> String {
+        url.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
+    static func retain(_ url: URL) {
+        let key = path(url)
+        counts.withLock { $0[key, default: 0] += 1 }
+    }
 
     static func release(_ url: URL) {
+        let key = path(url)
         counts.withLock { counts in
-            let next = (counts[url.path] ?? 0) - 1
-            counts[url.path] = next > 0 ? next : nil
+            let next = (counts[key] ?? 0) - 1
+            counts[key] = next > 0 ? next : nil
         }
     }
 
     static func hasActiveItem(in directory: URL) -> Bool {
-        let prefix = directory.path.hasSuffix("/") ? directory.path : directory.path + "/"
+        let folder = path(directory)
+        let prefix = folder.hasSuffix("/") ? folder : folder + "/"
         return counts.withLock { $0.keys.contains { $0.hasPrefix(prefix) } }
     }
 }
