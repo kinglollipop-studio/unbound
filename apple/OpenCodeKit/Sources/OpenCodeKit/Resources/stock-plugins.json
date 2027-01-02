@@ -416,14 +416,14 @@
   },
   {
     "id": "opencode.cloudflare-artifacts",
-    "pin": "bd15a6c20e7fc1af357e209f5627f184e644c40c",
+    "pin": "0bca64a044e2313bc4120aabb9b7eef995dcee1c",
     "title": "Cloudflare Artifacts",
     "summary": "Deploy projects from OpenCode to Cloudflare.",
     "notice": "Deployment requires a configured Cloudflare account and can create billable resources.",
     "logo": "cloudflare",
-    "target": "github:anomalyco/opencode#bd15a6c20e7fc1af357e209f5627f184e644c40c::path:packages/plugins/cloudflare-artifacts",
-    "source": "https://github.com/anomalyco/opencode/tree/bd15a6c20e7fc1af357e209f5627f184e644c40c/packages/plugins/cloudflare-artifacts",
-    "version": "2.6.6",
+    "target": "github:anomalyco/opencode#0bca64a044e2313bc4120aabb9b7eef995dcee1c::path:packages/plugins/cloudflare-artifacts",
+    "source": "https://github.com/anomalyco/opencode/tree/0bca64a044e2313bc4120aabb9b7eef995dcee1c/packages/plugins/cloudflare-artifacts",
+    "version": "2.7.0",
     "publisher": "OpenCode"
   },
   {
