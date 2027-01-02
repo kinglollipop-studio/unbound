@@ -5651,7 +5651,8 @@ final class DirectOpenCodeTests: XCTestCase {
     }
 
     private func saveDriveSnapshot(_ name: String) async throws {
-        let image = XCUIScreen.main.screenshot()
+        let unfolded = (ProcessInfo.processInfo.environment["OC_TEST_SHOT_SUFFIX"] ?? "").contains("unfolded")
+        let image = unfolded ? app.screenshot() : XCUIScreen.main.screenshot()
         let attachment = XCTAttachment(screenshot: image)
         attachment.name = name
         attachment.lifetime = .keepAlways
