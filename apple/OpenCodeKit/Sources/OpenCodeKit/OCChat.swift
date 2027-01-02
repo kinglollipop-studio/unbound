@@ -824,8 +824,11 @@ struct OCChat: View {
     }
     private var dictating: Bool { thread.dictation.busy }
     private var importing: Bool { thread.importing }
+    private var canUseComposer: Bool {
+        OCReadPresentation.composerReachable(visible: isVisible, underArtifact: underArtifact)
+    }
     private var canSubmit: Bool {
-        (thread.canSend || dictating && thread.dictation.canSend && !thread.waitingForTranscript(in: thread.composer))
+        canUseComposer && (thread.canSend || dictating && thread.dictation.canSend && !thread.waitingForTranscript(in: thread.composer))
             && !importing && !thread.dictation.sending && !thread.dictation.control.stopAfterCapture
     }
 
@@ -1650,9 +1653,13 @@ struct OCChat: View {
                                    headerHeightChanged: { layout.header = $0; fitMessage() }))
             .scrollEdgeEffectStyle(.soft,for:.top)
             .onChange(of: isVisible) { _, visible in if !visible { focused = false; leaveQuote() } }
-            .task(id: workspace.typing == thread.id && isVisible) {
+            .onChange(of: underArtifact, initial: true) { _, covered in
+                // The reader has the keyboard now; keep the chat's draft and quote behind it.
+                if covered { focused = false }
+            }
+            .task(id: workspace.typing == thread.id && canUseComposer) {
                 // "Reply to task" on a task's page opens its chat ready to type.
-                guard workspace.typing == thread.id, isVisible else { return }
+                guard workspace.typing == thread.id, canUseComposer else { return }
                 do { try await Task.sleep(for: .milliseconds(reduceMotion ? 50 : 250)) } catch { return }
                 workspace.typing = nil
                 if thread.session.archivedAt == nil { focused = true }
@@ -3222,6 +3229,7 @@ struct OCChat: View {
     private var messageField: some View {
         let fieldType = type
         return TextField(composerPrompt, text: Binding(get: { thread.composer.text }, set: { words in
+            guard canUseComposer else { return }
             if words != thread.composer.text { thread.pressedComposerKey() }
             thread.composer.text = words
         }),
@@ -3261,7 +3269,8 @@ struct OCChat: View {
                 .accessibilityHint(dictating && !thread.dictation.sending ? "Finishes dictation, then sends." : "")
                 .accessibilityIdentifier("conversation.send")
                 // With two conversations side by side, the keys belong to the one being written in.
-                .keyboardShortcut(focused || workspace.shownOrigin == nil ? KeyboardShortcut(.return, modifiers:.command) : nil)
+                .keyboardShortcut(canUseComposer && (focused || workspace.shownOrigin == nil)
+                                  ? KeyboardShortcut(.return, modifiers: .command) : nil)
         }
     }
 
@@ -3712,6 +3721,7 @@ struct OCChat: View {
     }
 
     private func submit() {
+        guard canUseComposer else { return }
         thread.dictation.discardQuietTake()
         guard canSubmit else { return }
         OCTap.light()

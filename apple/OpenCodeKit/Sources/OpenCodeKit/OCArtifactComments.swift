@@ -619,6 +619,8 @@ struct OCCommentDock: View {
             }
         }
         .accessibilityIdentifier("artifacts.comments")
+        .modifier(OCArtifactSwipeGuard(blocked: comments.part != nil || comments.picking
+                                      || comments.hasDraft || comments.pendingReview != nil))
     }
 
     private func reviewReceipt(_ version: Int) -> some View {

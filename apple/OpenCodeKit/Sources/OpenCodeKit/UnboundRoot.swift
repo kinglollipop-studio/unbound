@@ -527,6 +527,12 @@ public final class OpenCodeApplication {
         if artifactExpanded, hasSideRoom { artifactExpanded = false } else { closeArtifact() }
     }
 
+    /// A leading-edge drag belongs to the page only at the reader's top level.
+    var canSwipeBackFromArtifact: Bool {
+        guard case .artifact? = artifact else { return false }
+        return artifactReading?.canSwipeBack != false && visitorReviewSession?.showing != true
+    }
+
     func closeArtifact() {
         cancelArtifactReturn()
         visitorFocus = nil
@@ -1733,7 +1739,8 @@ struct OCWorkbench: View {
                 #if os(iOS)
                 .ocGrowArea(artifactFrames)
                 #endif
-                .ocCoversQuestionEditors(app.sheet != nil || (openPane != nil && app.paneExpanded && app.paneThread != nil))
+                .ocCoversQuestionEditors(artifactFills || app.sheet != nil ||
+                                         (openPane != nil && app.paneExpanded && app.paneThread != nil))
                 .accessibilityHidden(artifactFills)
                 .allowsHitTesting(!artifactFills)
                 .overlay(alignment: .trailing) {
@@ -1849,7 +1856,7 @@ struct OCWorkbench: View {
             .simultaneousGesture(edgePan(drawerWidth), including: fitsSidebar ? .subviews : .all)
             #else
             .gesture(OCDrawerSwipe(isOpen: drawer && !compactArtifact) {
-                compactArtifact || !canShowSidebarBeside && (drawer || opensSidebar)
+                compactArtifact ? app.canSwipeBackFromArtifact : !canShowSidebarBeside && (drawer || opensSidebar)
             } moved: { distance in
                 if compactArtifact {
                     if !reduceMotion {
@@ -1869,8 +1876,8 @@ struct OCWorkbench: View {
                 signalDrawerOpen(when: progress > OCDrawerPull.commitProgress)
             } ended: { going in
                 if compactArtifact {
-                    if let going, going > drawerWidth * OCDrawerPull.commitProgress {
-                        app.leaveArtifact()
+                    if app.canSwipeBackFromArtifact, let going, going > drawerWidth * OCDrawerPull.commitProgress {
+                        app.closeArtifact()
                     } else if swipingArtifact {
                         withAnimation(animation) { artifactPull.distance = 0 }
                         swipingArtifact = false

@@ -82,6 +82,14 @@ struct OCArtifactReturn: Codable, Equatable, Sendable {
     var questionTarget: OCMockupReview.Target?
     var leftQuestionVersion = false
     var changed: (() -> Void)?
+    private var swipeBlockers = Set<UUID>()
+
+    var canSwipeBack: Bool { swipeBlockers.isEmpty }
+
+    func setSwipeBlocked(_ blocked: Bool, by owner: UUID) {
+        if blocked { swipeBlockers.insert(owner) }
+        else { swipeBlockers.remove(owner) }
+    }
 
     init(_ reading: OCArtifactReturn.Reading = .init(), publication: OCValue? = nil) {
         path = reading.path
@@ -108,5 +116,18 @@ struct OCArtifactReturn: Codable, Equatable, Sendable {
         source = false
         place = OCPagePlace()
         changed?()
+    }
+}
+
+/// An inner surface can keep the reader open without disabling its explicit Close button.
+struct OCArtifactSwipeGuard: ViewModifier {
+    let blocked: Bool
+    @Environment(\.ocArtifactReading) private var reading
+    @State private var owner = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: blocked, initial: true) { _, blocked in reading?.setSwipeBlocked(blocked, by: owner) }
+            .onDisappear { reading?.setSwipeBlocked(false, by: owner) }
     }
 }
