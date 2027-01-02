@@ -85,14 +85,14 @@ struct WatchApprovalNoticeView: View {
                     VStack(spacing: 8) {
                         Image(systemName: outcome.symbol).font(.largeTitle)
                             .foregroundStyle(WatchStyle.muted).accessibilityHidden(true)
-                        Text(verbatim: notice.otherServer ? String(localized: "Another server") : outcome.title).font(.headline)
-                        Text(verbatim: notice.otherServer ? WatchModel.otherServer : outcome.detail).font(.footnote)
+                        Text(verbatim: outcome.title).font(.headline)
+                        Text(verbatim: outcome.detail).font(.footnote)
                             .foregroundStyle(WatchStyle.muted).multilineTextAlignment(.center)
                         VStack(spacing: 6) {
                             if outcome.stillOpen, let target = notice.target {
-                                Button(notice.otherServer ? "Connect again" : "Open request") {
+                                Button(outcome == .notHere ? "Connect again" : "Open request") {
                                     Task {
-                                        if notice.otherServer { await model.connectAgain(for: target) }
+                                        if outcome == .notHere { await model.connectAgain(for: target) }
                                         else { await model.openApproval(target) }
                                     }
                                 }

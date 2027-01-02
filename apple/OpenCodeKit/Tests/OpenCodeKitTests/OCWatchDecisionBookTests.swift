@@ -63,10 +63,10 @@ struct OCWatchDecisionBookTests {
         var book = OCWatchDecisionBook()
         let other: OCValue = ["id": "per_b", "sessionID": "ses_child", "action": "edit"]
         book.merge(.init(permissions: [other], forms: nil), in: folder)
-        book.open(.permission, in: "/fixture/other", item: request)
+        book.open(.permission, in: "/fixture/other", item: request, since: book.revision)
         #expect(book.rows[folder]?.permissions == [other])
         #expect(book.rows["/fixture/other"]?.permissions == [request])
-        book.open(.permission, in: folder, item: request)
+        book.open(.permission, in: folder, item: request, since: book.revision)
         #expect(book.rows[folder]?.permissions == [other, request])
         #expect(book.rows["/fixture/other"]?.permissions == [])
     }
@@ -74,24 +74,26 @@ struct OCWatchDecisionBookTests {
     @Test func requestOpenedFromAnAlertSurvivesSnapshotMergeAndRetain() {
         var book = OCWatchDecisionBook()
         book.beginSnapshot()
-        book.open(.permission, in: folder, item: request)
+        book.open(.permission, in: folder, item: request, since: book.revision)
         book.merge(.init(permissions: [], forms: nil), in: folder)
         book.endSnapshot()
         #expect(book.rows[folder]?.permissions == [request])
 
         book.beginSnapshot()
-        book.open(.permission, in: folder, item: request)
+        book.open(.permission, in: folder, item: request, since: book.revision)
         book.retain(folders: ["/elsewhere"])
         book.merge(.init(permissions: [], forms: nil), in: "/elsewhere")
         book.endSnapshot()
         #expect(book.rows[folder]?.permissions == [request])
     }
 
-    @Test func folderlessAlertRequestIsNotDroppedWhenInventoryArrives() {
+    @Test func aRequestOutsideTheLoadedFoldersIsNotKept() {
         var book = OCWatchDecisionBook()
-        book.open(.permission, in: "", item: request)
+        // Nothing would ever read such a row again, so it could show an answered request forever.
+        book.open(.permission, in: "", item: request, since: book.revision)
         book.retain(folders: [folder])
-        #expect(book.rows[""]?.permissions == [request])
+        #expect(book.rows[""] == nil)
+        #expect(book.permissionIDs(for: "ses_child").isEmpty)
     }
 
     @Test func watchQuestionsKeepTheirFolderAndWaitForRevealedFollowUps() throws {

@@ -975,7 +975,7 @@ private struct OCNotificationHost: ViewModifier {
                             ? workspace.activeID : nil,
                         canOpen: app.sheet == nil && !app.learnSheetOpen,
                         makeRoom: { if app.sheet?.yieldsToNotification == true { app.dismissPanel() } },
-                        openServer: { origin, approvalID in
+                        openServer: { origin in
                             guard let server = app.server.servers.first(where: {
                                 (try? OCPushClient.origin(of: $0)) == origin
                             }) else { return false }
@@ -983,19 +983,12 @@ private struct OCNotificationHost: ViewModifier {
                             let current = workspace
                             // Connecting replaces this workspace, so it must outlive this view's task.
                             Task {
-                                while await !app.server.connect(server) {
-                                    let message = app.server.loading
-                                        ? String(localized: "Another server is still opening. Try again in a moment.")
-                                        : (app.server.error ?? String(localized: "Couldn’t reach that server to open this notification."))
-                                    OCNotificationDelegate.switchFailed(message, approvalID: approvalID, origin: origin)
-                                    guard let approvalID else {
-                                        if app.workspace === current { current.error = message }
-                                        return
-                                    }
-                                    // An answer waits a while for its server and then shows what went wrong itself.
-                                    try? await Task.sleep(for: .seconds(1))
-                                    guard app.workspace === current, OCNotificationDelegate.isAnswering(approvalID) else { return }
-                                }
+                                guard await !app.server.connect(server) else { return }
+                                let message = app.server.loading
+                                    ? String(localized: "Another server is still opening. Try again in a moment.")
+                                    : (app.server.error ?? String(localized: "Couldn’t reach that server to open this notification."))
+                                if app.workspace === current { current.error = message }
+                                OCNotificationDelegate.resetOtherOrigin(origin)
                             }
                             return true
                         }

@@ -1,5 +1,4 @@
 import Foundation
-import Synchronization
 import Testing
 @testable import OpenCodeKit
 
@@ -46,84 +45,6 @@ struct WatchAlertContinuityTests {
         let linked = OCWatchLink(address: address, token: "fixture-token", name: "Server", origin: privateOrigin)
         #expect(linked.server(for: ours) == .here)
         #expect(linked.server(for: elsewhere) == .other("https://elsewhere.example"))
-    }
-
-    // MARK: Answers tapped on an iPhone alert
-
-    private func item(_ id: String) -> OCPendingApproval {
-        OCPendingApproval(target: alert(origin: nil, id: id), action: .allowOnce, notificationID: id, envelope: nil)
-    }
-
-    private func api() throws -> OCAPI {
-        try OCAPI(baseURL: #require(URL(string: "https://approval-queue.invalid")), token: "fixture-token")
-    }
-
-    @Test @MainActor func answerTappedDuringStartUpWaitsAndIsSentOnce() async throws {
-        let queue = OCApprovalQueue(limit: .seconds(5)), api = try api()
-        var checks = 0, sends = 0, results: [OCApprovalOutcome] = []
-        await queue.add(item("per_a")) {
-            checks += 1
-            return checks >= 3 ? api : nil
-        } send: { _, left in
-            sends += 1
-            #expect(left < .seconds(5))
-            return .allowedOnce
-        } finish: { results.append($0) }.value
-        #expect(sends == 1)
-        #expect(results == [.allowedOnce])
-        #expect(queue.pending.isEmpty)
-    }
-
-    @Test @MainActor func answerWithoutAServerEndsStillOpenAndUnsent() async throws {
-        let queue = OCApprovalQueue(limit: .milliseconds(150)), waiting = item("per_a")
-        var sends = 0, results: [OCApprovalOutcome] = []
-        let task = queue.add(waiting, connection: { nil }, send: { _, _ in sends += 1; return .allowedOnce },
-                             finish: { results.append($0) })
-        // A server that can't be reached yet doesn't end the wait; its reason is shown when time runs out.
-        queue.notConnected(waiting.id, "Server is asleep.", final: false)
-        #expect(queue.isPending(waiting.id))
-        await task.value
-        #expect(sends == 0)
-        #expect(results == [.failed("Server is asleep.")])
-        #expect(results.first?.stillOpen == true)
-    }
-
-    @Test @MainActor func anotherServersAnswerWaitsUntilThatServerIsOpen() async throws {
-        let queue = OCApprovalQueue(limit: .seconds(5)), first = item("per_a"), second = item("per_b"), api = try api()
-        var open = "a", sent: [String] = []
-        queue.add(first, connection: { open == "a" ? api : nil },
-                  send: { _, _ in sent.append("per_a"); return .allowedOnce }, finish: { _ in })
-        let last = queue.add(second, connection: {
-            // Only the answer that is next may move the app to its server.
-            if queue.pending.first?.id == second.id { open = "b" }
-            return open == "b" ? api : nil
-        }, send: { _, _ in sent.append("per_b"); return .declined }, finish: { _ in })
-        await last.value
-        #expect(sent == ["per_a", "per_b"])
-    }
-
-    @Test @MainActor func aSecondTapNeverDropsTheFirstAnswer() async throws {
-        let queue = OCApprovalQueue(limit: .seconds(5)), api = try api()
-        let connected = Mutex(false)
-        var sent: [String] = [], results: [OCApprovalOutcome] = []
-        queue.add(item("per_a"), connection: { connected.withLock { $0 } ? api : nil },
-                  send: { _, _ in sent.append("per_a"); return .allowedOnce }, finish: { results.append($0) })
-        let last = queue.add(item("per_b"), connection: { connected.withLock { $0 } ? api : nil },
-                             send: { _, _ in sent.append("per_b"); return .declined }, finish: { results.append($0) })
-        connected.withLock { $0 = true }
-        await last.value
-        #expect(sent == ["per_a", "per_b"])
-        #expect(results == [.allowedOnce, .declined])
-    }
-
-    @Test @MainActor func anAnswerForAnUnknownServerFailsAtOnceWithoutHoldingUpTheNext() async throws {
-        let queue = OCApprovalQueue(limit: .seconds(60)), lost = item("per_a"), api = try api()
-        var results: [OCApprovalOutcome] = []
-        queue.add(lost, connection: { nil }, send: { _, _ in .allowedOnce }, finish: { results.append($0) })
-        let last = queue.add(item("per_b"), connection: { api }, send: { _, _ in .declined }, finish: { results.append($0) })
-        queue.notConnected(lost.id, "Not connected to that server.", final: true)
-        await last.value
-        #expect(results == [.failed("Not connected to that server."), .declined])
     }
 
     // MARK: The floating window

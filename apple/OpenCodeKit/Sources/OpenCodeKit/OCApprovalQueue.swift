@@ -1,87 +1,45 @@
 import Foundation
-import Observation
 
-extension OCApprovalTarget {
-    /// The push identity saved in Keychain names the server that sent this alert.
-    /// An alert without a push envelope can only belong to the connected server.
-    static func server(
-        for envelope: OCPushEnvelope?, api: URL,
-        owner: (String) throws -> String? = { try OCPushKeychain().enrolledOrigin(deviceID: $0) },
-        origin: (URL) throws -> String = { try OCPushClient.origin(of: $0) }
-    ) -> OCApprovalServer {
-        guard let envelope else { return .here }
-        guard let enrolled = try? owner(envelope.deviceID), !enrolled.isEmpty,
-              let current = try? origin(api), !current.isEmpty else { return .unknown }
-        return enrolled == current ? .here : .other(enrolled)
-    }
-}
-
-/// One answer tapped on an iPhone alert.
-struct OCPendingApproval: Identifiable, Sendable {
-    let id = UUID()
-    let target: OCApprovalTarget
-    let action: OCApprovalAction
-    let notificationID: String
-    let envelope: OCPushEnvelope?
-}
-
-/// Answers tapped on alerts, kept outside any screen. Each one waits for its server, is sent
-/// once and ends with one result, in the order tapped. A later tap never replaces an earlier one.
-@MainActor @Observable
+/// Answers tapped on alerts, kept outside any screen. They go out one at a time in the order tapped.
+/// Each is sent once and ends with its own result, so a later tap never replaces an earlier one.
+@MainActor
 final class OCApprovalQueue {
-    private(set) var pending: [OCPendingApproval] = []
-    /// What kept an answer waiting, for when its time runs out.
-    @ObservationIgnored private var reasons: [UUID: String] = [:]
-    @ObservationIgnored private var failed: Set<UUID> = []
-    @ObservationIgnored private var last: Task<Void, Never>?
     private let limit: Duration
+    private var last: Task<OCApprovalOutcome, Never>?
 
-    /// Time for a phone that is still starting or reconnecting, and short enough for the time
-    /// iOS gives an app that was just left.
+    /// Time for a device that is still unlocking or reconnecting, and short enough for the time
+    /// the system gives an app that was just left. It starts when an answer's turn comes.
     init(limit: Duration = .seconds(20)) { self.limit = limit }
 
-    /// `connection` is nil until the alert's own server is the connected one. `send` gets the time
-    /// that is left since the tap.
-    @discardableResult
-    func add(_ item: OCPendingApproval, connection: @escaping @MainActor () -> OCAPI?,
-             send: @escaping @MainActor (OCAPI, Duration) async -> OCApprovalOutcome,
-             finish: @escaping @MainActor (OCApprovalOutcome) async -> Void) -> Task<Void, Never> {
-        pending.append(item)
+    /// `responder` is asked for when the answer's turn comes. It throws while the connection can't be
+    /// read yet, and is nil when this device isn't connected to the alert's server. `finish` shows the
+    /// result before the next answer starts.
+    func answer(_ target: OCApprovalTarget, _ action: OCApprovalAction,
+                using responder: @escaping @MainActor () throws -> OCApprovalResponder?,
+                finish: @escaping @MainActor (OCApprovalOutcome) async -> Void) -> Task<OCApprovalOutcome, Never> {
         let earlier = last
-        let deadline = ContinuousClock.now + limit
-        let task = Task {
-            await earlier?.value
-            let outcome: OCApprovalOutcome
-            if let api = await wait(for: item.id, until: deadline, connection: connection) {
-                outcome = await send(api, max(.zero, deadline - .now))
-            } else {
-                outcome = .failed(reasons[item.id] ?? String(localized: "Couldn’t connect to your server in time."))
-            }
-            pending.removeAll { $0.id == item.id }
-            reasons[item.id] = nil
-            failed.remove(item.id)
+        let task = Task { [limit] in
+            _ = await earlier?.value
+            let outcome = await Self.send(target, action, within: limit, using: responder)
             await finish(outcome)
+            return outcome
         }
         last = task
         return task
     }
 
-    /// Opening the alert's server didn't work. Unless that is final, the answer goes on waiting.
-    func notConnected(_ id: UUID, _ reason: String, final: Bool) {
-        guard isPending(id) else { return }
-        reasons[id] = reason
-        if final { failed.insert(id) }
-    }
-
-    func isPending(_ id: UUID) -> Bool { pending.contains { $0.id == id } }
-
-    private func wait(for id: UUID, until deadline: ContinuousClock.Instant,
-                      connection: @MainActor () -> OCAPI?) async -> OCAPI? {
-        while !failed.contains(id) {
-            if let api = connection() { return api }
-            guard ContinuousClock.now < deadline else { return nil }
-            try? await Task.sleep(for: .milliseconds(100))
+    private static func send(_ target: OCApprovalTarget, _ action: OCApprovalAction, within limit: Duration,
+                             using responder: @MainActor () throws -> OCApprovalResponder?) async -> OCApprovalOutcome {
+        let deadline = ContinuousClock.now + limit
+        while true {
+            do {
+                guard var ready = try responder() else { return .notHere }
+                ready.limit = max(.zero, deadline - ContinuousClock.now)
+                return await ready.answer(target: target, action: action)
+            } catch {
+                guard ContinuousClock.now < deadline else { return .failed(error.localizedDescription) }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
         }
-        return nil
     }
 }

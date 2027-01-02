@@ -76,6 +76,7 @@ targets:
         includes:
           - OCAPI.swift
           - OCApprovalActions.swift
+          - OCApprovalQueue.swift
           - OCApprovalResponder.swift
           - OCBuildProfile.swift
           - OCArtifactViewLink.swift

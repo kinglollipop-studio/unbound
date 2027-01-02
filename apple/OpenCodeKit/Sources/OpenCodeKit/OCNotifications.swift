@@ -170,13 +170,7 @@ public final class OCNotificationDelegate: NSObject, UIApplicationDelegate, UNUs
                                                       refresh: refresh, recording: recording)
     }
 
-    static func switchFailed(_ message: String, approvalID: UUID?, origin: String) {
-        OCNotificationState.shared.switchFailed(message, approvalID: approvalID, origin: origin)
-    }
-
-    static func isAnswering(_ approvalID: UUID) -> Bool {
-        OCNotificationState.shared.approvals.isPending(approvalID)
-    }
+    static func resetOtherOrigin(_ origin: String) { OCNotificationState.shared.resetOtherOrigin(origin) }
 }
 
 /// A decrypted routing hint, not proof that the request can still be answered.
@@ -298,9 +292,9 @@ private final class OCNotificationState {
         var isCurrent: Bool { Date().timeIntervalSince(receivedAt) < 300 }
     }
 
-    /// The window alert answers go through: its server, and how to show the request afterwards.
-    struct ApprovalConnection {
-        let window: UUID
+    /// The window that shows a request after its alert was answered.
+    struct ApprovalWindow {
+        let id: UUID
         let api: OCAPI
         let canOpen: Bool
         let openSession: @MainActor (String, OCVisitorAlert?, OCPushRequest?) async -> OCNotificationOpenResult
@@ -319,9 +313,8 @@ private final class OCNotificationState {
     private var roomMadeFor: UUID?
     private var switchedFor: UUID?
     private var switchedOrigin: String?
-    private var approvalSwitchedFor: UUID?
-    let approvals = OCApprovalQueue()
-    @ObservationIgnored private var approvalConnection: ApprovalConnection?
+    private let approvals = OCApprovalQueue()
+    @ObservationIgnored private var approvalWindow: ApprovalWindow?
     /// The last alert answer, until something else is tapped. Only that one may change what is on screen.
     @ObservationIgnored private var newestApproval: UUID?
     private(set) var tap: Tap?
@@ -509,7 +502,8 @@ private final class OCNotificationState {
         tap = Tap(requestID: requestID, envelope: envelope)
     }
 
-    /// Answers at once, whatever is on screen, and goes on for a while if the owner leaves right after tapping.
+    /// Sends the answer to the server the alert came from, over the saved pairing. It needs no window, and
+    /// goes on for a while if the owner leaves right after tapping. The alert stays until its request is settled.
     func receiveApprovalAction(target: OCApprovalTarget?, action: OCApprovalAction,
                                requestID: String, envelope: OCPushEnvelope?) {
         decisionHint = nil
@@ -519,51 +513,47 @@ private final class OCNotificationState {
             Task { await OCApprovalNotifications.postOutcome(unreadable) }
             return
         }
-        let item = OCPendingApproval(target: target, action: action, notificationID: requestID, envelope: envelope)
-        newestApproval = item.id
+        let id = UUID()
+        newestApproval = id
         let time = OCBackgroundTime("Answer an approval")
-        let answering = approvals.add(item) { [weak self] in
-            self?.approvalConnection(for: item)?.api
-        } send: { api, limit in
-            await OCApprovalResponder(client: OCSessionClient(api: api), limit: limit).answer(target: target, action: action)
+        let answer = approvals.answer(target, action) {
+            try OCApprovalConnection.saved(for: envelope).map { OCApprovalResponder(client: OCSessionClient(api: $0)) }
         } finish: { [weak self] outcome in
-            await self?.finishApproval(item, outcome: outcome)
+            if !outcome.stillOpen { self?.remove([requestID]) }
+            await OCApprovalNotifications.postOutcome(outcome)
         }
         Task {
-            await answering.value
+            let outcome = await answer.value
             time.end()
+            await showAnswered(id, target: target, envelope: envelope, outcome: outcome)
         }
     }
 
-    func connectApprovals(_ connection: ApprovalConnection) { approvalConnection = connection }
+    func attachApprovals(_ window: ApprovalWindow) { approvalWindow = window }
 
-    func disconnectApprovals(window: UUID) {
-        if approvalConnection?.window == window { approvalConnection = nil }
+    func detachApprovals(window: UUID) {
+        if approvalWindow?.id == window { approvalWindow = nil }
     }
 
-    /// The connected server, unless the alert is known to come from another one.
-    private func approvalConnection(for item: OCPendingApproval) -> ApprovalConnection? {
-        guard let connection = approvalConnection else { return nil }
-        if case .other = OCApprovalTarget.server(for: item.envelope, api: connection.api.baseURL) { return nil }
-        return connection
-    }
-
-    /// The alert stays until its request is settled. The result is shown first; then the chat opens,
-    /// unless the owner has tapped something else since.
-    private func finishApproval(_ item: OCPendingApproval, outcome: OCApprovalOutcome) async {
-        if !outcome.stillOpen { remove([item.notificationID]) }
-        await OCApprovalNotifications.postOutcome(outcome)
-        guard newestApproval == item.id, let connection = approvalConnection(for: item), connection.canOpen else { return }
-        let target = item.target
+    /// Opens the chat of an answered request, unless the owner has tapped something else since. An app that is
+    /// still starting gets a moment to open its server. An alert from another server changes nothing on screen.
+    private func showAnswered(_ id: UUID, target: OCApprovalTarget, envelope: OCPushEnvelope?,
+                              outcome: OCApprovalOutcome) async {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while approvalWindow == nil, newestApproval == id, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard newestApproval == id, let window = approvalWindow, window.canOpen,
+              let server = try? OCApprovalConnection.saved(for: envelope)?.baseURL, server == window.api.baseURL else { return }
         let request = OCPushRequest(
             conversationID: target.conversationID, sessionID: target.sessionID,
             requestID: target.requestID, kind: target.kind == .permission ? .permission : .form)
-        guard await connection.openSession(target.conversationID, nil, request) == .opened,
-              outcome.stillOpen, newestApproval == item.id else { return }
+        guard await window.openSession(target.conversationID, nil, request) == .opened,
+              outcome.stillOpen, newestApproval == id else { return }
         // Point the chat at this exact request, so an answer that didn't arrive can be given there.
         decisionAttempts = OCPushRequestAttempts()
         decisionHint = OCNotificationDecisionHint(
-            id: item.id, scope: connection.api.scopeID, request: request, receivedAt: Date())
+            id: id, scope: window.api.scopeID, request: request, receivedAt: Date())
     }
 
     func openTap(api: OCAPI, _ openSession: @MainActor (String, OCVisitorAlert?, OCPushRequest?) async -> OCNotificationOpenResult) async {
@@ -602,24 +592,6 @@ private final class OCNotificationState {
         if let request = message.requestTarget {
             decisionAttempts = OCPushRequestAttempts()
             decisionHint = OCNotificationDecisionHint(id: tap.id, scope: api.scopeID, request: request, receivedAt: tap.receivedAt)
-        }
-    }
-
-    /// The saved server the next alert answer belongs to, when it isn't the connected one.
-    func otherOrigin(forApproval api: OCAPI) -> (id: UUID, origin: String)? {
-        guard let item = approvals.pending.first, approvalSwitchedFor != item.id,
-              case .other(let origin) = OCApprovalTarget.server(for: item.envelope, api: api.baseURL)
-        else { return nil }
-        approvalSwitchedFor = item.id
-        return (item.id, origin)
-    }
-
-    /// That server could not be opened. This concerns only the alert answer or tap that asked for it.
-    func switchFailed(_ message: String, approvalID: UUID?, origin: String) {
-        if let approvalID {
-            approvals.notConnected(approvalID, message, final: false)
-        } else if switchedOrigin == origin {
-            resetOtherOrigin()
         }
     }
 
@@ -663,7 +635,9 @@ private final class OCNotificationState {
         return origin
     }
 
-    func resetOtherOrigin() {
+    /// Only the tap that asked for this server may try it again.
+    func resetOtherOrigin(_ origin: String? = nil) {
+        guard origin == nil || origin == switchedOrigin else { return }
         switchedFor = nil
         switchedOrigin = nil
     }
@@ -825,7 +799,7 @@ private struct OCNotificationLifecycle: ViewModifier {
     let conversationID: String?
     let canOpen: Bool
     let makeRoom: @MainActor () -> Void
-    let openServer: @MainActor (String, UUID?) -> Bool
+    let openServer: @MainActor (String) -> Bool
     let openSession: @MainActor (String, OCVisitorAlert?, OCPushRequest?) async -> OCNotificationOpenResult
     @Environment(\.scenePhase) private var phase
     @State private var window = UUID()
@@ -845,12 +819,6 @@ private struct OCNotificationLifecycle: ViewModifier {
         let canOpen: Bool
     }
 
-    private struct ApprovalServer: Hashable {
-        let scope: UUID
-        let phase: ScenePhase
-        let approvalID: UUID?
-    }
-
     private struct ActiveScope: Hashable {
         let scope: UUID
         let phase: ScenePhase
@@ -863,7 +831,7 @@ private struct OCNotificationLifecycle: ViewModifier {
             .onChange(of: conversationID) { _, id in state.moved(api: api, conversationID: id) }
             .onDisappear {
                 state.detach(api, window: window)
-                state.disconnectApprovals(window: window)
+                state.detachApprovals(window: window)
             }
             .onChange(of: isOnline) { _, online in
                 if online, phase == .active { Task { await state.renew(api, reason: .reconnect) } }
@@ -882,20 +850,14 @@ private struct OCNotificationLifecycle: ViewModifier {
                     }
                     return
                 }
-                if let origin = state.otherOrigin(for: api), openServer(origin, nil) {
+                if let origin = state.otherOrigin(for: api), openServer(origin) {
                     return
                 }
                 if state.tap != nil { state.resetOtherOrigin() }
                 await state.openTap(api: api, openSession)
             }
             .onChange(of: ApprovalRoute(scope: api.scopeID, canOpen: canOpen), initial: true) { _, _ in
-                state.connectApprovals(.init(window: window, api: api, canOpen: canOpen, openSession: openSession))
-            }
-            .task(id: ApprovalServer(scope: api.scopeID, phase: phase, approvalID: state.approvals.pending.first?.id)) {
-                guard phase == .active, let other = state.otherOrigin(forApproval: api),
-                      !openServer(other.origin, other.id) else { return }
-                state.approvals.notConnected(
-                    other.id, String(localized: "It belongs to a server this iPhone isn’t connected to."), final: true)
+                state.attachApprovals(.init(id: window, api: api, canOpen: canOpen, openSession: openSession))
             }
     }
 }
@@ -903,7 +865,7 @@ private struct OCNotificationLifecycle: ViewModifier {
 extension View {
     func ocNotificationLifecycle(
         api: OCAPI, isOnline: Bool, conversationID: String?, canOpen: Bool, makeRoom: @escaping @MainActor () -> Void,
-        openServer: @escaping @MainActor (String, UUID?) -> Bool,
+        openServer: @escaping @MainActor (String) -> Bool,
         openSession: @escaping @MainActor (String, OCVisitorAlert?, OCPushRequest?) async -> OCNotificationOpenResult
     ) -> some View {
         modifier(OCNotificationLifecycle(api: api, isOnline: isOnline, conversationID: conversationID,

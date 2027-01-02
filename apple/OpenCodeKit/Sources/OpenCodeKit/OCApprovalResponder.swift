@@ -3,12 +3,19 @@ import Foundation
 /// Answers the exact request named by an alert. The server's own pending list decides: a request
 /// that is there gets the answer, and one that isn't was already settled.
 struct OCApprovalResponder: Sendable {
+    /// The server doesn't know the alert's conversation, and nothing shows that the alert came from it.
+    struct NotHere: Error {}
+
     let client: OCSessionClient
+    /// Whether the alert is known to come from this client's server. Only then does a missing
+    /// conversation mean that its request went away.
+    var isAlertsServer = true
     /// A device that is still starting or reconnecting gets this long to reach the server.
     var limit: Duration = .seconds(20)
 
     /// The request while it still waits, or nil once it doesn't. Reading changes nothing on the
     /// server, so this repeats until the connection is up. Only a refusal by the server ends it early.
+    /// A server that knows the conversation settles it, whatever this device saved about the alert.
     func waiting(_ target: OCApprovalTarget, willRead: @MainActor () -> Void = {}) async throws -> OCValue? {
         let deadline = ContinuousClock.now + limit
         while true {
@@ -23,8 +30,11 @@ struct OCApprovalResponder: Sendable {
                 return rows.first { $0["id"].string == target.requestID && $0["sessionID"].string == target.sessionID }
             } catch {
                 let status = (error as? OCError)?.status ?? 0
-                // The request went away with its conversation.
-                if status == 404 { return nil }
+                if status == 404 {
+                    guard isAlertsServer else { throw NotHere() }
+                    // The request went away with its conversation.
+                    return nil
+                }
                 guard !(400..<500).contains(status), ContinuousClock.now < deadline else { throw error }
                 try await Task.sleep(for: min(.milliseconds(500), limit))
             }
@@ -44,6 +54,8 @@ struct OCApprovalResponder: Sendable {
         do {
             guard let found = try await waiting(target) else { return .alreadyAnswered }
             row = found
+        } catch is NotHere {
+            return .notHere
         } catch {
             return .failed(Self.reason(error))
         }

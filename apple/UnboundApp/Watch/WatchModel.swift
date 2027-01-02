@@ -65,8 +65,6 @@ struct WatchApprovalNotice: Identifiable, Equatable {
     var id = UUID()
     var outcome: OCApprovalOutcome?
     var target: OCApprovalTarget?
-    /// The Watch's server doesn't have the request, so connecting again is offered here.
-    var otherServer = false
 }
 
 /// Everything on the Watch comes from the server, so nothing here needs the iPhone once it is linked.
@@ -98,6 +96,7 @@ final class WatchModel {
     private(set) var askLookups: [String: AskLookup] = [:]
     /// Shown when an alert action answered a request or failed to.
     var approvalNotice: WatchApprovalNotice?
+    @ObservationIgnored private let approvals = OCApprovalQueue()
     @ObservationIgnored private var approvalTargets: [String: OCApprovalTarget] = [:]
     @ObservationIgnored private var approvalLookups: [String: (token: UUID, task: Task<Void, Never>)] = [:]
     /// The last server identity the iPhone handed over WatchConnectivity.
@@ -616,7 +615,6 @@ final class WatchModel {
     }
 
     private func publishAsks() {
-        rehomeFolderlessAsks()
         let pending = decisions.rows.keys.sorted().flatMap { directory -> [(WatchAsk.Kind, OCValue, String)] in
             guard let value = decisions.rows[directory] else { return [] }
             return (value.permissions ?? []).filter { item in
@@ -647,29 +645,10 @@ final class WatchModel {
         }
     }
 
-    /// Places a request opened before its folder was known once the server tells us the folder.
-    private func rehomeFolderlessAsks() {
-        guard let folderless = decisions.rows[""] else { return }
-        let lists: [(OCWatchDecisionBook.Kind, [OCValue])] = [
-            (.permission, folderless.permissions ?? []), (.form, folderless.forms ?? []),
-        ]
-        for (kind, items) in lists {
-            for item in items {
-                guard let id = item["id"].string, let owner = item["sessionID"].string,
-                      let directory = known[owner]?.directory ?? root(of: owner)?.directory,
-                      !directory.isEmpty else { continue }
-                decisions.close(kind, id: id, owner: owner)
-                decisions.open(kind, in: directory, item: item)
-            }
-        }
-    }
-
     private static let notLinked = String(localized: "Connect this Watch to your iPhone first.")
-    static let otherServer = String(localized: "This alert came from another server. Open that server in Unbound on your iPhone, then connect again.")
 
-    /// Why this Watch's server doesn't have a request. Asked only after looking for it there.
-    private func cameFromOtherServer(_ target: OCApprovalTarget) -> Bool {
-        if case .other? = link?.server(for: target, handoff: phoneHandoff) { true } else { false }
+    private func responder(_ client: OCSessionClient, for target: OCApprovalTarget) -> OCApprovalResponder {
+        OCApprovalResponder(client: client, isAlertsServer: link?.server(for: target, handoff: phoneHandoff) == .here)
     }
 
     /// Checks again on the server this Watch just connected to.
@@ -754,24 +733,22 @@ final class WatchModel {
         var revision = decisions.revision
         let found: OCValue?
         do {
-            found = try await OCApprovalResponder(client: client).waiting(target) { revision = decisions.revision }
+            found = try await responder(client, for: target).waiting(target) { revision = decisions.revision }
+        } catch is OCApprovalResponder.NotHere {
+            if current() { askLookups[id] = .otherServer }
+            return
         } catch {
             if current() { askLookups[id] = .failed(Self.explain(error)) }
             return
         }
         guard current() else { return }
         guard let row = found else {
-            if cameFromOtherServer(target) {
-                askLookups[id] = .otherServer
-            } else {
-                askLookups.removeValue(forKey: id)
-                decisions.close(kind, id: id, owner: target.sessionID)
-                publishAsks()
-            }
+            askLookups.removeValue(forKey: id)
+            decisions.close(kind, id: id, owner: target.sessionID)
+            publishAsks()
             return
         }
-        // Resolve the session (and the chat above it) before choosing a folder, so a
-        // folderless alert still lands in a folder the inventory knows about.
+        // The request belongs in its session's folder, where the regular reads later drop it once it's answered.
         let missing = Set([target.sessionID, target.conversationID].filter { id in
             known[id] == nil || known[id]?.directory == nil || (id == target.sessionID && known[id]?.parentID != nil)
         })
@@ -786,7 +763,10 @@ final class WatchModel {
             ?? root(of: target.sessionID)?.directory
             ?? known[target.conversationID]?.directory
             ?? chats.first { $0.id == target.conversationID }?.directory
-        let folder = sessionFolder ?? target.directory ?? ""
+        guard let folder = sessionFolder ?? target.directory, !folder.isEmpty else {
+            askLookups[id] = .failed(String(localized: "Couldn’t load this request."))
+            return
+        }
         // Something happened to this request while it was being read, so ask the server once more.
         guard decisions.open(kind, in: folder, item: row, since: revision) else { return await lookupApproval(target) }
         // It was just confirmed open on the server, even if the tool was interrupted earlier.
@@ -796,29 +776,29 @@ final class WatchModel {
     }
 
     /// Answers the exact request an alert action belongs to, and reports what happened.
-    /// The notification center calls this, so no screen can cancel it.
+    /// The notification center calls this, so no screen can cancel it. Answers take turns, and the
+    /// notice always shows the latest one.
     func performApprovalAction(_ target: OCApprovalTarget, _ action: OCApprovalAction) async -> OCApprovalOutcome {
+        guard let client else {
+            showApprovalFailure(Self.notLinked)
+            return .failed(Self.notLinked)
+        }
         let notice = WatchApprovalNotice(target: target)
-        approvalNotice = notice
-        var outcome = OCApprovalOutcome.failed(Self.notLinked)
-        var otherServer = false
-        if let client {
-            outcome = await OCApprovalResponder(client: client).answer(target: target, action: action)
-            if outcome == .alreadyAnswered, cameFromOtherServer(target) {
-                outcome = .failed(Self.otherServer)
-                otherServer = true
-            } else if !outcome.stillOpen, api?.scopeID == client.api.scopeID {
+        return await approvals.answer(target, action) { [self] in
+            approvalNotice = notice
+            return responder(client, for: target)
+        } finish: { [self] outcome in
+            if !outcome.stillOpen, api?.scopeID == client.api.scopeID {
                 decisions.close(.permission, id: target.requestID, owner: target.sessionID)
                 askLookups.removeValue(forKey: target.requestID)
                 publishAsks()
             }
-        }
-        // An answer that didn't go through is always shown, even if its progress was swiped away.
-        if approvalNotice?.id == notice.id || outcome.stillOpen {
-            approvalNotice = WatchApprovalNotice(id: notice.id, outcome: outcome, target: target, otherServer: otherServer)
-        }
-        WKInterfaceDevice.current().play(outcome.stillOpen ? .failure : .success)
-        return outcome
+            // An answer that didn't go through is always shown, even if its progress was swiped away.
+            if approvalNotice?.id == notice.id || outcome.stillOpen {
+                approvalNotice = WatchApprovalNotice(id: notice.id, outcome: outcome, target: target)
+            }
+            WKInterfaceDevice.current().play(outcome.stillOpen ? .failure : .success)
+        }.value
     }
 
     func showApprovalFailure(_ message: String) {

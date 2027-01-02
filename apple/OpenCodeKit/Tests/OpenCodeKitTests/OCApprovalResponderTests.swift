@@ -259,24 +259,130 @@ struct ApprovalResponderTests {
     #expect(await responder.isSettled(target("ses_main", "per_exact")))
     #expect(ApprovalWire.state.withLock { $0.replies }.isEmpty)
 }
-@Test func alertKnowsWhichServerItCameFrom() throws {
-    let info: [AnyHashable: Any] = ["oc": ["deviceID": "dev-1", "box": "box"]]
-    let envelope = OCPushEnvelope(userInfo: info)
-    let api = try #require(URL(string: "https://a.example"))
-    let origin: (URL) throws -> String = { $0.absoluteString }
-    #expect(OCApprovalTarget.server(for: envelope, api: api, owner: { _ in "https://a.example" }, origin: origin) == .here)
-    #expect(OCApprovalTarget.server(for: envelope, api: api, owner: { _ in "https://b.example" }, origin: origin)
-        == .other("https://b.example"))
-    #expect(OCApprovalTarget.server(for: envelope, api: api, owner: { _ in nil }, origin: origin) == .unknown)
-    #expect(OCApprovalTarget.server(for: envelope, api: api, owner: { _ in throw OCError("locked") }, origin: origin)
-        == .unknown)
-    let local = try #require(URL(string: "http://127.0.0.1:4096"))
-    #expect(OCApprovalTarget.server(for: envelope, api: local,
-                                    owner: { _ in "https://b.example" }, origin: { try OCPushClient.origin(of: $0) })
-        == .unknown)
-    #expect(OCApprovalTarget.server(for: nil, api: api, owner: { _ in "https://b.example" }, origin: origin) == .here)
+
+/// A server this iPhone is paired with, as its alerts and its saved pairings name it.
+private struct SavedPairing {
+    let envelope = OCPushEnvelope(userInfo: ["oc": ["deviceID": "dev-1", "box": "box"]])
+    let servers = ["https://elsewhere.invalid", "https://approval-fixture.invalid"].compactMap { URL(string: $0) }
+    let session: URLSession
+
+    init() {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ApprovalWire.self]
+        session = URLSession(configuration: config)
+    }
+
+    @MainActor func responder(owner: String? = "https://approval-fixture.invalid", envelope: OCPushEnvelope?,
+                              locked: Bool = false) throws -> OCApprovalResponder? {
+        try OCApprovalConnection.saved(for: envelope, owner: { $0 == "dev-1" ? owner : nil }, servers: servers, token: { server in
+            if locked { throw OCKeychain.Locked() }
+            return server.host() == "elsewhere.invalid" ? "other-token" : "fixture-token"
+        }, transport: session).map { OCApprovalResponder(client: OCSessionClient(api: $0)) }
+    }
 }
 
+/// iOS can start the app for an alert's button before, or without, any window. Nothing here opens a server,
+/// a workspace or a view: the answer goes out from the saved pairing alone.
+@Test @MainActor func anAnswerNeedsNoWindowAndGoesToTheAlertsOwnServer() async throws {
+    ApprovalWire.state.withLock { state in
+        state = .init(pending: ["ses_main": [permissionRow("per_exact", owner: "ses_main")]])
+    }
+    let pairing = SavedPairing()
+    defer { pairing.session.retire() }
+    var tries = 0
+    // The pairing can't be read until the iPhone has unlocked.
+    let outcome = await OCApprovalQueue().answer(target("ses_main", "per_exact"), .allowOnce) {
+        tries += 1
+        return try pairing.responder(envelope: pairing.envelope, locked: tries < 3)
+    } finish: { _ in }.value
+    #expect(outcome == .allowedOnce)
+    #expect(ApprovalWire.state.withLock { $0.replies }.map(\.decision) == ["once"])
+}
+
+@Test @MainActor func pairedServersAreReadableBeforeAnythingOpens() throws {
+    let name = "approval-pairings-" + UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    #expect(OCServerSelection.savedServers(defaults).isEmpty)
+    defaults.set(["https://a.example", "not a server"], forKey: "unbound.openCode.origins")
+    #expect(OCServerSelection.savedServers(defaults).map(\.absoluteString) == ["https://a.example"])
+}
+
+@Test @MainActor func anAnswerNeverGoesToAServerThatIsNotProvenToBeTheAlerts() async throws {
+    ApprovalWire.state.withLock { state in
+        state = .init(pending: ["ses_main": [permissionRow("per_exact", owner: "ses_main")]])
+    }
+    let pairing = SavedPairing()
+    defer { pairing.session.retire() }
+    let queue = OCApprovalQueue()
+    // The alert's key is unknown, its server was forgotten, or the alert names no key at all.
+    for (owner, envelope) in [(nil, pairing.envelope), ("https://forgotten.invalid", pairing.envelope),
+                              ("https://approval-fixture.invalid", nil)] as [(String?, OCPushEnvelope?)] {
+        let outcome = await queue.answer(target("ses_main", "per_exact"), .allowOnce) {
+            try pairing.responder(owner: owner, envelope: envelope)
+        } finish: { _ in }.value
+        #expect(outcome == .notHere)
+        #expect(outcome.stillOpen)
+    }
+    #expect(ApprovalWire.state.withLock { $0.reads } == 0)
+    #expect(ApprovalWire.state.withLock { $0.replies }.isEmpty)
+}
+
+@Test @MainActor func eachAnswerGetsItsOwnTimeOnceItsTurnComes() async throws {
+    // The second answer's own first read fails, so it needs time of its own to try again.
+    ApprovalWire.state.withLock { state in
+        state = .init(pending: ["ses_main": [permissionRow("per_b", owner: "ses_main")]], failingReads: 1)
+    }
+    let (client, session) = try approvalClient()
+    defer { session.retire() }
+    let queue = OCApprovalQueue(limit: .seconds(1))
+    let first = queue.answer(target("ses_main", "per_a"), .allowOnce) { throw OCKeychain.Locked() } finish: { _ in }
+    let second = queue.answer(target("ses_main", "per_b"), .decline) { OCApprovalResponder(client: client) } finish: { _ in }
+    #expect(await first.value.stillOpen)
+    #expect(await second.value == .declined)
+}
+
+@Test @MainActor func twoAnswersToOneRequestTakeTurnsAndOnlyTheFirstCounts() async throws {
+    ApprovalWire.state.withLock { state in
+        state = .init(pending: ["ses_main": [permissionRow("per_exact", owner: "ses_main")]])
+    }
+    let (client, session) = try approvalClient()
+    defer { session.retire() }
+    let queue = OCApprovalQueue()
+    var shown: [String] = []
+    _ = queue.answer(target("ses_main", "per_exact"), .allowOnce) {
+        shown.append("sending first")
+        return OCApprovalResponder(client: client)
+    } finish: { shown.append($0.title) }
+    _ = await queue.answer(target("ses_main", "per_exact"), .decline) {
+        shown.append("sending second")
+        return OCApprovalResponder(client: client)
+    } finish: { shown.append($0.title) }.value
+    // An older result can't land on top of a newer one.
+    #expect(shown == ["sending first", "Allowed once", "sending second", "Already answered"])
+    #expect(ApprovalWire.state.withLock { $0.replies }.map(\.decision) == ["once"])
+}
+
+/// A Watch linked long ago can't tell which server sent an alert until its iPhone says so.
+@Test func anOldWatchLinkCallsARequestAnsweredOnlyWhenItsServerKnowsTheChat() async throws {
+    let (client, session) = try approvalClient()
+    defer { session.retire() }
+    let old = OCWatchLink(address: try #require(URL(string: "https://abc.opentunnel.xyz")), token: "fixture-token", name: "Server")
+    let alert = OCApprovalTarget(conversationID: "ses_main", sessionID: "ses_main", requestID: "per_exact",
+                                 kind: .permission, origin: "https://host.tail.ts.net")
+    let responder = OCApprovalResponder(client: client, isAlertsServer: old.server(for: alert) == .here)
+
+    ApprovalWire.state.withLock { state in state = .init(readStatus: 404) }
+    let elsewhere = await responder.answer(target: alert, action: .allowOnce)
+    #expect(elsewhere == .notHere)
+    #expect(elsewhere.stillOpen, "The alert stays, because its request may still wait on another server.")
+    await #expect(throws: OCApprovalResponder.NotHere.self) { try await responder.waiting(alert) }
+
+    // This server knows the chat and nothing waits there, so the request really was answered.
+    ApprovalWire.state.withLock { state in state = .init(pending: ["ses_main": []]) }
+    #expect(await responder.answer(target: alert, action: .allowOnce) == .alreadyAnswered)
+    #expect(ApprovalWire.state.withLock { $0.replies }.isEmpty)
+}
 @Test func approvalTargetRoundTripsInNotificationUserInfo() {
     let original = target("ses_task", "per_task", conversation: "ses_root")
     let userInfo: [AnyHashable: Any] = [OCApprovalNotifications.targetKey: original.userInfo]

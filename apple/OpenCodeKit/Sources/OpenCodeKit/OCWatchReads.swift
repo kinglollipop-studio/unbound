@@ -164,8 +164,7 @@ struct OCWatchDecisionBook {
     mutating func endSnapshot() { duringSnapshot = nil }
 
     mutating func retain(folders: Set<String>) {
-        // A request opened from an alert before its folder is known stays until it is placed.
-        rows = rows.filter { $0.key.isEmpty || folders.contains($0.key) }
+        rows = rows.filter { folders.contains($0.key) }
         replay()
     }
 
@@ -210,18 +209,13 @@ struct OCWatchDecisionBook {
         ownerChangedAt[owner] = sequence
     }
 
-    /// Shows one exact request immediately, before a folder snapshot arrives.
-    /// Recorded like a stream event so a snapshot merging older rows cannot drop it.
-    mutating func open(_ kind: Kind, in folder: String, item: OCValue) {
-        record(.open(kind, folder, item))
-    }
-
     func permissionIDs(for owner: String) -> Set<String> {
         Set(rows.values.flatMap { row in
             (row.permissions ?? []).filter { $0["sessionID"].string == owner }.compactMap { $0["id"].string }
         })
     }
 
+    /// Recorded like a stream event, so a folder read that started earlier can't drop it.
     /// Shows a fetched row only when no decision event for that request, its owner
     /// or its folder arrived after `revision`. A newer close or open wins over the fetch.
     @discardableResult

@@ -27,7 +27,7 @@ struct WatchAskView: View {
                 ProgressView().accessibilityLabel("Loading request")
             } else if model.askLookup(askID) == .otherServer {
                 WatchNotice(symbol: "exclamationmark.triangle", title: "Another server",
-                            text: model.problem ?? WatchModel.otherServer) {
+                            text: model.problem ?? OCApprovalOutcome.otherServer) {
                     Button { Task { await model.connect() } } label: {
                         if model.linking { ProgressView().tint(WatchStyle.onLight).accessibilityLabel("Connecting") } else { Text("Connect again") }
                     }

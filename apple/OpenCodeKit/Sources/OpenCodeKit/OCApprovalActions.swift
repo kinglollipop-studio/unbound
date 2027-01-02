@@ -109,7 +109,12 @@ enum OCApprovalOutcome: Equatable, Sendable {
     case alwaysAllowedNotSaved(String)
     case declined
     case alreadyAnswered
+    /// This device isn't connected to the server that sent the alert, so nothing was sent.
+    case notHere
     case failed(String)
+
+    /// Also shown when an alert's request is opened and this device's server doesn't have it.
+    static let otherServer = String(localized: "This alert seems to come from another server. Open that server in Unbound on your iPhone, then try again.")
 
     var title: String {
         switch self {
@@ -118,6 +123,7 @@ enum OCApprovalOutcome: Equatable, Sendable {
         case .alwaysAllowedNotSaved: String(localized: "Allowed once, not always")
         case .declined: String(localized: "Declined")
         case .alreadyAnswered: String(localized: "Already answered")
+        case .notHere: String(localized: "Not sent")
         case .failed: String(localized: "Still open")
         }
     }
@@ -130,14 +136,19 @@ enum OCApprovalOutcome: Equatable, Sendable {
             String(localized: "OpenCode received your answer, but Always allow wasn’t saved. \(reason)")
         case .alreadyAnswered:
             String(localized: "Nothing is waiting here anymore.")
+        case .notHere:
+            Self.otherServer
         case .failed(let reason):
             String(localized: "Couldn’t send your answer. \(reason) The request is still open.")
         }
     }
 
+    /// The request may still wait for an answer, so its alert stays.
     var stillOpen: Bool {
-        if case .failed = self { return true }
-        return false
+        switch self {
+        case .notHere, .failed: true
+        case .allowedOnce, .alwaysAllowed, .alwaysAllowedNotSaved, .declined, .alreadyAnswered: false
+        }
     }
 
     var symbol: String {
@@ -146,7 +157,7 @@ enum OCApprovalOutcome: Equatable, Sendable {
         case .alwaysAllowedNotSaved: "exclamationmark.triangle"
         case .declined: "xmark"
         case .alreadyAnswered: "checkmark"
-        case .failed: "exclamationmark.triangle"
+        case .notHere, .failed: "exclamationmark.triangle"
         }
     }
 }
