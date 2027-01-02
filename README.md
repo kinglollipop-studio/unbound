@@ -14,7 +14,7 @@ OpenCode does the work on a computer you choose. Unbound is how you talk to it.
 ### Mac
 
 <p><b>The Mac download isn't published yet.</b> Until it is, you can <a href="docs/build-the-app.md">build the app yourself</a> and connect it to the Linux server below.</p><!-- Delete this whole line when the release is published; the steps below then appear.
-1. Download the ZIP from the [latest release](https://github.com/kinglollipop-studio/unbound/releases/latest), open it and move **Unbound for Mac** to **Applications**.
+1. Download the ZIP from the [latest release](https://github.com/kinglollipop-studio/unbound/releases/latest), unzip it. In Finder, move **Unbound for Mac** to **Applications** before opening it so automatic updates can work.
 2. Open it and send the message that is waiting there.
 3. Choose **Use this Mac**, then sign in to the AI you already use. Unbound brings OpenCode along, so you don't need a server.
 
