@@ -794,12 +794,13 @@ export async function registerBackground(ctx, { lock, sessionDirectory, emit, su
     }
     await alerts.hold(event).catch(() => console.warn("unbound.proactive: could not hold an alert"))
   })
+  const events = new AbortController()
   if (ctx.event) {
     (async () => {
-      for await (const { data } of ctx.event.subscribe({ types: ["form.replied"] })) {
+      for await (const { data } of ctx.event.subscribe({ types: ["form.replied"], signal: events.signal })) {
         await alerts.answeredForm(data.sessionID, data.id).catch(() => console.warn("unbound.proactive: could not update a held question"))
       }
-    })().catch(() => {})
+    })().catch((error) => events.signal.aborted || console.error("unbound.proactive:", error?.message ?? error))
   }
 
   const properties = Object.fromEntries(Object.entries(DEFAULTS).map(([name, value]) => [name,
@@ -939,5 +940,5 @@ export async function registerBackground(ctx, { lock, sessionDirectory, emit, su
     const quietWake = await syncSchedules(current.settings, home, current, { onlyQuietWake: true })
     if (quietWake) await ctx.storage.set(key, { ...current, quietWake, quietWakeRevoked: false })
   }, directory).catch(() => {}) : undefined // New alerts pass through without a catch-up.
-  return { stop: () => { alerts.stop(); watch.stop(); checks.stop(); copies.delete(refresh) }, judgeChange: checks.add, read, update, checkModel: async (model) => ({ blocked: await models.problem(model) }) }
+  return { stop: () => { events.abort(); alerts.stop(); watch.stop(); checks.stop(); copies.delete(refresh) }, judgeChange: checks.add, read, update, checkModel: async (model) => ({ blocked: await models.problem(model) }) }
 }
