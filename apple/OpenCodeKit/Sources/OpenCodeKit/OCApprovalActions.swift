@@ -200,6 +200,19 @@ enum OCApprovalNotifications {
         notice(id, title: outcome.title, body: outcome.detail, trigger: nil)
     }
 
+    /// The longest an answer can take: 30 seconds to reach the server, 40 for its reply, then a last check.
+    /// One behind another answer starts up to a minute later. No notice calls an answer lost before that.
+    static func longestAnswer(queued: Bool) -> TimeInterval { queued ? 180 : 120 }
+
+    enum Ending { case show, withdrawNotice, keepNotice }
+
+    /// How an answer's result is told. Once the notice below has appeared, the app was paused meanwhile, so an
+    /// old failure isn't shown again, and a success only takes the notice away.
+    static func ending(_ outcome: OCApprovalOutcome, afterNotice: Bool) -> Ending {
+        guard afterNotice else { return .show }
+        return outcome.stillOpen ? .keepNotice : .withdrawNotice
+    }
+
     /// The system shows this by itself when it pauses or ends the app before an answer's result is known.
     /// Otherwise the result with the same ID replaces it first.
     static func unconfirmed(_ id: UUID, after seconds: TimeInterval) -> UNNotificationRequest {
@@ -213,7 +226,7 @@ enum OCApprovalNotifications {
         content.title = title
         content.body = body
         content.sound = nil
-        return UNNotificationRequest(identifier: outcomeIdentifierPrefix + id.uuidString, content: content, trigger: trigger)
+        return UNNotificationRequest(identifier: identifier(id), content: content, trigger: trigger)
     }
 
     static func postOutcome(_ outcome: OCApprovalOutcome, id: UUID = UUID()) async {
@@ -223,6 +236,8 @@ enum OCApprovalNotifications {
     static func postUnconfirmed(_ id: UUID, after seconds: TimeInterval) async {
         try? await UNUserNotificationCenter.current().add(unconfirmed(id, after: seconds))
     }
+
+    static func identifier(_ id: UUID) -> String { outcomeIdentifierPrefix + id.uuidString }
 
     static func isOutcomeIdentifier(_ identifier: String) -> Bool {
         identifier.hasPrefix(outcomeIdentifierPrefix)

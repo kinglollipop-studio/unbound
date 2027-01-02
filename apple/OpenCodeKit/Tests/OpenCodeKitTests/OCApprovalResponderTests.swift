@@ -378,6 +378,14 @@ private struct SavedPairing {
         OCApprovalResponder(client: client)
     } finish: { _ in }.value
     #expect(late.stillOpen)
+
+    // Reading the saved pairing took until the time was up.
+    let slow = await OCApprovalQueue(limit: .milliseconds(50)).answer(target("ses_main", "per_exact"), .allowOnce) {
+        let end = ContinuousClock.now + .milliseconds(80)
+        while ContinuousClock.now < end {}
+        return OCApprovalResponder(client: client)
+    } finish: { _ in }.value
+    #expect(slow.stillOpen)
     #expect(ApprovalWire.state.withLock { $0.replies }.isEmpty)
 }
 
@@ -396,6 +404,30 @@ private struct SavedPairing {
         #expect(outcome.title == "Not sent")
         #expect(outcome.detail.contains("Unbound"))
     }
+}
+
+/// Nobody should read that an answer got lost and then that it arrived.
+@Test func noNoticeContradictsAnAnswerThatIsStillOnItsWay() {
+    // 20 seconds to connect with a last 8-second read, 40 for the reply, then the same again to check a lost reply.
+    #expect(OCApprovalNotifications.longestAnswer(queued: false) >= 28 + 40 + 28)
+    #expect(OCApprovalNotifications.longestAnswer(queued: true) >= 60 + 28 + 40 + 28)
+    for outcome in [OCApprovalOutcome.allowedOnce, .declined, .alreadyAnswered, .failed("Offline."), .notHere] {
+        #expect(OCApprovalNotifications.ending(outcome, afterNotice: false) == .show)
+        // An app that wakes up hours later tells nothing old. A success only takes the notice away.
+        let later: OCApprovalNotifications.Ending = outcome.stillOpen ? .keepNotice : .withdrawNotice
+        #expect(OCApprovalNotifications.ending(outcome, afterNotice: true) == later)
+    }
+}
+
+/// A Watch whose link changed while an answer waited its turn must not send it, nor keep trying.
+@Test @MainActor func aStoppedAnswerEndsAtOnceWithItsReason() async {
+    var tries = 0
+    let outcome = await OCApprovalQueue(limit: .milliseconds(400)).answer(target("ses_main", "per_exact"), .allowOnce) {
+        tries += 1
+        throw OCApprovalQueue.Stop(reason: "The link changed.")
+    } finish: { _ in }.value
+    #expect(outcome == .failed("The link changed."))
+    #expect(tries == 1)
 }
 
 /// After a restart nothing in Keychain can be read until the first unlock.
