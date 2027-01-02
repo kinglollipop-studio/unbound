@@ -60,6 +60,13 @@ struct OCPushRelayInfo: Decodable, Sendable {
 /// Whether the paired server has a production relay for this signed app.
 enum OCPushRelayState: Equatable, Sendable {
     case unknown, compatible, incompatible, unreachable
+
+    /// The latest check replaces an earlier compatibility result, including a
+    /// transient failure replacing a previously good check. An absent check
+    /// keeps the earlier state.
+    func merged(with checked: OCPushRelayState) -> OCPushRelayState {
+        checked == .unknown ? self : checked
+    }
 }
 
 struct OCPushClient: Sendable {

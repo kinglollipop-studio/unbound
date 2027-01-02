@@ -66,16 +66,16 @@ enum OCAlertSetupCopy {
         return nil
     }
 
-    /// Decides from the signed build and the paired server's relay. An already
-    /// enrolled device keeps its last-good controls during a transient relay
-    /// check failure; a new device shows only the honest connection sentence.
-    static func delivery(build: OCAlertBuild, server: OCPushRelayState, enrolled: Bool = false) -> OCAlertDelivery {
+    /// Decides from the signed build and the paired server's latest relay
+    /// check. Only a confirmed compatible relay counts as verified
+    /// availability; enrolled recovery is handled privately in Settings.
+    static func delivery(build: OCAlertBuild, server: OCPushRelayState) -> OCAlertDelivery {
         guard build.canDeliverAlerts else { return .unavailable(.build) }
         switch server {
         case .unknown: return .checking
         case .compatible: return .available
         case .incompatible: return .unavailable(.server)
-        case .unreachable: return enrolled ? .available : .unavailable(.connection)
+        case .unreachable: return .unavailable(.connection)
         }
     }
 
@@ -496,7 +496,7 @@ private final class OCNotificationState {
             if api.baseURL.scheme == "https" {
                 let relay = try await client.relayState()
                 try Task.checkCancellation()
-                state.relay = Self.mergedRelay(previous: state.relay, checked: relay)
+                state.relay = state.relay.merged(with: relay)
             }
             guard state.enrolled else {
                 state.device = nil
@@ -539,17 +539,6 @@ private final class OCNotificationState {
         }
     }
 
-    /// A temporary failure keeps an already verified working relay; a real
-    /// incompatibility or missing relay updates the state.
-    private static func mergedRelay(previous: OCPushRelayState, checked: OCPushRelayState) -> OCPushRelayState {
-        switch checked {
-        case .compatible: .compatible
-        case .incompatible: .incompatible
-        case .unreachable: previous == .compatible ? .compatible : .unreachable
-        case .unknown: previous
-        }
-    }
-
     /// Rechecks permission and relay compatibility without enabling alerts,
     /// asking Apple for a token, or registering a device.
     func refreshRelay(_ api: OCAPI) async {
@@ -564,7 +553,7 @@ private final class OCNotificationState {
             guard OCAlertBuild.current.canDeliverAlerts, api.baseURL.scheme == "https" else { return }
             let relay = try await client.relayState()
             try Task.checkCancellation()
-            state.relay = Self.mergedRelay(previous: state.relay, checked: relay)
+            state.relay = state.relay.merged(with: relay)
             guard state.enrolled, state.relay == .compatible else { return }
             guard let registered = try await client.registration() else {
                 state.device = nil
@@ -593,19 +582,26 @@ private final class OCNotificationState {
                     return
                 }
                 state.authorization = await center.notificationSettings().authorizationStatus
+                try Task.checkCancellation()
                 guard state.authorization != .denied else { return }
                 let info = try await client.info()
+                try Task.checkCancellation()
                 guard info.environment == "production", info.topic == Bundle.main.bundleIdentifier else {
                     throw OCNotificationError.relay
                 }
                 state.relay = .compatible
                 guard isAttached(api) else { return }
                 if state.authorization == .notDetermined || state.authorization == .provisional {
+                    try Task.checkCancellation()
                     _ = try await center.requestAuthorization(options: [.alert, .sound])
+                    try Task.checkCancellation()
                     state.authorization = await center.notificationSettings().authorizationStatus
+                    try Task.checkCancellation()
                 }
                 guard Self.allowed(state.authorization), isAttached(api) else { return }
+                try Task.checkCancellation()
                 let token = try await apnsToken()
+                try Task.checkCancellation()
                 guard isAttached(api) else { return }
                 state.device = try await client.register(token: token, name: deviceName)
                 state.enrolled = true
@@ -1197,7 +1193,7 @@ enum OCNotificationSummary {
     static func delivery(for api: OCAPI) -> OCAlertDelivery {
         if api.baseURL.scheme != "https" { return .unavailable(.insecure) }
         let status = OCNotificationState.shared.status(for: api)
-        return OCAlertSetupCopy.delivery(build: .current, server: status.relay, enrolled: status.enrolled)
+        return OCAlertSetupCopy.delivery(build: .current, server: status.relay)
     }
 
     /// Rechecks permission, relay compatibility and enrollment for this server.
@@ -1340,30 +1336,22 @@ struct OCNotifications: View {
             } else {
                 switch delivery {
                 case .unavailable(let reason):
-                    outage(OCAlertSetupCopy.unavailableSentence(reason))
+                    if reason == .connection, status.enrolled {
+                        connectionRecovery()
+                    } else {
+                        outage(OCAlertSetupCopy.unavailableSentence(reason))
+                    }
                 case .checking:
                     ProgressView("Checking notifications…").frame(maxWidth: .infinity).padding(.vertical, 24)
                 case .available:
                     if status.authorization == nil {
                         ProgressView("Checking notifications…").frame(maxWidth: .infinity).padding(.vertical, 24)
                     } else if status.authorization == .denied {
-                        OCSettingsGroup(note: String(localized: "They’re turned off for Unbound in the Settings app.")) {
-                            Button {
-                                if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
-                            } label: {
-                                OCSettingsLine(title: String(localized: "Open Settings"), value: String(localized: "Off"), indicator: "arrow.up.forward")
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityHint("Opens the Settings app")
-                            .accessibilityIdentifier("notifications.system")
-                        }
-                        .id("notifications.switch")
+                        deniedRepair
                     } else {
                         preferences
                     }
-                    if status.relay == .unreachable, status.enrolled {
-                        OCSettingsProblem(text: OCAlertSetupCopy.connectionUnavailable, retry: { refreshRelay() })
-                    } else if let issue = status.issue { problem(issue) } else if status.enrolled, status.checked, status.device == nil, !status.busy, status.authorization != .denied {
+                    if let issue = status.issue { problem(issue) } else if status.enrolled, status.checked, status.device == nil, !status.busy, status.authorization != .denied {
                         problem(String(localized: "The server doesn’t know this device yet."))
                     }
                 }
@@ -1388,6 +1376,37 @@ struct OCNotifications: View {
             .id("notifications.unavailable")
     }
 
+    @ViewBuilder private var deniedRepair: some View {
+        OCSettingsGroup(note: String(localized: "They’re turned off for Unbound in the Settings app.")) {
+            Button {
+                if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+            } label: {
+                OCSettingsLine(title: String(localized: "Open Settings"), value: String(localized: "Off"), indicator: "arrow.up.forward")
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens the Settings app")
+            .accessibilityIdentifier("notifications.system")
+        }
+        .id("notifications.switch")
+    }
+
+    /// Enrolled recovery only for Settings. Shared search, Help, offer and the
+    /// summary still see the unconfirmed relay as unavailable.
+    @ViewBuilder private func connectionRecovery() -> some View {
+        outage(OCAlertSetupCopy.connectionUnavailable)
+        if status.authorization == .denied { deniedRepair }
+        OCSettingsGroup {
+            OCSettingsSwitch(title: String(localized: "On this device"),
+                             isOn: Binding { isOn } set: { on in
+                                 perform(on ? (status.device == nil ? .enable : .resume) : .remove)
+                             },
+                             id: "notifications.switch")
+                .disabled(!isOn)
+                .id("notifications.switch")
+        }
+        OCSettingsProblem(text: String(localized: "This device is still enrolled."), retry: { refreshRelay() })
+    }
+
     /// Trying again only helps a device that is meant to get them.
     @ViewBuilder private func problem(_ text: String) -> some View {
         OCSettingsProblem(text: text, retry: status.enrolled && status.authorization != .denied ? { perform(.enable) } : nil)
@@ -1408,9 +1427,6 @@ struct OCNotifications: View {
             OCSettingsSwitch(title: String(localized: "On this device"),
                              isOn: Binding { isOn } set: { on in perform(on ? (status.device == nil ? .enable : .resume) : .remove) },
                              id: "notifications.switch")
-                // Turning off stays safe during a transient relay failure;
-                // turning on is offered only after the relay is confirmed.
-                .disabled(!isOn && status.relay != .compatible)
                 .id("notifications.switch")
             if isOn, let device = status.device {
                 Menu {

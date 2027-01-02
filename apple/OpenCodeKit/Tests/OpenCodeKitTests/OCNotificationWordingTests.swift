@@ -42,7 +42,7 @@ struct OCNotificationWordingTests {
         #expect(testFlight.canDeliverAlerts)
     }
 
-    @Test func deliveryRequiresProductionBuildAndHandlesEnrolledTransientFailure() {
+    @Test func deliveryRequiresProductionBuildAndOnlyConfirmedRelayAvailability() {
         let production = OCAlertBuild(pushTopic: "net.fixture.App", pushEnvironment: .production)
         let development = OCAlertBuild(pushTopic: "net.fixture.App", pushEnvironment: .development)
         let noTopic = OCAlertBuild(pushTopic: nil, pushEnvironment: .production)
@@ -54,14 +54,22 @@ struct OCNotificationWordingTests {
         #expect(OCAlertSetupCopy.delivery(build: production, server: .unknown) == .checking)
         #expect(OCAlertSetupCopy.delivery(build: production, server: .compatible) == .available)
         #expect(OCAlertSetupCopy.delivery(build: production, server: .incompatible) == .unavailable(.server))
-        #expect(OCAlertSetupCopy.delivery(build: production, server: .unreachable, enrolled: false) == .unavailable(.connection))
-        #expect(OCAlertSetupCopy.delivery(build: production, server: .unreachable, enrolled: true) == .available)
-        #expect(OCAlertSetupCopy.delivery(build: development, server: .unreachable, enrolled: true) == .unavailable(.build))
+        #expect(OCAlertSetupCopy.delivery(build: production, server: .unreachable) == .unavailable(.connection))
         #expect(OCAlertSetupCopy.sentence(for: .available) == nil)
         #expect(OCAlertSetupCopy.sentence(for: .checking) == nil)
         #expect(OCAlertSetupCopy.sentence(for: .unavailable(.build)) == OCAlertSetupCopy.buildUnavailable)
         #expect(OCAlertSetupCopy.sentence(for: .unavailable(.server)) == OCAlertSetupCopy.serverUnavailable)
         #expect(OCAlertSetupCopy.sentence(for: .unavailable(.connection)) == OCAlertSetupCopy.connectionUnavailable)
+    }
+
+    @Test func previousGoodThen503IsNotVerifiedAvailability() {
+        let production = OCAlertBuild(pushTopic: "net.fixture.App", pushEnvironment: .production)
+        let after503 = OCPushRelayState.compatible.merged(with: .unreachable)
+        #expect(after503 == .unreachable)
+        #expect(OCAlertSetupCopy.delivery(build: production, server: after503) == .unavailable(.connection))
+        #expect(OCPushRelayState.unreachable.merged(with: .compatible) == .compatible)
+        #expect(OCPushRelayState.compatible.merged(with: .incompatible) == .incompatible)
+        #expect(OCPushRelayState.unknown.merged(with: .unknown) == .unknown)
     }
 
     @Test func profileTopicAndEnvironmentMatchTheBuildContract() {
