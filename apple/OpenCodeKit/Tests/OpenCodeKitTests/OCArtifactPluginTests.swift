@@ -23,7 +23,7 @@ struct OCArtifactPluginTests {
             ("unbound.bloodshot", "@unbound/opencode-bloodshot", "0.1.0", "unbound-opencode-bloodshot"),
             ("unbound.openfilm", "@unbound/opencode-openfilm", "0.1.0", "unbound-opencode-openfilm"),
             ("unbound.bloodmotion", "@unbound/opencode-bloodmotion", "0.1.0", "unbound-opencode-bloodmotion"),
-            ("unbound.help", "@unbound/opencode-help", "0.1.16", "unbound-opencode-help"),
+            ("unbound.help", "@unbound/opencode-help", "0.1.17", "unbound-opencode-help"),
         ]
         for (id, name, version, archive) in packages {
             let digest = id == "unbound.artifacts" ? OCArtifactPlugin.digest : String(repeating: "a", count: 64)
@@ -205,7 +205,7 @@ struct OCArtifactPluginTests {
             ("unbound.bloodshot", "0.1.0", "3fccea97e799e4c41454bc53e242520b1f6bd96a88bdc40c5d60bebcfcb54f7f"),
             ("unbound.openfilm", "0.1.0", "3340238403d711b4aaa50652b36f6ae1a669059cd98b9edbe79defc4bbed1d6d"),
             ("unbound.bloodmotion", "0.1.0", "c5907ef61b4caf0ea2ef1b55616111a848434f52bc9f8cb52ec058ba544b9c01"),
-            ("unbound.help", "0.1.16", "70f08827f2ab4650144028ed44dd42de4bfb1f4c58fe9cca59da0bfb7e3f36ee"),
+            ("unbound.help", "0.1.17", "fb62a83fd95b05cf9906604823864abb4b636f20aac3cbad441d599d40749833"),
         ] {
             let plugin = try item(id)
             let bundle = try #require(plugin.bundle)

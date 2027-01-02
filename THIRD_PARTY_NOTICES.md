@@ -37,7 +37,7 @@ This inventory covers the exact packages and source in this export and the ready
 <!-- notice: bloodmotion | 0.1.0 | resolved -->
 [AGPL-3.0-only notice](packages/opencode-bloodmotion-plugin/LICENSE) and matching [manifest](packages/opencode-bloodmotion-plugin/package.json) are in the pinned archive. Bloodmotion itself is downloaded from its GitHub Release by the plugin and keeps its Apache-2.0 license and bundled third-party notices.
 
-<!-- notice: help | 0.1.16 | resolved -->
+<!-- notice: help | 0.1.17 | resolved -->
 [AGPL-3.0-only notice](packages/opencode-help-plugin/LICENSE) and matching [manifest](packages/opencode-help-plugin/package.json) are in the pinned archive.
 
 <!-- notice: livekit-webrtc | 150.7871.10 | resolved -->
@@ -67,7 +67,7 @@ The prebuilt LiveKitWebRTC xcframework is pinned by `apple/UnboundApp/Package.re
 | `bloodshot` | `0.1.0` | AGPL-3.0-only | **resolved** | `packages/opencode-bloodshot-plugin/LICENSE` |
 | `openfilm` | `0.1.0` | AGPL-3.0-only | **resolved** | `packages/opencode-openfilm-plugin/LICENSE` |
 | `bloodmotion` | `0.1.0` | AGPL-3.0-only | **resolved** | `packages/opencode-bloodmotion-plugin/LICENSE` |
-| `help` | `0.1.16` | AGPL-3.0-only | **resolved** | `packages/opencode-help-plugin/LICENSE` |
+| `help` | `0.1.17` | AGPL-3.0-only | **resolved** | `packages/opencode-help-plugin/LICENSE` |
 | `livekit-webrtc` | `150.7871.10` | MIT (package) plus WebRTC BSD-3-Clause and linked third-party notices | **resolved** | `apple/UnboundApp/Resources/LiveKitWebRTC-THIRD_PARTY_NOTICES.txt` |
 | `tldts` | `7.6.10` | MIT | **resolved** | [npm package](https://www.npmjs.com/package/tldts/v/7.6.10) |
 | `xterm` | `6.0.0` | MIT | **resolved** | [Pinned upstream](https://github.com/xtermjs/xterm.js/blob/f447274f430fd22513f6adbf9862d19524471c04/LICENSE) |

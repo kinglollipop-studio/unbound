@@ -258,7 +258,7 @@ class HelpDatasetTests(unittest.TestCase):
         for name in files:
             self.assertTrue((PACKAGE / name).is_file(), name)
         self.assertEqual(manifest["name"], "@unbound/opencode-help")
-        self.assertEqual(manifest["version"], "0.1.16")
+        self.assertEqual(manifest["version"], "0.1.17")
         self.assertEqual(manifest["license"], "AGPL-3.0-only")
         for internal in ("generate.py", "pack.py", "test_help_package.py", "test_stock_opencode_2_7_0.py"):
             self.assertNotIn(internal, files)
