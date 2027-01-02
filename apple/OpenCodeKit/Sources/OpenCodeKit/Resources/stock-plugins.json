@@ -404,14 +404,14 @@
   },
   {
     "id": "opencode.s3-artifacts",
-    "pin": "bd15a6c20e7fc1af357e209f5627f184e644c40c",
+    "pin": "0bca64a044e2313bc4120aabb9b7eef995dcee1c",
     "title": "S3 Artifacts",
     "summary": "Publish and share OpenCode artifacts in an S3 bucket.",
     "notice": "Requires a configured bucket and credentials. Publishing transfers files to your storage provider.",
     "logo": "aws",
-    "target": "github:anomalyco/opencode#bd15a6c20e7fc1af357e209f5627f184e644c40c::path:packages/plugins/s3-artifacts",
-    "source": "https://github.com/anomalyco/opencode/tree/bd15a6c20e7fc1af357e209f5627f184e644c40c/packages/plugins/s3-artifacts",
-    "version": "2.6.6",
+    "target": "github:anomalyco/opencode#0bca64a044e2313bc4120aabb9b7eef995dcee1c::path:packages/plugins/s3-artifacts",
+    "source": "https://github.com/anomalyco/opencode/tree/0bca64a044e2313bc4120aabb9b7eef995dcee1c/packages/plugins/s3-artifacts",
+    "version": "2.7.0",
     "publisher": "OpenCode"
   },
   {
