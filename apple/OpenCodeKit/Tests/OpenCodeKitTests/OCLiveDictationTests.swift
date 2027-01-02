@@ -256,6 +256,33 @@ struct OCLiveDictationTests {
         #expect(finished == "Reminder: call Dana tomorrow before leaving")
     }
 
+    @Test(arguments: ["Check ok now fine", "Check ok"])
+    func aCorrectionCannotMoveThePreviewToAnOlderIdenticalWord(_ edit: String) {
+        var draft = OCLiveDraft()
+        #expect(draft.apply("ok", to: "Check ok now") == "Check ok now ok")
+        let unchanged = draft.follow(edit)
+        #expect(!unchanged)
+        #expect(draft.apply("OK.", to: edit) == nil)
+    }
+
+    @Test func editsBeforeAndAfterKeepThePositionOfARepeatedPreview() {
+        var draft = OCLiveDraft()
+        #expect(draft.apply("ok", to: "Check ok now") == "Check ok now ok")
+        #expect(draft.apply("OK.", to: "Please check ok now ok tomorrow") == "Please check ok now OK. tomorrow")
+    }
+
+    @Test func deletingTheTypedCopyDoesNotSettleTheLaterDictatedCopy() {
+        var draft = OCLiveDraft()
+        #expect(draft.apply("ok", to: "Check ok now") == "Check ok now ok")
+        #expect(draft.apply("OK.", to: "Check now ok") == "Check now OK.")
+    }
+
+    @Test func aCanonicallyEquivalentOwnerEditStillKeepsItsExactSpelling() {
+        var draft = OCLiveDraft()
+        #expect(draft.apply("café", to: "Go to") == "Go to café")
+        #expect(draft.apply("Café.", to: "Go to cafe\u{301}") == nil)
+    }
+
     @Test func wordsReturnToTheirPlaceAfterAnEmptyUpdate() {
         var draft = OCLiveDraft()
         _ = draft.apply("Hello", to: "Plan")

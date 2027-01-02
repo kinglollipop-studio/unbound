@@ -507,6 +507,7 @@ final class OCDictation {
             let saved = save()
             issue = outcome.notice.map { $0 + " Everything recorded before that is in your draft." }
             if saved { endKeeping(finished: true) }
+            else { waitForDraftSave() }
             if outcome.send { return deliver() }
             if saved {
                 arrivedUnseen = !onScreen
@@ -514,7 +515,6 @@ final class OCDictation {
                 issue = [issue, "This device couldn’t save your draft. Your words are still in it while Unbound is open.",
                          kept == nil ? nil : "The recording is kept in case Unbound closes."]
                     .compactMap(\.self).joined(separator: " ")
-                waitForDraftSave()
             }
         case let .failure(message):
             save()

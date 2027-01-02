@@ -236,7 +236,7 @@ struct OCLiveDraft: Codable, Equatable, Sendable {
 
     var hasText: Bool { !inserted.isEmpty }
 
-    func matches(_ text: String) -> Bool { before + inserted + after == text }
+    func matches(_ text: String) -> Bool { (before + inserted + after).utf8.elementsEqual(text.utf8) }
 
     /// Keeps the provisional tail in its own place without treating the settled
     /// words or the owner's surrounding edits as part of the next transcript.
@@ -249,30 +249,82 @@ struct OCLiveDraft: Codable, Equatable, Sendable {
     /// Follows edits around the live words. Returns false when the owner changed
     /// the words themselves, including the start of the first or end of the last.
     mutating func follow(_ draft: String) -> Bool {
-        guard hasText else { return true }
-        for tail in [after, ""] where draft.hasSuffix(inserted + tail) {
-            let lead = String(draft.dropLast((inserted + tail).count))
-            guard lead.last?.isWhitespace ?? true else { continue }
-            before = lead
-            after = tail
-            return true
+        guard hasText, !matches(draft) else { return true }
+        let edited = Array(draft)
+        let previousWords = Self.words(in: Array(before + inserted + after))
+        let editedWords = Self.words(in: edited)
+        let start = before.count, end = start + inserted.count
+        guard let first = previousWords.firstIndex(where: { $0.range.lowerBound == start }),
+              let last = previousWords.lastIndex(where: { $0.range.upperBound == end }), first <= last else { return false }
+        let original = previousWords.map(\.text), updated = editedWords.map(\.text)
+        let span = first..<(last + 1)
+        let reverse = (original.count - span.upperBound)..<(original.count - span.lowerBound)
+        // The binding supplies two versions, not an edit range. Follow the
+        // span's offsets through the edits. Use whole words so matching a
+        // letter in the owner's new text can't split a spoken word.
+        guard let mapped = Self.following(span, from: original, to: updated),
+              let back = Self.following(reverse, from: Array(original.reversed()), to: Array(updated.reversed())),
+              mapped == (updated.count - back.upperBound)..<(updated.count - back.lowerBound) else { return false }
+        let range = editedWords[mapped.lowerBound].range.lowerBound..<editedWords[mapped.upperBound - 1].range.upperBound
+        // Editing spaces inside the span is also an owner correction.
+        guard String(edited[range]).utf8.elementsEqual(inserted.utf8) else { return false }
+        before = String(edited[..<range.lowerBound])
+        after = String(edited[range.upperBound...])
+        return true
+    }
+
+    private static func words(in text: [Character]) -> [(text: String, range: Range<Int>)] {
+        var words: [(String, Range<Int>)] = []
+        var index = 0
+        while index < text.count {
+            if text[index].isWhitespace { index += 1; continue }
+            let start = index
+            while index < text.count, !text[index].isWhitespace { index += 1 }
+            words.append((String(text[start..<index]), start..<index))
         }
-        if draft.hasPrefix(before + inserted) {
-            let rest = String(draft.dropFirst((before + inserted).count))
-            if rest.first?.isWhitespace ?? true {
-                after = rest
-                return true
+        return words
+    }
+
+    /// Maps only surviving, contiguous words of the old span into the new draft.
+    private static func following(_ span: Range<Int>, from original: [String], to edited: [String]) -> Range<Int>? {
+        var start = 0
+        while start < min(original.count, edited.count), original[start] == edited[start] { start += 1 }
+        if span.upperBound <= start { return span }
+        var oldEnd = original.count, newEnd = edited.count
+        while oldEnd > start, newEnd > start, original[oldEnd - 1] == edited[newEnd - 1] {
+            oldEnd -= 1
+            newEnd -= 1
+        }
+        if span.lowerBound >= oldEnd {
+            let shift = newEnd - oldEnd
+            return (span.lowerBound + shift)..<(span.upperBound + shift)
+        }
+        // Two edits may bracket the span. Bound the diff so a wholesale
+        // replacement of a long draft doesn't hold up the message box.
+        guard (oldEnd - start) + (newEnd - start) <= 2_048 else { return nil }
+        let changes = edited[start..<newEnd].difference(from: original[start..<oldEnd])
+        var removed = Set<Int>(), added = Set<Int>()
+        for change in changes {
+            switch change {
+            case let .remove(offset, _, _): removed.insert(start + offset)
+            case let .insert(offset, _, _): added.insert(start + offset)
             }
         }
-        // Edits can reach the draft together, before and after the live words.
-        // Move the anchor only if there is one unchanged, whole occurrence.
-        guard let range = draft.range(of: inserted, options: .literal),
-              draft[range.upperBound...].range(of: inserted, options: .literal) == nil,
-              draft[..<range.lowerBound].last?.isWhitespace ?? true,
-              draft[range.upperBound...].first?.isWhitespace ?? true else { return false }
-        before = String(draft[..<range.lowerBound])
-        after = String(draft[range.upperBound...])
-        return true
+        var next = 0
+        var lower: Int?
+        for index in 0..<span.upperBound {
+            if removed.contains(index) {
+                if span.contains(index) { return nil }
+                continue
+            }
+            while added.contains(next) { next += 1 }
+            if span.contains(index) {
+                if lower == nil { lower = next }
+                guard next - (lower ?? next) == index - span.lowerBound else { return nil }
+            }
+            next += 1
+        }
+        return lower.map { $0..<next }
     }
 
     /// Returns the updated draft, or nil when the owner edited the live words.

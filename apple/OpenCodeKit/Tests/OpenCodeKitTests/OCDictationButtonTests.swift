@@ -365,6 +365,31 @@ struct OCDictationTests {
         kept.remove()
     }
 
+    @Test func anAsyncSendAfterAFailedFinalSaveCarriesTheFinishedAudioCheckpoint() async throws {
+        defer { OCKeptRecording.removeAll(profile: profile) }
+        let dictation = OCDictation(control: OCDictationControl(recorder: recorder, liveInterval: .seconds(60)))
+        let destination = OCDictation.Destination(
+            text: draft.destination.text, save: { false }, send: {
+                // The Task launch is the first successful save. Pretend the app could exit
+                // once this save completes, before the server replies.
+                let kept = recorder.kept
+                let checkpoint = dictation.checkpoint(for: draft.text)
+                #expect(kept != nil && checkpoint?.recording == kept?.id && checkpoint?.finished == true)
+                dictation.draftWasSaved(checkpoint)
+                #expect(kept?.read() == nil)
+                return true
+            }, place: .init(profile: profile, sessionID: "ses_main", isNewTask: true)
+        )
+        dictation.start(scope: scope, to: destination, resolve: { model }, transcribe: { _, _ in "call Dana" })
+        await dictation.control.operation?.value
+        let kept = try #require(recorder.kept)
+        let writer = try #require(kept.writer())
+        writer.append(OCDictationTestAudio.speech())
+        writer.close()
+        dictation.send()
+        await finish(dictation)
+    }
+
     @Test func dismissingAFailedTranscriptionLeavesTheMicrophoneReadyToRetry() async throws {
         draft.transcribes = false
         let dictation = await startKept { [draft] _, _ in
