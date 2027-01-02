@@ -283,7 +283,8 @@ final class DirectOpenCodeTests: XCTestCase {
         let make = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             dock.isHittable || sidebar.isHittable
         }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [make], timeout: 12), .completed, "Make must be reachable after pairing.")
+        let foundMake = await XCTWaiter.fulfillment(of: [make], timeout: 12)
+        XCTAssertEqual(foundMake, .completed, "Make must be reachable after pairing.")
         try tap(dock.isHittable ? "dock.make" : "sidebar.make")
         try tapVisibleButton("artifacts.item." + artifact)
         print("Duo fixture opened its artifact.")
