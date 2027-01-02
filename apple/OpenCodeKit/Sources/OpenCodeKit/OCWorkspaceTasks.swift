@@ -211,6 +211,7 @@ extension OCWorkspace {
 
     func canAnswerTaskDecision(_ decision: OCTaskDecision) -> Bool {
         isOnline && verifiedTaskDecisionOwners.contains(decision.sessionID)
+            && (decision.kind != .permission || !isSettled(decision.sessionID, decision.requestID))
             && waitingTasks.contains { $0.task.id == decision.sessionID && $0.decisions.contains(decision) }
     }
 

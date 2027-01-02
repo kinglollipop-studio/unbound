@@ -203,7 +203,7 @@ struct OCRevealNotificationDecision: ViewModifier {
     let timeout: TimeInterval
     let stillHere: @MainActor () -> Bool
     /// The last time the reader moved the conversation themselves.
-    let moved: @MainActor () -> ContinuousClock.Instant?
+    let moved: @MainActor () -> Date?
     let decisionRevision: @MainActor () -> UInt64
     let decisionChanged: @MainActor (String, UInt64) -> Bool
     /// False when the card couldn't be made, although the request can still wait.
@@ -240,9 +240,8 @@ struct OCRevealNotificationDecision: ViewModifier {
             return
         }
         // History that arrives or a rotation can move the conversation while it is on its way.
-        let started = ContinuousClock.now
         for _ in 0..<5 {
-            if let moved = moved(), moved > started {
+            if let moved = moved(), moved > hint.receivedAt {
                 // The reader went somewhere else, so the card doesn't pull them back.
                 _ = OCNotificationDelegate.consumeDecisionHint(hint)
                 return

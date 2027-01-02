@@ -127,7 +127,7 @@ private struct OCPermissionRequestView: View {
     }
 
     var body: some View {
-        if !slot.answered {
+        if !slot.answered, !workspace.isSettled(target.sessionID, target.requestID) {
             VStack(alignment: .leading, spacing: 12) {
                 if row == nil || asking != nil || action.sourceName != nil || requestMessage != nil || metadataDescription != nil { header }
                 if !target.isValid {
@@ -413,7 +413,8 @@ private struct OCPermissionRequestView: View {
     }
 
     private func submit(_ decision: Decision) {
-        guard !submission.isBusy, !selection.isActive, target.isValid, decision == .reject || pending != .partial else { return }
+        guard !submission.isBusy, !selection.isActive, target.isValid, decision == .reject || pending != .partial,
+              !workspace.isSettled(target.sessionID, target.requestID) else { return }
         isNoteFocused = false
         // OpenCode only passes a note on with a denial.
         let message = decision == .reject && !trimmedNote.isEmpty ? trimmedNote : nil

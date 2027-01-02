@@ -417,7 +417,10 @@ final class OCWorkspace {
     @ObservationIgnored var visibleDecisionFolders: [String: UInt64] = [:]
     /// Approvals this device knows of before the server has listed them.
     var pendingApprovals: [String: OCPendingApproval] = [:]
-    @ObservationIgnored var settledApprovals = Set<String>()
+    /// Every card of a request follows this, on any page.
+    var settledApprovals = Set<String>()
+    /// Requests whose end the owner has read about.
+    @ObservationIgnored var toldApprovals = Set<String>()
     @ObservationIgnored var approvalChecks: [String: Int] = [:]
     @ObservationIgnored var approvalCheckRound: UInt64 = 0
     /// What still runs on the server, by the chat it belongs to.
@@ -1388,10 +1391,15 @@ final class OCWorkspace {
         _ = await open(id, containingChannel: false, while: { true })
     }
 
-    /// A tap on an alert waits for a slow server instead of giving up, until the owner goes somewhere else.
-    func openForDecision(_ id: String) async {
-        if !sessions.contains(where: { $0.id == id }), let row = knownRow(id) { return openVerified(row) }
+    /// A tap on an alert waits for a slow server instead of giving up. False when the owner went somewhere else meanwhile.
+    func openForDecision(_ id: String) async -> Bool {
+        if !sessions.contains(where: { $0.id == id }), let row = knownRow(id) {
+            openVerified(row)
+            return true
+        }
+        let before = activeID
         _ = await open(id, containingChannel: false, limits: [reconnectTimeout, 30, 90], while: { true })
+        return activeID == id || activeID == before
     }
 
     /// Cold task links can point to a child of another task, not directly to the channel.
@@ -1445,6 +1453,7 @@ final class OCWorkspace {
             } catch {
                 guard current() else { throw error }
                 try await Task.sleep(for: .seconds(1))
+                guard current() else { throw error }
             }
         }
         guard let last = limits.last else { return try await client.session(id) }

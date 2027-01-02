@@ -59,8 +59,10 @@ extension OCWorkspace {
     func show(_ approvals: [OCPendingApproval]) {
         guard !deactivated else { return }
         var added = false
-        for approval in approvals where !isSettled(approval.request.sessionID, approval.request.requestID) {
-            if pendingApprovals[approval.id] != nil {
+        for approval in approvals {
+            if isSettled(approval.request.sessionID, approval.request.requestID) {
+                if approval.tapped { close(approval) }
+            } else if pendingApprovals[approval.id] != nil {
                 if approval.tapped { pendingApprovals[approval.id]?.tapped = true }
             } else {
                 pendingApprovals[approval.id] = approval
@@ -167,7 +169,7 @@ extension OCWorkspace {
         let request = approval.request
         // An answer that is still on its way says for itself what came of it.
         if approval.tapped, !isAnswering(request.sessionID, requestID: request.requestID),
-           !hasAnswered(request.sessionID, requestID: request.requestID) {
+           !hasAnswered(request.sessionID, requestID: request.requestID), toldApprovals.insert(approval.id).inserted {
             addSettledReceipt(subject: OCPermissionCard.subject(of: approval.raw), place: request.conversationID,
                               after: openThread(request.conversationID)?.timelineRows.last?.id)
         }

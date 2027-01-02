@@ -314,6 +314,33 @@ struct OCPendingApprovalTests {
         #expect(workspace.permissionReceipts.map(\.outcome) == [.settled])
     }
 
+    /// The alert can be tapped after somebody else already answered.
+    @Test func aLateTapOnASettledRequestSaysSoOnce() async throws {
+        let server = try await SlowServer { _, _ in .init(body: ["data": []]) }
+        let (workspace, transport) = try open(server)
+        defer { close(workspace, transport) }
+        workspace.acceptEvent(["type": "permission.replied", "data": ["sessionID": "ses_helper", "requestID": "per_ask"]])
+        let approval = try #require(OCPendingApproval(shellAlert(), tapped: true))
+        workspace.show([approval])
+        workspace.show([approval])
+        #expect(workspace.pendingApprovals(in: "ses_channel").isEmpty)
+        #expect(workspace.permissionReceipts.map(\.outcome) == [.settled])
+    }
+
+    /// Somebody answered while this device's own answer was on its way, and that one got lost.
+    @Test func aLostAnswerToAClosedRequestStillSaysSo() async throws {
+        let server = try await SlowServer { request, _ in
+            request.hasPrefix("POST ") ? .init(status: 502, body: ["message": "Bad gateway"], delay: 1) : .init(body: ["data": []], delay: 20)
+        }
+        let (workspace, transport) = try open(server)
+        defer { close(workspace, transport) }
+        workspace.show([try #require(OCPendingApproval(shellAlert()))])
+        let answer = Task { try await workspace.answer(allow()) }
+        try await Task.sleep(for: .milliseconds(300))
+        workspace.acceptEvent(["type": "permission.replied", "data": ["sessionID": "ses_helper", "requestID": "per_ask"]])
+        await #expect(throws: (any Error).self) { try await answer.value }
+        #expect(workspace.permissionNotice?.contains("npm test") == true)
+    }
     /// A folder's list that was read before the answer can arrive after it.
     @Test func anOldListCannotBringBackASettledRequest() async throws {
         let server = try await SlowServer { request, folder in
@@ -348,7 +375,7 @@ struct OCPendingApprovalTests {
         let (workspace, transport) = try open(server)
         defer { close(workspace, transport) }
         workspace.reconnectTimeout = 1
-        await workspace.openForDecision("ses_elsewhere")
+        #expect(await workspace.openForDecision("ses_elsewhere"))
         #expect(workspace.activeID == "ses_elsewhere")
     }
 
@@ -359,7 +386,7 @@ struct OCPendingApprovalTests {
         let (workspace, transport) = try open(server)
         defer { close(workspace, transport) }
         let start = ContinuousClock.now
-        await workspace.openForDecision("ses_elsewhere")
+        _ = await workspace.openForDecision("ses_elsewhere")
         #expect(workspace.activeID == "ses_channel" && ContinuousClock.now - start < .seconds(1))
     }
 

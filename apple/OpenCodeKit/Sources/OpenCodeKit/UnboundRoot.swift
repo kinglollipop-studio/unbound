@@ -1011,7 +1011,7 @@ private struct OCNotificationHost: ViewModifier {
                         }
                         app.cancelArtifactReturn()
                         if decision != nil {
-                            await workspace.openForDecision(sessionID)
+                            guard await workspace.openForDecision(sessionID) else { return Task.isCancelled ? .notReady : .failed }
                         } else {
                             await workspace.open(sessionID)
                         }

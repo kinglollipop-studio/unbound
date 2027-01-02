@@ -261,7 +261,7 @@ final class OCTranscriptLayout {
     var followingSwipe: (reply: String?, offset: CGFloat)?
     var draggedTranscript = false
     /// When the reader last moved the conversation themselves.
-    var dragged: ContinuousClock.Instant?
+    var dragged: Date?
     var readPastLead = false
     /// The leading reply while it is shown from its first line to its last, and since when.
     private var wholeReply: (id: String, since: ContinuousClock.Instant)?
@@ -1915,7 +1915,9 @@ struct OCChat: View {
                         leaveEarlierPlace()
                         let ready = !layout.part.hidesBelow
                         if !ready { lay(.init(end: true)) }
+                        let dragged = layout.dragged
                         go(when: ready) {
+                            guard layout.dragged == dragged else { return }
                             jump(chosen: false)
                             layout.paused = true
                             withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) { proxy.scrollTo(anchor, anchor: .top) }
@@ -2808,7 +2810,7 @@ struct OCChat: View {
             if current == .interacting {
                 clearReturnAnchor()
                 layout.draggedTranscript = true
-                layout.dragged = .now
+                layout.dragged = Date()
             }
             #if os(macOS)
             if current != .idle, macLasso?.chat == thread.id { macLasso?.stop() }
