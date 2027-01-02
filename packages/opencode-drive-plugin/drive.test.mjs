@@ -3,7 +3,7 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import test from "node:test"
-import { downloadSeconds, exportAs, placeFile, readableSize, realPath, safeName, shared, typeOf } from "./files.mjs"
+import { downloadSeconds, exportAs, inlineStaleMs, placeFile, previewExport, previewName, pruneInlineFolder, readableSize, realPath, safeName, shared, typeOf } from "./files.mjs"
 import { searchAll } from "./folders.mjs"
 import { access, drive, readClient, withinDailyQuota } from "./google.mjs"
 
@@ -43,6 +43,44 @@ test("Google documents become ordinary files", () => {
   assert.equal(exportAs("video/mp4"), undefined)
   assert.throws(() => exportAs("application/vnd.google-apps.form"))
   assert.throws(() => exportAs("application/vnd.google-apps.document", "png"))
+})
+
+test("Google documents open as PDF previews and other Google items are named", () => {
+  for (const kind of ["document", "spreadsheet", "presentation"]) {
+    assert.deepEqual(previewExport(`application/vnd.google-apps.${kind}`),
+      { kind: "export", extension: "pdf", mimeType: "application/pdf" })
+  }
+  assert.deepEqual(previewExport("application/vnd.google-apps.folder"), { kind: "folder" })
+  assert.deepEqual(previewExport("application/vnd.google-apps.form"), { kind: "unsupported" })
+  assert.deepEqual(previewExport("application/vnd.google-apps.drawing"), { kind: "unsupported" })
+  assert.deepEqual(previewExport("video/mp4"), { kind: "file" })
+  assert.deepEqual(previewExport(undefined), { kind: "file" })
+})
+
+test("preview file names keep a usable extension without letting a title escape", () => {
+  assert.equal(previewName("Q3 plan", "application/vnd.google-apps.document", "pdf"), "Q3 plan.pdf")
+  assert.equal(previewName("../../.ssh/key", "image/png"), "ssh key.png")
+  assert.equal(previewName("clip.mp4", "video/mp4"), "clip.mp4")
+  assert.equal(previewName("Screenshot", "image/png"), "Screenshot.png")
+  assert.equal(previewName("notes", "text/plain", "txt"), "notes.txt")
+})
+
+test("stale inline previews are cleaned while fresh ones stay", async () => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), "drive-inline-"))
+  try {
+    const fresh = path.join(folder, `inline-${process.pid}-AAAAAA`)
+    const stale = path.join(folder, `inline-${process.pid}-BBBBBB`)
+    const dead = path.join(folder, "inline-999999-CCCCCC")
+    for (const entry of [fresh, stale, dead]) await fs.mkdir(entry)
+    const now = Date.now()
+    await fs.utimes(stale, new Date(now - inlineStaleMs - 1000), new Date(now - inlineStaleMs - 1000))
+    await pruneInlineFolder(folder, now)
+    assert.equal(await fs.access(fresh).then(() => true, () => false), true)
+    assert.equal(await fs.access(stale).then(() => true, () => false), false)
+    assert.equal(await fs.access(dead).then(() => true, () => false), false)
+  } finally {
+    await fs.rm(folder, { recursive: true, force: true })
+  }
 })
 
 test("a stuck page token stops listing without claiming the list is complete", async () => {
