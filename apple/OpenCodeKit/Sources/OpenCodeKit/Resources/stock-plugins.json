@@ -132,12 +132,12 @@
     "id": "tartinerlabs.workflow",
     "title": "Tartiner Labs · Workflow",
     "summary": "Git, pull requests, issues and release workflows.",
-    "version": "2.30.0",
-    "source": "https://github.com/tartinerlabs/skills/tree/727b66921bd6653304dcaf3d3e0d3b84cb6bdc52/plugins/workflow",
+    "version": "2.34.0",
+    "source": "https://github.com/tartinerlabs/skills/tree/40607c9cdda25818ade4380d7cc0dd057e950265/plugins/workflow",
     "notice": "Registers a collection of skills. Some workflows need additional tools or account access.",
-    "pin": "727b66921bd6653304dcaf3d3e0d3b84cb6bdc52",
+    "pin": "40607c9cdda25818ade4380d7cc0dd057e950265",
     "publisher": "Community",
-    "target": "github:tartinerlabs/skills#727b66921bd6653304dcaf3d3e0d3b84cb6bdc52::path:plugins/workflow"
+    "target": "github:tartinerlabs/skills#40607c9cdda25818ade4380d7cc0dd057e950265::path:plugins/workflow"
   },
   {
     "id": "tartinerlabs.quality",
