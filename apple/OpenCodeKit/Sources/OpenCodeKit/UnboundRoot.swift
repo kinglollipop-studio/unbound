@@ -40,6 +40,7 @@ public final class OpenCodeApplication {
     struct WidgetChatRequest: Equatable {
         let id = UUID()
         let focus: String?
+        var sceneID: UUID? = nil
     }
     var widgetChatRequest: WidgetChatRequest?
     /// The inline reader can stay mounted behind a native notice in its own window.
@@ -107,7 +108,7 @@ public final class OpenCodeApplication {
         return windowPresentations.isEmpty ? unattachedPresentation : nil
     }
 
-    fileprivate func keepReaderChat(_ chat: OCThread?, in room: OCWindowRoom?) {
+    func keepReaderChat(_ chat: OCThread?, in room: OCWindowRoom?) {
         guard let scene = room?.sceneID, let presentation = windowPresentation(in: room) else { return }
         presentation.readerChat = chat
         workspace?.keepReaderChat(chat, in: scene)
@@ -1150,7 +1151,7 @@ private struct OCNotificationHost: ViewModifier {
                         else { return .notReady }
                         if let alert {
                             // Like a widget's chat request, this keeps a split visit from bouncing to Tasks.
-                            app.widgetChatRequest = .init(focus: nil)
+                            app.widgetChatRequest = .init(focus: nil, sceneID: sceneID)
                             let opened = await app.openVisitorAlert(alert, in: workspace, sceneID: sceneID)
                             guard opened, app.prepareExternalNavigation(in: workspace) else { return .notReady }
                             workspace.watch.bringToFront()
@@ -1169,7 +1170,7 @@ private struct OCNotificationHost: ViewModifier {
                         guard app.prepareExternalNavigation(in: workspace) else { return .notReady }
                         workspace.watch.bringToFront()
                         // The chat may have been open already, behind a pane.
-                        app.widgetChatRequest = .init(focus: nil)
+                        app.widgetChatRequest = .init(focus: nil, sceneID: sceneID)
                         app.keepReaderChat(nil, in: room)
                         app.paneFollowsChat(in: room)
                         app.closeArtifact(in: room)
@@ -1309,7 +1310,7 @@ public struct UnboundRoot: View {
         case .sample:
             learnHelpSample = true
         default:
-            OCLearnHelpRouter.open(destination, app: app, workspace: app.workspace, visit: learn)
+            OCLearnHelpRouter.open(destination, app: app, workspace: app.workspace, visit: learn, room: app.windowRoom(in: sceneID))
         }
     }
 
@@ -1343,7 +1344,8 @@ public struct UnboundRoot: View {
     private func runPendingSampleConnect() {
         guard sampleConnectPending else { return }
         sampleConnectPending = false
-        OCLearnHelpRouter.open(.settings(.server), app: app, workspace: app.workspace, visit: app.server.learn)
+        OCLearnHelpRouter.open(.settings(.server), app: app, workspace: app.workspace, visit: app.server.learn,
+                               room: app.windowRoom(in: sceneID))
     }
 
     private var previewRequested: Bool {
@@ -1467,6 +1469,7 @@ public struct UnboundRoot: View {
         .modifier(OCNotificationHost(app: app, sceneID: sceneID))
         #endif
         .focusedSceneValue(\.ocNavigationScene, sceneID)
+        .environment(\.ocWindowRoom, app.windowRoom(in: sceneID))
         .tint(palette.accentInk)
         .environment(\.duetPalette, palette)
         .environment(\.colorScheme, forcedScheme ?? scheme)
@@ -1939,7 +1942,7 @@ struct OCWorkbench: View {
                                           page: Bindable(app).taskPage, requests: app.taskRequests, listReturns: app.taskListReturns,
                                           widgetActivityVisit: app.widgetActivityVisit,
                                           onSettings: { app.presentBoardSettings() }, onClose: { closeTasks(split: true) },
-                                          onOpenThread: {}, onOpenArtifact: { app.open(.artifact($0), room: windowRoom) }, editorFocused: $editorFocused)
+                                          onOpenThread: {}, onOpenArtifact: { app.open(.artifact($0), room: windowRoom, from: thread) }, editorFocused: $editorFocused)
                         }
                         // Follow a child into chat without losing this channel’s
                         // search, preview, or selected grouping in the task pane.
@@ -2164,7 +2167,7 @@ struct OCWorkbench: View {
             .onChange(of:fitsSidebar) { _,_ in drawer = false }
             .onChange(of: app.sidebarRequests) { _, _ in toggleSidebar(wide: fitsSidebar, tucked: tuckedSidebar) }
             .onChange(of: app.widgetChatRequest, initial: true) { _, request in
-                guard let request else { return }
+                guard let request, request.sceneID == nil || request.sceneID == sceneID else { return }
                 app.cancelArtifactReturn()
                 tasksBehindVisit = false
                 pull.open = nil
@@ -2421,7 +2424,7 @@ struct OCWorkbench: View {
                                       listReturns:app.taskListReturns, widgetActivityVisit:app.widgetActivityVisit, onSettings:{ app.presentBoardSettings() },
                                       onClose:{ closeTasks(split:split) }, onOpenThread:{ app.tab = .chat },
                                       onOpenConnections:{ app.openConnections(in: windowRoom) },
-                                      onOpenArtifact:{ app.open(.artifact($0), room: windowRoom) }, editorFocused:$editorFocused,
+                                      onOpenArtifact:{ app.open(.artifact($0), room: windowRoom, from: origin) }, editorFocused:$editorFocused,
                                       taskPageApplication: hasTasksDock ? nil : app)
                     }
                     .id(origin.id)

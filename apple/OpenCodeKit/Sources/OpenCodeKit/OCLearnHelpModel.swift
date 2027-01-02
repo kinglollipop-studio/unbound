@@ -384,14 +384,14 @@ enum OCLearnHelpRouter {
             if app.server.isSettingUp || workspace?.thread == nil {
                 app.present(.settings, settingsPage: .connections)
             } else {
-                app.openConnections()
+                app.openConnections(in: room)
             }
         case .settings(let page):
             app.present(.settings, settingsPage: page)
         case .schedules:
             app.present(.schedules)
         case .terminal:
-            app.present(.terminal)
+            app.present(.terminal, room: room)
         case .chat, .make:
             if visit.active, [.goals, .guide, .done].contains(visit.progress.phase) {
                 visit.pause(label: destination == .chat ? String(localized: "Your chat") : String(localized: "Make"))

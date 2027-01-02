@@ -795,7 +795,7 @@ struct OCLearnGuidesFlow: View {
             // the draft, then come back by ourselves with the result.
             yieldingForChat = true
             app.tab = .chat
-            app.uncoverChat()
+            app.uncoverChat(in: room)
             fail(nil)
         }
     }

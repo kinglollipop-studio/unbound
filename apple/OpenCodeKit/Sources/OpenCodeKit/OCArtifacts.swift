@@ -362,7 +362,7 @@ struct OCArtifacts: View {
 
     private func open(_ item: OCArtifactItem) {
         focus = nil
-        app?.open(.artifact(item), room: room, from: workspace.thread)
+        app?.open(.artifact(item), room: room, from: workspace.readerChat(in: room?.sceneID) ?? workspace.thread)
     }
 
     private func libraryView(compact: Bool) -> some View {

@@ -211,7 +211,9 @@ extension OpenCodeApplication {
     /// Opens the comment a tapped alert was about, inside its main chat. False keeps the tap for another try.
     func openVisitorAlert(_ alert: OCVisitorAlert, in workspace: OCWorkspace, sceneID: UUID? = nil,
                           patience: Duration = .seconds(8)) async -> Bool {
-        guard self.workspace === workspace, workspace.isOnline else { return false }
+        guard self.workspace === workspace, workspace.isOnline,
+              let presentation = windowPresentation(in: sceneID.flatMap { windowRoom(in: $0) }),
+              sceneID == nil || sceneID.flatMap({ windowRoom(in: $0) }) != nil else { return false }
         cancelArtifactReturn()
         let navigation = workspace.navigationGeneration, shown = workspace.activeID
         let found: OCVisitorAlertDestination?
@@ -225,30 +227,39 @@ extension OpenCodeApplication {
         guard !Task.isCancelled, self.workspace === workspace, sheet == nil, !learnSheetOpen else { return false }
         // A chat the owner chose while this loaded is newer than the tap.
         if shown != nil, let navigation, workspace.navigationGeneration != navigation { return true }
+        let room = sceneID.flatMap { windowRoom(in: $0) }
+        guard (sceneID == nil || room != nil), windowPresentation(in: room) === presentation else { return false }
         guard let found else {
-            showVisitorNotice(.unverified, room: sceneID.flatMap { windowRoom(in: $0) })
+            showVisitorNotice(.unverified, room: room)
             return true
         }
         workspace.openVerified(found.chat)
         guard !Task.isCancelled, self.workspace === workspace, workspace.activeID == found.chat.id else { return false }
-        let room = sceneID.flatMap { windowRoom(in: $0) }
-        if let room, case .notice = found.content { closeArtifact(in: room) }
+        if case .notice(let notice) = found.content {
+            // The native notice doesn't need to dismiss a reader or any work it holds.
+            if presentation.artifact == nil {
+                keepReaderChat(nil, in: room)
+                uncoverChat(in: room)
+                tab = .chat
+            }
+            showVisitorNotice(notice, room: room)
+            return true
+        }
         uncoverChat(in: room)
-        widgetChatRequest = .init(focus: nil)
+        widgetChatRequest = .init(focus: nil, sceneID: sceneID)
         tab = .chat
         switch found.content {
-        case .notice(let notice):
-            showVisitorNotice(notice, room: room)
+        case .notice:
+            break
         case .artifact(let artifact):
             let kept = keptVisitorArtifact(artifact, in: workspace, room: room)
-            open(.artifact(kept), publication: found.publication, room: room)
+            open(.artifact(kept), publication: found.publication, room: room, from: workspace.thread)
         case .comment(let artifact, let focus):
             let kept = keptVisitorArtifact(artifact, in: workspace, room: room)
-            open(.artifact(kept), publication: found.publication, room: room)
-            guard let presentation = windowPresentation(in: room),
-                  let current = presentation.artifact, current.item == .artifact(kept) else { return true }
-            presentation.artifact?.visitorFocus = focus
-            presentation.artifact?.visitorScope = focus.scope
+            open(.artifact(kept), publication: found.publication, room: room, from: workspace.thread)
+            guard let current = presentation.artifact, current.item == .artifact(kept) else { return true }
+            current.visitorFocus = focus
+            current.visitorScope = focus.scope
         }
         return true
     }
