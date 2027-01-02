@@ -164,14 +164,9 @@ final class DemoWalkthroughTests: XCTestCase {
         if phone { tap("dock.tasks") }
         look("43 Tasks", 2)
         let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tasks.row.'")).firstMatch
-        press(row, "task row")
+        touch(row, "task row")
         look("44 Task", 3)
         tap("tasks.progress.back")
-        tap("tasks.composer")
-        Thread.sleep(forTimeInterval: 1)
-        app.typeText("Add a gift card")
-        tap("tasks.submit")
-        look("45 Adding a task", 3)
     }
 
     /// Every place around the chat.
@@ -183,7 +178,9 @@ final class DemoWalkthroughTests: XCTestCase {
             tap("dock.computer"); look("51 Computer", 2)
             tap("dock.chat")
         } else {
-            for name in ["Artifacts", "Computer"] { press(button(name), name); look("50 " + name, 2); if button("Driftwood").isHittable { button("Driftwood").tap() } }
+            for name in ["Artifacts", "Computer"] { touch(button(name), name); look("50 " + name, 2) }
+            app.terminate()
+            openDemo()
         }
         tap("conversation.add"); look("52 Add", 2)
         app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.3)).tap()
@@ -196,7 +193,7 @@ final class DemoWalkthroughTests: XCTestCase {
             tap("conversation.sidebar"); look("55 Sidebar", 2)
             for id in ["sidebar.new", "sidebar.search"] where any(id).exists { tap(id); look("56 " + (id as NSString).pathExtension, 2) }
         } else {
-            for name in ["New project", "Archived", "All projects"] { press(button(name), name); look("56 " + name, 2); finish() }
+            for name in ["Archived", "All projects", "New project"] { touch(button(name), name); look("56 " + name, 2) }
         }
     }
 
@@ -221,10 +218,104 @@ final class DemoWalkthroughTests: XCTestCase {
             look("62 " + title, 1.5)
             if phone { back(); Thread.sleep(forTimeInterval: 0.7) }
         }
-        for _ in 0..<5 where hit("settings.demo.again") == nil { app.swipeDown() }
+        // On iPad the list beside the page scrolls by itself.
+        let list = app.coordinate(withNormalizedOffset: .init(dx: phone ? 0.5 : 0.12, dy: 0.7))
+        for _ in 0..<6 where hit("settings.demo.again") == nil {
+            list.press(forDuration: 0.05, thenDragTo: list.withOffset(.init(dx: 0, dy: -260)))
+        }
         tap("settings.demo.again")
         XCTAssertTrue(any("demo.example").waitForExistence(timeout: 20), "Start over empties the demo")
         look("70 Started over")
+    }
+
+    /// Uses the controls that would need a server. Each has to answer in some way.
+    func testWhatNeedsAServer() {
+        openDemo()
+        continueAfterFailure = true
+        for name in ["Photos", "Files", "Commands", "Catch me up", "Project files", "Terminal", "Prepared replies"] {
+            tap("conversation.add")
+            Thread.sleep(forTimeInterval: 0.6)
+            press(button(name), name)
+            look("80 Add " + name, 3)
+            app.terminate()
+            openDemo()
+        }
+        if phone { tap("dock.make") } else { touch(button("Artifacts"), "Artifacts") }
+        let idea = any("artifacts.create.prompt")
+        touch(idea, "artifact idea")
+        Thread.sleep(forTimeInterval: 1)
+        app.typeText("A size guide")
+        touch(any("artifacts.create.send"), "artifact send")
+        look("81 Make an artifact", 3)
+        app.terminate()
+        openDemo()
+        if phone { tap("dock.make") } else { touch(button("Artifacts"), "Artifacts") }
+        touch(button("Browse project files"), "project files")
+        look("82 Browse project files", 3)
+        app.terminate()
+        openDemo()
+        tap("conversation.settings")
+        press(hittable("Permissions") ?? button("Permissions"), "Permissions")
+        tap("permissions.add")
+        look("83 Add a rule", 2)
+        touch(any("permissions.rule.subject"), "rule subject")
+        look("84 Rule subject", 2)
+    }
+
+    /// The page reader's menus, and a reply to a task.
+    func testReaderAndTaskReply() {
+        openDemo()
+        continueAfterFailure = true
+        tap("demo.example")
+        answerQuestion("Browse the shop")
+        tap("opencode.permission.once", timeout: 30)
+        waitForReport()
+        if phone { tap("dock.tasks") }
+        touch(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tasks.row.'")).firstMatch, "task row")
+        look("85 Task", 2)
+        let reply = any("tasks.progress.replyField")
+        touch(reply, "task reply")
+        Thread.sleep(forTimeInterval: 1)
+        app.typeText("Thanks")
+        look("86 Reply typed")
+        app.typeText("\n")
+        for name in ["Send reply", "Send", "Reply"] { if let send = hittable(name) { send.tap(); break } }
+        look("87 Reply sent", 3)
+        app.terminate()
+
+        openDemo()
+        tap("demo.example")
+        answerQuestion("Browse the shop")
+        tap("opencode.permission.once", timeout: 30)
+        waitForReport()
+        if phone { tap("dock.tasks") }
+        touch(any("tasks.composer"), "tasks.composer")
+        Thread.sleep(forTimeInterval: 1)
+        app.typeText("Add a gift card")
+        touch(any("tasks.submit"), "tasks.submit")
+        look("88 Adding a task", 3)
+        app.terminate()
+
+        openDemo()
+        tap("demo.example")
+        answerQuestion("Browse the shop")
+        tap("opencode.permission.once", timeout: 30)
+        waitForReport()
+        tap("message.artifact.art_demo_driftwood_dark")
+        _ = app.webViews.firstMatch.waitForExistence(timeout: 20)
+        tap("artifacts.detail.share"); look("89 Share", 3)
+        if let way = hittable("Close") ?? hittable("Done") ?? hittable("Cancel") { way.tap() }
+        else { app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.2)).tap() }
+        tap("artifacts.detail.options"); look("90 Options", 2)
+    }
+
+    /// For a control that is on screen but that the test runner can't name as tappable.
+    private func touch(_ target: XCUIElement, _ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        guard target.waitForExistence(timeout: 15) else {
+            look("missing " + name)
+            return XCTFail("Missing \(name)", file: file, line: line)
+        }
+        target.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap()
     }
 
     private func hittable(_ title: String) -> XCUIElement? {

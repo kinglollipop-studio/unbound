@@ -557,6 +557,8 @@ enum OCLearnHelpBuilder {
 
     private static func lookup(id: String, app: OpenCodeApplication,
                                sockets: OCLearnRealState) -> OCLearnHelpStatus {
+        // The demo connects to nothing, so it has no state to show.
+        if app.workspace?.api.isDemo == true { return OCLearnHelpStatus(status: "", ready: false, action: String(localized: "Start")) }
         let connected = app.workspace?.isOnline == true && app.workspace?.api.scopeID == app.server.api?.scopeID
         return status(for: id, connected: connected, local: app.server.local, sockets: sockets)
     }
