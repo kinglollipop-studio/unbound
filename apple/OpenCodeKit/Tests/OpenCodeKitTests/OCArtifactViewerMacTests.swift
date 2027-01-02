@@ -35,7 +35,7 @@ private struct OCTimedOut: Error, LocalizedError {
 
 /// Holds the first answer from either the work or its deadline, so a stalled system call cannot leave the test waiting forever.
 @MainActor
-private final class OCOneResult<Value> {
+private final class OCOneResult<Value: Sendable> {
     private var result: Result<Value, any Error>?
     private var waiter: CheckedContinuation<Result<Value, any Error>, Never>?
 
@@ -248,9 +248,9 @@ private final class OCOneResult<Value> {
             const position = v.currentTime;
             v.pause();
             return JSON.stringify({ ready: v.readyState, duration: v.duration, position });
-            """, arguments: [:], in: nil, contentWorld: .page)
+            """, arguments: [:], in: nil, contentWorld: .page) as? String
         }
-        let first = try JSONDecoder().decode(Playback.self, from: Data(try #require(played as? String).utf8))
+        let first = try JSONDecoder().decode(Playback.self, from: Data(try #require(played).utf8))
         #expect(first.ready >= 2)
         #expect(first.duration > 2)
         #expect(first.position > 0.2)
@@ -271,9 +271,9 @@ private final class OCOneResult<Value> {
               setTimeout(() => finish("timeout"), 5000);
               v.currentTime = 1.6;
             });
-            """, arguments: [:], in: nil, contentWorld: .page)
+            """, arguments: [:], in: nil, contentWorld: .page) as? String
         }
-        let seek = try JSONDecoder().decode(Seek.self, from: Data(try #require(seeked as? String).utf8))
+        let seek = try JSONDecoder().decode(Seek.self, from: Data(try #require(seeked).utf8))
         #expect(seek.what == "seeked", "Video did not finish seeking: \(seek)")
         #expect(abs(seek.time - 1.6) < 0.25)
 
@@ -288,9 +288,9 @@ private final class OCOneResult<Value> {
             const time = v.currentTime;
             v.pause();
             return JSON.stringify({ time, error: v.error ? v.error.code : 0 });
-            """, arguments: [:], in: nil, contentWorld: .page)
+            """, arguments: [:], in: nil, contentWorld: .page) as? String
         }
-        let resumed = try JSONDecoder().decode(Resume.self, from: Data(try #require(after as? String).utf8))
+        let resumed = try JSONDecoder().decode(Resume.self, from: Data(try #require(after).utf8))
         #expect(resumed.error == 0)
         #expect(resumed.time > 1.75)
     }
@@ -696,20 +696,23 @@ private final class OCOneResult<Value> {
         return String(decoding: data, as: UTF8.self)
     }
 
-    private func bounded<Value>(_ seconds: Double, _ what: String,
+    private func bounded<Value: Sendable>(_ seconds: Double, _ what: String,
                                 _ work: @escaping @MainActor () async throws -> Value) async throws -> Value {
         let done = OCOneResult<Value>()
         let task = Task { @MainActor in
             do { done.settle(.success(try await work())) }
             catch { done.settle(.failure(error)) }
         }
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(Int(seconds * 1000)))
+        let timeout = Task { @MainActor in
+            do { try await Task.sleep(for: .milliseconds(Int(seconds * 1000))) }
+            catch { return }
             done.settle(.failure(OCTimedOut(what: what, seconds: seconds)))
         }
-        let result = await done.value()
-        task.cancel()
-        return try result.get()
+        defer {
+            task.cancel()
+            timeout.cancel()
+        }
+        return try await done.value().get()
     }
 
     // AVFoundation's writer sometimes stalls on GitHub's paravirtual Macs and never calls
