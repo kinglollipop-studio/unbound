@@ -23,8 +23,9 @@ ARTIFACTS = "/api/experimental/artifacts"
 QUESTION_TEST = "testOnePreviewDoesNotReplaceTheChoices"
 FOLD_TEST = "testOpenArtifactKeepsItsDraftAndPageThroughBothHingeMoves"
 COMPACT_TEST = "testFoldedArtifactOpensFromCardAndSwipesBack"
-WORKBENCH_TESTS = ("testConnectionsSearchStaysOpenAcrossThePaneThreshold",
-                   "testAnOpenTaskStaysOnItsPageWhenTheTabletTurns")
+WORKBENCH_TESTS = (("DirectOpenCodeTests", "testConnectionsSearchStaysOpenAcrossThePaneThreshold"),
+                   ("DirectOpenCodeTests", "testAnOpenTaskStaysOnItsPageWhenTheTabletTurns"),
+                   ("OCAdaptiveTaskFocusUITests", "testTaskComposerKeepsFocusAndDraftAcrossTabletPanelSwitch"))
 
 
 class Fixture:
@@ -324,12 +325,12 @@ def test_manifest(source, environment, test):
     return target
 
 
-def run_test(manifest, device, workspace, environment, invite, test, layout="the unfolded Duo", *, issued=()):
+def run_test(manifest, device, workspace, environment, invite, test, layout="the unfolded Duo", *, issued=(), suite="DirectOpenCodeTests"):
     manifest = test_manifest(manifest, environment, test)
     result = workspace / "ui.xcresult"
     command = ["xcrun", "xcodebuild", "test-without-building", "-xctestrun", str(manifest),
                "-destination", f"platform=iOS Simulator,id={device}", "-parallel-testing-enabled", "NO",
-               f"-only-testing:UnboundUITests/DirectOpenCodeTests/{test}", "-resultBundlePath", str(result)]
+               f"-only-testing:UnboundUITests/{suite}/{test}", "-resultBundlePath", str(result)]
     log = workspace / "ui.log"
     timed_out = False
     with log.open("w", encoding="utf-8") as output:
@@ -380,12 +381,12 @@ def main():
         fixture.session("Everything", primary=True, order=0)
         if args.workbench:
             environment = seed_workbench(fixture)
-            for test in WORKBENCH_TESTS:
+            for suite, test in WORKBENCH_TESTS:
                 visit = args.workspace.resolve() / test
                 visit.mkdir()
                 invite = fixture.request("POST", "/api/pair")["code"]
                 environment["OC_TEST_RESIZE_PAIR"] = f"http://127.0.0.1:{fixture.port}/auth/connect/{invite}"
-                run_test(args.manifest, args.device, visit, environment, invite, test, "the 11-inch iPad")
+                run_test(args.manifest, args.device, visit, environment, invite, test, "the 11-inch iPad", suite=suite)
             return
         if args.hinge:
             environment = seed_fold(fixture, dark=args.test == COMPACT_TEST)

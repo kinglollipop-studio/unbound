@@ -119,7 +119,7 @@ struct OCProjectWork: View {
     var onOpenThread: () -> Void = {}
     var onOpenConnections: () -> Void = {}
     let onOpenArtifact: (OCArtifactItem) -> Void
-    var editorFocused: Binding<Bool> = .constant(false)
+    @Binding var editorFocused: Bool
     /// A full-width task page can cover the dock and its checklist button.
     let taskPageApplication: OpenCodeApplication?
 
@@ -181,7 +181,9 @@ struct OCProjectWork: View {
     @State private var renaming: OCSession?
     @State private var actionIssue: String?
     @FocusState private var searchFocused: Bool
-    @State private var panelComposerFocused = false
+    @State private var composerFocused = false
+    @State private var composerHeight: CGFloat = 0
+    @State private var pendingRevisionRefresh = false
     @State private var panelSuggestionEditing = false
 
     init(workspace: OCWorkspace, thread: OCThread, panel: Bool = false, progressSplit: Bool = false,
@@ -213,7 +215,7 @@ struct OCProjectWork: View {
         self.onOpenThread = onOpenThread
         self.onOpenConnections = onOpenConnections
         self.onOpenArtifact = onOpenArtifact
-        self.editorFocused = editorFocused
+        _editorFocused = editorFocused
         self.taskPageApplication = taskPageApplication
     }
 
@@ -275,7 +277,13 @@ struct OCProjectWork: View {
         OCTaskSection.groupsByChannel(channelID: channelID, all: boardFilters.all, search: searchTerm)
     }
 
-    private var canRefresh: Bool { OCWorkspaceTaskReader.canRead(phase: phase, online: workspace.isOnline) }
+    static func canReadTaskBoard(phase: ScenePhase, online: Bool, outOfSight: Bool) -> Bool {
+        !outOfSight && OCWorkspaceTaskReader.canRead(phase: phase, online: online)
+    }
+
+    private var canRefresh: Bool {
+        Self.canReadTaskBoard(phase: phase, online: workspace.isOnline, outOfSight: outOfSight)
+    }
 
     private var scheduleRead: ScheduleRead? { ScheduleRead(workspace: workspace, enabled: canRefresh) }
 
@@ -291,7 +299,7 @@ struct OCProjectWork: View {
     /// A stale inset can otherwise stay inside the panel's NavigationStack after a
     /// keyboard elsewhere, such as pairing, was dismissed and the screen turned.
     private var ignoresPanelKeyboard: Bool {
-        tabletPanel && page == nil && !(searchFocused || panelComposerFocused || panelSuggestionEditing ||
+        tabletPanel && page == nil && !(searchFocused || composerFocused || panelSuggestionEditing ||
                                         changesSession != nil || schedulesSession != nil)
     }
 
@@ -383,11 +391,37 @@ struct OCProjectWork: View {
             if !Task.isCancelled { decisionScanIncomplete = incomplete == true }
         }
         .onAppear { if scheduleRead != nil { workspace.reloadTaskSchedules() } }
+        .onChange(of: outOfSight) { _, hidden in
+            guard !hidden else { return }
+            if pendingRevisionRefresh {
+                pendingRevisionRefresh = false
+                workspace.reloadTaskSchedules()
+                workspace.taskWaitPlanConfig &+= 1
+                // A returning decision scan starts one board read of its own.
+                if decisionScan == nil { workspace.reloadTasks() }
+            } else if scheduleRead != nil, !scheduleLoad.isLoaded(for: scheduleRead) {
+                workspace.reloadTaskSchedules()
+            }
+        }
         // A list or schedule refresh requests a new inventory, not a change to known work.
         .onChange(of: revision) { _, _ in
+            guard !outOfSight else {
+                pendingRevisionRefresh = true
+                return
+            }
             workspace.reloadTasks()
             workspace.reloadTaskSchedules()
             workspace.taskWaitPlanConfig &+= 1
+        }
+        .onChange(of: composerFocused) { _, focused in
+            if !tabletPanel { editorFocused = focused }
+        }
+        .onChange(of: editorFocused) { _, focused in
+            if !tabletPanel, !focused, composerFocused { composerFocused = false }
+        }
+        .onChange(of: tabletPanel) { _, panel in
+            if panel, composerFocused { editorFocused = false }
+            else if !panel, composerFocused { editorFocused = true }
         }
         .ocRename($renaming, in: workspace) { actionIssue = $0 }
         .alert("Couldn’t change the task", isPresented: Binding(
@@ -474,14 +508,15 @@ struct OCProjectWork: View {
         VStack(spacing: 0) {
             filters
             if boardFilters.search { searchField }
-            if tabletPanel {
+            ZStack(alignment: .bottom) {
                 taskList
-                    .safeAreaBar(edge: .bottom, spacing: 0) { taskComposer }
+                    .padding(.bottom, tabletPanel ? 0 : composerHeight)
+                    .safeAreaPadding(.bottom, tabletPanel ? composerHeight : 0)
                     .scrollEdgeEffectStyle(.soft, for: .bottom)
-            } else {
-                taskList
                 taskComposer
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { composerHeight = $0 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -644,7 +679,7 @@ struct OCProjectWork: View {
                         onSuggestions: { showingSuggestions = $0 },
                         typing: {
                             if tabletPanel { panelSuggestionEditing = $0 }
-                            else if !panel { editorFocused.wrappedValue = $0 }
+                            else if !panel { editorFocused = $0 }
                         }
                     )
                 }
@@ -724,7 +759,7 @@ struct OCProjectWork: View {
             OCTaskComposer(scope: scope, channel: selectedChannel.sidebarTitle, directory: selectedChannel.directory ?? "",
                            client: workspace.client, start: { try await workspace.start($0) },
                            online: workspace.isOnline, voice: workspace.voice, tabletPanel: tabletPanel, visible: !covered,
-                           editorFocused: tabletPanel ? $panelComposerFocused : panel ? .constant(false) : editorFocused,
+                           editorFocused: $composerFocused,
                            canStartDictation: { !workspace.editorHoldsMicrophone },
                            onDictate: { workspace.dictating(.init(dictation: $0, destination: $1, session: selectedChannel, isNewTask: true)) }) {
                 revision += 1
@@ -765,7 +800,7 @@ struct OCProjectWork: View {
     }
 
     private var decisionScan: DecisionScan? {
-        guard phase == .active, workspace.isOnline, !activityWidget else { return nil }
+        guard phase == .active, workspace.isOnline, !outOfSight, !activityWidget else { return nil }
         return DecisionScan(channelID: channelID, epoch: workspace.taskConnectionEpoch, revision: decisionScanRevision)
     }
 
@@ -1268,7 +1303,7 @@ struct OCProjectWork: View {
     private func taskRow(_ task: OCTaskRecord, showChannel: Bool, showStatus: Bool) -> some View {
         Button {
             searchFocused = false
-            editorFocused.wrappedValue = false
+            editorFocused = false
             show(task)
         } label: {
             OCTaskRow(task: task, showChannel: showChannel, stale: issue != nil || !workspace.isOnline,

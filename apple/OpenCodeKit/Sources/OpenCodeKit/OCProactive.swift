@@ -430,6 +430,7 @@ struct OCProactiveSectionView: View {
     var onSuggestions: ((Bool) -> Void)?
     var typing: (Bool) -> Void = { _ in }
     @Environment(\.scenePhase) private var phase
+    @Environment(\.ocOutOfSight) private var outOfSight
 
     private struct BoardScope: Hashable {
         let server: UUID
@@ -449,6 +450,7 @@ struct OCProactiveSectionView: View {
     @State private var readFailed = false
     @State private var notice: String?
     @State private var lastRead: UUID?
+    @State private var checkedScope: BoardScope?
 
     private var client: OCProactiveClient { OCProactiveClient(api: workspace.api) }
 
@@ -513,8 +515,12 @@ struct OCProactiveSectionView: View {
         return loadedScope == boardScope ? state.readIssue : nil
     }
 
+    static func isActive(phase: ScenePhase, online: Bool, outOfSight: Bool) -> Bool {
+        phase == .active && online && !outOfSight
+    }
+
     var body: some View {
-        let active = phase == .active && workspace.isOnline
+        let active = Self.isActive(phase: phase, online: workspace.isOnline, outOfSight: outOfSight)
         VStack(alignment: .leading, spacing: 6) {
             if let overview {
                 if !open.isEmpty { suggestions(open, incomplete: overview.incomplete) }
@@ -560,11 +566,16 @@ struct OCProactiveSectionView: View {
         .modifier(OCTaskRefresh(active: active, signal: readKey) {
             await reload()
         })
-        .task(id: boardScope) {
+        .task(id: outOfSight ? nil : boardScope) {
             // One project is quick to look through, so its next steps are current when Tasks opens.
-            if requestedChannelID != nil { await check() }
+            guard !outOfSight, requestedChannelID != nil, checkedScope != boardScope else { return }
+            await check()
+            if !Task.isCancelled { checkedScope = boardScope }
         }
-        .onChange(of: refreshRevision) { _, _ in Task { await check() } }
+        .onChange(of: refreshRevision) { _, _ in
+            guard !outOfSight else { return }
+            Task { await check() }
+        }
     }
 
     private func suggestions(_ cards: [OCProactive.Suggestion], incomplete: Bool) -> some View {
@@ -685,7 +696,7 @@ struct OCProactiveSectionView: View {
 
     private func reload() async {
         let scope = boardScope
-        guard !Task.isCancelled, observedScope == scope, workspace.isOnline, !scope.directories.isEmpty else { return }
+        guard !Task.isCancelled, !outOfSight, observedScope == scope, workspace.isOnline, !scope.directories.isEmpty else { return }
         let ticket = UUID()
         lastRead = ticket
         defer { if lastRead == ticket { lastRead = nil } }
@@ -705,11 +716,11 @@ struct OCProactiveSectionView: View {
     /// Looks through the project's recent work for next steps. Never calls a model.
     private func check() async {
         let scope = boardScope
-        guard checking != scope, workspace.isOnline else { return }
+        guard checking != scope, !outOfSight, workspace.isOnline else { return }
         checking = scope
         defer { if checking == scope { checking = nil } }
         for directory in scope.directories {
-            guard observedScope == scope, workspace.isOnline, !Task.isCancelled else { return }
+            guard observedScope == scope, !outOfSight, workspace.isOnline, !Task.isCancelled else { return }
             // A failed check leaves the suggestions as they were. The read below reports a lost server.
             try? await client.refresh(directory: directory, channelID: scope.channelID)
         }

@@ -58,7 +58,12 @@ struct OCTaskDetail: View {
     @Environment(\.scenePhase) private var phase
     /// A chat or another tab covers this page, which stays as it was behind it.
     @Environment(\.ocOutOfSight) private var outOfSight
-    private var follows: Bool { !outOfSight && OCWorkspaceTaskReader.canRead(phase: phase, online: workspace.isOnline) }
+    static func canFollow(phase: ScenePhase, online: Bool, outOfSight: Bool) -> Bool {
+        !outOfSight && OCWorkspaceTaskReader.canRead(phase: phase, online: online)
+    }
+    private var follows: Bool {
+        Self.canFollow(phase: phase, online: workspace.isOnline, outOfSight: outOfSight)
+    }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
     @State private var session: OCSession?
@@ -304,10 +309,12 @@ struct OCTaskDetail: View {
                 do { try await Task.sleep(for: .seconds(6)) } catch { return }
             } while !Task.isCancelled
         }
-        .task(id: workspace.taskModels.catalogRequest(for: current)) {
+        .task(id: follows ? workspace.taskModels.catalogRequest(for: current) : nil) {
+            guard follows else { return }
             await workspace.taskModels.prepare(for: current)
         }
-        .task(id: modelLineScope) {
+        .task(id: follows ? modelLineScope : nil) {
+            guard follows else { return }
             let currentScope = modelLineScope
             guard currentScope.model != nil, let directory = currentScope.directory, !directory.isEmpty else {
                 modelLineLoad = ModelLineLoad(scope: currentScope, data: nil)
@@ -319,8 +326,8 @@ struct OCTaskDetail: View {
             guard !Task.isCancelled, modelLineScope == currentScope else { return }
             modelLineLoad = ModelLineLoad(scope: currentScope, data: data)
         }
-        .task(id: workspace.isOnline ? ArtifactScope(revision: workspace.artifactRevision, progress: scope) : nil) {
-            guard workspace.isOnline else { return }
+        .task(id: follows && workspace.isOnline ? ArtifactScope(revision: workspace.artifactRevision, progress: scope) : nil) {
+            guard follows, workspace.isOnline else { return }
             let items = try? await OCArtifactLibrary(api: workspace.api).publishedItems(sessionID: item.id)
             guard !Task.isCancelled else { return }
             artifactShelf.finish(items)
@@ -428,15 +435,25 @@ struct OCTaskDetail: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("tasks.progress.summary")
             }
-            TimelineView(.periodic(from: .now, by: 60)) { context in
-                meta(work, status: status, now: context.date)
-                    .font(.subheadline)
-                    .contentTransition(.numericText())
-                    .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: work.finished)
-                    .fixedSize(horizontal: false, vertical: true)
+            Group {
+                if follows {
+                    TimelineView(.periodic(from: .now, by: 60)) { context in
+                        metaLine(work, status: status, now: context.date)
+                    }
+                } else {
+                    metaLine(work, status: status, now: .now)
+                }
             }
             .accessibilityIdentifier(pages == nil ? "tasks.detail.status" : "tasks.progress.status")
         }
+    }
+
+    private func metaLine(_ work: OCTaskWork, status: OCTaskStatus, now: Date) -> some View {
+        meta(work, status: status, now: now)
+            .font(.subheadline)
+            .contentTransition(.numericText())
+            .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: work.finished)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     /// "Working, step 4 of 5 · Updated 1 min ago · Website"
