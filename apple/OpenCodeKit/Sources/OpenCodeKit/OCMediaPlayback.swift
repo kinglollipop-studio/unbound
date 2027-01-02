@@ -10,10 +10,26 @@ struct OCPlaybackSessionState: Equatable {
     var mode: String
     var options: UInt
 
-    static let playbackCategory = "playback"
-    static let defaultMode = "default"
-    static let voiceChatMode = "voiceChat"
-    static let ambient = OCPlaybackSessionState(category: "soloAmbient", mode: defaultMode, options: 0)
+    #if os(iOS)
+    static let playbackCategory = AVAudioSession.Category.playback.rawValue
+    static let ambientCategory = AVAudioSession.Category.soloAmbient.rawValue
+    static let recordCategory = AVAudioSession.Category.record.rawValue
+    static let playAndRecordCategory = AVAudioSession.Category.playAndRecord.rawValue
+    static let multiRouteCategory = AVAudioSession.Category.multiRoute.rawValue
+    static let defaultMode = AVAudioSession.Mode.default.rawValue
+    static let voiceChatMode = AVAudioSession.Mode.voiceChat.rawValue
+    #else
+    // AVAudioSession only exists on iOS, so match the SDK's raw values here.
+    static let playbackCategory = "AVAudioSessionCategoryPlayback"
+    static let ambientCategory = "AVAudioSessionCategorySoloAmbient"
+    static let recordCategory = "AVAudioSessionCategoryRecord"
+    static let playAndRecordCategory = "AVAudioSessionCategoryPlayAndRecord"
+    static let multiRouteCategory = "AVAudioSessionCategoryMultiRoute"
+    static let defaultMode = "AVAudioSessionModeDefault"
+    static let voiceChatMode = "AVAudioSessionModeVoiceChat"
+    #endif
+
+    static let ambient = OCPlaybackSessionState(category: ambientCategory, mode: defaultMode, options: 0)
     static let playback = OCPlaybackSessionState(category: playbackCategory, mode: defaultMode, options: 0)
 }
 
@@ -24,13 +40,13 @@ protocol OCPlaybackAudioSession: AnyObject {
     func setActive(_ active: Bool, notifyOthers: Bool) throws
 }
 
-enum OCMediaPlaybackError: Error {
+enum OCMediaPlaybackError: Error, Equatable {
     case microphoneInUse
 }
 
 #if os(iOS)
 @MainActor
-private final class OCDevicePlaybackSession: OCPlaybackAudioSession {
+final class OCDevicePlaybackSession: OCPlaybackAudioSession {
     private let session = AVAudioSession.sharedInstance()
 
     var state: OCPlaybackSessionState {
@@ -92,10 +108,7 @@ final class OCMediaPlaybackSession {
             return
         }
         if self.owner != nil {
-            let stop = pauseOwner
-            pauseOwner = nil
-            stop?()
-            finish()
+            stopActive()
         }
         try activate()
         self.owner = owner
@@ -108,9 +121,17 @@ final class OCMediaPlaybackSession {
     }
 
     /// Stops whichever player is active, for example before dictation records.
+    /// Finishes synchronously so a late player callback cannot deactivate the
+    /// next owner's session.
     func pauseActive() {
+        stopActive()
+    }
+
+    private func stopActive() {
         let stop = pauseOwner
+        pauseOwner = nil
         stop?()
+        finish()
     }
 
     private func finish() {
@@ -125,8 +146,10 @@ final class OCMediaPlaybackSession {
         guard let session else { return }
         let original = session.state
         // A call or dictation owns the session until it finishes.
-        guard original.category != "record", original.category != "playAndRecord",
-              original.category != "multiRoute", original.mode != OCPlaybackSessionState.voiceChatMode else {
+        guard original.category != OCPlaybackSessionState.recordCategory,
+              original.category != OCPlaybackSessionState.playAndRecordCategory,
+              original.category != OCPlaybackSessionState.multiRouteCategory,
+              original.mode != OCPlaybackSessionState.voiceChatMode else {
             throw OCMediaPlaybackError.microphoneInUse
         }
         func restoreOriginal() {
