@@ -109,7 +109,7 @@ final class OCWatch {
         clock?.cancel()
         clock = nil
         opened = nil
-        turn = nil
+        endTurn()
         log = OCWatchLog()
     }
 
@@ -181,9 +181,14 @@ final class OCWatch {
         if let directory { takeOver(next.screen, in: directory, ask: next.ask) }
     }
 
+    /// A genuine end (Done, an explicit dismissal, navigation away or a disconnect).
+    /// Layout changes such as folding, unfolding or rotating never call this.
+    /// Leaving is idempotent, so a repeated end never releases Chrome twice.
     func endTurn(_ ending: OCServerChromeTurn? = nil) {
         if let ending, turn !== ending { return }
+        guard let ending = turn else { return }
         turn = nil
+        Task { await ending.leave() }
     }
 
     /// A notification opened its request at the front of the app, over any floating
@@ -192,7 +197,7 @@ final class OCWatch {
         takesOverNext = nil
         opened = nil
         picker = nil
-        turn = nil
+        endTurn()
         foregroundRequests += 1
     }
 

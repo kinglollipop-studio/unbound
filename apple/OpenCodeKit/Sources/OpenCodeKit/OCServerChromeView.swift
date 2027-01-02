@@ -153,13 +153,17 @@ struct OCServerChromeScreen: View {
         }
         .background(palette.background.ignoresSafeArea())
         .task { await turn.run() }
+        #if os(macOS)
         .onDisappear {
-            // Leaving always ends the takeover and closes the screen.
+            // On the Mac the screen lives in the Computer page, so leaving it or closing
+            // the window is a genuine end. On iOS the screen is a full-screen cover, and
+            // folding, unfolding or rotating can remove its view without ending the turn.
             Task {
                 await turn.leave()
                 close()
             }
         }
+        #endif
         .task(id: display.link) { await reconnect() }
         .onChange(of: scenePhase) { _, phase in
             // The connection ends while the app is away. Start fresh instead of showing an old picture.
@@ -223,6 +227,7 @@ struct OCServerChromeScreen: View {
             .padding(.horizontal, 104)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("chrome.title")
             HStack {
                 tools
                 Spacer()

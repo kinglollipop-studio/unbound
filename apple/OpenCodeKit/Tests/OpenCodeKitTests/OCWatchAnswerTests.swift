@@ -370,6 +370,76 @@ struct OCWatchAnswerTests {
         let outcomes = await polling.value
         #expect(outcomes.isEmpty)
     }
+
+    @Test func repeatedCancellationErrorsStopAfterThreeTriesAndTheNextRoundSucceeds() async throws {
+        let prompt = try message("msg_ask", "user", ["text": "What is ready?"])
+        let reply = try say("msg_reply", "The order is ready.")
+        let idle = try message("msg_idle", "idle", ["outcome": "succeeded"])
+        let visible = mask(1, [])
+        let gate = AsyncStream.makeStream(of: WatchAnswerWire.Release.self)
+        let maskCalls = Mutex(0)
+        let wire = try makeWire { _, path, query in
+            if path.hasSuffix("/rpc/unbound.message-delete/list") {
+                let count = maskCalls.withLock { value in value += 1; return value }
+                return count <= 3 ? .hold(gate.continuation) : .json(200, visible)
+            }
+            if path.hasSuffix("/inbox") { return .json(200, ["data": []]) }
+            if path.hasSuffix("/message") {
+                if query["cursor"] == "older" { return .json(200, ["data": [prompt.raw]]) }
+                return .json(200, ["data": [idle.raw, reply.raw], "cursor": ["next": "older"]])
+            }
+            return .json(404, [:])
+        }
+        let visibility = WatchHistoryVisibility()
+        let poller = WatchCallPoller(client: OCSessionClient(api: wire.api), visibility: visibility,
+                                     limit: 2, pageBudget: 4)
+        poller.add(prompt.id)
+        let session = try session()
+        let polling = Task { await poller.poll(session: session, own: [prompt.id]) }
+        var waiting = gate.stream.makeAsyncIterator()
+        for _ in 0..<3 {
+            let held = try #require(await waiting.next())
+            // The sharing transcript invalidated visibility while this read was open. That is a
+            // CancellationError without the call's task being cancelled, so the round retries.
+            visibility.reconnect()
+            held.respond(200, visible)
+        }
+        let first = await polling.value
+        #expect(first.isEmpty)
+        #expect(maskCalls.withLock { $0 } == 3)
+
+        let outcomes = await poller.poll(session: try session(), own: [prompt.id])
+        #expect(outcomes[prompt.id] == WatchTurn.Response("The order is ready.", requestID: prompt.id, replyID: reply.id))
+    }
+
+    @Test func cancellingTheCallTaskStopsWithoutRetrying() async throws {
+        let prompt = try message("msg_ask", "user", ["text": "What is ready?"])
+        let streaming = try say("msg_working", "Still working.", finish: nil)
+        let visible = mask(1, [])
+        let gate = AsyncStream.makeStream(of: WatchAnswerWire.Release.self)
+        let historyCalls = Mutex(0)
+        let wire = try makeWire { _, path, _ in
+            if path.hasSuffix("/rpc/unbound.message-delete/list") { return .json(200, visible) }
+            if path.hasSuffix("/inbox") { return .json(200, ["data": []]) }
+            if path.hasSuffix("/message") {
+                let count = historyCalls.withLock { value in value += 1; return value }
+                if count == 1 { return .hold(gate.continuation) }
+                return .json(200, ["data": [streaming.raw, prompt.raw]])
+            }
+            return .json(404, [:])
+        }
+        let poller = WatchCallPoller(client: OCSessionClient(api: wire.api), visibility: WatchHistoryVisibility())
+        poller.add(prompt.id)
+        let session = try session()
+        let polling = Task { await poller.poll(session: session, own: [prompt.id]) }
+        var waiting = gate.stream.makeAsyncIterator()
+        let held = try #require(await waiting.next())
+        polling.cancel()
+        held.respond(200, ["data": [streaming.raw, prompt.raw]])
+        let outcomes = await polling.value
+        #expect(outcomes.isEmpty)
+        #expect(historyCalls.withLock { $0 } == 1)
+    }
 }
 
 private final class WatchAnswerWire: URLProtocol {

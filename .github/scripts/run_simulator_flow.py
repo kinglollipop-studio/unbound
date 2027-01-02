@@ -19,10 +19,12 @@ from urllib.parse import urlencode
 ROOT = Path(__file__).resolve().parents[2]
 OFFLINE = runpy.run_path(str(ROOT / "scripts/test_opencode_offline.py"))
 STOCK = runpy.run_path(str(ROOT / "packages/opencode-artifacts-plugin/test_stock_opencode_2_6_7.py"))
+CHROME_FIXTURE = runpy.run_path(str(ROOT / ".github/scripts/chrome_takeover_fixture.py"))
 ARTIFACTS = "/api/experimental/artifacts"
 QUESTION_TEST = "testOnePreviewDoesNotReplaceTheChoices"
 FOLD_TEST = "testOpenArtifactKeepsItsDraftAndPageThroughBothHingeMoves"
 COMPACT_TEST = "testFoldedArtifactOpensFromCardAndSwipesBack"
+CHROME_TEST = "testChromeTakeoverHoldsAcrossDuoLayouts"
 
 
 class Fixture:
@@ -144,6 +146,11 @@ def seed_fold(fixture, dark=False):
     return {"OC_TEST_FOLD_PROJECT": project, "OC_TEST_FOLD_ARTIFACT": artifact}
 
 
+def seed_chrome(fixture):
+    project = fixture.session("Chrome fold fixture", project=True, order=1)
+    return {"OC_TEST_CHROME_PROJECT": project}
+
+
 class SimulatorRecorder:
     """Records the Duo outer display and finalizes the movie with SIGINT."""
 
@@ -224,7 +231,7 @@ class SimulatorRecorder:
 
 
 @contextmanager
-def hinge_control(helper, device, fixture, issued, record_path=None):
+def hinge_control(helper, device, fixture, issued, record_path=None, pair_base=None, chrome=None):
     recorder = SimulatorRecorder(device, record_path) if record_path is not None else None
     lock = threading.Lock()
 
@@ -243,7 +250,8 @@ def hinge_control(helper, device, fixture, issued, record_path=None):
             try:
                 invite = fixture.request("POST", "/api/pair")["code"]
                 issued.append(invite)
-                url = f"http://127.0.0.1:{fixture.port}/auth/connect/{invite}".encode()
+                base = pair_base or f"http://127.0.0.1:{fixture.port}"
+                url = f"{base}/auth/connect/{invite}".encode()
             except Exception:
                 self.send_error(500)
                 return
@@ -254,6 +262,17 @@ def hinge_control(helper, device, fixture, issued, record_path=None):
             self.wfile.write(url)
 
         def do_GET(self):
+            if self.path == "/chrome-state":
+                if chrome is None:
+                    self.send_error(404)
+                    return
+                data = json.dumps(chrome.snapshot()).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if self.path in ("/record-start", "/record-stop"):
                 with lock:
                     if recorder is not None:
@@ -333,7 +352,8 @@ def run_test(manifest, device, workspace, environment, invite, test, *, issued=(
             OFFLINE["stop_child"](child)
     # Only diagnostics useful for these tests, never the raw XCTest log or fixture outputs.
     for line in log.read_text(errors="replace").splitlines():
-        if any(marker in line for marker in ("Folded Duo window:", "Unfolded Duo window:", "Duo fixture", "Duo pairing:", "Duo comment:", "XCTAssert", "error:", "Test Case ",
+        if any(marker in line for marker in ("Folded Duo window:", "Unfolded Duo window:", "Duo fixture", "Duo pairing:", "Duo comment:",
+                                             "Chrome fixture", "Chrome pairing", "XCTAssert", "error:", "Test Case ",
                                              "** TEST ", "Could not scroll", "Couldn’t tap")):
             for secret in (invite, *issued):
                 if secret:
@@ -345,7 +365,8 @@ def run_test(manifest, device, workspace, environment, invite, test, *, issued=(
         ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(result)]))
     if [summary.get(key) for key in ("passedTests", "failedTests", "skippedTests")] != [1, 0, 0]:
         raise RuntimeError(f"{test} did not pass without skips.")
-    place = "the folded Duo" if test == COMPACT_TEST else "both Duo displays" if test == FOLD_TEST else "the unfolded Duo"
+    place = ("the folded Duo" if test == COMPACT_TEST else "both Duo displays" if test == FOLD_TEST
+             else "both Duo displays, rotation and Chrome release" if test == CHROME_TEST else "the unfolded Duo")
     print(f"{test} passed on {place} (1 passed, 0 failed, 0 skipped).")
 
 
@@ -356,7 +377,7 @@ def main():
     parser.add_argument("device")
     parser.add_argument("workspace", type=Path)
     parser.add_argument("--hinge", type=Path, help="Exercise artifact continuity using this compiled hinge helper")
-    parser.add_argument("--test", choices=(FOLD_TEST, COMPACT_TEST), default=FOLD_TEST,
+    parser.add_argument("--test", choices=(FOLD_TEST, COMPACT_TEST, CHROME_TEST), default=FOLD_TEST,
                         help="Hinge fixture UI test to run")
     parser.add_argument("--record", type=Path,
                         help="Record the Duo outer display to this movie when the test calls /record-start and /record-stop")
@@ -368,10 +389,21 @@ def main():
     with stock_fixture(binary, args.workspace.resolve()) as fixture:
         fixture.session("Everything", primary=True, order=0)
         if args.hinge:
-            environment = seed_fold(fixture, dark=args.test == COMPACT_TEST)
-            environment["OC_TEST_DUO_UNFOLDED"] = "1"
             issued = []
             # Preparing an XCTest runner can take longer than a pairing code lasts.
+            if args.test == CHROME_TEST:
+                environment = seed_chrome(fixture)
+                environment["OC_TEST_DUO_UNFOLDED"] = "1"
+                with CHROME_FIXTURE["chrome_tls_fixture"](
+                        fixture.port, args.device, args.workspace.resolve() / "chrome-fixture") as chrome:
+                    with hinge_control(args.hinge.resolve(strict=True), args.device, fixture, issued,
+                                       None, pair_base=chrome.pair_base, chrome=chrome.state) as control:
+                        environment["OC_TEST_CHROME_HINGE"] = control
+                        run_test(args.manifest, args.device, args.workspace, environment, None,
+                                 args.test, issued=issued)
+                return
+            environment = seed_fold(fixture, dark=args.test == COMPACT_TEST)
+            environment["OC_TEST_DUO_UNFOLDED"] = "1"
             with hinge_control(args.hinge.resolve(strict=True), args.device, fixture, issued,
                                args.record.resolve() if args.record is not None else None) as control:
                 environment["OC_TEST_ARTIFACT_HINGE"] = control

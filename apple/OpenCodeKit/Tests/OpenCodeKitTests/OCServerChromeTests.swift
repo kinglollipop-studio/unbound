@@ -552,6 +552,40 @@ private final class Server: Sendable {
         #expect(watch.turn == nil)
     }
 
+    @Test func dismissingTheScreenReleasesChromeOnce() async throws {
+        let server = Server()
+        let watch = OCWatch(client: .init(api: try ChromeWire.api(server.answer)))
+        watch.takeOver(in: "/w")
+        let turn = try #require(watch.turn)
+        let screen = Task { await turn.run() }
+        defer { screen.cancel() }
+        try await wait { turn.phase == .using && server.held.withLock { $0 } }
+        // The system dismissed the cover (Back or a written-nil presentation binding).
+        watch.shownTurn = nil
+        #expect(watch.turn == nil)
+        try await wait { !server.held.withLock { $0 } }
+        // Repeated tears at the same end never release a second time.
+        watch.endTurn()
+        watch.endTurn(turn)
+        try await wait { server.paths.filter { $0.hasSuffix("/release") }.count >= 1 }
+        #expect(server.paths.filter { $0.hasSuffix("/release") }.count == 1)
+    }
+
+    @Test func closingTheWorkspaceReleasesChromeOnce() async throws {
+        let server = Server()
+        let watch = OCWatch(client: .init(api: try ChromeWire.api(server.answer)))
+        watch.takeOver(in: "/w")
+        let turn = try #require(watch.turn)
+        let screen = Task { await turn.run() }
+        defer { screen.cancel() }
+        try await wait { turn.phase == .using && server.held.withLock { $0 } }
+        // A disconnect or server switch closes the workspace while the owner still has Chrome.
+        watch.close()
+        #expect(watch.turn == nil)
+        try await wait { !server.held.withLock { $0 } }
+        #expect(server.paths.filter { $0.hasSuffix("/release") }.count == 1)
+    }
+
     private func wait(_ done: () -> Bool) async throws {
         for _ in 0..<200 where !done() { try await Task.sleep(for: .milliseconds(10)) }
         #expect(done())

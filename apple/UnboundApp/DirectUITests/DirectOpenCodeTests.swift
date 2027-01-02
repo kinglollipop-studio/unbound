@@ -192,11 +192,13 @@ final class DirectOpenCodeTests: XCTestCase {
 
     private func launchAndPair(_ key: String, screenshot: String? = nil, arguments: [String] = [],
                                verifyDisplayedAddress: Bool = false, pasteLink: Bool = false,
-                               showsFirstDay: Bool = false, pauseTutorial: Bool = false, justIssuedLink: String? = nil) throws {
+                               showsFirstDay: Bool = false, pauseTutorial: Bool = false, justIssuedLink: String? = nil,
+                               secureFixture: Bool = false) throws {
         let link = try XCTUnwrap(justIssuedLink ?? ProcessInfo.processInfo.environment[key],
                                  "Run apple/Tests/StockOpenCode/run-ui.py with the required stock fixture.")
         let address = try XCTUnwrap(URLComponents(string: link), "Invalid isolated fixture link.")
-        guard address.scheme == "http", address.host == "127.0.0.1", address.port != nil,
+        let schemes = secureFixture ? ["http", "https"] : ["http"]
+        guard schemes.contains(address.scheme), address.host == "127.0.0.1", address.port != nil,
               address.user == nil, address.password == nil,
               address.path.hasPrefix("/auth/connect/"), address.query == nil, address.fragment == nil else {
             XCTFail("Expected an isolated OpenCode loopback pairing link.")
@@ -459,6 +461,166 @@ final class DirectOpenCodeTests: XCTestCase {
         print("Duo fixture: reopened the folded artifact and swiped back with system Reduce Motion on.")
         settings.activate()
         if reduce.value as? String == "1" { reduce.tap() }
+    }
+
+    func testChromeTakeoverHoldsAcrossDuoLayouts() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["OC_TEST_CHROME_HINGE"] != nil, "Use the isolated Duo Chrome takeover fixture.")
+        let control = try XCTUnwrap(environment["OC_TEST_CHROME_HINGE"].flatMap(URL.init(string:)))
+        guard control.scheme == "http", control.host == "127.0.0.1", control.port != nil else { throw Failure.missing }
+        let project = try XCTUnwrap(environment["OC_TEST_CHROME_PROJECT"])
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeRight
+        defer { XCUIDevice.shared.orientation = .portrait }
+        var pairingRequest = URLRequest(url: control.appending(path: "pair"))
+        pairingRequest.httpMethod = "POST"
+        let (invitation, pairResponse) = try await URLSession.shared.data(for: pairingRequest)
+        XCTAssertEqual((pairResponse as? HTTPURLResponse)?.statusCode, 200, "The Chrome fixture must issue a fresh invite.")
+        let link = try XCTUnwrap(String(data: invitation, encoding: .utf8))
+        try launchAndPair("Chrome fixture", pauseTutorial: true, justIssuedLink: link, secureFixture: true)
+        try requireUnfoldedDuo()
+        let settings = app.buttons["conversation.settings"].firstMatch
+        guard settings.waitForExistence(timeout: 18) else {
+            let stillReviewing = app.staticTexts["server.review-address"].firstMatch.exists
+            let expired = app.staticTexts.containing(NSPredicate(format: "label CONTAINS[cd] %@", "expired")).firstMatch.exists
+            print("Chrome pairing: still reviewing = \(stillReviewing), expired message = \(expired).")
+            XCTFail("The Duo did not finish pairing with the isolated Chrome fixture.")
+            throw Failure.missing
+        }
+        print("Duo pairing: entered the connected workbench.")
+        try openPairedProject(project, title: "Chrome fold fixture")
+        if hasWideSidebar {
+            try tapVisibleButton("sidebar.sessions")
+        } else {
+            try tapVisibleButton("dock.computer")
+        }
+        try waitForControl(app.buttons["computer.manageServers"].firstMatch, named: "computer-server")
+        let takeover = app.buttons["computer.chrome.takeover"].firstMatch
+        try waitForVisibleFrame(takeover, named: "server Chrome take over", timeout: 18)
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            takeover.exists && takeover.isEnabled
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 12), .completed,
+                       "The fixture's server Chrome row must be ready to take over.")
+        try tapVisibleButton("computer.chrome.takeover")
+
+        let screen = app.descendants(matching: .any)["chrome.screen"].firstMatch
+        let title = app.descendants(matching: .any)["chrome.title"].firstMatch
+        let done = app.buttons["chrome.done"].firstMatch
+
+        func chromeState() async throws -> [String: Any] {
+            let (data, response) = try await URLSession.shared.data(from: control.appending(path: "chrome-state"))
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "The Chrome fixture must report its hold.")
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        }
+
+        func waitChromeState(_ description: String, timeout: TimeInterval = 12,
+                             until condition: @escaping ([String: Any]) -> Bool) async throws -> [String: Any] {
+            let deadline = Date().addingTimeInterval(timeout)
+            var last: [String: Any] = [:]
+            repeat {
+                if let (data, response) = try? await URLSession.shared.data(from: control.appending(path: "chrome-state")),
+                   (response as? HTTPURLResponse)?.statusCode == 200,
+                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    last = object
+                    if condition(object) { return object }
+                }
+                try await Task.sleep(for: .milliseconds(200))
+            } while Date() < deadline
+            XCTFail("The Chrome fixture never reached \(description): \(last).")
+            return last
+        }
+
+        func ownership(_ layout: String) throws {
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                screen.exists && title.exists && done.exists && done.isEnabled
+                    && title.label.contains("You have Chrome")
+            }, object: nil)
+            let found = XCTWaiter.wait(for: [ready], timeout: 15)
+            XCTAssertEqual(found, .completed, "Control ownership and Done must stay visible \(layout); title \(title.label).")
+            try waitForVisibleFrame(screen, named: "Chrome takeover screen \(layout)", timeout: 8)
+            try waitForVisibleFrame(title, named: "takeover ownership \(layout)", timeout: 8)
+            try waitForVisibleFrame(done, named: "takeover Done \(layout)", timeout: 8)
+        }
+
+        func requireHeld(_ layout: String) async throws {
+            let state = try await chromeState()
+            XCTAssertEqual(state["held"] as? Bool, true, "Chrome must stay held \(layout).")
+            XCTAssertEqual(state["releases"] as? Int, 0, "A layout change must not release Chrome \(layout).")
+            let takes = state["takeTurns"] as? [String] ?? []
+            XCTAssertGreaterThanOrEqual(takes.count, 1, "The fixture must have taken Chrome before \(layout).")
+            XCTAssertFalse(takes.contains(""), "Each take must carry the turn identifier.")
+        }
+
+        func moveHinge(_ move: String, folded: Bool) async throws {
+            let (_, response) = try await URLSession.shared.data(from: control.appending(path: move))
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "The Duo fixture must handle \(move).")
+            if folded {
+                try await requireFoldedDuo()
+            } else {
+                try requireUnfoldedDuo()
+            }
+        }
+
+        try await ownership("as the takeover opens")
+        try await requireHeld("as the takeover opens")
+
+        try await moveHinge("fold", folded: true)
+        try await ownership("on the folded Duo")
+        try await requireHeld("on the folded Duo")
+
+        try await moveHinge("unfold", folded: false)
+        try await ownership("on the unfolded Duo")
+        try await requireHeld("on the unfolded Duo")
+
+        XCUIDevice.shared.orientation = .landscapeRight
+        let landscape = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let frame = self.layoutWindow.frame
+            return frame.width > frame.height && frame.width > 0
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 12), .completed,
+                       "The unfolded Duo must be landscape before rotating.")
+        XCUIDevice.shared.orientation = .portrait
+        let rotated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let frame = self.layoutWindow.frame
+            return frame.height > frame.width && frame.width > 0
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [rotated], timeout: 12), .completed, "The unfolded Duo did not rotate to portrait.")
+        try await ownership("after rotating to portrait")
+        try await requireHeld("after rotating to portrait")
+
+        XCUIDevice.shared.orientation = .landscapeRight
+        let restored = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let frame = self.layoutWindow.frame
+            return frame.width > frame.height && frame.width > 0
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 12), .completed, "The unfolded Duo did not rotate back.")
+        try await ownership("after rotating back")
+        try await requireHeld("after rotating back")
+
+        let before = try await chromeState()
+        let takes = before["takeTurns"] as? [String] ?? []
+        XCTAssertEqual(Set(takes).count, 1, "Every renewal must keep the same takeover turn.")
+        XCTAssertEqual(before["releases"] as? Int, 0, "Only an intentional end may release Chrome.")
+
+        try tapVisibleButton("chrome.done")
+        let released = try await waitChromeState("one release on Done") {
+            ($0["releases"] as? Int) == 1 && ($0["held"] as? Bool) == false
+        }
+        let releaseTurns = released["releaseTurns"] as? [String] ?? []
+        XCTAssertEqual(releaseTurns.count, 1, "Done must release Chrome exactly once.")
+        XCTAssertEqual(releaseTurns.first, takes.last, "The release must belong to the same turn that took Chrome.")
+        XCTAssertTrue(screen.waitForNonExistence(timeout: 10), "Done must dismiss the takeover screen.")
+        let returned = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            takeover.exists && takeover.isEnabled && takeover.isHittable
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 12), .completed,
+                       "The Computer page's Take over control must come back after Done.")
+        try await Task.sleep(for: .milliseconds(600))
+        let settled = try await chromeState()
+        XCTAssertEqual(settled["releases"] as? Int, 1, "Done must release Chrome exactly once, with no trailing release.")
+        XCTAssertEqual(settled["held"] as? Bool, false, "Chrome must be free after Done.")
+        print("Duo fixture: server Chrome stayed held through folding, unfolding and rotation, and released once on Done.")
     }
 
     private func pairAndShowDuoArtifactCard(_ control: URL, project: String, artifact: String,

@@ -526,12 +526,14 @@ final class WatchCallPoller {
 
     /// One read per round for all waiting requests. A queued prompt waits in the
     /// inbox; once a prompt is found its rows are kept, so older pages are walked
-    /// only once for it.
+    /// only once for it. A round tries at most three times, so a transport that
+    /// keeps cancelling its reads cannot hold the caller past its next 2-second round.
     func poll(session: OCSession, own: Set<String>) async -> [String: WatchTurn.Response] {
         guard !requests.isEmpty else { return [:] }
-        while !Task.isCancelled {
+        for _ in 0..<3 {
+            guard !Task.isCancelled else { return [:] }
             let attempt = await pollOnce(session: session, own: own)
-            if !attempt.retry { return attempt.outcomes }
+            guard !Task.isCancelled, attempt.retry else { return attempt.outcomes }
         }
         return [:]
     }

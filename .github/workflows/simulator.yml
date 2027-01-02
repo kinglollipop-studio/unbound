@@ -32,6 +32,10 @@ on:
         description: Record the folded compact artifact open and swipe-back on the Duo
         type: boolean
         default: false
+      chrome_fold:
+        description: Also exercise server Chrome takeover hold across both Duo hinge moves and rotation
+        type: boolean
+        default: false
       plans:
         description: Check flat plan usage and live agent counts on iPhone and the unfolded Duo
         type: boolean
@@ -70,7 +74,7 @@ jobs:
         env:
           PR: ${{ inputs.pr }}
           # A hinge-only dispatch needs one simulator; combined fixtures still need the full matrix.
-          FOLD_ONLY: ${{ (inputs.artifact_fold || inputs.artifact_fold_record) && !(inputs.emoji_grid || inputs.sidebar_edge || inputs.sidebar_close || inputs.plans) }}
+          FOLD_ONLY: ${{ (inputs.artifact_fold || inputs.artifact_fold_record || inputs.chrome_fold) && !(inputs.emoji_grid || inputs.sidebar_edge || inputs.sidebar_close || inputs.plans) }}
         run: |
           set -euo pipefail
           commit=$GITHUB_SHA
@@ -212,7 +216,7 @@ jobs:
             "-only-testing:UnboundUITests/DirectOpenCodeTests/$SMOKE_TEST"
       - name: Fetch pinned stock OpenCode for the fixture checks
         id: stock
-        if: github.event_name == 'workflow_dispatch' && (inputs.emoji_grid || inputs.sidebar_edge || inputs.sidebar_close || (inputs.plans && (matrix.kind == 'iPhone' || matrix.kind == 'Duo')) || ((inputs.question_choice || inputs.artifact_fold || inputs.artifact_fold_record) && matrix.kind == 'Duo'))
+        if: github.event_name == 'workflow_dispatch' && (inputs.emoji_grid || inputs.sidebar_edge || inputs.sidebar_close || (inputs.plans && (matrix.kind == 'iPhone' || matrix.kind == 'Duo')) || ((inputs.question_choice || inputs.artifact_fold || inputs.artifact_fold_record || inputs.chrome_fold) && matrix.kind == 'Duo'))
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/opencode-darwin-arm64.zip"
@@ -317,3 +321,14 @@ jobs:
           path: ${{ runner.temp }}/artifact-compact/folded-compact.mov
           retention-days: 14
           if-no-files-found: warn
+      - name: Hold server Chrome through Duo folding, unfolding and rotation
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.chrome_fold && matrix.kind == 'Duo' && steps.stock.outcome == 'success'
+        run: |
+          set -euo pipefail
+          UDID=$(cat "$RUNNER_TEMP/device-id")
+          # Reach the unfolded inner display even if an earlier fixture failed mid-fold.
+          xcrun simctl spawn "$UDID" "$RUNNER_TEMP/duo_hinge" 180 0 0.6
+          python3 -IB .github/scripts/run_simulator_flow.py \
+            "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$UDID" \
+            "$RUNNER_TEMP/chrome-fold" --hinge "$RUNNER_TEMP/duo_hinge" \
+            --test testChromeTakeoverHoldsAcrossDuoLayouts
