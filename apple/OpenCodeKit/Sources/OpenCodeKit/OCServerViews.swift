@@ -47,6 +47,14 @@ struct OCServerView: View {
                 }
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !isPage && selection.api == nil {
+                OCPrivacyPolicyLink(identifier: "server.privacy")
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 2)
+                    .background(palette.background)
+            }
+        }
         .ocStack(unless: isPage)
         .onDisappear { selection.stay(in: listID) }
         .onChange(of:text) { _, _ in

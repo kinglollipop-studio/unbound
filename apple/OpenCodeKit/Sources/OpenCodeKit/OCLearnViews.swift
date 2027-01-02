@@ -559,6 +559,10 @@ struct OCLearnStartScreen: View {
                     if !roomy { composer }
                 }
             }
+            OCPrivacyPolicyLink(identifier: "learn.privacy")
+                .padding(.horizontal, 20)
+                .padding(.top, 2)
+                .padding(.bottom, 4)
         }
         .background(palette.background.ignoresSafeArea())
     }

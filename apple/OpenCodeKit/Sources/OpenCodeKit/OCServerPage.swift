@@ -103,6 +103,7 @@ private struct OCServerForm: View {
                     .accessibilityIdentifier("settings.about.build")
                 OCSettingsLine(title: String(localized: "Server version"), value: version ?? String(localized: "Unavailable"), indicator: nil)
                     .accessibilityIdentifier("settings.about.opencode")
+                OCPrivacyPolicyLink(placement: .settingsRow, identifier: "settings.about.privacy")
             }
             OCSettingsGroup {
                 NavigationLink {
