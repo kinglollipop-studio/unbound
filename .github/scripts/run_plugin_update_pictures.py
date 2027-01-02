@@ -219,9 +219,7 @@ def main():
     theme = "dark" if args.variant.endswith("-dark") else "light"
     subprocess.run(["xcrun", "simctl", "ui", args.device, "appearance", theme], check=True)
     subprocess.run(["xcrun", "simctl", "status_bar", args.device, "override",
-                    "--time", "9:41", "--dataNetwork", "wifi", "--wifiMode", "active", "--wifiBars", "3",
-                    "--cellularMode", "active", "--cellularBars", "4", "--batteryState", "unplugged",
-                    "--batteryLevel", "100"], check=True)
+                    "--time", "9:41"], check=True)
     binary = HARNESS["STOCK"]["checked_binary"](args.binary)
     item = next(item for item in json.loads(Path(CATALOG).read_text()) if item["id"] == args.plugin)
     with HARNESS["stock_fixture"](binary, args.workspace.resolve()) as stock:
