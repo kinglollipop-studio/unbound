@@ -2695,7 +2695,7 @@ final class OCThread: Identifiable {
     var canStopTrying: Bool {
         guard !deactivated, !confirmingStoppedDelivery, let item = pendingDelivery, !item.isCommand, item.delivery != .queue else { return false }
         guard item.stopped != true else { return false }
-        return waitsForConnection || sendingID == item.id
+        return waitingToResumeDelivery || sendingID == item.id
     }
 
     func stopTrying(messageID: String? = nil) async {
@@ -2733,10 +2733,22 @@ final class OCThread: Identifiable {
     /// A missing receipt can mean OpenCode already has the prompt. Don't offer to edit it while checking.
     var awaitingReceipt: Bool {
         guard let pending = pendingDelivery else { return false }
-        return sendingID == pending.id || deliveryError == nil || deliveryError == Self.reconnecting
+        return sendingID == pending.id ||
+            (session.archivedAt == nil && (deliveryError == nil || deliveryError == Self.reconnecting))
     }
 
-    private var canReviewDelivery: Bool { !deactivated && !sending && !confirmingStoppedDelivery && awaitsDelivery }
+    var deliveryStatusReason: String? {
+        if session.archivedAt != nil, !sending, pendingDelivery?.resumesOnConnection == true {
+            return String(localized: "This conversation is archived. Restore it to send this message.")
+        }
+        return deliveryError
+    }
+
+    var showsDeliveryRetry: Bool { session.archivedAt == nil && deliveryRetrying && deliveryRetryIsSlow }
+
+    private var canReviewDelivery: Bool {
+        !deactivated && session.archivedAt == nil && !sending && !confirmingStoppedDelivery && awaitsDelivery
+    }
     var canRestoreUnsent: Bool {
         guard canReviewDelivery, let item = pendingDelivery else { return false }
         // While retrying, a message whose POST never started is already safe to return to the draft.
@@ -2958,6 +2970,12 @@ final class OCThread: Identifiable {
     @discardableResult
     private func startTransmit(_ item: OCOutgoing) -> Task<Void, Never>? {
         guard !deactivated, !draftReadFailed, !sending, sendTask == nil, item.id == composer.pending?.id else { return nil }
+        // A receipt can promote the next message while the chat is archived.
+        // Keep the new head available for Stop or for delivery after restore.
+        guard session.archivedAt == nil else {
+            if item.resumesOnConnection { deliveryError = Self.savedWaiting }
+            return nil
+        }
         // Displaying an accepted checkpoint isn't proof that the pending prompt is on disk.
         guard !draftReopenedBeforeSave || saveDraft() else { return nil }
         // Changing the visible thread must leave the send running.
@@ -3226,8 +3244,10 @@ final class OCThread: Identifiable {
         }
     }
 
-    var waitsForConnection: Bool {
-        guard session.archivedAt == nil, pendingDelivery?.resumesOnConnection == true else { return false }
+    var waitsForConnection: Bool { session.archivedAt == nil && waitingToResumeDelivery }
+
+    private var waitingToResumeDelivery: Bool {
+        guard pendingDelivery?.resumesOnConnection == true else { return false }
         return deliveryError == Self.stillOffline || deliveryError == Self.reconnecting || deliveryError == Self.savedWaiting
     }
 

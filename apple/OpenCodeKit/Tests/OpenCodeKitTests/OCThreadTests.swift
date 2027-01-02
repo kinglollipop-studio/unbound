@@ -5499,6 +5499,68 @@ struct OCThreadTests {
         #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs.count } == 1)
     }
 
+    @Test(arguments: [false, true]) @MainActor
+    func archivingPausesAWaitingSendWithoutHidingItsStatusOrStop(_ stop: Bool) async throws {
+        let fixture = try makeFixture(deliveryGrace: .zero, retryDelays: [30])
+        defer { cleanup(fixture) }
+        let thread = fixture.thread
+        OCThreadProtocol.wire.withLock { $0.failAll = true }
+        thread.composer.text = "Waiting before archive"
+        await thread.submit()
+        let pending = try #require(thread.pendingDelivery)
+        try await waitForDeliveryFixture { thread.deliveryRetryIsSlow }
+        var archived = fixture.session.raw
+        archived["time"]["archived"] = 1
+        thread.session = try OCSession(raw: archived)
+        try #require(thread.session.archivedAt != nil)
+        #expect(!thread.awaitingReceipt && thread.canStopTrying)
+        #expect(!thread.canRestoreUnsent)
+        #expect(thread.deliveryStatusReason == "This conversation is archived. Restore it to send this message.")
+        #expect(!thread.showsDeliveryRetry && thread.pendingDelivery?.copyableText == pending.text)
+
+        OCThreadProtocol.wire.withLock { $0.failAll = false }
+        await thread.retry()
+        #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs.isEmpty })
+        if stop { await thread.stopTrying() }
+        thread.session = fixture.session
+        await thread.synchronize()
+        if stop {
+            #expect(thread.pendingDelivery?.stopped == true)
+            #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs.isEmpty })
+        } else {
+            try await waitForDeliveryFixture { thread.pendingDelivery == nil && !thread.sending }
+            #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs } == [pending.id])
+        }
+    }
+
+    @Test @MainActor func anArchivedChatDoesNotSendTheNextMessageWhenAnEarlierReceiptArrives() async throws {
+        let fixture = try makeFixture()
+        defer { OCThreadProtocol.releaseReceipt(); cleanup(fixture) }
+        let thread = fixture.thread
+        OCThreadProtocol.wire.withLock { $0.gateNextReceipt = true }
+        thread.composer.text = "Already on its way"
+        let first = thread.submitDraft()
+        try #require(first.saved)
+        try await waitForDeliveryFixture { OCThreadProtocol.receiptGate.withLock { $0 != nil } }
+        let head = try #require(thread.pendingDelivery)
+        thread.composer.text = "Wait while archived"
+        try #require(thread.submitDraft().saved)
+        let follower = try #require(thread.waitingDeliveries.first)
+        var archived = fixture.session.raw
+        archived["time"]["archived"] = 1
+        thread.session = try OCSession(raw: archived)
+
+        OCThreadProtocol.releaseReceipt()
+        await first.delivery?.value
+        #expect(thread.pendingDelivery == follower && !thread.sending && thread.canStopTrying)
+        #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs } == [head.id])
+
+        thread.session = fixture.session
+        await thread.synchronize()
+        try await waitForDeliveryFixture { thread.pendingDelivery == nil && !thread.sending }
+        #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs } == [head.id, follower.id])
+    }
+
     @Test @MainActor func aMessageGivenUpWhileOfflineGoesOutInOrderWhenTheConnectionReturns() async throws {
         let fixture = try makeFixture()
         defer { OCThreadProtocol.releaseReceipt(); cleanup(fixture) }
