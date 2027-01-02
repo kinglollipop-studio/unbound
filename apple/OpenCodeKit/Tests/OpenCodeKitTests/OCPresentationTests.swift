@@ -53,6 +53,26 @@ import Testing
         #expect(String(localized: last.message) == "Always allowed: git push")
     }
 
+    @Test func anApprovalFollowsTheAnswerThatCameBeforeIt() throws {
+        func message(_ id: String, _ content: [OCValue]) -> OCMessage {
+            OCMessage(.object(["id": .string(id), "type": "assistant", "content": .array(content)]))
+        }
+        func receipt(after: String?) -> OCPermissionReceipt {
+            OCPermissionReceipt(place: "ses_a", after: after, subject: "npm test", outcome: .alreadySaved)
+        }
+        let question: OCValue = ["id": "call_1", "type": "tool", "name": "question",
+                                 "state": ["status": "completed", "input": ["questions": [["question": "Where to?", "options": []]]],
+                                           "metadata": ["answers": [["Shop"]]]]]
+        let rows = [message("before", []), message("asked", [question]), message("later", [])]
+        let sent = try #require(rows[1].parts.first.flatMap { OCSentDecisions($0) })
+        let line = OCPlacedDecisions(decisions: sent, sessionID: "ses_a", place: "ses_a", after: "asked", task: nil)
+        let early = receipt(after: "before"), same = receipt(after: "asked"), late = receipt(after: "later")
+        let split = OCPermissionReceipt.around([line], [early, same, late], rows: rows)
+        #expect(split.before == [early] && split.after == [same, late])
+        // Without an answered question there, nothing moves.
+        #expect(OCPermissionReceipt.around([], [early, late], rows: rows).before == [early, late])
+    }
+
     @Test func denyingAStepLetsTheRestOfTheWorkGoOn() throws {
         func answer(_ decision: OCPermissionDecision, note: String? = nil) -> OCPermissionAnswer {
             OCPermissionAnswer(sessionID: "ses_a", requestID: "per_1", decision: decision, action: "shell", message: note, place: "ses_a")
