@@ -7,5 +7,5 @@ RequiresMountsFor=/etc/unbound-opencode /var/lib/unbound-opencode /usr/local/lib
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/local/sbin/unbound-server recover-before-start
-TimeoutStartSec=240
+TimeoutStartSec=600
 UMask=0077

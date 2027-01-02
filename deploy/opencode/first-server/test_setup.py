@@ -92,6 +92,17 @@ class SetupTests(unittest.TestCase):
         self.assertNotEqual(run.returncode, 0)
         self.assertIn("Use install, pair, claude, update, remove, or reset-sign-ins", run.stderr)
 
+    def test_boot_on_upgraded_linux_needs_no_platform_check_when_there_is_nothing_to_recover(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run = self.shell(r'''
+                control=$1
+                platform() { echo "installer no longer supports this Linux release" >&2; return 1; }
+                create_work_dir() { echo "unexpected temporary directory" >&2; return 1; }
+                main recover-before-start
+            ''', directory)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(run.stderr, "")
+
     def test_installed_command_recreates_the_complete_entry_point(self):
         run = self.shell("write_installer")
         self.assertEqual(run.returncode, 0, run.stderr)

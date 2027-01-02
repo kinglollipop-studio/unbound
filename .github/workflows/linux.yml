@@ -117,4 +117,6 @@ jobs:
               chmod 755 "$fixture/opencode"
               runuser -u nobody -- env UNBOUND_TEST_OPENCODE="$fixture/opencode" \
                 python3 -IB deploy/opencode/first-server/test_update_plugin_stock.py
+              runuser -u nobody -- env UNBOUND_TEST_OPENCODE="$fixture/opencode" \
+                python3 -IB deploy/opencode/first-server/test_stock_update_recovery.py
             '

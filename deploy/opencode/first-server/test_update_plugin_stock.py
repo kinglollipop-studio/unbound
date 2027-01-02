@@ -1,5 +1,6 @@
 """Exercise the installed package layout against an isolated stock OpenCode."""
 from base64 import b64encode
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,7 @@ import tempfile
 import time
 import unittest
 from urllib.error import HTTPError
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 
@@ -92,6 +93,46 @@ export default createServerUpdatePlugin({
         )
         with urlopen(update, timeout=3) as response:
             self.assertEqual(json.load(response)["output"], {"requested": True})
+        # A fresh workspace can contain sessions that haven't run yet.
+        new_chat = Request(base + "/api/session", headers=headers, data=json.dumps({
+            "location": {"directory": str(workspace)}, "title": "Fixture conversation",
+        }).encode())
+        with urlopen(new_chat, timeout=3) as response:
+            self.assertTrue(json.load(response)["data"]["id"].startswith("ses_"))
+
+        def get(path):
+            with urlopen(Request(base + path, headers=headers), timeout=5) as response:
+                return json.load(response)
+
+        source = importlib.util.spec_from_file_location("update_activity", HERE / "update_activity.py")
+        activity = importlib.util.module_from_spec(source)
+        source.loader.exec_module(activity)
+        self.assertEqual(activity.snapshot(get), {"sessions": 0, "jobs": 0, "queued": 0, "terminals": 0, "commands": 0})
+        location = "?" + urlencode({"location[directory]": str(workspace)})
+        terminal = Request(base + "/api/pty" + location, headers=headers, data=json.dumps({
+            "command": "/bin/sh", "args": ["-c", "sleep 20"], "title": "Fixture terminal",
+        }).encode())
+        with urlopen(terminal, timeout=3) as response:
+            pty = json.load(response)["data"]["id"]
+        try:
+            self.assertEqual(activity.snapshot(get)["terminals"], 1)
+            command = Request(base + "/api/shell" + location, headers=headers, data=json.dumps({
+                "command": "sleep 20", "cwd": str(workspace),
+            }).encode())
+            with urlopen(command, timeout=3) as response:
+                shell_id = json.load(response)["data"]["id"]
+            try:
+                self.assertEqual(activity.snapshot(get)["commands"], 1)
+            finally:
+                stop_shell = Request(base + "/api/shell/" + quote(shell_id, safe="") + location,
+                                     method="DELETE", headers=headers)
+                with urlopen(stop_shell, timeout=3):
+                    pass
+        finally:
+            close = Request(base + "/api/pty/" + quote(pty, safe="") + location,
+                            method="DELETE", headers=headers)
+            with urlopen(close, timeout=3):
+                pass
 
     @staticmethod
     def stop(process):

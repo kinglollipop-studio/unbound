@@ -78,7 +78,7 @@ update_activity() {
 }
 
 activity_is_idle() {
-    [[ $1 == '{"sessions":0,"jobs":0,"queued":0,"terminals":0,"calls":0}' ]]
+    [[ $1 == '{"sessions":0,"jobs":0,"queued":0,"terminals":0,"commands":0,"calls":0}' ]]
 }
 
 update_marker_present() {
@@ -113,6 +113,11 @@ except FileExistsError:
 PY
 }
 
+rearm_update_watcher() {
+    systemctl reset-failed unbound-server-update.path || :
+    systemctl start unbound-server-update.path
+}
+
 wait_and_stop() {
     local attempt quiet=0 activity limit=$((SECONDS+1800))
     for ((attempt=0; attempt<$1 && SECONDS<limit; attempt++)); do
@@ -125,7 +130,6 @@ wait_and_stop() {
                 status_update restarting "Restarting OpenCode…" || return 1
                 activity=$(update_activity snapshot) || activity=
                 if activity_is_idle "$activity"; then
-                    cutover_start=$(date +%s%3N)
                     update_marker_present || return 3
                     if update_canceled; then return 3; fi
                     systemctl stop "$unit" >"$work/systemd.log" 2>&1 || return 2
@@ -142,9 +146,9 @@ wait_and_stop() {
     return 1
 }
 
-check_running_release() {
+probe_running_release() {
     local expected=$1 pid
-    check_local || return 1
+    [[ $(anonymous_status "$loopback") == 401 ]] || return 1
     pid=$(systemctl show --property=MainPID --value "$unit") || return 1
     [[ $pid =~ ^[1-9][0-9]*$ && $(readlink "/proc/$pid/exe") == "$(readlink -f "$program")" ]] &&
         authorized "$loopback/api/info" | python3 -IB -c '
@@ -152,6 +156,19 @@ import json,sys
 info=json.load(sys.stdin)
 sys.exit(info.get("version") != sys.argv[1])
 ' "$expected"
+}
+
+check_running_release() {
+    local deadline=$((SECONDS+240)) state
+    while ((SECONDS < deadline)); do
+        if probe_running_release "$1"; then return 0; fi
+        state=$(systemctl show --property=ActiveState --value "$unit") || return 1
+        case "$state" in
+            activating|active|reloading) sleep 1 ;;
+            *) return 1 ;;
+        esac
+    done
+    return 1
 }
 
 check_update_rpc() {
@@ -192,9 +209,62 @@ record_settings() {
         sync -f "$checkpoint"
 }
 
+database_update() {
+    service_user /usr/bin/timeout --kill-after=5s 240s /usr/bin/python3 -IB \
+        "${program%/*}/update_database.py" "$@"
+}
+
+require_default_database() {
+    local pid entry
+    pid=$(systemctl show --property=MainPID --value "$unit") || return 1
+    [[ $pid =~ ^[1-9][0-9]*$ ]] || return 1
+    while IFS= read -r -d '' entry; do
+        case "$entry" in
+            "HOME=$home"|OPENCODE_DB=|XDG_DATA_HOME=) ;;
+            HOME=*|OPENCODE_DB=*|XDG_DATA_HOME=*)
+                printf '%s\n' 'This service uses a custom OpenCode database location. Update it manually after backing it up.' >&2
+                return 1 ;;
+        esac
+    done <"/proc/$pid/environ"
+}
+
+require_database_space() {
+    local blocks device
+    blocks=$(stat -fc '%a %S' "$control") || return 1
+    device=$(stat -c '%d' "$control") || return 1
+    local available block_size
+    read -r available block_size <<<"$blocks"
+    database_update preflight "$((available*block_size))" "$device"
+}
+
+record_database() {
+    local checkpoint=$control/update-backup
+    database_update backup >"$checkpoint/database.tmp" &&
+        sync -f "$checkpoint/database.tmp" &&
+        mv -T -- "$checkpoint/database.tmp" "$checkpoint/database" &&
+        sync -f "$checkpoint"
+}
+
+record_native_online() {
+    local checkpoint=$control/update-backup
+    printf '%s\n' "$@" >"$checkpoint/ready.tmp" &&
+        sync -f "$checkpoint/ready.tmp" &&
+        mv -T -- "$checkpoint/ready.tmp" "$checkpoint/ready" &&
+        sync -f "$checkpoint"
+}
+
+commit_native_online() {
+    local checkpoint=$control/update-backup sequence=$1 engine generation
+    { read -r engine && read -r generation; } <"$checkpoint/ready" || return 1
+    record_installed "$sequence" "$engine" "$generation"
+}
+
 restore_signed_files() {
     local checkpoint=$control/update-backup
     [[ -f $checkpoint/settings ]] || return 0
+    if [[ -f $checkpoint/database && ! -f $checkpoint/ready ]]; then
+        database_update restore <"$checkpoint/database" || return 1
+    fi
     service_user /usr/bin/python3 -IB "${program%/*}/update_settings.py" restore <"$checkpoint/settings" || return 1
     if [[ -f $checkpoint/starter.json ]]; then
         cp -- "$checkpoint/starter.json" "$control/.restore-starter" &&
@@ -202,8 +272,11 @@ restore_signed_files() {
     else
         rm -f -- "$control/starter-state.json" || return 1
     fi
-    select_release "$1"
-    sync -f "$control" && sync -f "${program%/*}"
+    select_release "$1" || return 1
+    sync -f "$home" && sync -f "$control" && sync -f "${program%/*}" || return 1
+    # Once the settings are back, no retry may overwrite them again. An
+    # engine that's slow to answer can now start without another stop.
+    rm -f -- "$checkpoint/settings" && sync -f "$checkpoint"
 }
 
 recover_before_start() {
@@ -211,12 +284,17 @@ recover_before_start() {
     [[ -d $checkpoint && ! -L $checkpoint ]] || return 0
     pending=$(<"$checkpoint/sequence")
     installed=$(update_field sequence 0) || return 1
+    if [[ $installed != "$pending" && -f $checkpoint/ready ]]; then
+        commit_native_online "$pending" || return 1
+        installed=$pending
+    fi
     if [[ $installed == "$pending" ]]; then
         status_update installed 'The tested update is installed.' || return 1
     else
         restore_signed_files "$(<"$checkpoint/previous")" || return 1
         # The app only reads this through the restored native service.
-        status_update rolled_back 'The update was interrupted. OpenCode is back on the previous version.' || return 1
+        status_update rolled_back 'The update was interrupted. OpenCode is starting on the previous version.' '' \
+            "$(cat "$checkpoint/interrupted" 2>/dev/null || :)" || return 1
     fi
     rm -rf -- "$checkpoint"
 }
@@ -227,8 +305,13 @@ recover_signed_update() {
     previous=$(<"$checkpoint/previous")
     pending=$(<"$checkpoint/sequence")
     installed=$(update_field sequence 0) || return 1
+    if [[ $installed != "$pending" && -f $checkpoint/ready ]]; then
+        commit_native_online "$pending" || return 1
+        installed=$pending
+    fi
     if [[ $installed == "$pending" ]]; then
-        finish_phase installed 'The tested update is installed.' && rm -rf -- "$checkpoint"
+        finish_phase installed 'The tested update is installed.' '' \
+            "$(cat "$checkpoint/interrupted" 2>/dev/null || :)" && rm -rf -- "$checkpoint"
         return $?
     fi
     # If settings weren't snapshotted, no files have been changed. A waiting
@@ -240,12 +323,14 @@ recover_signed_update() {
     fi
     systemctl start "$unit" >"$work/systemd.log" 2>&1 &&
         check_running_release "${previous#releases/}" || return 1
-    finish_phase rolled_back "The update didn’t start. OpenCode is back on the previous version." &&
+    finish_phase rolled_back "The update didn’t start. OpenCode is back on the previous version." '' \
+        "$(cat "$checkpoint/interrupted" 2>/dev/null || :)" &&
         rm -rf -- "$checkpoint"
 }
 
 apply_signed_update() {
-    local current installed generation sequence reason result cutover_start interrupted existing_hash update_hash
+    local current installed generation sequence reason result interrupted existing_hash update_hash
+    local checkpoint=$control/update-backup engine_changes=no backup_failure=
     [[ ! -d $control/update-backup ]] || recover_signed_update || return 1
     update_marker_present || return 0
     current=$(active_release) || return 1
@@ -284,6 +369,13 @@ apply_signed_update() {
         fi
     fi
     verified_release "releases/$version" || return 1
+    if [[ $current != "releases/$version" ]]; then
+        engine_changes=yes
+        if ! reason=$({ require_default_database && require_database_space; } 2>&1); then
+            finish_phase failed "${reason:-The OpenCode database couldn’t be checked safely. No update was installed.}"
+            return 1
+        fi
+    fi
     prepare_rollback "$current" "$sequence" || return 1
     result=0
     wait_and_stop 600 || result=$?
@@ -299,14 +391,38 @@ apply_signed_update() {
         fi
         return 1
     fi
+    if [[ $engine_changes == yes ]]; then
+        if ! reason=$(require_database_space 2>&1); then
+            backup_failure=${reason:-The OpenCode database couldn’t be checked safely.}
+        elif ! record_database; then
+            backup_failure="The OpenCode database couldn't be backed up safely."
+        fi
+        if [[ -n $backup_failure ]]; then
+            systemctl start "$unit" >"$work/systemd.log" 2>&1 &&
+                check_running_release "${current#releases/}" || return 1
+            rm -rf -- "$checkpoint" || return 1
+            finish_phase failed "$backup_failure No update was installed."
+            return 1
+        fi
+    fi
+    if interrupted=$(database_update suspended); then
+        printf '%s\n' "$interrupted" >"$checkpoint/interrupted" && sync -f "$checkpoint/interrupted" || return 1
+    else
+        interrupted=
+    fi
     record_settings || return 1
     install_starters
     select_release "releases/$version"
-    systemctl start "$unit" >"$work/systemd.log" 2>&1 &&
-        check_running_release "$version" && check_update_rpc || return 1
     sync -f "$home" && sync -f "${program%/*}" || return 1
-    record_installed "$sequence" "$version" "$generation" || return 1
-    if interrupted=$(update_activity interrupted "$cutover_start"); then
+    systemctl start "$unit" >"$work/systemd.log" 2>&1 &&
+        check_running_release "$version" || return 1
+    # Once the engine is ready it can accept new chat writes. Never restore
+    # an old database or engine because the plug-in or bookkeeping is late.
+    record_native_online "$version" "$generation" || return 1
+    commit_native_online "$sequence" || return 1
+    if ! check_update_rpc; then
+        finish_phase installed 'OpenCode is updated, but Unbound couldn’t confirm the update controls are available.' '' "$interrupted" || return 1
+    elif [[ -n $interrupted ]]; then
         finish_phase installed 'The tested update is installed.' '' "$interrupted" || return 1
     else
         finish_phase installed 'The update is installed. Unbound couldn’t check whether a chat was interrupted during the restart.' ||

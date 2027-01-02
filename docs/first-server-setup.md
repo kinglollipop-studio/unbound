@@ -91,6 +91,8 @@ sudo unbound-server update
 
 This installs only a tested, signed Unbound release. It waits for OpenCode work to finish before restarting. Your chats, files, settings and personal add-ons stay on the server. If the new release doesn't start, the updater tries to bring the previous release back and reports what happened.
 
+If the OpenCode version changes, the updater needs enough free disk space for a temporary local database backup. It checks before restarting, and restores the backup if the new OpenCode doesn't become ready. The backup is removed after a successful update. If you moved the OpenCode database outside the setup's default location, back it up and use the manual Git update instead.
+
 ### Enable updates on a server installed earlier
 
 When no work is running, go to the `unbound` folder on the server and run this once:

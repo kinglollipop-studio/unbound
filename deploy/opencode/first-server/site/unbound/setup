@@ -925,7 +925,7 @@ install_update_support() {
     # The optional website-only script remains self-contained. The git
     # bootstrap installs these additional files from the administrator's clone.
     [[ -n ${source_dir:-} && -f $source_dir/server-update.sh ]] || return 0
-    for name in server-update.sh server_release.py update_activity.py update_settings.py; do
+    for name in server-update.sh server_release.py update_activity.py update_settings.py update_database.py; do
         install -m 644 -- "$source_dir/$name" "$directory/.$name"
         mv -fT -- "$directory/.$name" "$directory/$name"
     done
@@ -1002,7 +1002,15 @@ main() {
         install|pair|claude|update|update-pinned|remove|reset-sign-ins|apply-signed-update|recover-signed-update|recover-before-start) ;;
         *) fail 'Use install, pair, claude, update, remove, or reset-sign-ins with this command.' ;;
     esac
-    platform /etc/os-release "$(uname -m)"
+    if [[ $action == recover-before-start && ! -e $control/update-backup ]]; then
+        # A later distro upgrade must not make this dependency stop OpenCode.
+        # This also avoids locking during the one-time migration.
+        return 0
+    fi
+    case "$action" in
+        recover-before-start|recover-signed-update) ;;
+        *) platform /etc/os-release "$(uname -m)" ;;
+    esac
     if ((EUID != 0)); then
         command -v sudo >/dev/null || fail 'Sign in as an administrator with sudo or as root, then paste the setup command again.'
         if [[ -n $source_path && -f $source_path ]]; then
@@ -1025,17 +1033,14 @@ main() {
         require_managed
         require_update_support
         local result=0
+        rearm_update_watcher >"$work/systemd.log" 2>&1 ||
+            fail 'The Unbound update watcher could not start; check sudo systemctl status unbound-server-update.path.'
         queue_cli_update
         update_marker_present || fail 'The Unbound update request could not be queued.'
         systemctl start unbound-server-update.service >"$work/systemd.log" 2>&1 || result=$?
         python3 -IB -c 'import json,sys; print(json.load(sys.stdin)["message"])' <"$state_dir/status.json" ||
             fail 'The update could not start; check sudo systemctl status unbound-server-update.'
         return "$result"
-    fi
-    if [[ $action == recover-before-start && ! -e $control/update-backup ]]; then
-        # During the one-time migration, systemd starts the restore unit
-        # while the installer still holds the maintenance lock.
-        return 0
     fi
     exec 9>/run/unbound-opencode.lock
     if [[ $action == apply-signed-update || $action == recover-signed-update || $action == recover-before-start ]]; then
