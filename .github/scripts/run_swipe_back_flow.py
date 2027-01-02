@@ -2,13 +2,17 @@
 """Run swipe-back checks against an isolated stock OpenCode server."""
 
 import argparse
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import plistlib
 import runpy
 import secrets
+import signal
 import subprocess
-import sys
+import threading
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -46,6 +50,99 @@ def seed_swipe_back(fixture):
     }
 
 
+class Recorder:
+    """Records one display of the simulator only while the test asks for it."""
+
+    def __init__(self, device, path, display):
+        self.device, self.path, self.display = device, Path(path), display
+        self.process = None
+        self.log = None
+
+    def start(self):
+        if self.process is not None and self.process.poll() is None:
+            return
+        self.stop()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.unlink(missing_ok=True)
+        log_path = self.path.with_name(self.path.name + ".log")
+        log_path.unlink(missing_ok=True)
+        command = ["xcrun", "simctl", "io", self.device, "recordVideo", "--codec=h264",
+                   f"--display={self.display}", "--mask=ignored", "--force", str(self.path)]
+        self.log = log_path.open("w", encoding="utf-8")
+        try:
+            self.process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=self.log,
+                                            stderr=subprocess.STDOUT, start_new_session=True)
+        except OSError:
+            self.log.close()
+            self.log = None
+            raise
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            text = log_path.read_text(errors="replace")
+            if self.process.poll() is not None:
+                raise RuntimeError(f"simctl recordVideo exited: {text.strip()[-300:]}")
+            if "Recording started" in text:
+                return
+            time.sleep(0.1)
+
+    def stop(self):
+        process, log = self.process, self.log
+        self.process, self.log = None, None
+        if process is None:
+            return
+        try:
+            if process.poll() is None:
+                try:
+                    os.killpg(os.getpgid(process.pid), signal.SIGINT)
+                except ProcessLookupError:
+                    pass
+                try:
+                    process.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.wait(timeout=5)
+        finally:
+            if log is not None:
+                log.close()
+        if not self.path.exists() or self.path.stat().st_size == 0:
+            raise RuntimeError("simctl recordVideo wrote no movie.")
+
+
+@contextmanager
+def recorder_control(recorder):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, _format, *_args):
+            pass
+
+        def do_POST(self):
+            if self.path not in ("/record-start", "/record-stop"):
+                self.send_error(404)
+                return
+            try:
+                if self.path == "/record-start":
+                    recorder.start()
+                else:
+                    recorder.stop()
+            except Exception as error:
+                self.send_error(500, " ".join(str(error).split())[:200])
+                return
+            self.send_response(200)
+            self.end_headers()
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            thread.join()
+            recorder.stop()
+
+
 def test_manifest(source, environment, test):
     payload = plistlib.loads(source.read_bytes())
     if "TestConfigurations" in payload:
@@ -60,6 +157,35 @@ def test_manifest(source, environment, test):
     with os.fdopen(fd, "wb") as handle:
         plistlib.dump(payload, handle)
     return target
+
+
+def export_pictures(result, workspace):
+    pictures = workspace / "screenshots"
+    pictures.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["xcrun", "xcresulttool", "export", "attachments", "--path", str(result),
+                    "--output-path", str(pictures)], check=False)
+    manifest = pictures / "manifest.json"
+    if not manifest.exists():
+        return
+
+    def walk(node):
+        if isinstance(node, dict):
+            name = node.get("suggestedHumanReadableName") or node.get("name") or ""
+            exported = node.get("exportedFileName")
+            if name and exported:
+                source = pictures / exported
+                if source.exists():
+                    target = pictures / ("".join(c if c.isalnum() else "-" for c in name.lower()).strip("-") + source.suffix)
+                    if source != target:
+                        source.replace(target)
+                    print("Picture:", target)
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(json.loads(manifest.read_text()))
 
 
 def run_test(manifest, device, workspace, environment, invite, test):
@@ -86,6 +212,8 @@ def run_test(manifest, device, workspace, environment, invite, test):
                 if secret:
                     line = line.replace(secret, "[fixture invitation]")
             print(line)
+    if result.exists():
+        export_pictures(result, workspace)
     if status:
         raise RuntimeError(f"{test} timed out." if timed_out else f"{test} exited {status}.")
     summary = json.loads(subprocess.check_output(
@@ -102,6 +230,9 @@ def main():
     parser.add_argument("device")
     parser.add_argument("workspace", type=Path)
     parser.add_argument("--test", choices=("task", "chat"), default="task")
+    parser.add_argument("--record", type=Path, help="Record this movie while the test asks for it")
+    parser.add_argument("--display", choices=("primary", "primary-1"), default="primary")
+    parser.add_argument("--layout", choices=("standard", "unfolded"), default="standard")
     args = parser.parse_args()
     os.umask(0o077)
     workspace = args.workspace.resolve()
@@ -112,8 +243,16 @@ def main():
         invite = fixture.request("POST", "/api/pair")["code"]
         environment["OC_TEST_SWIPE_BACK_PAIR"] = f"http://127.0.0.1:{fixture.port}/auth/connect/{invite}"
         environment["OC_TEST_CHAT_SWIPES_PAIR"] = environment["OC_TEST_SWIPE_BACK_PAIR"]
-        run_test(args.manifest, args.device, workspace, environment, invite,
-                 TASK_TEST if args.test == "task" else CHAT_TEST)
+        if args.layout == "unfolded":
+            environment["OC_TEST_DUO_UNFOLDED"] = "1"
+        if args.record is None:
+            run_test(args.manifest, args.device, workspace, environment, invite,
+                     TASK_TEST if args.test == "task" else CHAT_TEST)
+            return
+        recorder = Recorder(args.device, args.record.resolve(), args.display)
+        with recorder_control(recorder) as control:
+            environment["OC_TEST_SWIPE_RECORD"] = control
+            run_test(args.manifest, args.device, workspace, environment, invite, TASK_TEST)
 
 
 if __name__ == "__main__":

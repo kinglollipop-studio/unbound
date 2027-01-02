@@ -316,6 +316,51 @@ jobs:
             "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$(cat "$RUNNER_TEMP/device-id")" \
             "$RUNNER_TEMP/swipe-back-chat" --test chat
 
+      - name: Check swipe back on the folded Duo
+        if: github.event_name == 'workflow_dispatch' && inputs.swipe_back && matrix.kind == 'Duo' && steps.stock.outcome == 'success'
+        run: |
+          set -euo pipefail
+          UDID=$(cat "$RUNNER_TEMP/device-id")
+          "$RUNNER_TEMP/duo_hinge" 0 180 0.6
+          sleep 1
+          python3 -IB .github/scripts/run_swipe_back_flow.py \
+            "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$UDID" \
+            "$RUNNER_TEMP/swipe-back-duo-folded" --test task \
+            --record "$RUNNER_TEMP/swipe-back-duo/folded.mov" --display primary --layout standard
+
+      - name: Check swipe back on the unfolded Duo
+        if: github.event_name == 'workflow_dispatch' && inputs.swipe_back && matrix.kind == 'Duo' && steps.stock.outcome == 'success'
+        run: |
+          set -euo pipefail
+          UDID=$(cat "$RUNNER_TEMP/device-id")
+          bash .github/scripts/duo_unfold.sh "$UDID" \
+            "$RUNNER_TEMP/duo-unfolded-swipe.png" "$RUNNER_TEMP/displays-swipe.json" "$RUNNER_TEMP/screenshot-swipe.txt"
+          python3 -IB .github/scripts/run_swipe_back_flow.py \
+            "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$UDID" \
+            "$RUNNER_TEMP/swipe-back-duo-unfolded" --test task \
+            --record "$RUNNER_TEMP/swipe-back-duo/unfolded.mov" --display primary-1 --layout unfolded
+
+      - name: Keep the swipe-back evidence
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.swipe_back && matrix.kind == 'Duo'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: swipe-back-duo-recordings
+          path: |
+            ${{ runner.temp }}/swipe-back-duo/*.mov
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Keep the swipe-back pictures
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.swipe_back && (matrix.kind == 'iPhone' || matrix.kind == 'iPad')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: swipe-back-pictures-${{ matrix.kind }}
+          path: |
+            ${{ runner.temp }}/swipe-back-${{ matrix.kind }}/screenshots
+            ${{ runner.temp }}/swipe-back-chat/screenshots
+          retention-days: 14
+          if-no-files-found: warn
+
       - name: Fold and unfold the Duo with an artifact open
         if: github.event_name == 'workflow_dispatch' && inputs.artifact_fold && matrix.kind == 'Duo' && steps.stock.outcome == 'success'
         run: |
