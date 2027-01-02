@@ -72,7 +72,7 @@ struct OCLearnPreviewHost: View {
             let step = meta.steps[0]
             OCLearnGuideScreen(
                 content: .init(id: meta.id, title: meta.title, stepIndex: 0, stepCount: meta.steps.count, checkedNote: nil,
-                               copy: step.copy, actionTitle: step.actionTitle, note: place.draft, footnote: step.footnote),
+                               copy: step.copy, actionTitle: step.actionTitle, note: OCLearnShop.draft, footnote: step.footnote),
                 busy: false, onAction: {}, onSkip: {}, onHelp: {})
         case "done":
             let meta = OCLearnCatalog.guide("worker")
@@ -89,10 +89,7 @@ struct OCLearnPreviewHost: View {
                 canResume: true, resumeLabel: "Your first reply",
                 onAsk: {}, onResume: {}, onReplay: {}, onStart: { _ in }, onClose: {})
         default:
-            OCLearnStartScreen(place: place, draft: $draft, onPlace: { picked in
-                place = picked
-                draft = picked.draft
-            }, onSkip: {}, onLater: {}, onHelp: {}, onMenu: {}, onSend: {}, onTools: {}, onMic: {}, onVoice: {})
+            OCLearnStartScreen(onDemo: {}, onConnect: {}, onHelp: {}, onMenu: {})
         }
     }
 
