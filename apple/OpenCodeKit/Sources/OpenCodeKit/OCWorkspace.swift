@@ -2128,7 +2128,6 @@ final class OCWorkspace {
         decisionOwnerChanges.removeAll()
         pendingDecisionRechecks.removeAll()
         unnamedDecisionChange = 0
-        unnamedDecisionEvent = 0
         for thread in retainedThreads.values { thread.cancelSnapshot() }
     }
 

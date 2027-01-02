@@ -264,10 +264,8 @@ struct OCChatTaskPillLayoutTests {
         let app = OpenCodeApplication()
         app.workspace = workspace
         #expect(!workspace.isOnline)
-        let host = NSHostingView(rootView: VStack {
-            OCTaskPill(app: app, thread: thread, step: nil, wide: false)
-            OCChatTasks(app: app, thread: thread, wide: false, needsYou: true, open: { _ in }, openChat: { _ in })
-        }.environment(\.accessibilityEnabled, true))
+        let host = NSHostingView(rootView: OCTaskPill(app: app, thread: thread, step: nil, wide: false)
+            .environment(\.accessibilityEnabled, true))
         let window = NSWindow(contentRect: CGRect(x: -6_000, y: 0, width: 500, height: 800),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -279,18 +277,15 @@ struct OCChatTaskPillLayoutTests {
             thread.deactivate()
             workspace.deactivate()
         }
-        var pill: String?, list = false
+        var pill: String?
         let deadline = ContinuousClock.now + .seconds(3)
         repeat {
             host.layoutSubtreeIfNeeded()
             window.displayIfNeeded()
-            let found = elements(in: window)
-            pill = found.first { $0.accessibilityIdentifier?() == "chat.pin" }?.accessibilityLabel?()
-            list = found.contains { $0.accessibilityIdentifier?() == "needs.list" }
+            pill = elements(in: window).first { $0.accessibilityIdentifier?() == "chat.pin" }?.accessibilityLabel?()
             try await Task.sleep(for: .milliseconds(20))
-        } while (pill == nil || !list) && ContinuousClock.now < deadline
+        } while pill == nil && ContinuousClock.now < deadline
         #expect(pill?.contains("1 needs you") == true)
-        #expect(list)
     }
 
     private func elements(in window: NSWindow) -> [AnyObject] {

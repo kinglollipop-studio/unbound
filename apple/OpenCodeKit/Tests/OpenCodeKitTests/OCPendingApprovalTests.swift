@@ -553,7 +553,7 @@ struct OCPendingApprovalTests {
                 return .init(body: ["location": ["directory": .string(folder ?? "")], "data": first ? [Self.ask] : []],
                              delay: folder == "/worktree" ? (first ? 1 : 2) : 0)
             case "GET /api/form": return .init(body: ["location": ["directory": .string(folder ?? "")], "data": []])
-            default: return .init(body: ["data": []])
+            default: return .init(body: ["data": []], delay: 30)
             }
         }
         let (workspace, transport) = try open(server)
