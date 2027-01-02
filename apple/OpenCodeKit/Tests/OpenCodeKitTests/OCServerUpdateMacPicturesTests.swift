@@ -17,8 +17,7 @@ struct OCServerUpdateMacPicturesTests {
     func capturesServerUpdateScreensInLightAndDark() async throws {
         let folder = ProcessInfo.processInfo.environment[Self.folderVariable]
             .map { URL(fileURLWithPath: $0, isDirectory: true) }
-            ?? FileManager.default.temporaryDirectory.appending(path: "server-update-mac-pictures", directoryHint: .isDirectory)
-        try? FileManager.default.removeItem(at: folder)
+            ?? FileManager.default.temporaryDirectory.appending(path: "server-update-mac-pictures-\(UUID())", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
         let app = NSApplication.shared
