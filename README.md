@@ -3,7 +3,7 @@
 Unbound is a Mac, iPhone and iPad app for running coding agents on your own computer with [OpenCode](https://opencode.ai/). Send one line from your phone: a lead agent splits the work among several others, asks you only what matters, and waits for your approval wherever you are.
 
 <!-- Picture: replace docs/images/unbound-mac.png to change it. Use the real app with an invented project. -->
-![Unbound on a Mac: a conversation in the middle, and on the right the tasks that need an answer and the ones ready for review](docs/images/unbound-mac.png)
+![Unbound on a Mac: a conversation in the middle, and on the right four tasks, one of them ready for review](docs/images/unbound-mac.png)
 
 *The real app, with an invented project.*
 
