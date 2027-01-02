@@ -27,6 +27,31 @@ private final class OCSchemeTask: NSObject, WKURLSchemeTask {
     func didFailWithError(_ error: any Error) { self.error = error }
 }
 
+private struct OCTimedOut: Error, LocalizedError {
+    let what: String
+    let seconds: Double
+    var errorDescription: String? { "Timed out after \(Int(seconds)) s while \(what)." }
+}
+
+/// Holds the first answer from either the work or its deadline, so a stalled system call cannot leave the test waiting forever.
+@MainActor
+private final class OCOneResult<Value> {
+    private var result: Result<Value, any Error>?
+    private var waiter: CheckedContinuation<Result<Value, any Error>, Never>?
+
+    func settle(_ result: Result<Value, any Error>) {
+        guard self.result == nil else { return }
+        self.result = result
+        waiter?.resume(returning: result)
+        waiter = nil
+    }
+
+    func value() async -> Result<Value, any Error> {
+        if let result { return result }
+        return await withCheckedContinuation { waiter = $0 }
+    }
+}
+
 @MainActor struct OCArtifactViewerMacTests {
     // A comparison page shows nine designs, each in a srcdoc frame with its own script and form.
     @Test(.timeLimit(.minutes(1))) func nineSrcdocDesignsRunScriptsAndForms() async throws {
@@ -205,54 +230,66 @@ private final class OCSchemeTask: NSObject, WKURLSchemeTask {
         let window = try host(view)
         defer { window.close() }
 
-        let played = try await view.callAsyncJavaScript("""
-        const v = document.getElementById("v");
-        await new Promise((done) => {
-          if (v.readyState >= 2) return done();
-          v.addEventListener("canplay", done, { once: true });
-          v.addEventListener("error", done, { once: true });
-          setTimeout(done, 6000);
-        });
-        if (v.error) return "error:" + v.error.code;
-        await v.play();
-        await new Promise((done) => setTimeout(done, 500));
-        const position = v.currentTime;
-        v.pause();
-        return JSON.stringify({ ready: v.readyState, duration: v.duration, position });
-        """, arguments: [:], in: nil, contentWorld: .page)
+        let played = try await bounded(15, "playing the test video") {
+            try await view.callAsyncJavaScript("""
+            const v = document.getElementById("v");
+            await new Promise((done) => {
+              if (v.readyState >= 2) return done();
+              v.addEventListener("canplay", done, { once: true });
+              v.addEventListener("error", done, { once: true });
+              setTimeout(done, 6000);
+            });
+            if (v.error) return "error:" + v.error.code;
+            await Promise.race([
+              v.play(),
+              new Promise((_, reject) => setTimeout(() => reject(new Error("play() did not start within 5000 ms")), 5000)),
+            ]);
+            await new Promise((done) => setTimeout(done, 500));
+            const position = v.currentTime;
+            v.pause();
+            return JSON.stringify({ ready: v.readyState, duration: v.duration, position });
+            """, arguments: [:], in: nil, contentWorld: .page)
+        }
         let first = try JSONDecoder().decode(Playback.self, from: Data(try #require(played as? String).utf8))
         #expect(first.ready >= 2)
         #expect(first.duration > 2)
         #expect(first.position > 0.2)
 
-        let seeked = try await view.callAsyncJavaScript("""
-        const v = document.getElementById("v");
-        return await new Promise((done) => {
-          const started = performance.now();
-          let settled = false;
-          const finish = (what) => {
-            if (settled) return;
-            settled = true;
-            done(JSON.stringify({ what, ms: Math.round(performance.now() - started), time: v.currentTime, ready: v.readyState, error: v.error ? v.error.code : 0 }));
-          };
-          v.addEventListener("seeked", () => finish("seeked"), { once: true });
-          v.addEventListener("error", () => finish("error"), { once: true });
-          setTimeout(() => finish("timeout"), 5000);
-          v.currentTime = 1.6;
-        });
-        """, arguments: [:], in: nil, contentWorld: .page)
+        let seeked = try await bounded(15, "seeking the test video") {
+            try await view.callAsyncJavaScript("""
+            const v = document.getElementById("v");
+            return await new Promise((done) => {
+              const started = performance.now();
+              let settled = false;
+              const finish = (what) => {
+                if (settled) return;
+                settled = true;
+                done(JSON.stringify({ what, ms: Math.round(performance.now() - started), time: v.currentTime, ready: v.readyState, error: v.error ? v.error.code : 0 }));
+              };
+              v.addEventListener("seeked", () => finish("seeked"), { once: true });
+              v.addEventListener("error", () => finish("error"), { once: true });
+              setTimeout(() => finish("timeout"), 5000);
+              v.currentTime = 1.6;
+            });
+            """, arguments: [:], in: nil, contentWorld: .page)
+        }
         let seek = try JSONDecoder().decode(Seek.self, from: Data(try #require(seeked as? String).utf8))
         #expect(seek.what == "seeked", "Video did not finish seeking: \(seek)")
         #expect(abs(seek.time - 1.6) < 0.25)
 
-        let after = try await view.callAsyncJavaScript("""
-        const v = document.getElementById("v");
-        await v.play();
-        await new Promise((done) => setTimeout(done, 400));
-        const time = v.currentTime;
-        v.pause();
-        return JSON.stringify({ time, error: v.error ? v.error.code : 0 });
-        """, arguments: [:], in: nil, contentWorld: .page)
+        let after = try await bounded(15, "resuming the test video after seeking") {
+            try await view.callAsyncJavaScript("""
+            const v = document.getElementById("v");
+            await Promise.race([
+              v.play(),
+              new Promise((_, reject) => setTimeout(() => reject(new Error("play() after seeking did not start within 5000 ms")), 5000)),
+            ]);
+            await new Promise((done) => setTimeout(done, 400));
+            const time = v.currentTime;
+            v.pause();
+            return JSON.stringify({ time, error: v.error ? v.error.code : 0 });
+            """, arguments: [:], in: nil, contentWorld: .page)
+        }
         let resumed = try JSONDecoder().decode(Resume.self, from: Data(try #require(after as? String).utf8))
         #expect(resumed.error == 0)
         #expect(resumed.time > 1.75)
@@ -659,7 +696,41 @@ private final class OCSchemeTask: NSObject, WKURLSchemeTask {
         return String(decoding: data, as: UTF8.self)
     }
 
+    private func bounded<Value>(_ seconds: Double, _ what: String,
+                                _ work: @escaping @MainActor () async throws -> Value) async throws -> Value {
+        let done = OCOneResult<Value>()
+        let task = Task { @MainActor in
+            do { done.settle(.success(try await work())) }
+            catch { done.settle(.failure(error)) }
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(Int(seconds * 1000)))
+            done.settle(.failure(OCTimedOut(what: what, seconds: seconds)))
+        }
+        let result = await done.value()
+        task.cancel()
+        return try result.get()
+    }
+
+    // AVFoundation's writer sometimes stalls on GitHub's paravirtual Macs and never calls
+    // finishWriting's handler. Bound each attempt and retry, so the test always ends with
+    // either a film or a clear failure instead of hanging.
     private func makeFilm() async throws -> Data {
+        var failure: (any Error)?
+        for attempt in 1...3 {
+            do {
+                return try await bounded(15, "making the test film with AVFoundation") {
+                    try await makeFilmOnce()
+                }
+            } catch {
+                failure = error
+                if attempt < 3 { print("Test film attempt \(attempt) did not finish: \(error)") }
+            }
+        }
+        throw failure ?? URLError(.unknown)
+    }
+
+    private func makeFilmOnce() async throws -> Data {
         let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".mp4")
         defer { try? FileManager.default.removeItem(at: url) }
         let width = 640, height = 360
