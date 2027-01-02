@@ -60,8 +60,7 @@ struct OCChatTopBar: ViewModifier {
 }
 
 struct OCChatHeader: View {
-    @Environment(\.ocWindowRoom) private var sceneRoom
-    private var room: OCWindowRoom { sceneRoom ?? app.windowRoom() }
+    @Environment(\.ocWindowRoom) private var room
     let app: OpenCodeApplication
     let thread: OCThread
     let showMenu: Bool
@@ -214,7 +213,7 @@ struct OCChatHeader: View {
             }
             // The card has to be gone before the artifact can cover the window.
             .onDisappear {
-                if let artifact { app.open(.artifact(artifact)) }
+                if let artifact { app.open(.artifact(artifact), room: room) }
                 artifact = nil
             }
             .frame(width: split ? 520 : 350)
@@ -407,6 +406,7 @@ private struct OCHeaderText: ViewModifier {
 /// What the pill's quick view lists. It reads the messages here, so a streaming reply
 /// doesn't lay out the header again while the pop-up is open.
 struct OCChatTasks: View {
+    @Environment(\.ocWindowRoom) private var room
     let app: OpenCodeApplication
     let thread: OCThread
     let wide: Bool
@@ -455,7 +455,7 @@ struct OCChatTasks: View {
                     guard app.workspace === workspace, workspace.showsArtifactDelivery(item.delivery) else { return }
                     thread.flushDraft()
                     dismiss()
-                    app.open(.artifact(item))
+                    app.open(.artifact(item), room: room)
                 }
                     .padding(.horizontal, 16).padding(.vertical, 8)
                 let own = self.own
@@ -568,8 +568,8 @@ struct OCWorkspaceActions: View {
             .contextMenu {
                 let channel = thread ?? workspace.boardThread
                 Button(channel?.session.settingsTitle ?? "Channel settings", systemImage: "slider.horizontal.3") { app.present(.channel, in: channel) }
-                Button("Artifacts",systemImage:"rectangle.on.rectangle") { app.tab = .make }
-                Button("Computer",systemImage:"laptopcomputer") { app.tab = .sessions }
+                Button("Artifacts",systemImage:"rectangle.on.rectangle") { app.choose(.make, room: sceneRoom) }
+                Button("Computer",systemImage:"laptopcomputer") { app.choose(.sessions, room: sceneRoom) }
                 Button("Schedules",systemImage:"calendar.badge.clock") { app.present(.schedules, in: thread) }
                 Button("Files",systemImage:"folder") { app.present(.files, in: thread) }
                 Button("Changes",systemImage:"arrow.triangle.branch") { app.present(.changes, in: thread) }
@@ -589,8 +589,7 @@ struct OCWorkspaceActions: View {
 
 /// The checklist in a header, either beside the chat or when a task covers the dock.
 struct OCTasksButton: View {
-    @Environment(\.ocWindowRoom) private var sceneRoom
-    private var room: OCWindowRoom { sceneRoom ?? app.windowRoom() }
+    @Environment(\.ocWindowRoom) private var room
     let app: OpenCodeApplication
     @AppStorage("unbound.tablet.taskPanel") private var remembersTasks = true
     @Environment(\.duetPalette) private var palette

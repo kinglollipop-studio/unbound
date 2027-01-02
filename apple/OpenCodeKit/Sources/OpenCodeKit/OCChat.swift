@@ -574,8 +574,7 @@ struct OCInlineRequestIDs: PreferenceKey {
 }
 
 struct OCChat: View {
-    @Environment(\.ocWindowRoom) private var sceneRoom
-    private var room: OCWindowRoom { sceneRoom ?? app.windowRoom() }
+    @Environment(\.ocWindowRoom) private var room
     let app: OpenCodeApplication
     let workspace: OCWorkspace
     @Bindable var thread: OCThread
@@ -1818,7 +1817,7 @@ struct OCChat: View {
     private func open(_ item: OCOpened) {
         focused = false
         keepReading()
-        app.open(item)
+        app.open(item, room: room)
     }
 
     private func leaveQuote() {
@@ -3105,12 +3104,12 @@ struct OCChat: View {
 
     private var replyingToTask: Bool { thread.session.parentID != nil || workspace.taskVisit?.item.id == thread.id }
 
-    var composerPrompt: String {
+    func composerPrompt(in room: OCWindowRoom?) -> String {
         if thread.composer.visitorFeedback != nil { return String(localized: "Add a note for the chat") }
         if thread.forms.contains(where: OCSessionClient.isAgentQuestion) { return String(localized: "Or answer in words") }
         guard replyingToTask else { return String(localized: "Message") }
         // Where a task can sit beside the main chat there are two message boxes, so a worker's says who it writes to.
-        return thread.session.parentID != nil && room.hasSideRoom
+        return thread.session.parentID != nil && room?.hasSideRoom == true
             ? String(localized: "Message this task") : String(localized: "Add a reply")
     }
 
@@ -3135,8 +3134,8 @@ struct OCChat: View {
 
     private func microphoneBar(chat: OCThread?) -> OCMicrophoneBar {
         OCMicrophoneBar(workspace: workspace, chat: chat?.session.archivedAt == nil ? chat : nil,
-                        openDraft: { app.openSpokenDraft(split: split) },
-                        openVoice: { app.openVoice(split: split) },
+                        openDraft: { app.openSpokenDraft(split: split, room: room) },
+                        openVoice: { app.openVoice(split: split, room: room) },
                         openConnections: { app.openConnections(in: room) })
     }
 
@@ -3222,11 +3221,12 @@ struct OCChat: View {
 
     private var messageField: some View {
         let fieldType = type
-        return TextField(composerPrompt, text: Binding(get: { thread.composer.text }, set: { words in
+        let prompt = composerPrompt(in: room)
+        return TextField(prompt, text: Binding(get: { thread.composer.text }, set: { words in
             if words != thread.composer.text { thread.pressedComposerKey() }
             thread.composer.text = words
         }),
-                  prompt:palette.composerPrompt(composerPrompt), axis:.vertical)
+                  prompt:palette.composerPrompt(prompt), axis:.vertical)
             .focused($focused).lineLimit(1...fittedComposer.lines).textFieldStyle(.plain)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { layout.setMessage($0, type: fieldType); fitMessage() }
             .onDisappear { layout.clearMessage(type: fieldType); fitMessage() }

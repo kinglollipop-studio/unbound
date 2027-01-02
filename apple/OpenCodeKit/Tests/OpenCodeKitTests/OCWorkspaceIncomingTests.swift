@@ -808,7 +808,7 @@ struct OCWorkspaceIncomingTests {
             cleanUp(profile)
         }
         try await eventually("both workbenches have reported room") {
-            app.windowRoom(in: wide).hasPaneRoom && !app.windowRoom(in: compact).hasPaneRoom
+            app.windowRoom(in: wide)?.hasPaneRoom == true && app.windowRoom(in: compact)?.hasPaneRoom == false
         }
         app.present(.connections, in: original, room: app.windowRoom(in: wide))
         try #require(app.paneThread === original)
@@ -2161,19 +2161,19 @@ struct OCWorkspaceIncomingTests {
         app.dismissPanel()
         app.panelClosed(in: workspace.api.scopeID)
         #expect(app.incomingLink == nil)
-        #expect(app.learnSetupScreen == .app && !app.coversChat)
+        #expect(app.learnSetupScreen == .app && !app.coversChat(in: nil))
 
         // The empty server's first finished read decides the tutorial once.
         await workspace.synchronize()
         #expect(workspace.hasDirectorySnapshot && workspace.isOnline && !workspace.hasChats)
         #expect(app.learnSetupScreen == .tutorial)
-        #expect(app.coversChat)
+        #expect(app.coversChat(in: nil))
 
         // A dropped connection resets transient read state, but not the choice.
         workspace.markDisconnected(reason: "fixture dropped")
         #expect(!workspace.hasDirectorySnapshot && !workspace.isOnline)
         #expect(app.learnSetupScreen == .tutorial)
-        #expect(app.coversChat)
+        #expect(app.coversChat(in: nil))
 
         await workspace.synchronize()
         #expect(workspace.hasDirectorySnapshot && workspace.isOnline)
@@ -2193,13 +2193,13 @@ struct OCWorkspaceIncomingTests {
         await workspace.synchronize()
         #expect(workspace.hasDirectorySnapshot && workspace.thread != nil && workspace.hasChats)
         #expect(app.learnSetupScreen == .finishOutsideTutorial)
-        #expect(!app.coversChat)
+        #expect(!app.coversChat(in: nil))
 
         // The decision found chats and stays held across a dropped connection.
         workspace.markDisconnected(reason: "fixture dropped")
         #expect(!workspace.hasDirectorySnapshot)
         #expect(app.learnSetupScreen == .finishOutsideTutorial)
-        #expect(!app.coversChat)
+        #expect(!app.coversChat(in: nil))
 
         await workspace.synchronize()
         #expect(app.learnSetupScreen == .finishOutsideTutorial)
@@ -2208,7 +2208,7 @@ struct OCWorkspaceIncomingTests {
         #expect(app.learnSetupScreen == .app)
         workspace.markDisconnected(reason: "fixture dropped")
         #expect(app.learnSetupScreen == .app)
-        #expect(!app.coversChat)
+        #expect(!app.coversChat(in: nil))
     }
 
     @Test func launchShowsTheSavedConversationBeforeOpenCodeAnswers() async throws {

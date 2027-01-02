@@ -704,6 +704,7 @@ struct OCProjectPage: View {
 
 /// What a project rarely needs.
 private struct OCChannelAdvanced: View {
+    @Environment(\.ocWindowRoom) private var room
     let app: OpenCodeApplication
     let workspace: OCWorkspace
     let thread: OCThread
@@ -732,7 +733,7 @@ private struct OCChannelAdvanced: View {
             OCSettingsGroup("This chat") {
                 link(.activity, "Activity", note: "Steps, tools and changes along the way")
                 NavigationLink {
-                    OCFindInProject(workspace: workspace, thread: thread) { app.openSearchResult($0, in: workspace) }
+                    OCFindInProject(workspace: workspace, thread: thread) { app.openSearchResult($0, in: workspace, room: room) }
                         .navigationTitle("Search messages").ocEscapeGoesBack()
                         .ocProjectDoneToolbar(disabled: false)
                 } label: { OCSettingsLine(title: "Search messages") }
