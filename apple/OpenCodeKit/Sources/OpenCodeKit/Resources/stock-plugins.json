@@ -121,12 +121,12 @@
     "id": "tartinerlabs.design",
     "title": "Tartiner Labs · Design",
     "summary": "Accessibility, interface design and user experience.",
-    "version": "2.34.0",
-    "source": "https://github.com/tartinerlabs/skills/tree/40607c9cdda25818ade4380d7cc0dd057e950265/plugins/design",
+    "version": "2.30.0",
+    "source": "https://github.com/tartinerlabs/skills/tree/727b66921bd6653304dcaf3d3e0d3b84cb6bdc52/plugins/design",
     "notice": "Registers a collection of skills. Some workflows need additional tools or account access.",
-    "pin": "40607c9cdda25818ade4380d7cc0dd057e950265",
+    "pin": "727b66921bd6653304dcaf3d3e0d3b84cb6bdc52",
     "publisher": "Community",
-    "target": "github:tartinerlabs/skills#40607c9cdda25818ade4380d7cc0dd057e950265::path:plugins/design"
+    "target": "github:tartinerlabs/skills#727b66921bd6653304dcaf3d3e0d3b84cb6bdc52::path:plugins/design"
   },
   {
     "id": "tartinerlabs.workflow",
