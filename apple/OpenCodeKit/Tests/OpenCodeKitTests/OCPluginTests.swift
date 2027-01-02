@@ -38,7 +38,7 @@ struct OCPluginTests {
             "unbound.artifacts": "@unbound/opencode-artifacts@0.3.11",
             "unbound.coordinator": "@unbound/opencode-coordinator@0.1.4",
             "unbound.proactive": "@unbound/opencode-proactive@0.7.15",
-            "unbound.fallback": "@unbound/opencode-fallback@0.2.22",
+            "unbound.fallback": "@unbound/opencode-fallback@0.2.24",
             "unbound.limits": "@unbound/opencode-limits@0.2.7",
             "unbound.onscreen": "@unbound/opencode-onscreen@0.2.31",
             "unbound.chrome": "@unbound/opencode-chrome@0.1.0",
