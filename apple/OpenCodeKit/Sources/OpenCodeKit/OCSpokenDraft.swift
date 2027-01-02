@@ -173,14 +173,14 @@ extension View {
 
 extension OpenCodeApplication {
     /// Shows the message box the owner dictated into. `split` keeps the tasks beside the chat.
-    func openSpokenDraft(split: Bool) {
+    func openSpokenDraft(split: Bool, room: OCWindowRoom? = nil) {
         guard let workspace, let draft = workspace.spokenDraft else { return }
         workspace.openSpokenDraft()
         if draft.isNewTask {
             taskPage = nil
             openTasks()
         } else {
-            showOpenedChat(split: split)
+            showOpenedChat(split: split, room: room)
         }
     }
 

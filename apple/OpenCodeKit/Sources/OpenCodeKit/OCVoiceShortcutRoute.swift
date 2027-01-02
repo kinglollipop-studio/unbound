@@ -145,7 +145,8 @@ struct OCVoiceShortcutRoute: ViewModifier {
 
     private func start(_ context: Context) {
         guard context.active, context.canOpen, !context.navigating, let connection = context.connection,
-              let workspace = app.workspace, workspace.api.scopeID == app.server.api?.scopeID else { return }
+              let workspace = app.workspace, workspace.api.scopeID == app.server.api?.scopeID,
+              launch.pending?.profile == workspace.profile else { return }
         launch.start(in: connection) { request in
             await openVoice(request, on: connection)
         }

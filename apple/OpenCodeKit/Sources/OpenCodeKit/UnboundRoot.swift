@@ -766,10 +766,10 @@ public final class OpenCodeApplication {
         guard canOpenExternalDestination, !server.isSettingUp, let workspace else { return }
         if workspace.voice?.ownsActivity(id) == true {
             if !room.hasSideRoom { closeArtifact() }
-            openVoice(split: false)
+            openVoice(split: false, room: room)
         } else if workspace.spokenDraft?.dictation.ownsActivity(id) == true {
             if !room.hasSideRoom { closeArtifact() }
-            openSpokenDraft(split: false)
+            openSpokenDraft(split: false, room: room)
         }
     }
 
@@ -1817,8 +1817,8 @@ struct OCWorkbench: View {
                         if app.tab == .make || app.tab == .sessions || cover != nil ||
                             ((workspace.voice != nil || workspace.spokenDraft != nil) && (workspace.thread == nil || (onTaskPage && !insideTask && !split))) {
                             OCMicrophoneBar(workspace: workspace,
-                                            openDraft: { app.openSpokenDraft(split: split) },
-                                            openVoice: { app.openVoice(split: split) },
+                                            openDraft: { app.openSpokenDraft(split: split, room: room) },
+                                            openVoice: { app.openVoice(split: split, room: room) },
                                             openConnections: { app.openConnections(in: windowRoom) })
                                 .padding(.horizontal, 14).padding(.vertical, 8).frame(maxWidth: 760)
                         }
