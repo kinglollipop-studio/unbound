@@ -1980,8 +1980,8 @@ struct OCWorkbench: View {
         // Always use the same modifier on the mounted reader, even if a resize changes its destination.
         if reduceMotion { return .init(place: .stationary(in: size), extendsSlideIntoSafeArea: true) }
         // A back swipe follows the finger. A button can return to its visible card.
-        if compact, !swipingArtifact, case .artifact = item {
-            let card = artifactFrames.place(of: item.id)
+        if compact, !swipingArtifact, case .artifact(let artifact) = item {
+            let card = artifactFrames.place(of: artifact.growSourceID)
             if card.fades { return .init(place: card) }
         }
         // Wide panes and entries without a visible card keep their trailing slide.

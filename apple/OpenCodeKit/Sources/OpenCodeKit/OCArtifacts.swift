@@ -895,7 +895,7 @@ struct OCArtifacts: View {
             if tile {
                 VStack(alignment: .leading, spacing: 0) {
                     cover(item).frame(height: changed ? 103 : 110)
-                        .ocArtifactGrowSource(OCOpened.artifact(item).id)
+                        .ocArtifactGrowSource(item.growSourceID)
                     itemLabel(item, compact: changed)
                         .padding(.horizontal, 9).padding(.vertical, 7)
                 }
@@ -907,7 +907,7 @@ struct OCArtifacts: View {
                 HStack(spacing: 12) {
                     if !textSize.isAccessibilitySize {
                         thumbnail(item).frame(width: 89, height: 47)
-                            .ocArtifactGrowSource(OCOpened.artifact(item).id)
+                            .ocArtifactGrowSource(item.growSourceID)
                     }
                     itemLabel(item, compact: false)
                 }
