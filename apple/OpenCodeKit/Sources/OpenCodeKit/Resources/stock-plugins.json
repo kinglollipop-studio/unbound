@@ -110,12 +110,12 @@
     "id": "chrisbanes-skills",
     "title": "Chris Banes Skills",
     "summary": "Kotlin, Jetpack Compose, Android and JVM development.",
-    "version": "2027.1.1",
-    "source": "https://github.com/chrisbanes/skills/tree/5a99f9e086b7cbef7d3dc09eed52c8ab48c8f697",
+    "version": "2026.12.20",
+    "source": "https://github.com/chrisbanes/skills/tree/336d64c170d5edbe8e09f1dd1b063828c229c5d6",
     "notice": "Adds automatic Kotlin and Android guidance to outgoing requests and registers 22 skills.",
-    "pin": "5a99f9e086b7cbef7d3dc09eed52c8ab48c8f697",
+    "pin": "336d64c170d5edbe8e09f1dd1b063828c229c5d6",
     "publisher": "Community",
-    "target": "chrisbanes-skills@git+https://github.com/chrisbanes/skills.git#5a99f9e086b7cbef7d3dc09eed52c8ab48c8f697"
+    "target": "chrisbanes-skills@git+https://github.com/chrisbanes/skills.git#336d64c170d5edbe8e09f1dd1b063828c229c5d6"
   },
   {
     "id": "tartinerlabs.design",
