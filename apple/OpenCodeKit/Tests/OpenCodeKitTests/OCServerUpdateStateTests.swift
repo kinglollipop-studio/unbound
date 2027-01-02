@@ -622,7 +622,7 @@ struct OCServerUpdateStateTests {
         await fixture.setStatus([.ok(fixtureStatus(phase: "waiting"))], steady: .ok(fixtureStatus(phase: "waiting")))
         controller.update()
         #expect(await waitUntil { controller.phase == .waiting })
-        await controller.refreshSoon()
+        controller.refreshSoon()
         try? await Task.sleep(for: .milliseconds(30))
         #expect(controller.phase == .waiting)
     }
