@@ -5042,7 +5042,7 @@ struct OCThreadTests {
         writer.close()
         control.stop(quietIfShort: true)
         #expect(control.phase == .idle && !control.canRetry)
-        #expect(kept.read() == nil)
+        #expect(kept.read() != nil, "A short recording can contain words that have not been saved.")
         recorder.completion?(.success(.init(pcm: pcm)))
         let background = control.operation
         let result = thread.submitDraft()
@@ -5056,6 +5056,7 @@ struct OCThreadTests {
         #expect(prompts.compactMap { $0["text"].string } == (text.isEmpty ? [] : [text]))
         #expect(thread.composer.text == "Next draft")
         #expect(thread.dictation.issue == nil)
+        #expect(OCKeptRecording.waiting(profile: fixture.profile).map(\.id) == [kept.id])
     }
 
     enum DictatedSendEdit: CaseIterable, Sendable { case typing, attachment, paste, quote }
