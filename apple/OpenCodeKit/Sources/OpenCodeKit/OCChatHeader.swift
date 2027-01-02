@@ -436,7 +436,7 @@ struct OCChatTasks: View {
         let isOnline = app.workspace?.isOnline == true
         let tasks = isOnline ? OCCurrentTasks.tasks(in: directory, channelID: thread.id) : []
         Group {
-            if listsNeeds, isOnline, let workspace = app.workspace {
+            if listsNeeds, let workspace = app.workspace, isOnline || !workspace.pendingApprovals.isEmpty {
                 needs(workspace, current: tasks.filter { $0.status != .needsYou })
             } else {
                 OCCurrentTasks(own: own, tasks: tasks, finished: OCCurrentTasks.finished(in: directory, channelID: thread.id),

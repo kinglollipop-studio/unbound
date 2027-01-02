@@ -151,10 +151,14 @@ enum OCApprovalOutcome: Equatable, Sendable {
     }
 
     /// The request may still wait for an answer, so its alert stays.
-    var stillOpen: Bool {
+    var stillOpen: Bool { notSent != nil }
+
+    /// Why the answer didn't arrive.
+    var notSent: String? {
         switch self {
-        case .notHere, .failed: true
-        case .allowedOnce, .alwaysAllowed, .alwaysAllowedNotSaved, .declined, .alreadyAnswered: false
+        case .notHere: Self.otherServer
+        case .failed(let reason): reason
+        case .allowedOnce, .alwaysAllowed, .alwaysAllowedNotSaved, .declined, .alreadyAnswered: nil
         }
     }
 

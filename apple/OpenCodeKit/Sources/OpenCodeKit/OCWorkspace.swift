@@ -411,6 +411,13 @@ final class OCWorkspace {
     var earlyTaskDecisions: [String: OCWaitingTask] = [:]
     @ObservationIgnored var visibleDecisionScan: Task<Void, Never>?
     @ObservationIgnored var visibleDecisionScanID: UUID?
+    /// A scan from before the event stream opened. It still shows what it finds.
+    @ObservationIgnored var earlierDecisionScan: Task<Void, Never>?
+    @ObservationIgnored var visibleDecisionRound: UInt64 = 0
+    @ObservationIgnored var visibleDecisionFolders: [String: UInt64] = [:]
+    /// Approvals this device knows of before the server has listed them.
+    var pendingApprovals: [String: OCPendingApproval] = [:]
+    @ObservationIgnored var approvalChecks: [String: Int] = [:]
     /// What still runs on the server, by the chat it belongs to.
     var taskJobs: [String: [OCTaskJob]] = [:]
     var cutOffTasks: Set<String> = []
@@ -480,6 +487,8 @@ final class OCWorkspace {
     @ObservationIgnored private(set) var decisionEventRevision: UInt64 = 0
     @ObservationIgnored private var decisionOwnerChanges: [String: UInt64] = [:]
     @ObservationIgnored private var unnamedDecisionChange: UInt64 = 0
+    /// The last event that settled or asked something without naming its conversation.
+    @ObservationIgnored private var unnamedDecisionEvent: UInt64 = 0
     @ObservationIgnored var pendingDecisionRechecks = Set<String>()
     @ObservationIgnored var resolvedTaskDecisions = Set<ResolvedTaskDecision>()
     struct ResolvedTaskDecision: Hashable {
@@ -1399,12 +1408,24 @@ final class OCWorkspace {
         _ = await open(id, containingChannel: false, while: { true })
     }
 
+    /// A tap on an alert waits for a slow server instead of giving up. False when the owner went somewhere else meanwhile.
+    func openForDecision(_ id: String) async -> Bool {
+        if !sessions.contains(where: { $0.id == id }), let row = knownRow(id) {
+            openVerified(row)
+            return true
+        }
+        let before = activeID
+        _ = await open(id, containingChannel: false, limits: [reconnectTimeout, 30, 90], while: { true })
+        return activeID == id || activeID == before
+    }
+
     /// Cold task links can point to a child of another task, not directly to the channel.
     func openTaskChannel(_ parentID: String, while stillOpening: () -> Bool) async -> String? {
         await open(parentID, containingChannel: true, while: stillOpening)
     }
 
-    private func open(_ id: String, containingChannel: Bool, while stillOpening: () -> Bool) async -> String? {
+    private func open(_ id: String, containingChannel: Bool, limits: [TimeInterval] = [],
+                      while stillOpening: () -> Bool) async -> String? {
         guard !deactivated, !Task.isCancelled, stillOpening() else { return nil }
         if let found = sessions.first(where: { $0.id == id }), !containingChannel || found.parentID == nil {
             select(found, clearingUnread: !containingChannel, choosing: false)
@@ -1424,7 +1445,7 @@ final class OCWorkspace {
             while visited.insert(next).inserted, current() {
                 let found: OCSession
                 if let cached = sessions.first(where: { $0.id == next }) { found = cached }
-                else { found = try await client.session(next) }
+                else { found = try await session(next, limits: limits, while: current) }
                 guard current() else { return nil }
                 if containingChannel, let parent = found.parentID {
                     next = parent
@@ -1438,6 +1459,22 @@ final class OCWorkspace {
             if current() { self.error = OCServerSelection.explain(error) }
         }
         return nil
+    }
+
+    private func session(_ id: String, limits: [TimeInterval], while current: () -> Bool) async throws -> OCSession {
+        for limit in limits.dropLast() {
+            do {
+                return try await OCAPI.$readTimeout.withValue(limit) { try await client.session(id) }
+            } catch let error as OCError where error.missingSessionID == id {
+                throw error
+            } catch {
+                guard current() else { throw error }
+                try await Task.sleep(for: .seconds(1))
+                guard current() else { throw error }
+            }
+        }
+        guard let last = limits.last else { return try await client.session(id) }
+        return try await OCAPI.$readTimeout.withValue(last) { try await client.session(id) }
     }
 
     func refresh() async {
@@ -1937,6 +1974,7 @@ final class OCWorkspace {
 
     func synchronize(chat: OCThread? = nil, waitForDecisions: Bool = true) async {
         guard !Task.isCancelled, !deactivated else { return }
+        checkPendingApprovals()
         if let thread = chat ?? self.thread {
             async let directory: Void = refreshList()
             async let selection: Void = selectionOutsideList ? readSelectedSession() : ()
@@ -2037,6 +2075,7 @@ final class OCWorkspace {
                 shownOrigin?.refreshDecisionLists()
                 refreshVisibleWorkerDecisions()
             }
+            checkPendingApprovals(again: true)
         }
         returnToAppDictations()
         for chat in retainedThreads.values where chat.draftReadFailed { chat.retryOpeningDraft() }
@@ -2074,6 +2113,7 @@ final class OCWorkspace {
     }
 
     private func pauseReads() {
+        if !deactivated { keepApprovals() }
         connectionEpoch &+= 1
         savedOutboxRead?.cancel()
         savedOutboxRead = nil
@@ -2293,7 +2333,12 @@ final class OCWorkspace {
     }
 
     func decisionChanged(for id: String, since revision: UInt64) -> Bool {
-        unnamedDecisionChange > revision || (decisionOwnerChanges[id] ?? 0) > revision
+        unnamedDecisionChange > revision || decisionEvent(for: id, since: revision)
+    }
+
+    /// Opening the event stream says nothing about one request, so a read on its way then still counts.
+    func decisionEvent(for id: String, since revision: UInt64) -> Bool {
+        unnamedDecisionEvent > revision || (decisionOwnerChanges[id] ?? 0) > revision
     }
 
     func refreshSecrets() async {
@@ -2414,6 +2459,7 @@ final class OCWorkspace {
                 if resolved, verifiedTaskDecisionOwners.contains(owner) { verifiedTaskDecisionOwners.remove(owner) }
             } else {
                 unnamedDecisionChange = decisionEventRevision
+                unnamedDecisionEvent = decisionEventRevision
                 if resolved, !verifiedTaskDecisionOwners.isEmpty { verifiedTaskDecisionOwners.removeAll() }
             }
             if currentStream, resolved || kind == "form.created" || kind == "permission.asked" {
@@ -2422,6 +2468,7 @@ final class OCWorkspace {
                     chat.nativeDecisionChanged(kind, closed: resolved ? request : nil)
                 }
                 if resolved {
+                    if kind == .permission { settleApprovals(request: request, owner: owner) }
                     forgetEarlyTaskDecisions { waiting in
                         (owner == nil || owner == waiting.task.id) &&
                             (request == nil || waiting.decisions.contains {
@@ -2473,8 +2520,8 @@ final class OCWorkspace {
             folderDecisionReads.removeAll()
             nativeDecisionChecks.removeAll()
             decisionCheck &+= 1
-            cancelVisibleDecisionScan()
-            OCAPI.$readTimeout.withValue(reconnectTimeout) { refreshVisibleWorkerDecisions() }
+            OCAPI.$readTimeout.withValue(reconnectTimeout) { refreshVisibleWorkerDecisions(again: true) }
+            checkPendingApprovals(again: true)
             reviewConnection &+= 1
         }
         let status = kind == "session.status" || kind == "session.idle" || kind == "session.busy"
@@ -2499,6 +2546,8 @@ final class OCWorkspace {
                 }
                 kinds.insert(.tasks)
             }
+            // OpenCode cancels what waited in a folder that it closes.
+            checkPendingApprovals(again: true)
         case "session.revert.committed":
             if let id = data["sessionID"].string {
                 announcedSteps.forget(id)
@@ -2519,12 +2568,14 @@ final class OCWorkspace {
             if let id = data["sessionID"].string {
                 openThread(id)?.clearDecisionLists()
                 forgetEarlyTaskDecisions { $0.task.id == id }
+                checkPendingApprovals(again: true)
                 endVoice(in: id, "Live voice ended because its conversation was moved.")
             }
         case "session.archived", "session.deleted":
             if let id = data["sessionID"].string {
                 openThread(id)?.clearDecisionLists()
                 forgetEarlyTaskDecisions { $0.task.id == id || $0.parents.contains(id) }
+                forgetApprovals(of: id)
                 if kind == "session.deleted" {
                     retire(id)
                     break

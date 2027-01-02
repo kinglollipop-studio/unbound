@@ -8,6 +8,8 @@ struct OCNeed: Identifiable, Equatable, Sendable {
     let task: String?
     let folder: String?
     let since: Date?
+    /// Set while only this device says that it waits.
+    var pending: OCPendingApproval.State? = nil
 
     var id: String { decision.id }
 
@@ -47,10 +49,21 @@ struct OCNeed: Identifiable, Equatable, Sendable {
     }
 
     @MainActor static func visible(in workspace: OCWorkspace) -> [OCNeed] {
-        guard workspace.isOnline else { return [] }
-        return all(in: workspace.taskDirectory).filter {
+        let listed = workspace.isOnline ? all(in: workspace.taskDirectory).filter {
             $0.decision.kind != .form || workspace.showsMockupQuestion($0.decision.raw, in: $0.decision.sessionID)
+        } : []
+        let answerable = Set(listed.filter { workspace.canAnswerTaskDecision($0.decision) }.map(\.id))
+        // An alert is there before the list is, and can be answered before the list was checked.
+        let known = workspace.pendingApprovals.values.compactMap { approval -> OCNeed? in
+            guard let decision = OCTaskDecision(sessionID: approval.request.sessionID, kind: .permission, raw: approval.raw),
+                  !answerable.contains(decision.id),
+                  let channel = workspace.knownRow(approval.request.conversationID), channel.archivedAt == nil else { return nil }
+            return OCNeed(decision: decision, channel: channel, task: workspace.askerTitle(approval, in: channel.id), folder: channel.directory,
+                          since: asked(decision.requestID), pending: approval.state)
         }
+        guard !known.isEmpty else { return listed }
+        let replaced = Set(known.map(\.id))
+        return sorted(listed.filter { !replaced.contains($0.id) } + known)
     }
 
     /// OpenCode begins a request's ID with the time it was made: twelve hex digits, of which the last three
@@ -228,12 +241,12 @@ struct OCNeedsYou: View {
 
     private func unfolded(_ need: OCNeed) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            if workspace.canAnswerTaskDecision(need.decision) {
+            if need.pending != nil || workspace.canAnswerTaskDecision(need.decision) {
                 Group {
                     switch need.decision.kind {
                     case .permission:
                         OCPermissionCard(workspace: workspace, sessionID: need.decision.sessionID, item: need.decision.raw,
-                                         place: need.channel.id, asking: need.task, said: { answered(need, $0) }, onComplete: refresh)
+                                         place: need.channel.id, asking: need.task, pending: need.pending, said: { answered(need, $0) }, onComplete: refresh)
                     case .form:
                         if let review = OCMockupReview.Question(need.decision.raw) {
                             Button("Open mockup", systemImage: "arrow.up.right") { openMockup(review, need.decision.sessionID) }

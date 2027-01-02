@@ -22,6 +22,8 @@ struct OCError: LocalizedError, Sendable {
     let messageMissing: Bool
     /// The server named this exact session in a typed refusal.
     let missingSessionID: String?
+    /// OpenCode no longer has this permission request.
+    let permissionMissing: Bool
     let promptRejected: Bool
     /// OpenCode answered this prompt POST with an error response.
     let promptRequestFailed: Bool
@@ -32,7 +34,7 @@ struct OCError: LocalizedError, Sendable {
     let providerRequest: OCProviderRequestFailure?
     init(_ message: String, status: Int? = nil, rpcUnavailable: Bool = false, folderMissing: Bool = false,
          serverReason: String? = nil, unavailableService: String? = nil, artifactMissing: Bool = false,
-         messageMissing: Bool = false, missingSessionID: String? = nil, promptRejected: Bool = false,
+         messageMissing: Bool = false, missingSessionID: String? = nil, permissionMissing: Bool = false, promptRejected: Bool = false,
          promptRequestFailed: Bool = false, sessionCreationRefused: Bool = false,
          reviewNotAdmitted: Bool = false, rpcMethodMissing: Bool = false,
          providerRequest: OCProviderRequestFailure? = nil) {
@@ -45,6 +47,7 @@ struct OCError: LocalizedError, Sendable {
         self.artifactMissing = artifactMissing
         self.messageMissing = messageMissing
         self.missingSessionID = missingSessionID
+        self.permissionMissing = permissionMissing
         self.promptRejected = promptRejected
         self.promptRequestFailed = promptRequestFailed
         self.sessionCreationRefused = sessionCreationRefused

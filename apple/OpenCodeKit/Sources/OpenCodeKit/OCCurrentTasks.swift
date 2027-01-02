@@ -82,7 +82,7 @@ struct OCTaskPill: View {
     }
 
     private var needs: [OCNeed] {
-        guard thread.session.appearance.primary, let workspace = app.workspace, workspace.isOnline else { return [] }
+        guard thread.session.appearance.primary, let workspace = app.workspace else { return [] }
         return OCNeed.visible(in: workspace)
     }
 
@@ -114,7 +114,7 @@ struct OCTaskPill: View {
                     } else if ownStep != nil {
                         OCTaskRing(status: .working, size: 18)
                     }
-                    if !isOnline {
+                    if !isOnline, needs.isEmpty {
                         Text("Offline").foregroundStyle(palette.muted)
                     } else if !needs.isEmpty {
                         Text(verbatim: OCNeed.count(needs.count)).fontWeight(.semibold).lineLimit(titleLines)

@@ -64,11 +64,7 @@ struct OCApprovalResponder: Sendable {
         }
         // A read that was under way when the system paused the app can still finish after it returns.
         guard ContinuousClock.now - started < limit + .seconds(10) else { return .failed(Self.tooLate) }
-        let decision: OCPermissionDecision = switch action {
-        case .allowOnce: .once
-        case .alwaysAllow: .always
-        case .decline: .reject
-        }
+        let decision = action.decision
         let saved = row["save"].array.compactMap(\.string).filter { !$0.isEmpty }
         let resources = row["resources"].array.compactMap(\.string).filter { !$0.isEmpty }
         let grant = action == .alwaysAllow && saved.isEmpty
@@ -102,5 +98,15 @@ struct OCApprovalResponder: Sendable {
 
     private static func reason(_ error: any Error) -> String {
         error.localizedDescription
+    }
+}
+
+extension OCApprovalAction {
+    var decision: OCPermissionDecision {
+        switch self {
+        case .allowOnce: .once
+        case .alwaysAllow: .always
+        case .decline: .reject
+        }
     }
 }
