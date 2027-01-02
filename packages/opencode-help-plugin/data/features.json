@@ -450,7 +450,7 @@
             "Under **To start chatting**, check **Server** (badge **Connected**; **Check connection** if offline) and the provider row. A paired server initially shows **AI provider** → **Not connected**; tap **Connect an AI provider** to open **Connections** with **Models** selected under **Model providers**.",
             "For Claude choose **Claude Agent** → **Use Claude Code sign-in** (see provider-claude); for other providers choose one under **Model providers** and follow the browser, device-code, or API-key prompt when offered, or follow OpenCode provider setup on the server. Charges may apply; Claude Code is not needed.",
             "Return to **Setup checklist** and look for **2 of 2 ready**; the AI provider row then shows the provider name and **Connected**.",
-            "Under **Optional**, use **Dictation** → **Open Dictation settings** (or **Open microphone settings** when microphone access is off) and **Notifications** → **Set up alerts** / **Open Notifications settings** (push is iPhone/iPad only; Mac says **Unbound push notifications are available on iPhone and iPad**). This test version does not send push alerts yet.",
+            "Under **Optional**, use **Dictation** → **Open Dictation settings** (or **Open microphone settings** when microphone access is off) and **Notifications** → **Set up alerts** / **Open Notifications settings** (push is iPhone/iPad only; Mac says **Unbound push notifications are available on iPhone and iPad**). Alerts when the app is closed need an iPhone or iPad app you build yourself and your own relay (see notifications).",
             "On the first-day card, choose **Skip optional steps** once chat is ready or **Not now**; the checklist closes by itself when every applicable check is ready."
           ]
         }
@@ -459,7 +459,7 @@
       "fixes": [
         "Offline/“Checking…” → fix **Server** first; provider check may still say **Checking…** until online.",
         "“Not connected”/“Couldn’t check the AI provider” → open **Settings** → **Connections** → **Sign in to a model provider**, choose the provider and retry; `Retry checking providers` refreshes the list.",
-        "On a server from the current test version, the optional **Notifications** row may be skipped because push alerts are not sent yet.",
+        "No alerts yet → skip the optional **Notifications** row. A new server doesn't send push alerts until you add your own relay.",
         "A checklist “Connected” may count a saved untested key, and an accountless local model may not be recognized as an account — trust a real reply over the badge.",
         "Dictation says choose a model/Apple download → open Dictation settings; notifications unavailable → check secure `https` server, OS permission, and the server's relay."
       ],
@@ -1334,7 +1334,7 @@
         {
           "heading": "",
           "items": [
-            "Tap the house → **Settings** → **Connections** → **Add a connection or skill** (the grid shortcut is another entry).",
+            "**Settings** → **Connections** → **Add a connection or skill**.",
             "Search **Search connections, plugins & skills**; choose a service (or category **All** / **Models** / **Plugins** / **Skills** / **Design & media** / **Developer** / **Productivity** / **Search & research**), then **Connect**.",
             "To add a custom remote MCP endpoint: + / **Add connection** → **Name**, **Address, starting with https://**, **Add**.",
             "On a connected-app row or its more menu, choose **Sign in** when offered; follow the provider's browser flow, approve only the listed access, and return.",
@@ -1882,7 +1882,7 @@
         {
           "heading": "",
           "items": [
-            "Tap the house → **Dictation**.",
+            "**Settings** → **Dictation**.",
             "Under **On this iPhone** / **On this iPad** / **On this Mac**, choose **Apple**; or select a configured model under **Your server**.",
             "Under **Cloud**, choose **OpenAI** (the row says **Needs an API key** when missing) → **Use an API key** → **API key** → **Save API key**, then pick the available transcription model.",
             "**Add another model** opens Connections.",
@@ -1987,12 +1987,12 @@
         "Advanced"
       ],
       "statusDetail": "Advanced; operator setup only, not in-app Connections or generally enabled.",
-      "needs": "Private plugin/bridge deployment, Twilio Voice number/account + signed webhook, OpenAI Realtime API, dedicated HTTPS ingress (for example a Cloudflare Tunnel hostname), and private enrollment of caller/PIN. Estimate hours to provision. Twilio bills the number/usage and OpenAI bills Realtime API usage; exact rates not verified. No live install or public availability verified; an offline fixture exists.",
+      "needs": "Private plugin/bridge deployment, Twilio Voice number/account + signed webhook, OpenAI Realtime API, dedicated HTTPS ingress (for example a Cloudflare Tunnel hostname), and private enrollment of caller/PIN. Estimate hours to provision. Twilio bills the number/usage and OpenAI bills Realtime API usage; exact rates not verified. The Linux setup does not include it.",
       "steps": [
         {
           "heading": "operator",
           "items": [
-            "Follow the phone plugin's split-deployment guide; don't use the old prototype.",
+            "Follow the phone plugin's split-deployment guide.",
             "Configure Twilio webhook/allowlist, OpenAI Realtime credential, ingress, and the existing conversation.",
             "Then dial the allowed number, enter the private keypad PIN only if prompted, listen for the greeting, ask a benign distinctive question, and confirm it appears both on the call and in the configured chat."
           ]
@@ -2001,7 +2001,7 @@
       "success": "The allowlisted caller reaches the configured chat; unrecognized numbers are denied; wrong PIN locks after attempts.",
       "fixes": [
         "Unrecognized number denied → add the caller privately; no greeting/audio → operator checks the WebSocket/private bridge, budget, and provider state; missing carrier verification → operator checks ingress/PIN policy.",
-        "Ownership input cards stay in the app; SMS is not supported by this pilot; audio is not saved by the transport."
+        "Ownership input cards stay in the app; SMS is not supported; audio is not saved by the transport."
       ],
       "agent": {
         "check": "No clean app/server API check is established; operator checks the plugin/bridge/gateway service status directly (read-only) on the server. Don't place a call as a check.",
@@ -2209,7 +2209,7 @@
         "check": "App-local permission/enrollment; server side can verify push configuration/paired device if an admin API exists, and `/api/info` shows server health. Agent cannot verify Apple banner delivery.",
         "roles": "Person taps allow notifications and approves Apple signing/relay provisioning (or distributor); agent/operator can check server/relay logs (without reading payloads).",
         "data": "Stock OpenCode chooses recipients and encrypts content; the relay/Apple receive a generic notification plus encrypted data; the device extension decrypts title/preview. Apple never gets the plaintext from the app's encrypted payload in this design, but the relay/Apple still see metadata.",
-        "unverified": "Actual APNs delivery, background/force-quit behavior, and any hosted relay on the public release. The server guide's current test build note says push alerts are not yet delivered; code supports private relay. Confirm on a physical iPhone with a disposable server + relay."
+        "unverified": "Actual APNs delivery, background/force-quit behavior, and any hosted relay on the public release. A new server has no relay. Confirm on a physical iPhone with a disposable server + relay."
       },
       "links": [
         {
@@ -2764,7 +2764,7 @@
         {
           "heading": "",
           "items": [
-            "**Settings** → **Appearance** — **Color mode** (**System** / **Light** / **Dark**); app theme picker (public build currently exposing the Unbound/Classic theme choices; a custom theme is exposed in current builds, colors only); **Code** section: **Code size**, **Font**, **Wrap long lines**, **Show + and − in changes**, with preview.",
+            "**Settings** → **Appearance** — **Color mode** (**System** / **Light** / **Dark**); app theme picker (Unbound or Classic; the Mac download adds a third one that changes only colors); **Code** section: **Code size**, **Font**, **Wrap long lines**, **Show + and − in changes**, with preview.",
             "Chat text follows the device's text size.",
             "**Settings** → **General** — default start tab / open behavior and device preferences where shown.",
             "**Project settings** → **Goal** — see `goal`.",
