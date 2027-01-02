@@ -118,8 +118,12 @@ foreground `serve --port` with `OPENCODE_PASSWORD` also works. The connection
 stays on literal loopback and the plugin never copies the service password to
 its settings or logs. Without a compatible local API, existing fallback
 behavior continues. The first read establishes a baseline rather than changing
-unrelated existing selections. To turn off only this behavior, set
-`"followModelSettings": false` in this plugin’s options.
+unrelated existing selections. Route changes are taken from native decoded
+settings documents, not inferred from the runtime agent catalog during reload.
+An existing source that temporarily fails to load does not advance the baseline.
+Model choices supplied only by a custom agent file or plugin are not settings
+changes. To turn off only this behavior, set `"followModelSettings": false`
+in this plugin’s options.
 
 `node --test settings-routing.test.mjs` checks scope, precedence and the
 active/queued inventory. The notification and restore control are not part of

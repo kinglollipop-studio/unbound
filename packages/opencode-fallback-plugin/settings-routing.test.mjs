@@ -66,9 +66,9 @@ test("a save changes only active and queued workers, and a resumed idle worker c
     },
   }
   const ctx = {
+    // Native config loading can precede the agent catalog applying configured models.
     location, agent: { list: async () => ({ data: [
-      { id: "build", mode: "primary" }, { id: "general", model: model(selected) },
-      { id: "explore", model: model("explore") },
+      { id: "build", mode: "primary" }, { id: "general" }, { id: "explore" },
     ] }) },
     session: { hook: async (name, call) => { hooks[name] = call } },
     tool: { hook: async (name, call) => { hooks[name] = call } },
@@ -83,7 +83,10 @@ test("a save changes only active and queued workers, and a resumed idle worker c
     } },
   }
   const native = {
-    config: async () => [],
+    config: async () => [{
+      type: "document", path: directory + "/opencode.json",
+      info: { agents: { general: { model: model(selected) }, explore: { model: model("explore") } } },
+    }],
     selection: async (id) => id === "manual" ? {
       type: "model-switched", time: { created: Date.now() + 100 }, model: model("picked"),
     } : null,
@@ -110,9 +113,14 @@ test("a save changes only active and queued workers, and a resumed idle worker c
       input: { sessionID: "running", model: "fixture/old", prompt: "Still waiting for permission." } })
     selected = "new"
     emit({ type: "agent.updated", location, created: Date.now() })
-    await Promise.race([waitForActive, new Promise((_, reject) => {
-      setTimeout(() => reject(new Error("running and queued changes were not applied")), 1500).unref()
-    })])
+    let activeTimeout
+    try {
+      await Promise.race([waitForActive, new Promise((_, reject) => {
+        activeTimeout = setTimeout(() => reject(new Error("running and queued changes were not applied")), 1500)
+      })])
+    } finally {
+      clearTimeout(activeTimeout)
+    }
     assert.deepEqual([...changes].sort(), ["queued", "running"])
     assert.equal(sessions.get("idle").model.id, "old")
     await hooks.prompt({ sessionID: "idle" })

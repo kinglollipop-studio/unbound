@@ -69,32 +69,38 @@ const locationKey = (location) => JSON.stringify([location.workspaceID ?? null, 
 const configHome = () => process.env.OPENCODE_CONFIG_DIR ||
   join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "opencode")
 
-async function snapshot(ctx, native, location) {
+async function snapshot(native, location) {
   const documents = await native.config(location)
   if (!Array.isArray(documents)) return null
-  const { data: agents } = await ctx.agent.list({ location: {
-    directory: location.directory, ...(location.workspaceID ? { workspace: location.workspaceID } : {}),
-  } })
-  if (!Array.isArray(agents)) return null
-  const modelSources = new Map()
-  let defaultModel
+  // Config documents are decoded before external plugin activation. The
+  // runtime agent catalog can temporarily omit configured models until the
+  // built-in config agent plugin activates; that is not a settings change.
+  const paths = new Set()
+  const agents = Object.create(null)
+  let defaultModel, configuredDefaultAgent
   for (const { type, path, info } of documents) {
     if (type !== "document" || !info) continue
+    if (typeof path === "string") paths.add(path)
     if (info.model !== undefined) defaultModel = { model: ref(info.model), source: path }
+    if (typeof info.default_agent === "string") configuredDefaultAgent = info.default_agent
     for (const [agent, setting] of Object.entries(info.agents ?? {})) {
-      if (setting?.model !== undefined) modelSources.set(agent, path)
+      if (setting?.model !== undefined) agents[agent] = { model: ref(setting.model), source: path }
     }
   }
   return {
-    defaultModel,
-    defaultAgent: agents.find((agent) => !agent.hidden && agent.mode !== "subagent")?.id,
-    agents: Object.fromEntries(agents.flatMap(({ id, model, hidden }) =>
-      !hidden && ref(model) ? [[id, { model: ref(model), source: modelSources.get(id) }]] : [])),
+    defaultModel, configuredDefaultAgent, agents, documents: paths,
     paths: [...new Set([
       ...configs(location.directory), ...configs(join(location.directory, ".opencode")), ...configs(configHome()),
-      ...documents.filter((entry) => entry.type === "document" && typeof entry.path === "string").map((entry) => entry.path),
+      ...paths,
     ])],
   }
+}
+
+async function defaultAgentAt(ctx, location) {
+  const { data } = await ctx.agent.list({ location: {
+    directory: location.directory, ...(location.workspaceID ? { workspace: location.workspaceID } : {}),
+  } })
+  return data?.find((agent) => !agent.hidden && agent.mode !== "subagent")?.id
 }
 
 function serialize(key, run) {
@@ -169,10 +175,15 @@ export async function setupSettingsRouting(ctx, { getSession, rootOf, switchMode
     const inherited = !cached && !location.workspaceID && location.directory !== globalDir
       ? (await current({ directory: globalDir }, { beforeWork }))?.state : null
     return serialize(key, async () => {
-      const value = await snapshot(ctx, native, location)
+      const value = await snapshot(native, location)
       if (!value) return null
       const times = await fileStamps(value.paths)
       const before = await ctx.storage.get(key)
+      // Stock drops a malformed config document. If its former source still
+      // exists, retain the previous baseline until a coherent read returns.
+      const missing = new Set([before?.defaultModel, ...Object.values(before?.agents ?? {})]
+        .map((route) => route?.source).filter((path) => path && !value.documents.has(path)))
+      if (missing.size && Object.values(await fileStamps([...missing])).some(Boolean)) return null
       const next = nextRouting(before, value, Date.now(), times)
       const state = inheritRouting(next, inherited)
       if (stop.signal.aborted) return null
@@ -196,7 +207,11 @@ export async function setupSettingsRouting(ctx, { getSession, rootOf, switchMode
       }
       const loaded = record ?? await current(root.location, { beforeWork: true })
       if (!loaded || record && (scopes.get(locationKey(root.location))?.state.observed ?? 0) > record.state.observed) return
-      const agent = session.agent ?? loaded.value.defaultAgent
+      const agent = session.agent ?? await defaultAgentAt(ctx, root.location)
+      // A background sweep can race plugin activation too. On a mismatch,
+      // leave the choice to stock's prompt/step hooks, which await activation.
+      if (!session.agent && (!agent || record && loaded.value.configuredDefaultAgent &&
+        agent !== loaded.value.configuredDefaultAgent)) return
       const route = pickRoute(loaded.state, agent)
       if (!route?.model || !route.since || (session.time?.created ?? Infinity) >= route.since ||
         typeof boundaryAt === "number" && boundaryAt < route.since) return
