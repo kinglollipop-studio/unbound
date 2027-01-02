@@ -154,6 +154,9 @@ public final class OCNotificationDelegate: NSObject, UIApplicationDelegate, UNUs
         return hint
     }
 
+    /// The open chat goes to this request's card once it has one.
+    static func point(at request: OCPushRequest, api: OCAPI) { OCNotificationState.shared.point(at: request, api: api) }
+
     static func consumeDecisionHint(_ hint: OCNotificationDecisionHint) -> Bool {
         OCNotificationState.shared.consumeDecisionHint(hint)
     }
@@ -598,9 +601,12 @@ private final class OCNotificationState {
         guard await window.openSession(target.conversationID, nil, request) == .opened,
               outcome.stillOpen, newestApproval == id else { return }
         // Point the chat at this exact request, so an answer that didn't arrive can be given there.
+        point(at: request, api: window.api, id: id)
+    }
+
+    func point(at request: OCPushRequest, api: OCAPI, id: UUID = UUID(), receivedAt: Date = Date()) {
         decisionAttempts = OCPushRequestAttempts()
-        decisionHint = OCNotificationDecisionHint(
-            id: id, scope: window.api.scopeID, request: request, receivedAt: Date())
+        decisionHint = OCNotificationDecisionHint(id: id, scope: api.scopeID, request: request, receivedAt: receivedAt)
     }
 
     func openTap(api: OCAPI, _ openSession: @MainActor (String, OCVisitorAlert?, OCPushRequest?) async -> OCNotificationOpenResult) async {
@@ -637,8 +643,7 @@ private final class OCNotificationState {
         guard self.tap?.id == tap.id else { return }
         self.tap = nil
         if let request = message.requestTarget {
-            decisionAttempts = OCPushRequestAttempts()
-            decisionHint = OCNotificationDecisionHint(id: tap.id, scope: api.scopeID, request: request, receivedAt: tap.receivedAt)
+            point(at: request, api: api, id: tap.id, receivedAt: tap.receivedAt)
         }
     }
 
