@@ -492,6 +492,85 @@ struct OCChatReturnTests {
         #expect(try abs(stage.gap() - gap) <= 1)
     }
 
+    /// A quote of the project's plan names the plan, not a message that can be found in the chat.
+    @Test func aPlanQuoteIsNotOfferedAsAMessageLink() async throws {
+        let session = try session("planquote")
+        let quote = OCReplyTo(messageID: "plan:L1", partID: "plan:L1", mine: false, text: "Garden shed", date: nil)
+        let ask = try row("ask", "user", at: 1, ["text": .string(quote.prompt("Start later.")),
+                                                   "metadata": [OCReplyTo.key: quote.metadata]])
+        let stage = try Stage(session, rows: [ask], canBePressed: true)
+        defer { stage.close() }
+        try await stage.settle()
+        try #require(stage.exists("message.quote.ask"), "The plan quote is missing.")
+        #expect(try !stage.performsPress("message.quote.ask"), "Tapping the plan quote tries to find a message.")
+    }
+
+    @Test func openingOnePartDoesNotInvalidateEveryBubble() async throws {
+        let session = try session("equality")
+        let reply = try row("reply", "assistant", at: 1, ["finish": "stop", "content": [["type": "text", "text": "Reading marker."]]])
+        let stage = try Stage(session, rows: [reply])
+        defer { stage.close() }
+        let child = OCTranscriptChildIndex(messages: [reply], children: [], parentID: session.id)
+        let reads = OCTranscriptDecisionReads()
+        func bubble(_ expanded: Set<String>, _ selected: String?) -> OCMessageView {
+            OCMessageView(inspect: { _ in }, message: reply, expanded: .constant(expanded), selecting: .constant(selected),
+                          expandedKeys: expanded, selectedKey: selected, reading: {}, taskIndex: child,
+                          workspace: stage.workspace, thread: stage.thread, reads: reads, activeChildren: [],
+                          connected: true, archived: false, isVisible: true, writing: false, followUps: [],
+                          onFollowUp: { _ in }, openChild: { _ in })
+        }
+        let partID = try #require(reply.parts.first).id
+        let plain = bubble([], nil)
+        #expect(plain == bubble(["another-message"], nil), "Opening another message rebuilt this bubble.")
+        #expect(plain == bubble([], "another-message"), "Selecting text in another message rebuilt this bubble.")
+        #expect(plain != bubble([partID], nil))
+        #expect(plain != bubble([], partID))
+    }
+
+    @Test func everyBubbleDisclosureBelongsToItsOwnBubble() async throws {
+        let session = try session("disclosures")
+        let user = try row("user", "user", at: 1, ["text": .string("Hello.")])
+        let reply = try row("reply", "assistant", at: 2, ["finish": "stop", "content": [["type": "text", "text": .string("Reading marker.")]]])
+        let folded = try row("folded", "assistant", at: 3, ["finish": "stop", "content": [["type": "text",
+            "text": .string(String(repeating: "Old words on the page. ", count: 12))]]])
+        let switched = try row("switched", "model-switched", at: 4, ["model": ["providerID": "p", "id": "spare"]])
+        let handoff = try row("handoff", "assistant", at: 5, ["finish": "stop", "content": [["type": "text", "text": "The worker finished."]]])
+        let handoffAnchor = "tool-anchor-7"
+        let handoffPart = try #require(handoff.parts.first)
+        let notes = [OCInternalMessages.Note(id: handoffPart.id, sourceMessage: handoff.id,
+                                            text: "Handoff text", position: 0, offset: 0, handoff: handoffAnchor)]
+        let updates = [OCMessageUpdate(words: "", now: "Now replaced.", all: true)]
+        let fallback = try #require(OCFallbackChange(["at": .number(Decimal(10)), "from": ["providerID": "p", "id": "old"],
+            "fromName": "Old", "to": ["providerID": "p", "id": "spare"], "toName": "Spare", "reason": "limit"]))
+        let stage = try Stage(session, rows: [user, reply, folded, switched, handoff])
+        defer { stage.close() }
+        let reads = OCTranscriptDecisionReads()
+        func bubble(_ message: OCMessage, _ expanded: Set<String> = [], _ selected: String? = nil,
+                    updates: [OCMessageUpdate] = [], fallback: OCFallbackChange? = nil,
+                    notes: [OCInternalMessages.Note] = []) -> OCMessageView {
+            let child = OCTranscriptChildIndex(messages: [message], children: [], parentID: session.id)
+            return OCMessageView(inspect: { _ in }, message: message, expanded: .constant(expanded), selecting: .constant(selected),
+                                 expandedKeys: expanded, selectedKey: selected, reading: {}, taskIndex: child,
+                                 workspace: stage.workspace, thread: stage.thread, reads: reads, activeChildren: [],
+                                 connected: true, archived: false, isVisible: true, writing: false, updates: updates,
+                                 fallback: fallback, followUps: [], onFollowUp: { _ in }, openChild: { _ in },
+                                 handoffNotes: notes)
+        }
+        #expect(bubble(user) != bubble(user, [user.id]), "A user row's own disclosure was missed.")
+        let replyPart = try #require(reply.parts.first).id
+        #expect(bubble(reply) != bubble(reply, [replyPart]))
+        #expect(bubble(reply) != bubble(reply, [], replyPart))
+        let foldedPart = try #require(folded.parts.first).id
+        #expect(bubble(folded, updates: updates) != bubble(folded, ["earlier-" + foldedPart], updates: updates),
+                "A folded update's disclosure was missed.")
+        #expect(bubble(switched, fallback: fallback) != bubble(switched, ["switch-" + switched.id], fallback: fallback),
+                "A model switch disclosure was missed.")
+        #expect(bubble(handoff, notes: notes) != bubble(handoff, ["handoff-" + handoffAnchor], notes: notes),
+                "A handoff disclosure anchored to its tool part was missed.")
+        #expect(bubble(handoff, notes: notes) == bubble(handoff, ["handoff-somewhere-else", "another-message"], notes: notes))
+        #expect(bubble(folded, updates: updates) == bubble(folded, ["earlier-other"], updates: updates))
+    }
+
     @Test func aQuoteLeadsToItsMessageWhenThatIsNotLaidOut() async throws {
         let session = try session("quote")
         var rows = try replies(1...500)
@@ -911,6 +990,33 @@ struct OCChatReturnTests {
             NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
             try await settle(2)
             NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+        }
+
+        private func element(_ id: String) -> AnyObject? {
+            let assistive = NSSelectorFromString("accessibilitySetValue:forAttribute:"), app = NSApplication.shared
+            _ = app.perform(assistive, with: true as NSNumber, with: "AXEnhancedUserInterface")
+            defer { _ = app.perform(assistive, with: false as NSNumber, with: "AXEnhancedUserInterface") }
+            var seen = Set<ObjectIdentifier>()
+            func find(_ node: Any) -> AnyObject? {
+                let element = node as AnyObject
+                guard seen.insert(ObjectIdentifier(element)).inserted else { return nil }
+                if element.accessibilityIdentifier?() == id { return element }
+                for child in (element.accessibilityChildren?() ?? nil) ?? [] {
+                    if let found = find(child) { return found }
+                }
+                return nil
+            }
+            return window.contentView.flatMap(find)
+        }
+
+        func exists(_ id: String) -> Bool {
+            element(id) != nil
+        }
+
+        /// Whether a control would act when activated by VoiceOver or a press helper.
+        func performsPress(_ id: String) throws -> Bool {
+            let found = try #require(element(id), "\(id) isn't on screen.")
+            return found.accessibilityPerformPress?() == true
         }
 
         /// Presses a button by its accessibility identifier.

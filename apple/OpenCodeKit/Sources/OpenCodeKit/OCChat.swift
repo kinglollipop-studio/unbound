@@ -1526,6 +1526,12 @@ struct OCChat: View {
     /// A swipe by the reader came to rest.
     private func swiped(to offset: CGFloat, atTail: Bool, clipped: Bool) {
         let scrolledUp = layout.followingSwipe.map { $0.offset - offset > OCTranscriptPosition.tailTouchSlop }
+        let swipe = layout.followingSwipe
+        let reply = layout.leadingReply
+        let partway = layout.readPastLead
+        let wasFollowing = follow
+        let start = swipe?.offset ?? layout.swipeStart ?? offset
+        let further = offset - start > OCTranscriptPosition.tailTouchSlop
         if atTail || scrolledUp == false {
             leaveLine()
             follow = true
@@ -1533,12 +1539,12 @@ struct OCChat: View {
             stay(at: offset)
             follow = false
         }
-        guard let swipe = layout.followingSwipe, let reply = swipe.reply, reply == layout.leadingReply else { return }
-        let further = offset - swipe.offset > OCTranscriptPosition.tailTouchSlop
-        // At the real end, follow the end again. Before it, do not pull a reader back to the first line.
-        if !clipped {
-            if further { clearReplyLead() }
-        } else if follow, further || layout.readPastLead {
+        // Coming to rest at the real end restores following completely: drop the reply's first-line limit and any
+        // partway lead, even while an answer is streaming. A bounce that stays at the end does not count as returning.
+        if follow, !clipped, further || partway || !wasFollowing { clearReplyLead() }
+        guard let swipe, let target = swipe.reply, target == reply else { return }
+        // Before the end, do not pull a reader back to the first line.
+        if clipped, follow, further || partway {
             layout.readPastLead = true
             stay(at: offset)
         }
@@ -1827,6 +1833,7 @@ struct OCChat: View {
 
     /// Finds the message an answer quotes, reading earlier pages when it isn't on screen yet.
     private func show(_ reply: OCReplyTo) {
+        guard !reply.isPlan else { return }
         keepReading()
         layout.quoteLookup?.cancel()
         layout.quoteLookup = Task {
