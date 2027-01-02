@@ -793,7 +793,7 @@ public final class OpenCodeApplication {
         paneExpanded = false
         tasksBehindPane = false
         if let api, let profile {
-            let next = OCWorkspace(api:api, profile:profile, snapshot:snapshot, voiceSettings: .shared)
+            let next = OCWorkspace(api:api, profile:profile, snapshot:snapshot, voiceSettings: .shared, isLocalServer: server.local)
             workspace = next
             if appInBackground { enterBackground(next) }
             pendingArtifact = artifactToRestore
@@ -1882,6 +1882,7 @@ struct OCWorkbench: View {
             // Outside the edge swipe, so moving the window never opens the sidebar.
             .ocWatchWindow(app: app, workspace: workspace, edgeInsets: geo.safeAreaInsets,
                            chatDockEdges: chatDockEdges, dockChatID: taskBeside ? workspace.taskVisit?.origin.id : nil)
+            .ocServerUpdateSheet(workspace.serverUpdate, serverName: app.server.name, place: .chat)
             .onChange(of: touching) { _, touching in
                 // The system can end a touch without telling the gesture.
                 if !touching && pulling { settleDrawer(open: (pull.open ?? 0) > OCDrawerPull.commitProgress) }
