@@ -243,6 +243,12 @@ struct OCArtifactPluginTests {
                  version: version, target: target, pin: pin, publisher: "Unbound", notice: "", bundleSHA256: digest)
     }
 
+    @Test func bundledArchivesCanBePreparedAwayFromTheList() async throws {
+        await OCPluginBundle.prepare()
+        let bundle = try #require(try item().bundle)
+        #expect(bundle.archive != nil)
+    }
+
     @Test func bundledBytesAndExactPackageSource() throws {
         let plugin = try item()
         let archive = try #require(OCArtifactPlugin.bundledArchive)
