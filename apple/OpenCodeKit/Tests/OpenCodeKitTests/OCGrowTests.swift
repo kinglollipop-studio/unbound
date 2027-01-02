@@ -24,6 +24,15 @@ struct OCGrowTests {
         #expect(OCGrowTransition.Place(row: .init(x: 240, y: 160, width: 160, height: 110), page: page) != nil)
     }
 
+    @Test func repeatedTranscriptCardsHaveSeparateTransitionSources() {
+        let page = OCArtifactItem(publication: "art_page", linkTitle: "Page")
+        let first = page.delivered(in: "ses_review", by: "msg_first")
+        let second = page.delivered(in: "ses_review", by: "msg_second")
+        #expect(OCOpened.artifact(first).id == OCOpened.artifact(second).id)
+        #expect(first.growSourceID != second.growSourceID)
+        #expect(first.growSourceID != page.growSourceID)
+    }
+
     @Test @MainActor func slidesWhenTheRowIsNotThere() {
         let place = OCRowFrames().place(of: "gone")
         #expect(place == .edge(of: .zero))
