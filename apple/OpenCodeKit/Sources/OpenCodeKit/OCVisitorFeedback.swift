@@ -66,6 +66,8 @@ struct OCVisitorFeedback: ViewModifier {
     private struct Read: Equatable {
         let visit: Visit
         let retry: Int
+        let online: Bool
+        let connection: UInt64
     }
 
     private struct ReleaseRead: Equatable {
@@ -141,7 +143,10 @@ struct OCVisitorFeedback: ViewModifier {
             .onChange(of: rows.map(\.id)) { _, _ in pruneSelection() }
             .onChange(of: rows.filter(\.done).map(\.id)) { _, _ in pruneSelection() }
             .onAppear { session.attach(instanceID) }
-            .task(id: Read(visit: visit, retry: retry)) { session.attach(instanceID); await follow(visit) }
+            .task(id: Read(visit: visit, retry: retry, online: workspace.isOnline, connection: workspace.connectionEpoch)) {
+                session.attach(instanceID)
+                await follow(visit)
+            }
             .task(id: releaseRead) { await readReleases(releaseRead) }
             .task(id: FocusRead(id: focus.wrappedValue?.id, ready: currentClient != nil)) { show(focus.wrappedValue) }
             .onChange(of: visit) { _, next in
@@ -262,6 +267,8 @@ struct OCVisitorFeedback: ViewModifier {
                 if session.loadedVisit != nil { close() }
                 let seen = Set(UserDefaults.standard.stringArray(forKey: seenKey) ?? [])
                 review = OCUnsent.value(dictationKey, as: OCVisitorReview.self) ?? OCVisitorReview(seen: seen)
+                // A saved note can be offered again, but the old reader's detail is closed.
+                review.showList()
                 session.loadedVisit = visitTag
                 problem = nil
                 moving = nil
@@ -278,13 +285,15 @@ struct OCVisitorFeedback: ViewModifier {
             publicSupportsState = false
         }
         let result = source, publicInbox = inbox, invitedInbox = namedInbox
-        if let knownScope, case .published(let id) = item.source, id == knownScope.artifactID,
-           !knownScope.directory.isEmpty {
-            result.seed(OCVisitorCommentsAPI(api: workspace.api,
-                scope: OCVisitorScope(artifactID: knownScope.artifactID, directory: knownScope.directory)))
-        } else {
-            await result.load {
-                try await OCVisitorCommentsAPI.forArtifact(item, library: OCArtifactLibrary(api: workspace.api))
+        if result.client == nil {
+            if let knownScope, case .published(let id) = item.source, id == knownScope.artifactID,
+               !knownScope.directory.isEmpty {
+                result.seed(OCVisitorCommentsAPI(api: workspace.api,
+                    scope: OCVisitorScope(artifactID: knownScope.artifactID, directory: knownScope.directory)))
+            } else {
+                await result.load {
+                    try await OCVisitorCommentsAPI.forArtifact(item, library: OCArtifactLibrary(api: workspace.api))
+                }
             }
         }
         guard let client = result.client, !Task.isCancelled else { return }
@@ -532,23 +541,24 @@ struct OCVisitorReaderDock<Dock: View>: ViewModifier {
             OCVisitorReaderStack(dockLimit: limit) {
                 content.frame(maxWidth: .infinity, maxHeight: .infinity)
                 VStack(spacing: 0) {
-                    if floats {
-                        dock()
-                            .environment(\.ocVisitorComposeRoom,
-                                         CGSize(width: max(0, min(560, reader.size.width - 20)), height: reader.size.height))
-                            .frame(maxWidth: 560)
-                            .padding(.horizontal, 10)
-                            .padding(.top, 3)
-                            .padding(.bottom, composing ? 6 : Self.bottomPadding)
-                            .frame(maxWidth: .infinity)
-                            .background((paper().map { Color(duetHex: $0) } ?? palette.background)
-                                .ignoresSafeArea(.container, edges: .bottom))
-                    } else if isOpen {
-                        dock().environment(\.ocVisitorComposeRoom, reader.size)
-                    } else {
-                        // The closed strip must never take the open card's height.
-                        dock().fixedSize(horizontal: false, vertical: true)
-                    }
+                    let size = floats
+                        ? CGSize(width: max(0, min(560, reader.size.width - 20)), height: reader.size.height)
+                        : reader.size
+                    // Changing posture changes the layout, not the editor mounted in it.
+                    dock()
+                        .environment(\.ocVisitorComposeRoom, isOpen ? size : nil)
+                        .fixedSize(horizontal: false, vertical: !isOpen)
+                        .frame(maxWidth: floats ? 560 : .infinity)
+                        .padding(.horizontal, floats ? 10 : 0)
+                        .padding(.top, floats ? 3 : 0)
+                        .padding(.bottom, floats ? (composing ? 6 : Self.bottomPadding) : 0)
+                        .frame(maxWidth: .infinity)
+                        .background {
+                            if floats {
+                                (paper().map { Color(duetHex: $0) } ?? palette.background)
+                                    .ignoresSafeArea(.container, edges: .bottom)
+                            }
+                        }
                 }
             }
         }

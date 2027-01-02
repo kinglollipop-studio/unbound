@@ -221,19 +221,18 @@ func anAlertWhoseChatIsNotAnOpenMainChatOpensNothing(mode: String) async throws 
     #expect(tap.app.visitorNotice?.message == "OpenCode couldn’t verify its main chat.")
 }
 
-// An iPhone's artifact covers the whole screen, and the message with it.
+// On a compact phone, the notice takes the reader back to chat.
 @Test(arguments: ["unverified", "archived-main", "missing-artifact"]) @MainActor
-func theMessageWaitsForTheFullScreenArtifactToGo(mode: String) async throws {
+func theMessageClosesTheCompactArtifact(mode: String) async throws {
     let tap = try Tap(mode)
     defer { tap.finish() }
     tap.showArtifact()
-    tap.app.artifactCover = tap.workspace.api.scopeID
+    tap.app.artifactCoversPhone = true
 
     #expect(try await tap.open())
 
-    #expect(tap.app.artifact == nil && tap.app.visitorNotice == nil)
-    tap.app.artifactCoverClosed()
-    #expect(tap.app.visitorNotice != nil && tap.app.artifactCover == nil)
+    #expect(tap.app.artifact == nil && tap.app.visitorNotice != nil)
+    #expect(!tap.app.artifactCoversPhone)
 }
 
 @Test @MainActor func anArtifactBesideTheChatStaysWhenNothingElseOpens() async throws {

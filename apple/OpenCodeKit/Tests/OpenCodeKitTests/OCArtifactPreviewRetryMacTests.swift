@@ -143,7 +143,7 @@ struct OCArtifactPreviewRetryMacTests {
         #expect(departures == 0)
     }
 
-    @Test(arguments: [401, 403, 404])
+    @Test(arguments: [401, 403, 404, 410])
     func aPublicationThatBecomesUnavailableWithholdsPreviewAndShare(_ status: Int) async throws {
         let fixture = try PreviewRetryFixture(deck: false)
         defer { fixture.close() }
@@ -428,7 +428,11 @@ struct OCArtifactPreviewRetryMacTests {
             }
             return nil
         }
-        return find(window, depth: 0) ?? find(host, depth: 0)
+        if let element = find(window, depth: 0) ?? find(host, depth: 0) { return element }
+        for child in window.childWindows ?? [] {
+            if let element = find(child, depth: 0) { return element }
+        }
+        return nil
     }
 
     func press(_ element: NSObject) -> Bool {

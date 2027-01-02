@@ -342,7 +342,6 @@ struct OCArtifactCard: View {
                         .background(palette.subtle)
                         .clipped()
                         // Behind another page the card stays, and that page can have a picture of the same artifact.
-                        .ocZoomSource(isVisible ? glance.map { OCOpened.artifact($0.item).id } ?? artifact.id : "hidden." + artifact.id)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                     Rectangle().fill(palette.border).frame(height: 1)
@@ -685,7 +684,6 @@ struct OCOpenedItem: View {
             switch item {
             case .artifact(let item):
                 OCOpenedArtifact(app: app, workspace: workspace, item: item, pane: pane)
-                    .id(app.artifactOpening)
                     .ocOnEscape { app.leaveArtifact() }
             case .pictures(let items, let start):
                 NavigationStack { OCOpenedPictures(api: workspace.api, items: items, start: start, pane: pane) }
@@ -730,7 +728,7 @@ struct OCOpenedArtifact: View {
                 .id(item.reviewFromQuestion)
                 .modifier(OCVisitorFeedback(workspace: workspace, item: current, showChat: showChat,
                                             focus: Bindable(app).visitorFocus, knownScope: app.visitorScope, folded: folded,
-                                            sharedSession: app.visitorReviewSession(for: workspace, item: current)))
+                                            sharedSession: app.visitorReviewSession))
                 #if os(iOS)
                 .modifier(OCArtifactKeyboardSpace())
                 #endif

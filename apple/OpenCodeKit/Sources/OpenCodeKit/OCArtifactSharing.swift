@@ -601,7 +601,12 @@ struct OCSharePanel: View {
     @State private var limitReview: OCNamedArtifactSharing.LimitReview?
     @State private var limiting: OCNamedArtifactSharing.LimitReview?
     @State private var removing: NamedRemoval?
-    @State private var invite: OCNamedInviteDraft?
+    private let inviteDraft: Binding<OCNamedInviteDraft?>?
+    @State private var localInvite: OCNamedInviteDraft?
+    private var invite: OCNamedInviteDraft? {
+        get { (inviteDraft ?? $localInvite).wrappedValue }
+        nonmutating set { (inviteDraft ?? $localInvite).wrappedValue = newValue }
+    }
     @FocusState private var shareFocus: InviteReturnFocus?
     @AccessibilityFocusState private var shareAccessibilityFocus: InviteReturnFocus?
     @State private var copied: URL?
@@ -610,12 +615,13 @@ struct OCSharePanel: View {
     @Environment(OCVisitorChanges.self) private var visitorChanges: OCVisitorChanges?
 
     init(sharing: OCArtifactSharing, file: URL, previewVersion: OCNamedArtifactSharing.PreviewVersion? = nil,
-         namedModel: OCNamedArtifactSharing? = nil) {
+         namedModel: OCNamedArtifactSharing? = nil, inviteDraft: Binding<OCNamedInviteDraft?>? = nil) {
         _sharing = State(initialValue: sharing)
         _named = State(initialValue: namedModel ?? OCNamedArtifactSharing(library: sharing.library, item: sharing.item,
                                                                          seen: sharing.seen, seenFiles: sharing.seenFiles,
                                                                          previewVersion: previewVersion))
         self.file = file
+        self.inviteDraft = inviteDraft
     }
 
     static func namedCommentsToggle(for named: OCNamedArtifactSharing, confirmed: Bool) -> Binding<Bool> {

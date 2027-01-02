@@ -176,7 +176,7 @@ import SwiftUI
 }
 
 
-/// Review state kept across the folded and unfolded reader presentations.
+/// The visitor inbox and review state for one open reader.
 @MainActor @Observable final class OCVisitorReviewSession {
     var review: OCVisitorReview
     var showing = false
@@ -188,14 +188,11 @@ import SwiftUI
     var inbox = OCVisitorInbox()
     var namedInbox = OCVisitorInbox()
     @ObservationIgnored private var owner: UUID?
-    @ObservationIgnored private var leaveTask: Task<Void, Never>?
 
     init(review: OCVisitorReview = OCVisitorReview()) { self.review = review }
 
     func attach(_ id: UUID) {
         owner = id
-        leaveTask?.cancel()
-        leaveTask = nil
     }
 
     func isOwner(_ id: UUID) -> Bool { owner == id }
@@ -204,12 +201,7 @@ import SwiftUI
         guard owner == id else { return }
         owner = nil
         if review.retainedDrafts { review.retainDictation(key) }
-        leaveTask?.cancel()
-        leaveTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled, let self, self.owner == nil else { return }
-            self.review.leaveNote()
-            self.review.releaseDictation(key)
-        }
+        review.leaveNote()
+        review.releaseDictation(key)
     }
 }
