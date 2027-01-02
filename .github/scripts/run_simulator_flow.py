@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise Duo app flows against an isolated stock OpenCode server."""
+"""Exercise Apple app flows against an isolated stock OpenCode server."""
 
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -19,6 +19,8 @@ STOCK = runpy.run_path(str(ROOT / "packages/opencode-artifacts-plugin/test_stock
 ARTIFACTS = "/api/experimental/artifacts"
 QUESTION_TEST = "testOnePreviewDoesNotReplaceTheChoices"
 FOLD_TEST = "testOpenArtifactKeepsItsDraftAndPageThroughBothHingeMoves"
+WORKBENCH_TESTS = ("testConnectionsSearchStaysOpenAcrossThePaneThreshold",
+                   "testAnOpenTaskStaysOnItsPageWhenTheTabletTurns")
 
 
 class Fixture:
@@ -127,6 +129,14 @@ def seed_fold(fixture):
     return {"OC_TEST_FOLD_PROJECT": project, "OC_TEST_FOLD_ARTIFACT": artifact}
 
 
+def seed_workbench(fixture):
+    project = fixture.session("Workbench resize fixture", project=True, order=1)
+    child = fixture.request("POST", "/api/session", {
+        "parentID": project, "title": "Follow-up task", "location": {"directory": str(fixture.project)},
+    })["data"]["id"]
+    return {"OC_TEST_RESIZE_PROJECT": project, "OC_TEST_RESIZE_TASK": child}
+
+
 @contextmanager
 def hinge_control(helper, device):
     class HingeHandler(BaseHTTPRequestHandler):
@@ -174,7 +184,7 @@ def test_manifest(source, environment, test):
     return target
 
 
-def run_test(manifest, device, workspace, environment, invite, test):
+def run_test(manifest, device, workspace, environment, invite, test, layout="the unfolded Duo"):
     manifest = test_manifest(manifest, environment, test)
     result = workspace / "ui.xcresult"
     command = ["xcrun", "xcodebuild", "test-without-building", "-xctestrun", str(manifest),
@@ -202,7 +212,7 @@ def run_test(manifest, device, workspace, environment, invite, test):
         ["xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(result)]))
     if [summary.get(key) for key in ("passedTests", "failedTests", "skippedTests")] != [1, 0, 0]:
         raise RuntimeError(f"{test} did not pass without skips.")
-    print(f"{test} passed on the unfolded Duo (1 passed, 0 failed, 0 skipped).")
+    print(f"{test} passed on {layout} (1 passed, 0 failed, 0 skipped).")
 
 
 def main():
@@ -211,12 +221,23 @@ def main():
     parser.add_argument("manifest", type=Path)
     parser.add_argument("device")
     parser.add_argument("workspace", type=Path)
-    parser.add_argument("--hinge", type=Path, help="Exercise artifact continuity using this compiled hinge helper")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--hinge", type=Path, help="Exercise artifact continuity using this compiled hinge helper")
+    mode.add_argument("--workbench", action="store_true", help="Exercise adaptive panes on an 11-inch iPad")
     args = parser.parse_args()
     os.umask(0o077)
     binary = STOCK["checked_binary"](args.binary)
     with stock_fixture(binary, args.workspace.resolve()) as fixture:
         fixture.session("Everything", primary=True, order=0)
+        if args.workbench:
+            environment = seed_workbench(fixture)
+            for test in WORKBENCH_TESTS:
+                visit = args.workspace.resolve() / test
+                visit.mkdir()
+                invite = fixture.request("POST", "/api/pair")["code"]
+                environment["OC_TEST_RESIZE_PAIR"] = f"http://127.0.0.1:{fixture.port}/auth/connect/{invite}"
+                run_test(args.manifest, args.device, visit, environment, invite, test, "the 11-inch iPad")
+            return
         if args.hinge:
             environment = seed_fold(fixture)
             environment["OC_TEST_DUO_UNFOLDED"] = "1"

@@ -16,6 +16,10 @@ on:
         description: Also exercise artifact continuity across both Duo hinge moves
         type: boolean
         default: false
+      adaptive_workbench:
+        description: Exercise adaptive workbench panes on an 11-inch iPad
+        type: boolean
+        default: false
   pull_request:
     types: [labeled]
 
@@ -49,6 +53,7 @@ jobs:
         env:
           PR: ${{ inputs.pr }}
           FOLD_ONLY: ${{ inputs.artifact_fold }}
+          WORKBENCH_ONLY: ${{ inputs.adaptive_workbench }}
         run: |
           set -euo pipefail
           commit=$GITHUB_SHA
@@ -58,8 +63,12 @@ jobs:
           fi
           [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
           printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
-          if [[ "$FOLD_ONLY" == true ]]; then
+          if [[ "$FOLD_ONLY" == true && "$WORKBENCH_ONLY" == true ]]; then
+            printf '%s\n' 'devices=[{"kind":"Duo","prefix":"iPhone Duo"},{"kind":"iPad","prefix":"iPad Pro 11-inch"}]' >> "$GITHUB_OUTPUT"
+          elif [[ "$FOLD_ONLY" == true ]]; then
             printf '%s\n' 'devices=[{"kind":"Duo","prefix":"iPhone Duo"}]' >> "$GITHUB_OUTPUT"
+          elif [[ "$WORKBENCH_ONLY" == true ]]; then
+            printf '%s\n' 'devices=[{"kind":"iPad","prefix":"iPad Pro 11-inch"}]' >> "$GITHUB_OUTPUT"
           else
             printf '%s\n' 'devices=[{"kind":"iPhone","prefix":"iPhone"},{"kind":"iPad","prefix":"iPad"},{"kind":"Duo","prefix":"iPhone Duo"}]' >> "$GITHUB_OUTPUT"
           fi
@@ -67,7 +76,7 @@ jobs:
   unfold-duo:
     name: Prove iPhone Duo unfolds
     needs: select-revision
-    if: inputs.artifact_fold != true
+    if: inputs.artifact_fold != true && inputs.adaptive_workbench != true
     runs-on: xcode-27
     timeout-minutes: 20
     steps:
@@ -187,9 +196,9 @@ jobs:
             -destination "platform=iOS Simulator,id=$UDID" \
             -parallel-testing-enabled NO \
             "-only-testing:UnboundUITests/DirectOpenCodeTests/$SMOKE_TEST"
-      - name: Fetch pinned stock OpenCode for the Duo fixtures
+      - name: Fetch pinned stock OpenCode for the simulator fixtures
         id: stock
-        if: github.event_name == 'workflow_dispatch' && (inputs.question_choice || inputs.artifact_fold) && matrix.kind == 'Duo'
+        if: github.event_name == 'workflow_dispatch' && ((matrix.kind == 'Duo' && (inputs.question_choice || inputs.artifact_fold)) || (matrix.kind == 'iPad' && inputs.adaptive_workbench))
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/opencode-darwin-arm64.zip"
@@ -211,3 +220,10 @@ jobs:
           python3 -IB .github/scripts/run_simulator_flow.py \
             "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$(cat "$RUNNER_TEMP/device-id")" \
             "$RUNNER_TEMP/artifact-fold" --hinge "$RUNNER_TEMP/duo_hinge"
+
+      - name: Turn the iPad with open workbench panes
+        if: github.event_name == 'workflow_dispatch' && inputs.adaptive_workbench && matrix.kind == 'iPad' && steps.stock.outcome == 'success'
+        run: |
+          python3 -IB .github/scripts/run_simulator_flow.py \
+            "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$(cat "$RUNNER_TEMP/device-id")" \
+            "$RUNNER_TEMP/adaptive-workbench" --workbench
