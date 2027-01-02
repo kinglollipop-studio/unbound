@@ -19,6 +19,18 @@ final class OCWindowPresentation {
         guard pane != nil else { return nil }
         return paneOrigin ?? paneChat ?? readerChat ?? workspace?.thread
     }
+
+    func finish() {
+        artifact?.finish()
+        artifact = nil
+        visitorNotice = nil
+        readerChat = nil
+        pane = nil
+        paneOrigin = nil
+        paneChat = nil
+        paneExpanded = false
+        tasksBehindPane = false
+    }
 }
 
 /// One actual opening, not an artifact-wide cache. The width can change freely

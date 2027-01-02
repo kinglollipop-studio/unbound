@@ -151,7 +151,7 @@ public final class OpenCodeApplication {
     /// A window can close without reporting .background first, especially on macOS.
     func sceneClosed(_ id: UUID) {
         windowRooms.removeValue(forKey: id)
-        windowPresentations.removeValue(forKey: id)?.artifact?.finish()
+        windowPresentations.removeValue(forKey: id)?.finish()
         workspace?.keepReaderChat(nil, in: id)
         showTaskOrigin(false, in: id)
         let previous = sharedScenePhase
@@ -907,17 +907,7 @@ public final class OpenCodeApplication {
         if workspace != nil {
             cancelArtifactReturn()
             checkpointedReader = nil
-            for presentation in presentations {
-                presentation.artifact?.finish()
-                presentation.artifact = nil
-                presentation.readerChat = nil
-                presentation.visitorNotice = nil
-                presentation.pane = nil
-                presentation.paneOrigin = nil
-                presentation.paneChat = nil
-                presentation.paneExpanded = false
-                presentation.tasksBehindPane = false
-            }
+            for presentation in presentations { presentation.finish() }
         }
         workspace?.deactivate()
         // The workspace could save again between disconnecting and closing.
