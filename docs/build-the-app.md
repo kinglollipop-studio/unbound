@@ -27,7 +27,7 @@ xcodebuild -project Unbound.xcodeproj -scheme Unbound -configuration Release \
 echo "$BUILD_ROOT/DerivedData/Build/Products/Release"
 ```
 
-The last line prints the folder with the finished `Unbound.app`. This only checks that the source builds. To use the app, sign it with your own team as below.
+The first build can take 15 minutes or more. The last line prints the folder with the finished `Unbound.app`. This only checks that the source builds. To use the app, sign it with your own team as below.
 
 ## Run it on your iPhone, iPad or Mac
 
