@@ -1529,6 +1529,7 @@ struct OCChat: View {
         let swipe = layout.followingSwipe
         let reply = layout.leadingReply
         let partway = layout.readPastLead
+        let wasFollowing = follow
         let start = swipe?.offset ?? layout.swipeStart ?? offset
         let further = offset - start > OCTranscriptPosition.tailTouchSlop
         if atTail || scrolledUp == false {
@@ -1538,10 +1539,9 @@ struct OCChat: View {
             stay(at: offset)
             follow = false
         }
-        // Drop the reply's first-line limit only when the person really came to rest at the real end,
-        // never on a bounce at the end and never while a new answer is still streaming its first lines.
-        let streaming = layout.visibleEnd?.unfinished == true
-        if follow, !clipped, further, !streaming { clearReplyLead() }
+        // Coming to rest at the real end restores following completely: drop the reply's first-line limit and any
+        // partway lead, even while an answer is streaming. A bounce that stays at the end does not count as returning.
+        if follow, !clipped, further || partway || !wasFollowing { clearReplyLead() }
         guard let swipe, let target = swipe.reply, target == reply else { return }
         // Before the end, do not pull a reader back to the first line.
         if clipped, follow, further || partway {

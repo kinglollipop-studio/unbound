@@ -229,8 +229,8 @@ struct OCChatScrollTests {
         #expect(end - origin > 200, "A bounce at the end dropped the streaming reply's first-line limit: \(origin) of \(end).")
     }
 
-    /// Swiping to the end while a long reply is still streaming keeps its first-line limit.
-    @Test func swipingToTheEndOfAStreamingReplyKeepsItsFirstLine() async throws {
+    /// Swiping from the first line to the end of a streaming reply stays at the end and follows new text.
+    @Test func swipingToTheEndOfAStreamingReplyFollowsNewText() async throws {
         let session = try OCSession(raw: ["id": "ses_streaming_back", "title": "Tide log", "location": ["directory": "/fixture"]])
         let history = try replies(1...20)
         let stage = try Stage(session, rows: history)
@@ -240,18 +240,72 @@ struct OCChatScrollTests {
         stage.thread.rows = history + [try longReply("long", at: 21, paragraphs: 42, finish: nil)]
         try await stage.settle()
         let firstLine = try stage.origin()
-        #expect(try stage.maxOrigin() - firstLine > 400)
-
-        try await stage.swipe(by: -700)
-        try await stage.settle()
-        #expect(try stage.origin() < firstLine - 200)
+        let tall = try stage.maxOrigin() - firstLine > 400
+        try #require(tall)
 
         try await stage.swipe(by: 100_000)
         try await stage.settle()
+        let atEnd = try stage.origin()
+        try #require(atEnd > firstLine + 300, "The swipe must reach the end.")
+
         stage.thread.rows = history + [try longReply("long", at: 21, paragraphs: 46, finish: nil)]
         try await stage.settle()
-        let after = try stage.origin(), end = try stage.maxOrigin()
-        #expect(end - after > 200, "Swiping to the end while streaming dropped the first-line limit: \(after) of \(end).")
+        let after = try stage.origin()
+        #expect(after > firstLine + 300, "It pulled back to the reply's first line: \(after).")
+        #expect(after > atEnd + 10, "New text did not follow at the end: \(after) from \(atEnd).")
+    }
+
+    /// Reaching the end while streaming from partway down the reply also follows new text.
+    @Test func swipingBackToTheEndOfAStreamingReplyFromPartwayFollowsNewText() async throws {
+        let session = try OCSession(raw: ["id": "ses_streaming_partway", "title": "Tide log", "location": ["directory": "/fixture"]])
+        let history = try replies(1...20)
+        let stage = try Stage(session, rows: history)
+        defer { stage.close() }
+        try await stage.settle()
+        stage.thread.active = [session.id]
+        stage.thread.rows = history + [try longReply("long", at: 21, paragraphs: 42, finish: nil)]
+        try await stage.settle()
+        let firstLine = try stage.origin()
+
+        try await stage.swipe(by: 300)
+        try await stage.settle()
+        try await stage.swipe(by: 100_000)
+        try await stage.settle()
+        let atEnd = try stage.origin()
+        try #require(atEnd > firstLine + 300, "The swipe must reach the end.")
+
+        stage.thread.rows = history + [try longReply("long", at: 21, paragraphs: 46, finish: nil)]
+        try await stage.settle()
+        let after = try stage.origin()
+        #expect(after > firstLine + 300, "It pulled back to the reply's first line: \(after).")
+        #expect(after > atEnd + 10, "New text did not follow at the end: \(after) from \(atEnd).")
+    }
+
+    /// A small final move to the end after reading partway through a reply still restores following.
+    @Test func aSmallFinalMoveToTheEndFromPartwayFollowsNewText() async throws {
+        let session = try OCSession(raw: ["id": "ses_small_return", "title": "Tide log", "location": ["directory": "/fixture"]])
+        let history = try replies(1...20)
+        let stage = try Stage(session, rows: history)
+        defer { stage.close() }
+        try await stage.settle()
+        stage.thread.rows = history + [try longReply("long", at: 21, paragraphs: 42)]
+        try await stage.settle()
+        let firstLine = try stage.origin()
+
+        try await stage.swipe(by: 300)
+        try await stage.settle()
+        try stage.scrollToBottom(offsetFromEnd: 4)
+        try await stage.settle()
+        try await stage.swipe(by: 4)
+        try await stage.settle()
+        let atEnd = try stage.origin()
+        try #require(atEnd > firstLine + 300, "The small swipe must reach the end.")
+
+        stage.thread.rows = history + [try longReply("long", at: 21, paragraphs: 44)]
+        try await stage.settle()
+        let after = try stage.origin()
+        #expect(after > atEnd + 10, "New text did not follow after the small return: \(after) from \(atEnd).")
+        #expect(after > firstLine + 300, "It pulled back to the reply's first line: \(after).")
     }
 
     /// At accessibility sizes an archived chat has no message field. Its notices must still have height.
@@ -689,6 +743,14 @@ struct OCChatScrollTests {
             NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
             try await settle(2)
             NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+        }
+
+        func scrollToBottom(offsetFromEnd: CGFloat) throws {
+            let scroll = try transcript(), clip = scroll.contentView
+            let far = NSRect(x: clip.bounds.minX, y: CGFloat.greatestFiniteMagnitude, width: clip.bounds.width, height: clip.bounds.height)
+            let end = clip.constrainBoundsRect(far).minY
+            clip.scroll(to: CGPoint(x: clip.bounds.minX, y: end - offsetFromEnd))
+            scroll.reflectScrolledClipView(clip)
         }
 
         /// A tiny touch nudge away and back to the same real end, as a bounce without a scrollbar clamp.
