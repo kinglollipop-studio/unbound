@@ -78,6 +78,15 @@ extension Error {
 }
 
 extension OCError {
+    /// A timeout can be transient. A provider's own refusal or limit is not a dropped connection.
+    var providerRefusal: Bool {
+        guard let providerRequest else { return false }
+        guard let status = providerRequest.status else {
+            return providerRequest.reason == "authentication" || providerRequest.reason == "rate_limit"
+        }
+        return (400..<500).contains(status) && status != 408
+    }
+
     /// OpenCode refused this prompt POST attempt itself, rather than failing after
     /// admission or refusing a call to another endpoint.
     var promptRefusal: Bool {

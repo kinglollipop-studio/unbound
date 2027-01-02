@@ -1366,13 +1366,17 @@ private struct OCTaskComposer: View {
     private var dictating: Bool { state.dictation.busy }
 
     private var canSubmit: Bool {
-        state.ready && !state.submitting && online && !state.dictation.sending && !state.dictation.control.stopAfterCapture
+        state.canLaunch && online && !state.dictation.sending && !state.dictation.control.stopAfterCapture
             && ((dictating && state.dictation.canSend) || state.draft.pending != nil
                 || !state.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     private var dictationDestination: OCDictation.Destination {
         state.dictationDestination(start: start, onSubmit: onSubmit)
+    }
+
+    private var canRetryDictation: Bool {
+        state.canWriteDraft && canStartDictation() && voice?.hasMicrophone != true
     }
 
     private func submit() {
@@ -1430,8 +1434,9 @@ private struct OCTaskComposer: View {
                 Text("Add to \(channel)").font(.footnote).foregroundStyle(palette.muted)
             }
             if state.dictation.control.canRetry, !state.dictation.busy {
-                OCDictationKeptBar(dictation: state.dictation, enabled: visible, idPrefix: "tasks.dictation.kept", retry: {
-                    guard visible, state.dictation.control.canRetry else { return }
+                OCDictationKeptBar(dictation: state.dictation, enabled: visible, retryEnabled: canRetryDictation,
+                                   idPrefix: "tasks.dictation.kept", retry: {
+                    guard visible, canRetryDictation, state.dictation.control.canRetry else { return }
                     state.dictation.retry()
                     if state.dictation.busy { onDictate(state.dictation, dictationDestination) }
                 })
@@ -1443,7 +1448,7 @@ private struct OCTaskComposer: View {
                     .font(tabletPanel ? .callout : .body)
                     .lineLimit(1...4)
                     .focused($focused)
-                    .disabled(state.draft.pending != nil || !state.ready)
+                    .disabled(!state.canWriteDraft)
                     .frame(minHeight: tabletPanel ? 44 : nil)
                     .accessibilityIdentifier("tasks.composer")
                     .ocShowsNewestWords(of: state.dictation)
@@ -1453,7 +1458,7 @@ private struct OCTaskComposer: View {
                     .id(typeSize)
                 if state.draft.pending == nil {
                     OCDictationButton(api: client.api, directory: directory, dictation: state.dictation, context: parentID,
-                                      enabled: visible && voice?.hasMicrophone != true && state.ready && !state.submitting
+                                      enabled: visible && voice?.hasMicrophone != true && state.canWriteDraft
                                       && (online || dictating || state.dictation.control.canRetry),
                                       visible: visible, destination: dictationDestination,
                                       canStart: { canStartDictation() }, quietStops: true, onStart: {

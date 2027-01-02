@@ -229,7 +229,7 @@ struct OCLiveDictation {
 }
 
 /// Keeps live words in one place in the draft and leaves every other edit alone.
-struct OCLiveDraft: Codable, Sendable {
+struct OCLiveDraft: Codable, Equatable, Sendable {
     private var before = ""
     private var inserted = ""
     private var after = ""
@@ -257,10 +257,21 @@ struct OCLiveDraft: Codable, Sendable {
             after = tail
             return true
         }
-        guard draft.hasPrefix(before + inserted) else { return false }
-        let rest = String(draft.dropFirst((before + inserted).count))
-        guard rest.first?.isWhitespace ?? true else { return false }
-        after = rest
+        if draft.hasPrefix(before + inserted) {
+            let rest = String(draft.dropFirst((before + inserted).count))
+            if rest.first?.isWhitespace ?? true {
+                after = rest
+                return true
+            }
+        }
+        // Edits can reach the draft together, before and after the live words.
+        // Move the anchor only if there is one unchanged, whole occurrence.
+        guard let range = draft.range(of: inserted, options: .literal),
+              draft[range.upperBound...].range(of: inserted, options: .literal) == nil,
+              draft[..<range.lowerBound].last?.isWhitespace ?? true,
+              draft[range.upperBound...].first?.isWhitespace ?? true else { return false }
+        before = String(draft[..<range.lowerBound])
+        after = String(draft[range.upperBound...])
         return true
     }
 
@@ -276,20 +287,4 @@ struct OCLiveDraft: Codable, Sendable {
         return before + inserted + after
     }
 
-    /// Replaces the live words in a draft the owner kept editing, such as typing right after them.
-    /// Keeps what the owner added and does not add the same spoken words a second time.
-    mutating func applyReplacingTail(_ transcript: String, to draft: String) -> String? {
-        if let applied = apply(transcript, to: draft) { return applied }
-        guard hasText, draft.hasPrefix(before + inserted) else { return nil }
-        let tail = String(draft.dropFirst((before + inserted).count))
-        if !transcript.isEmpty, !tail.isEmpty, tail.first?.isWhitespace == false, transcript.last?.isWhitespace == false {
-            before = before + transcript + " "
-            inserted = ""
-            after = tail
-            return before + tail
-        }
-        inserted = transcript
-        after = tail
-        return before + inserted + after
-    }
 }

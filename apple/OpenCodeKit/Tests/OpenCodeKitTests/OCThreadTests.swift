@@ -5276,6 +5276,70 @@ struct OCThreadTests {
         #expect(kept.read() == nil)
     }
 
+    @Test(arguments: ["edit", "visitor review", "import"]) @MainActor
+    func recoveredAudioWaitsForTheDraftItActuallyBelongsTo(_ occupant: String) async throws {
+        let fixture = try makeFixture()
+        defer { cleanup(fixture) }
+        let folder = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let workspace = OCWorkspace(api: fixture.client.api, profile: fixture.profile)
+        defer { workspace.deactivate() }
+        workspace.sessions = [fixture.session]
+        workspace.select(fixture.session)
+        let thread = try #require(workspace.thread)
+        switch occupant {
+        case "edit":
+            thread.edit(try OCMessage(raw: rawMessage("msg_old", "Paint it red.")))
+        case "visitor review":
+            let review = OCVisitorFeedbackBatch(artifactID: "fixture", artifactTitle: "Fixture", quotes: [])
+            try thread.writeVisitorFeedback(review)
+        default:
+            thread.beginAttachment()
+        }
+        let before = thread.composer
+        let place = OCKeptRecording.Place(profile: fixture.profile, sessionID: thread.id)
+        let recording = try #require(OCKeptRecording.create(for: place, in: folder))
+        let writer = try #require(recording.writer())
+        writer.append(OCDictationTestAudio.speech())
+        writer.close()
+        recording.letGo()
+        await workspace.recoverDictations(in: folder)
+        #expect(OCKeptRecording.waiting(profile: fixture.profile, in: folder).map(\.id) == [recording.id])
+        #expect(thread.composer == before && !thread.dictation.busy && !thread.dictation.control.canRetry)
+        if occupant == "import" { thread.finishAttachment() }
+    }
+
+    @Test(arguments: [false, true]) @MainActor
+    func audioLeftAfterAnAtomicDraftWriteDoesNotReplaySavedWords(_ outgoing: Bool) async throws {
+        let fixture = try makeFixture()
+        defer { cleanup(fixture); OCKeptRecording.removeAll(profile: fixture.profile) }
+        let place = OCKeptRecording.Place(profile: fixture.profile, sessionID: fixture.session.id)
+        let recording = try #require(OCKeptRecording.create(for: place))
+        let pcm = OCDictationTestAudio.speech()
+        let writer = try #require(recording.writer())
+        writer.append(pcm)
+        writer.close()
+        recording.letGo()
+        // Only the draft/outbox write made it to disk before the interruption.
+        let item = OCOutgoing(id: "msg_fixture", text: "Saved words", files: [])
+        fixture.thread.composer.text = outgoing ? "" : "Saved words"
+        fixture.thread.composer.pending = outgoing ? item : nil
+        fixture.thread.composer.recordingCheckpoints = [
+            .init(recording: recording.id, shown: outgoing ? 0 : pcm.count, replay: nil, finished: outgoing),
+        ]
+        try #require(fixture.thread.saveDraft())
+        let workspace = OCWorkspace(api: fixture.client.api, profile: fixture.profile)
+        defer { workspace.deactivate() }
+        workspace.sessions = [fixture.session]
+        workspace.select(fixture.session)
+        let reopened = try #require(workspace.thread)
+        await workspace.recoverDictations()
+        #expect(recording.read() == nil)
+        #expect(reopened.pendingDelivery == (outgoing ? item : nil))
+        #expect(reopened.composer.text == (outgoing ? "" : "Saved words"))
+        #expect(!reopened.dictation.busy)
+    }
+
     @Test @MainActor func deliveryRetryOffersEditAndStopWhileReconnecting() async throws {
         let fixture = try makeFixture()
         defer { cleanup(fixture) }

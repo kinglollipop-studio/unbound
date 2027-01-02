@@ -10,6 +10,10 @@ struct OCKeptRecording: Sendable {
         /// The chat a task was opened from.
         var originID: String?
         var isNewTask = false
+        /// Older recordings had only a chat ID. Treat them as ordinary drafts,
+        /// never as whatever edit or visitor review happens to be open later.
+        var correctionID: String?
+        var visitorReview: [String]?
     }
 
     private struct Note: Codable {
@@ -21,14 +25,39 @@ struct OCKeptRecording: Sendable {
         var replay: Replay?
     }
 
-    struct Replay: Codable, Sendable {
+    struct Replay: Codable, Equatable, Sendable {
         let offset: Int
         let tail: OCLiveDraft?
     }
 
+    /// Stored with the words it describes, so a crash between saving the
+    /// draft/outbox and updating or deleting the audio cannot replay those words.
+    struct Checkpoint: Codable, Equatable, Sendable {
+        let recording: UUID
+        let shown: Int
+        let replay: Replay?
+        var finished = false
+    }
+
+    static func checkpoints(_ existing: [Checkpoint]?, adding checkpoint: Checkpoint?,
+                            in folder: URL = folder) -> [Checkpoint]? {
+        var kept = (existing ?? []).filter { old in
+            if old.recording == checkpoint?.recording { return false }
+            let path = folder.appending(component: old.recording.uuidString + ".pcm")
+            do {
+                _ = try FileManager.default.attributesOfItem(atPath: path.path)
+                return true
+            } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
+                return false
+            } catch {
+                return true
+            }
+        }
+        if let checkpoint { kept.append(checkpoint) }
+        return kept.isEmpty ? nil : kept
+    }
+
     static let folder = URL.applicationSupportDirectory.appending(path: "\(OCBuildProfile.current.storageDirectory)/Dictations")
-    /// A recording whose chat is gone can't be finished.
-    private static let lifetime: TimeInterval = 7 * 24 * 60 * 60
     #if os(iOS)
     // A new version of the note is written while the device is locked too.
     private static let options: Data.WritingOptions = [.atomic, .completeFileProtectionUnlessOpen]
@@ -69,14 +98,18 @@ struct OCKeptRecording: Sendable {
 
     /// What an earlier run of the app, or a closed connection, left unfinished. Oldest first.
     @MainActor static func waiting(profile: String, in folder: URL = folder) -> [Self] {
-        stored(profile: profile, in: folder, pruneExpired: true).filter { !inUse.contains($0.id) }
+        stored(profile: profile, in: folder).filter { !inUse.contains($0.id) }
     }
 
     @MainActor static func hasRecordings(profile: String, in folder: URL = folder) -> Bool {
         !stored(profile: profile, in: folder).isEmpty
     }
 
-    @MainActor private static func stored(profile: String, in folder: URL, pruneExpired: Bool = false) -> [Self] {
+    @MainActor static func hasChatRecording(profile: String, sessionID: String, in folder: URL = folder) -> Bool {
+        stored(profile: profile, in: folder).contains { !$0.place.isNewTask && $0.place.sessionID == sessionID }
+    }
+
+    @MainActor private static func stored(profile: String, in folder: URL) -> [Self] {
         let files = (try? FileManager.default.contentsOfDirectory(
             at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
         var found: [(recording: Self, date: Date)] = []
@@ -86,9 +119,7 @@ struct OCKeptRecording: Sendable {
                   let note = try? JSONDecoder().decode(Note.self, from: Data(contentsOf: file)) else { continue }
             let recording = Self(id: id, place: note.place, dictation: note.dictation, folder: folder)
             let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .now
-            if pruneExpired, date.timeIntervalSinceNow < -lifetime, !inUse.contains(id) {
-                recording.remove()
-            } else if note.place.profile == profile {
+            if note.place.profile == profile {
                 found.append((recording, date))
             }
         }

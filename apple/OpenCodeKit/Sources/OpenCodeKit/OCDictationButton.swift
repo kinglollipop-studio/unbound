@@ -148,6 +148,7 @@ struct OCDictationButton: View {
 struct OCDictationKeptBar: View {
     let dictation: OCDictation
     var enabled = true
+    var retryEnabled = true
     var idPrefix = "dictation.kept"
     var retry: (@MainActor () -> Void)? = nil
     @Environment(\.duetPalette) private var palette
@@ -172,7 +173,7 @@ struct OCDictationKeptBar: View {
     private var actions: some View {
         HStack(spacing: 2) {
             OCBarAction(title: "Try again", tint: palette.accentInk) { retryRecording() }
-                .disabled(!enabled)
+                .disabled(!enabled || !retryEnabled)
                 .accessibilityIdentifier(idPrefix + ".retry")
             OCBarAction(title: "Discard", tint: palette.warn) { discardRecording() }
                 .disabled(!enabled)
@@ -181,7 +182,7 @@ struct OCDictationKeptBar: View {
     }
 
     private func retryRecording() {
-        guard enabled, dictation.control.canRetry else { return }
+        guard enabled, retryEnabled, dictation.control.canRetry else { return }
         if let retry { retry() } else { dictation.retry() }
     }
 
@@ -454,6 +455,7 @@ final class OCDictationControl {
     @ObservationIgnored private var dictation = OCLiveDictation()
     /// Where the audio behind the words in the draft ends.
     @ObservationIgnored private(set) var shownEnd = 0
+    @ObservationIgnored var reconcileBeforeFinalWords: (@MainActor () -> Void)?
     /// Counts edits to those words. A clip sent before one no longer fits.
     @ObservationIgnored private var edits = 0
     @ObservationIgnored private(set) var operation: Task<Void, Never>?
@@ -920,13 +922,16 @@ final class OCDictationControl {
         let pcm = work.recording.pcm
         operation = Task { [weak self] in
             do {
-                while let self, let clip = dictation.remaining(in: pcm.subdata(in: min(dictation.base, pcm.count)..<pcm.count)) {
+                while let self {
+                    reconcileBeforeFinalWords?()
+                    guard let clip = dictation.remaining(in: pcm.subdata(in: min(dictation.base, pcm.count)..<pcm.count)) else { break }
                     let edit = edits
                     let range = dictation.base + clip.range.lowerBound..<dictation.base + clip.range.upperBound
                     let audio = pcm.subdata(in: range)
                     let part = try await self.words(in: OCVoiceWAV.file(audio), for: work)
                     try Task.checkCancellation()
                     guard active == id else { return }
+                    reconcileBeforeFinalWords?()
                     guard edit == edits else { continue }
                     // An empty answer only needs a retry if this passage may have had speech.
                     if part.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -938,6 +943,8 @@ final class OCDictationControl {
                         }
                         try Task.checkCancellation()
                         guard active == id else { return }
+                        reconcileBeforeFinalWords?()
+                        guard edit == edits else { continue }
                         guard edit == edits else { continue }
                         // Earlier words are already done. Retrying only this tail would
                         // fail again and hide the words that came before it.

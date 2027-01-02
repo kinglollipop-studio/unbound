@@ -980,8 +980,11 @@ final class OCWorkspace {
                 draft.dictation.cancel()
                 return
             }
+            if self.editorHoldsMicrophone {
+                draft.dictation.cancel()
+                return
+            }
             if draft.dictation.listening { self.replySpeech.stop() }
-            self.editorDictation?.leave()
             // What the last call had to say makes room for the dictation.
             self.dismissVoice()
             self.spokenDraft = draft
@@ -989,7 +992,6 @@ final class OCWorkspace {
         // Only one draft has the microphone. A second one can't take it from the first.
         if let current = spokenDraft, current.dictation !== draft.dictation, current.dictation.listening { return }
         if draft.dictation.listening { replySpeech.stop() }
-        editorDictation?.leave()
         // What the last call had to say makes room for the dictation.
         dismissVoice()
         spokenDraft = draft
@@ -1077,9 +1079,11 @@ final class OCWorkspace {
         let correction = thread.composer.editing?.correction
         let reply = thread.composer.replyTo
         let visitorFeedback = thread.composer.visitorFeedback
+        let place = OCKeptRecording.Place(profile: profile, sessionID: thread.id, originID: origin ?? visit?.origin.id,
+                                          correctionID: correction?.messageID, visitorReview: thread.visitorDictationKey)
         return .init(text: Binding(get: { thread.composer.text }, set: { thread.composer.text = $0 }),
                      save: { thread.saveDraft() }, send: nil,
-                     place: .init(profile: profile, sessionID: thread.id, originID: origin ?? visit?.origin.id),
+                     place: place, acceptsWords: { thread.acceptsDictation(for: place) },
                      acceptsQuietWords: { [weak self] in
                          guard let self, !deactivated, thread.session.archivedAt == nil,
                                self.thread === thread || shownOrigin === thread else { return false }
@@ -1111,14 +1115,17 @@ final class OCWorkspace {
                               fromBoard: true)
             }
             let dictation: OCDictation, destination: OCDictation.Destination
+            let checkpoint: OCKeptRecording.Checkpoint?
             if place.isNewTask {
                 let draft = OCTaskDraftState.open(.init(profile: profile, parentID: session.id))
-                guard draft.ready, draft.draft.pending == nil, !draft.submitting else { continue }
+                checkpoint = draft.draft.recordingCheckpoints?.first { $0.recording == recording.id }
+                guard draft.canWriteDraft || checkpoint?.finished == true else { continue }
                 dictation = draft.dictation
                 destination = draft.dictationDestination(start: { try await self.start($0) })
             } else {
                 let thread = retainThread(session)
-                guard !thread.draftReadFailed else { continue }
+                checkpoint = thread.composer.recordingCheckpoints?.first { $0.recording == recording.id }
+                guard thread.canRecoverDictation(for: place) || checkpoint?.finished == true else { continue }
                 dictation = thread.dictation
                 destination = dictationDestination(in: thread, origin: place.originID)
             }
@@ -1126,7 +1133,7 @@ final class OCWorkspace {
             let service = OCTranscriptionClient(api: api).dictation(directory: directory,
                                                                     preference: .success(recording.dictation))
             guard dictation.recover(recording, scope: .init(server: api.scopeID, directory: directory, context: session.id),
-                                    to: destination, resolve: service.resolve, transcribe: service.transcribe,
+                                    to: destination, checkpoint: checkpoint, resolve: service.resolve, transcribe: service.transcribe,
                                     probe: service.probe) else { continue }
             if spokenDraft?.state == nil {
                 dictating(.init(dictation: dictation, destination: destination, session: session, visit: visit,
@@ -2200,7 +2207,7 @@ final class OCWorkspace {
     private var otherThreads: [OCThread] {
         var seen = Set([thread?.id].compactMap { $0 })
         let sending = retainedThreads.values.filter {
-            $0.awaitsQuestionClosure || ($0.composer.pending != nil && $0.composer.queued != nil)
+            $0.awaitsQuestionClosure || $0.waitsForConnection || ($0.composer.pending != nil && $0.composer.queued != nil)
         }
         return ([shownOrigin].compactMap { $0 } + (voice?.threads ?? []) + sending).filter { seen.insert($0.id).inserted }
     }
@@ -2562,7 +2569,8 @@ final class OCWorkspace {
             kinds.insert(.others)
         }
         if relevant, targets.contains(where: {
-            $0 != thread?.id && retainedThreads[$0]?.composer.queued != nil
+            guard $0 != thread?.id, let chat = retainedThreads[$0] else { return false }
+            return chat.waitsForConnection || !chat.waitingDeliveries.isEmpty
         }) { kinds.insert(.others) }
         changed(kinds)
     }
@@ -2753,6 +2761,8 @@ struct OCOutgoing: Codable, Equatable, Sendable {
     var delivery: OCDelivery?
     var holdRejected: Bool?
     var stopped: Bool?
+    /// An explicit refusal stays manual even if the app is closed and reopened.
+    var retryBlocked: Bool?
     /// When Send was tapped during a choice, wait for that native selection before posting.
     var requiredModel: OCValue?
     /// The guarded POST may have reached OpenCode even if this device never saw a receipt.
@@ -2815,6 +2825,7 @@ struct OCDraftFile: Codable, Equatable, Sendable {
     var pending: OCOutgoing?
     /// Later submissions wait on this device until the head has a receipt.
     var queued: [OCOutgoing]?
+    var recordingCheckpoints: [OCKeptRecording.Checkpoint]?
     /// Questions to close for messages OpenCode already has. No prompt is retried for these.
     var admittedQuestionIDs: [String]?
     var mentionedAgents: [String]?
@@ -2905,7 +2916,8 @@ struct OCDraftFile: Codable, Equatable, Sendable {
 
     /// What stays once the message is on its way. An edit gives the earlier draft back.
     var withoutMessage: Self {
-        var rest = Self(pending: pending, queued: queued, admittedQuestionIDs: admittedQuestionIDs, heldReturn: heldReturn,
+        var rest = Self(pending: pending, queued: queued, recordingCheckpoints: recordingCheckpoints,
+                        admittedQuestionIDs: admittedQuestionIDs, heldReturn: heldReturn,
                         unconfirmedHolds: unconfirmedHolds, artifactDraft: artifactDraft)
         if let editing { rest.written = editing.draft }
         return rest

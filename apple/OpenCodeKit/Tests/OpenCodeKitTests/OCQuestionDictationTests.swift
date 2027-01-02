@@ -258,16 +258,15 @@ struct OCQuestionDictationTests {
         #expect(first === second)
         let hold = AsyncStream<Void>.makeStream()
         var finished = 0
-        let task = first.submission.start(.answer, operation: { for await _ in hold.stream {} }, onSuccess: { finished += 1 })
+        let task = first.start(.answer, operation: { for await _ in hold.stream {} }, onSuccess: { finished += 1 })
         #expect(task != nil && first.submission.isBusy && !first.completed)
         // Reopening the form while the first answer is on its way shares the same send lock.
         #expect(second.submission.isBusy)
-        #expect(second.submission.start(.answer, operation: {}, onSuccess: { Issue.record("Sent twice") }) == nil)
+        #expect(second.start(.answer, operation: {}, onSuccess: { Issue.record("Sent twice") }) == nil)
         hold.continuation.finish()
         await task?.value
-        #expect(!first.submission.isBusy && finished == 1 && !first.completed)
-        first.complete()
-        #expect(first.completed)
+        #expect(!first.submission.isBusy && finished == 1 && first.completed)
+        #expect(OCFormSend.shared(for: target).completed)
     }
 
     @Test func duplicateCardsShareTheSendLock() async throws {

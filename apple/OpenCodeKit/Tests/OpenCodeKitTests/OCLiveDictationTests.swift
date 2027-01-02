@@ -243,11 +243,17 @@ struct OCLiveDictationTests {
         #expect(updated == "Let’s meet at noon\ntoday")
     }
 
-    @Test func anEditPressedAgainstTheLiveWordsIsKeptOnceAfterTheFinalWords() {
+    @Test func anEditPressedAgainstTheLiveWordsIsAnOwnerCorrection() {
         var draft = OCLiveDraft()
         _ = draft.apply("Let’s meet", to: "Plan")
         #expect(draft.apply("Let’s meet at noon", to: "Plan Let’s meetx") == nil)
-        #expect(draft.applyReplacingTail("Let’s meet at noon", to: "Plan Let’s meetx") == "Plan Let’s meet at noon x")
+    }
+
+    @Test func simultaneousEditsOnBothSidesPreserveTheSingleLiveSpan() {
+        var draft = OCLiveDraft()
+        _ = draft.apply("call Dana", to: "Note")
+        let finished = draft.apply("call Dana tomorrow", to: "Reminder: call Dana before leaving")
+        #expect(finished == "Reminder: call Dana tomorrow before leaving")
     }
 
     @Test func wordsReturnToTheirPlaceAfterAnEmptyUpdate() {

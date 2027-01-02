@@ -3592,8 +3592,7 @@ struct OCChat: View {
                                  lines: type.isAccessibilitySize ? 1 : 2, announces: true)
                     Spacer(minLength: 0)
                     Button {
-                        thread.composer.replyTo = nil
-                        thread.flushDraft()
+                        thread.removeQuote()
                     } label: {
                         Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(palette.muted)
                             .ocIconSize().frame(width: 44, height: 44).contentShape(Rectangle())

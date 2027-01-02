@@ -483,14 +483,27 @@ struct OCDecisionTarget: Hashable {
     let sessionID: String
     let requestID: String
     let isValid: Bool
+    let formSends: OCFormSend.Store
 
     init(api: OCAPI, sessionID: String, item: OCValue) {
         let supplied = sessionID.trimmingCharacters(in: .whitespacesAndNewlines)
         let owner = item["sessionID"].string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         server = api.scopeID
+        formSends = api.formSends
         self.sessionID = supplied.isEmpty ? owner : supplied
         requestID = item["id"].string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         isValid = !self.sessionID.isEmpty && !requestID.isEmpty && (owner.isEmpty || owner == self.sessionID)
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.server == rhs.server && lhs.sessionID == rhs.sessionID && lhs.requestID == rhs.requestID && lhs.isValid == rhs.isValid
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(server)
+        hasher.combine(sessionID)
+        hasher.combine(requestID)
+        hasher.combine(isValid)
     }
 }
 

@@ -83,10 +83,18 @@ final class OCDictation {
         let send: (@MainActor () async -> Bool)?
         /// Keeps the recording on this device until the words are saved here.
         var place: OCKeptRecording.Place?
+        /// A busy or replaced draft can't take words, even when its binding still exists.
+        var acceptsWords: @MainActor () -> Bool = { true }
         /// A best-effort short take may write only to the same draft that is still open.
         var acceptsQuietWords: @MainActor () -> Bool = { true }
         /// Chat can change underneath the final transcription. Take its message at Send, not on completion.
         var capture: (@MainActor () -> Submission)?
+
+        @MainActor func write(_ words: String) -> Bool {
+            guard acceptsWords() else { return false }
+            text.wrappedValue = words
+            return text.wrappedValue == words
+        }
     }
 
     struct Submission {
@@ -109,6 +117,8 @@ final class OCDictation {
     @ObservationIgnored private var words = OCLiveDraft()
     @ObservationIgnored private var kept: OCKeptRecording?
     @ObservationIgnored private var pendingPreview: OCDictationControl.LivePosition?
+    @ObservationIgnored private var storingFinalWords = false
+    private var finalWordsWaitingForSave = false
     @ObservationIgnored private var recovering = false
     /// The message boxes showing this draft. A closing one can go after its replacement arrives.
     private var boxes: Set<UUID> = []
@@ -133,6 +143,10 @@ final class OCDictation {
     init(control: OCDictationControl? = nil) {
         self.control = control ?? OCDictationControl(recorder: OCVoiceRecorder())
         self.control.onPhase = { [weak self] in self?.phaseChanged($0) }
+        self.control.reconcileBeforeFinalWords = { [weak self] in
+            guard let self, sending, let destination else { return }
+            edited(destination.text.wrappedValue)
+        }
         self.control.onLive = { [weak self] in self?.show($0, at: $1) ?? true }
         self.control.onEnd = { [weak self] in self?.ended($0) }
         self.control.onQuietStop = { [weak self] in self?.endKeeping(finished: true) }
@@ -149,14 +163,17 @@ final class OCDictation {
     }
     var onScreen: Bool { !boxes.isEmpty }
     /// The draft must stay in memory: words, a message or a kept recording belong to it.
-    var needsDraft: Bool { busy || control.isQuietTake || delivery != nil || issue != nil || control.canRetry }
-    var hasUnsavedPreview: Bool { pendingPreview != nil }
+    var needsDraft: Bool { ownsDraft || control.isQuietTake || issue != nil }
+    /// These words still belong to the editor that started the recording.
+    var ownsDraft: Bool { busy || delivery != nil || control.canRetry || finalWordsWaitingForSave }
+    var hasUnsavedPreview: Bool { pendingPreview != nil || finalWordsWaitingForSave }
 
     func start(scope: OCDictationControl.Scope, to destination: Destination,
                resolve: @escaping OCDictationControl.Resolve, transcribe: @escaping OCDictationControl.Transcribe,
                choice: OCDictationChoice? = nil, apple: OCDictationControl.Service? = nil,
                probe: OCDictationControl.Probe? = nil, stalled: @escaping @MainActor () -> Void = {}) {
-        guard !busy, delivery == nil else { return }
+        guard !busy, delivery == nil, destination.acceptsWords() else { return }
+        if finalWordsWaitingForSave, !save() { return }
         discardQuietTake()
         if control.canRetry { return retry() }
         self.destination = destination
@@ -177,9 +194,19 @@ final class OCDictation {
 
     /// Finishes a dictation the app was closed during. Returns false if there is nothing to do here now.
     func recover(_ recording: OCKeptRecording, scope: OCDictationControl.Scope, to destination: Destination,
+                 checkpoint: OCKeptRecording.Checkpoint? = nil,
                  resolve: @escaping OCDictationControl.Resolve, transcribe: @escaping OCDictationControl.Transcribe,
                  probe: OCDictationControl.Probe? = nil) -> Bool {
-        guard !needsDraft, let (pcm, shown, replay) = recording.read() else { return false }
+        let checkpoint = checkpoint?.recording == recording.id ? checkpoint : nil
+        if checkpoint?.finished == true {
+            recording.remove()
+            return false
+        }
+        guard !needsDraft, destination.acceptsWords(), let (pcm, storedEnd, storedReplay) = recording.read() else { return false }
+        let shown = checkpoint.map { max(0, min($0.shown, pcm.count)) / 2 * 2 } ?? storedEnd
+        let replay = (checkpoint == nil ? storedReplay : checkpoint?.replay).flatMap {
+            (0..<shown).contains($0.offset) && $0.offset.isMultiple(of: 2) ? $0 : nil
+        }
         let draft = destination.text.wrappedValue
         // The provisional preview is still in the draft only when it wasn't edited. If it was,
         // those preview words are settled by the owner's edit and only the audio after them is new.
@@ -261,7 +288,7 @@ final class OCDictation {
     /// Follows the owner's edits. Correcting the dictated words keeps that version,
     /// and only what was said after them is added to it.
     func edited(_ text: String) {
-        guard submission == nil, busy || control.canRetry, !words.follow(text) else { return }
+        guard ownsDraft, !words.follow(text) else { return }
         words = OCLiveDraft()
         acceptEditedWords()
         control.continueAfterEdit()
@@ -289,9 +316,10 @@ final class OCDictation {
     func cancel() {
         submission = nil
         canRetryWithApple = false
-        let recorded = recovering || delivery != nil || control.canRetry || [.recording, .finishing, .transcribing].contains(control.phase)
+        let recorded = recovering || delivery != nil || control.canRetry || finalWordsWaitingForSave
+            || [.recording, .finishing, .transcribing].contains(control.phase)
         // Closing the workspace can beat the composer’s deferred save.
-        if pendingPreview != nil { save() }
+        if hasUnsavedPreview { save() }
         endKeeping(finished: !recorded)
         control.cancel()
         sending = false
@@ -300,7 +328,7 @@ final class OCDictation {
     }
 
     func retry() {
-        guard control.canRetry else { return }
+        guard control.canRetry, destination?.acceptsWords() == true else { return }
         issue = nil
         canRetryWithApple = false
         control.retry()
@@ -308,7 +336,7 @@ final class OCDictation {
 
     /// Writes out the kept recording with Apple's on-device dictation instead of the server.
     func retryWithApple() {
-        guard canRetryWithApple, control.canRetry, let apple else { return }
+        guard canRetryWithApple, control.canRetry, destination?.acceptsWords() == true, let apple else { return }
         do {
             if let kept { self.kept = try kept.choosingDeviceDictation() }
         } catch {
@@ -328,19 +356,17 @@ final class OCDictation {
 
     func discardQuietTake() { control.discardQuietTake() }
 
-    /// The draft went out as an ordinary message. A leftover recording no longer belongs to it.
+    /// Sending an ordinary draft does not settle any still-untranscribed audio.
     func draftWasSent() {
         discardQuietTake()
-        guard !busy, delivery == nil, control.canRetry || issue != nil else { return }
+        guard !ownsDraft, issue != nil else { return }
         issue = nil
         canRetryWithApple = false
-        control.discardUnfinished()
-        endKeeping(finished: true)
         settle()
     }
 
     func discardRecording() {
-        guard !busy, control.canRetry || issue != nil else { return }
+        guard !busy, control.canRetry || issue != nil || finalWordsWaitingForSave else { return }
         issue = nil
         canRetryWithApple = false
         control.discardUnfinished()
@@ -351,6 +377,7 @@ final class OCDictation {
     /// Returns false if the draft was edited, so these words need another pass on their own.
     private func show(_ transcript: String, at position: OCDictationControl.LivePosition) -> Bool {
         guard let destination, !transcript.isEmpty || words.hasText else { return true }
+        guard destination.acceptsWords() else { return false }
         guard let text = words.apply(transcript, to: destination.text.wrappedValue) else {
             words = OCLiveDraft()
             acceptEditedWords()
@@ -359,7 +386,10 @@ final class OCDictation {
         // A task draft can save inside its binding setter; an on-screen
         // conversation saves later. Give either one the matching audio boundary.
         if kept != nil { pendingPreview = position }
-        destination.text.wrappedValue = text
+        guard destination.write(text) else {
+            pendingPreview = nil
+            return false
+        }
         arrivals += 1
         // A message box on screen saves its own text.
         if !onScreen || away { save() }
@@ -369,12 +399,26 @@ final class OCDictation {
     /// A saved draft can skip these words when recovering the recording.
     /// Never advance the disk checkpoint for a preview that only reached memory.
     func draftWasSaved(_ text: String) {
-        guard let position = pendingPreview, let destination, text == destination.text.wrappedValue else { return }
+        guard let checkpoint = checkpoint(for: text) else { return }
+        if checkpoint.finished {
+            if finalWordsWaitingForSave { endKeeping(finished: true) }
+            return
+        }
+        kept?.mark(shown: checkpoint.shown, replay: checkpoint.replay)
+        pendingPreview = nil
+    }
+
+    func checkpoint(for text: String) -> OCKeptRecording.Checkpoint? {
+        guard let kept else { return nil }
+        if storingFinalWords || finalWordsWaitingForSave {
+            return .init(recording: kept.id, shown: 0, replay: nil, finished: true)
+        }
+        guard let position = pendingPreview, let destination, destination.acceptsWords(),
+              text == destination.text.wrappedValue else { return nil }
         let replay = position.restart < position.end
             ? OCKeptRecording.Replay(offset: position.restart, tail: words.replacingTail(after: position.settled))
             : nil
-        kept?.mark(shown: position.end, replay: replay)
-        pendingPreview = nil
+        return .init(recording: kept.id, shown: position.end, replay: replay)
     }
 
     private func acceptEditedWords() {
@@ -385,17 +429,16 @@ final class OCDictation {
 
     @discardableResult
     private func save() -> Bool {
-        guard let destination, destination.save() else { return false }
+        guard let destination, destination.acceptsWords(), destination.save() else { return false }
         draftWasSaved(destination.text.wrappedValue)
         return true
     }
 
-    /// The draft in memory has the words but this device couldn't store it.
-    /// The recording waits for the next run of the app, because this one would only repeat them.
-    private func keepForNextRun() {
-        kept = nil
+    /// Keep both the recording and its link to the in-memory words until the
+    /// next successful save, or let another run recover from the last checkpoint.
+    private func waitForDraftSave() {
+        finalWordsWaitingForSave = kept != nil
         pendingPreview = nil
-        recovering = false
     }
 
     private func endKeeping(finished: Bool) {
@@ -403,6 +446,7 @@ final class OCDictation {
         kept = nil
         pendingPreview = nil
         recovering = false
+        finalWordsWaitingForSave = false
     }
 
     private func ended(_ outcome: OCDictationControl.Outcome?) {
@@ -416,8 +460,7 @@ final class OCDictation {
         }
         if outcome.quiet {
             if onScreen, destination.acceptsQuietWords(), case let .transcript(transcript) = outcome.result,
-               let text = words.apply(transcript, to: destination.text.wrappedValue) {
-                destination.text.wrappedValue = text
+               let text = words.apply(transcript, to: destination.text.wrappedValue), destination.write(text) {
                 arrivals += 1
                 save()
             }
@@ -425,21 +468,30 @@ final class OCDictation {
         }
         switch outcome.result {
         case let .transcript(transcript):
+            storingFinalWords = true
+            defer { storingFinalWords = false }
             if submission != nil {
                 // The draft in the box is still the message being sent: edits made after Send go with it.
                 let current = destination.text.wrappedValue
-                var live = words
-                var fresh = OCLiveDraft()
-                let text = transcript.isEmpty ? current
-                    : live.applyReplacingTail(transcript, to: current) ?? fresh.apply(transcript, to: current)
-                return deliver(text)
+                if transcript.isEmpty { return deliver(current) }
+                if let text = words.apply(transcript, to: current) { return deliver(text) }
+                // If the owner changed the target, don't append the full take
+                // beside their edits or silently send the earlier preview.
+                issue = "Your message wasn’t sent. Your draft and recording are kept."
+                submission = nil
+                endKeeping(finished: false)
+                return settle()
             }
             let draft = destination.text.wrappedValue
             var fresh = OCLiveDraft()
             // If the draft changed underneath, repeated words are better than lost ones.
             let text = transcript.isEmpty ? nil : words.apply(transcript, to: draft) ?? fresh.apply(transcript, to: draft)
-            if let text {
-                destination.text.wrappedValue = text
+            if let text, !destination.write(text) {
+                issue = "Couldn’t add the words to this draft. Your recording is kept."
+                endKeeping(finished: false)
+                return settle()
+            }
+            if text != nil {
                 arrivals += 1
             }
             let saved = save()
@@ -452,12 +504,12 @@ final class OCDictation {
                 issue = [issue, "This device couldn’t save your draft. Your words are still in it while Unbound is open.",
                          kept == nil ? nil : "The recording is kept in case Unbound closes."]
                     .compactMap(\.self).joined(separator: " ")
-                keepForNextRun()
+                waitForDraftSave()
             }
         case let .failure(message):
             let saved = save()
             if !control.canRetry {
-                if saved { endKeeping(finished: true) } else { keepForNextRun() }
+                endKeeping(finished: saved)
             }
             issue = [outcome.notice, message, words.hasText ? "The live text is still in your draft." : nil,
                      control.canRetry ? "Your recording is kept." : nil]
@@ -471,16 +523,20 @@ final class OCDictation {
         sending = false
         if let submission {
             self.submission = nil
-            let sentText = text ?? submission.text
-            if submission.submit(sentText) {
+            let sentText = text ?? destination?.text.wrappedValue ?? submission.text
+            if destination?.acceptsWords() == true, submission.submit(sentText) {
                 endKeeping(finished: true)
             } else {
                 // Keep the final words, and anything the owner typed, in the draft.
                 if let destination, destination.text.wrappedValue != sentText {
-                    destination.text.wrappedValue = sentText
+                    guard destination.write(sentText) else {
+                        issue = "Your message wasn’t sent. Your draft and recording are kept."
+                        endKeeping(finished: false)
+                        return settle()
+                    }
                     arrivals += 1
                 }
-                if save() { endKeeping(finished: true) } else { keepForNextRun() }
+                if save() { endKeeping(finished: true) } else { waitForDraftSave() }
                 if !sentText.isEmpty || !(destination?.text.wrappedValue.isEmpty ?? true) {
                     issue = "Your message wasn’t sent."
                 }
@@ -492,7 +548,7 @@ final class OCDictation {
             let sent = await send()
             delivery = nil
             // Still here only if the draft couldn't be saved.
-            if sent { endKeeping(finished: true) } else { keepForNextRun() }
+            if sent { endKeeping(finished: true) } else { waitForDraftSave() }
             if !sent, !destination.text.wrappedValue.isEmpty {
                 issue = "Your message wasn’t sent. It’s still in your draft."
             }
