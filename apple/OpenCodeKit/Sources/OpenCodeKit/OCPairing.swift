@@ -368,6 +368,19 @@ final class OCServerSelection {
         return saved?.given ?? saved?.name ?? server.host ?? "Server"
     }
 
+    /// Read AI service names only when this device already holds a token for
+    /// the server. A new pairing has no token until the person allows it.
+    func aiServiceNames(for server: URL) async -> [String] {
+        guard let token = try? loadToken(server),
+              let api = try? OCAPI(baseURL: server, token: token, transport: transport) else { return [] }
+        do {
+            let entries = try await OCIntegrationAuth(api: api, directory: "").providers()
+            return OCAIConsent.serviceNames(from: entries)
+        } catch {
+            return []
+        }
+    }
+
     /// An empty name brings back the server's own.
     func rename(_ server: URL, to name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)

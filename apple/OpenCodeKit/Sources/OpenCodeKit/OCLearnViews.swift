@@ -716,10 +716,11 @@ struct OCLearnPairReviewScreen: View {
                     .accessibilityIdentifier("learn.reviewAddress")
             }
             OCLearnMutedCopy(String(localized: "Check that the address matches the other screen. Anyone using this device can open the chats and files Unbound can reach on that computer."))
+            OCAIConsentNotice()
             if needsNewLink, !busy {
                 OCLearnPrimaryButton(String(localized: "Use a new link"), action: onChangeLink)
             } else {
-                OCLearnPrimaryButton(String(localized: "Connect this device"), identifier: "learn.pair", action: onPair)
+                OCLearnPrimaryButton(OCAIConsent.buttonTitle, identifier: "learn.pair", action: onPair)
                     .disabled(busy)
             }
             if busy { OCLearnSpinner(String(localized: "Connecting to your computer…")) }
@@ -863,6 +864,7 @@ struct OCLearnProviderRow: Identifiable, Equatable, Sendable {
 
 struct OCLearnProviderScreen: View {
     let connectedNote: String?
+    var serviceNames: [String] = []
     let providers: [OCLearnProviderRow]
     let busy: Bool
     let checking: Bool
@@ -887,6 +889,7 @@ struct OCLearnProviderScreen: View {
             OCLearnHeroIcon("sparkles")
             OCLearnHeading(String(localized: "Choose your AI"))
             if let connectedNote, !connectedNote.isEmpty { OCLearnSuccess(connectedNote) }
+            OCAIConsentServices(serviceNames: serviceNames)
             OCLearnMutedCopy(String(localized: "Run a model on your own computer or sign in to a provider."))
             if checking {
                 OCLearnSpinner(String(localized: "Checking your AI providers…"))
