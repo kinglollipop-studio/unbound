@@ -192,7 +192,9 @@ private struct WatchConversation: View {
         .navigationTitle(model.chat(sessionID)?.sidebarTitle ?? "Chat")
         // Beside the messages, never before them.
         .task { await model.refresh(home: false) }
-        .task {
+        // A live call covers this screen and shares its visibility check, so pause polling until it closes.
+        .task(id: model.call == nil) {
+            guard model.call == nil else { return }
             while !Task.isCancelled {
                 // Inventory and native history each have their own cadence.
                 if working { Task { await model.refresh(home: false) } }

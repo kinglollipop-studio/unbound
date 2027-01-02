@@ -181,7 +181,10 @@ final class OCWatch {
         if let directory { takeOver(next.screen, in: directory, ask: next.ask) }
     }
 
-    func endTurn() { turn = nil }
+    func endTurn(_ ending: OCServerChromeTurn? = nil) {
+        if let ending, turn !== ending { return }
+        turn = nil
+    }
 
     /// A notification opened its request at the front of the app, over any floating
     /// detail sheet, picker or takeover cover.

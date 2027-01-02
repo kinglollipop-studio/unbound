@@ -21,7 +21,7 @@ extension View {
         overlay {
             if let turn = workspace.watch.turn {
                 OCServerChromeScreen(turn: turn, serverName: app.server.name.isEmpty ? "Your server" : app.server.name) {
-                    workspace.watch.endTurn()
+                    workspace.watch.endTurn(turn)
                 }
                 .id(turn.id)
             }
@@ -388,7 +388,7 @@ private struct OCWatchWindow<Content: View>: View {
         }) { picker(selected: $0.selected) }
         #if os(iOS)
         .fullScreenCover(item: Bindable(watch).shownTurn) { turn in
-            OCServerChromeScreen(turn: turn, serverName: serverName) { watch.endTurn() }
+            OCServerChromeScreen(turn: turn, serverName: serverName) { watch.endTurn(turn) }
         }
         #else
         .onChange(of: watch.turn?.id) { _, id in
