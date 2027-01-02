@@ -13,6 +13,17 @@ extension EnvironmentValues {
     @Entry var ocWindowRoom: OCWindowRoom?
 }
 
+private struct OCNavigationSceneKey: FocusedValueKey {
+    typealias Value = UUID
+}
+
+public extension FocusedValues {
+    var ocNavigationScene: UUID? {
+        get { self[OCNavigationSceneKey.self] }
+        set { self[OCNavigationSceneKey.self] = newValue }
+    }
+}
+
 @Observable @MainActor
 public final class OpenCodeApplication {
     let server: OCServerSelection
@@ -972,7 +983,9 @@ public final class OpenCodeApplication {
     }
     public func newProject() { presentIfFree(.project) }
     public func newChannel() { presentIfFree(.newChannel) }
-    public func terminal() { present(.terminal) }
+    public func terminal(in scene: UUID? = nil) {
+        present(.terminal, room: scene.flatMap { windowRoom(in: $0) })
+    }
     public func search() { present(.search) }
 
     /// The places the menu bar and keyboard can reach.
@@ -982,7 +995,7 @@ public final class OpenCodeApplication {
     }
 
     /// Connections has a search of its own on the same shortcut.
-    public var canSearchChat: Bool { canNavigate && pane != .connections }
+    public var canSearchChat: Bool { canNavigate && shownPane != .connections }
     public var canCreate: Bool { workspace != nil && !server.isSettingUp && sheet == nil }
     public var canNavigate: Bool { workspace?.thread != nil && sheet == nil }
     public var canToggleSidebar: Bool {
@@ -992,12 +1005,13 @@ public final class OpenCodeApplication {
     private(set) var sidebarRequests = 0
     public func toggleSidebar() { if canToggleSidebar { sidebarRequests += 1 } }
 
-    public func show(_ place: Place) {
+    public func show(_ place: Place, in scene: UUID? = nil) {
         guard canNavigate else { return }
+        let room = scene.flatMap { windowRoom(in: $0) }
         workspace?.saveDrafts()
         switch place {
-        case .chat: choose(.chat)
-        case .tasks: openTasks()
+        case .chat: choose(.chat, room: room)
+        case .tasks: openTasks(room: room)
         case .make: chooseTab(.make)
         case .computer: chooseTab(.sessions)
         }
@@ -1441,6 +1455,7 @@ public struct UnboundRoot: View {
         #if os(iOS)
         .modifier(OCNotificationHost(app: app, sceneID: sceneID))
         #endif
+        .focusedSceneValue(\.ocNavigationScene, sceneID)
         .tint(palette.accentInk)
         .environment(\.duetPalette, palette)
         .environment(\.colorScheme, forcedScheme ?? scheme)
