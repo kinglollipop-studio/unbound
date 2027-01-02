@@ -15,6 +15,17 @@ struct OCPushTapSwitchTests {
         #expect(route.route(tap: tap, destination: second, current: second) == .open)
     }
 
+    @Test func theLatestTapWaitsForTheSameServerConnection() {
+        let old = "https://first.example"
+        let destination = "https://second.example"
+        let first = UUID(), latest = UUID()
+        var route = OCPushTapSwitch()
+
+        #expect(route.route(tap: first, destination: destination, current: old) == .connect(destination))
+        #expect(route.route(tap: latest, destination: destination, current: old) == .waiting)
+        #expect(route.route(tap: latest, destination: destination, current: destination) == .open)
+    }
+
     @Test func aNewTapCanChooseItsOwnServer() {
         let first = "https://first.example"
         let second = "https://second.example"

@@ -88,6 +88,23 @@ struct OCChatConversationButtonTests {
         #expect(app.tab == .chat && app.taskPage == nil && app.latestRequests == before + 1)
     }
 
+    @Test func theSameArtifactCoversOnlyTheCompactWindowsChat() throws {
+        defer { cleanUp() }
+        let wide = UUID(), compact = UUID()
+        app.updateWindowRoom(.init(hasSideRoom: true, hasPaneRoom: true), for: wide)
+        app.updateWindowRoom(.init(), for: compact)
+        app.open(.artifact(note))
+        let thread = try #require(workspace.thread)
+
+        #expect(!app.coversChat(in: app.windowRoom(in: wide)))
+        #expect(app.coversChat(in: app.windowRoom(in: compact)))
+        app.chooseChannelPill(in: thread, split: true, room: app.windowRoom(in: wide))
+        #expect(app.sheet == .channel && app.artifact != nil)
+        app.dismissPanel()
+        app.chooseChannelPill(in: thread, split: false, room: app.windowRoom(in: compact))
+        #expect(app.sheet == nil && app.artifact == nil)
+    }
+
     @Test func chatButtonKeepsAnArtifactWhileAnotherPlaceOpens() throws {
         defer { cleanUp() }
         app.hasSideRoom = true
