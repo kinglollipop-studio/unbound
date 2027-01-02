@@ -31,9 +31,11 @@ struct OCPushTapSwitchTests {
         let original = UUID(), newer = UUID()
         var route = OCPushTapSwitch()
         #expect(route.route(tap: original, destination: second, current: first) == .connect(second))
-        #expect(route.failed(original))
+        let clearedOriginal = route.failed(original)
+        #expect(clearedOriginal)
         #expect(route.route(tap: newer, destination: second, current: first) == .connect(second))
-        #expect(!route.failed(original))
+        let clearedNewer = route.failed(original)
+        #expect(!clearedNewer)
         #expect(route.route(tap: newer, destination: second, current: first) == .waiting)
     }
 
