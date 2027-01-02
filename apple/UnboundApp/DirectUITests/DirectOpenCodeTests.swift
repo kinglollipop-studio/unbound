@@ -6398,6 +6398,67 @@ extension DirectOpenCodeTests {
         XCTAssertEqual(title.label, label)
     }
 
+    func testTypingInTheChatSurvivesCrossingThePaneThreshold() throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["OC_TEST_RESIZE_PAIR"] != nil, "Use a paired 11-inch iPad fixture.")
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        try launchAndPair("OC_TEST_RESIZE_PAIR", pauseTutorial: true)
+        let landscape = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let frame = self.layoutWindow.frame
+            return frame.width >= 870 && frame.width > frame.height
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 10), .completed,
+                       "The iPad must start in the landscape split layout.")
+        try openPairedProject(try XCTUnwrap(environment["OC_TEST_RESIZE_PROJECT"]), title: "Workbench resize fixture")
+
+        // The 11-inch iPad opens Tasks beside the conversation in landscape. Type in the
+        // same chat without tapping Tasks, then cross into the single-column layout.
+        let panel = app.descendants(matching: .any)["tasks.panel"].firstMatch
+        try waitForVisibleFrame(panel, named: "side Tasks panel in the landscape split")
+        let heading = app.buttons["conversation.project"].firstMatch
+        let composer = app.descendants(matching: .any)["conversation.composer"].firstMatch
+        try waitForVisibleFrame(composer, named: "chat composer in the landscape split")
+        let prompt = "Show the resize fixture."
+        let reply = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Fixture reply")).firstMatch
+        composer.tap()
+        composer.typeText(prompt)
+        try tap("conversation.send")
+        try waitForVisibleFrame(reply, named: "resize fixture reply", timeout: 25)
+        try openMenu(of: reply, named: "resize fixture reply")
+        try tap("message.reply")
+        let quote = app.descendants(matching: .any)["conversation.quote"].firstMatch
+        XCTAssertTrue(quote.waitForExistence(timeout: 6), "Replying must quote the fixture message before typing.")
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 6), "Quoting the fixture reply must focus the composer.")
+        let draft = "Keep this draft while the tablet turns."
+        composer.typeText(draft)
+        XCTAssertEqual(composer.value as? String, draft)
+        XCTAssertTrue(composer.hasFocus, "The composer must own the keyboard before the tablet turns.")
+
+        XCUIDevice.shared.orientation = .portrait
+        let portrait = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let frame = self.layoutWindow.frame
+            return frame.width > 0 && frame.width < 870 && frame.height > frame.width
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [portrait], timeout: 10), .completed,
+                       "The iPad must cross into the single-column layout.")
+        try waitForVisibleFrame(composer, named: "same chat composer after turning")
+        try waitForVisibleFrame(heading, named: "same conversation after turning")
+        XCTAssertEqual(composer.value as? String, draft, "The unsent draft must stay in the same chat.")
+        XCTAssertTrue(quote.exists, "The active quote must stay with the draft while typing.")
+        let focused = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            composer.exists && composer.hasFocus
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 6), .completed,
+                       "The same composer must keep keyboard focus across the 870-point threshold.")
+        let continuation = " Still typing."
+        app.typeText(continuation)
+        XCTAssertEqual(composer.value as? String, draft + continuation,
+                       "Typing after turning must continue in the same draft.")
+    }
+
     /// The conversation pill leaves a pane that covers the chat; beside the chat it opens settings in one tap.
     func testConversationButtonLeavesPaneOrOpensSettings() throws {
         continueAfterFailure = false

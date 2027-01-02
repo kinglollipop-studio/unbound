@@ -25,6 +25,7 @@ FOLD_TEST = "testOpenArtifactKeepsItsDraftAndPageThroughBothHingeMoves"
 COMPACT_TEST = "testFoldedArtifactOpensFromCardAndSwipesBack"
 WORKBENCH_TESTS = (("DirectOpenCodeTests", "testConnectionsSearchStaysOpenAcrossThePaneThreshold"),
                    ("DirectOpenCodeTests", "testAnOpenTaskStaysOnItsPageWhenTheTabletTurns"),
+                   ("DirectOpenCodeTests", "testTypingInTheChatSurvivesCrossingThePaneThreshold"),
                    ("OCAdaptiveTaskFocusUITests", "testTaskComposerKeepsFocusAndDraftAcrossTabletPanelSwitch"))
 
 
