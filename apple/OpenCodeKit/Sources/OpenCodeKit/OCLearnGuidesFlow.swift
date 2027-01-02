@@ -457,7 +457,7 @@ struct OCLearnGuidesFlow: View {
             app.present(.settings, settingsPage: .permissions)
             fail(String(localized: "This step is done on your Mac. Come back to Unbound when it is on."))
         case "share", "call", "film":
-            app.openConnections()
+            app.openConnections(in: room)
             fail(String(localized: "You can finish setting it up now or come back from Help."))
         case "time":
             app.present(.schedules)
@@ -836,7 +836,7 @@ struct OCLearnGuidesFlow: View {
         case "phone": app.present(.settings, settingsPage: .server)
         case "mac": app.present(.settings, settingsPage: .permissions)
         case "time": app.present(.schedules)
-        case "share", "call", "film": app.openConnections()
+        case "share", "call", "film": app.openConnections(in: room)
         default: goToChat()
         }
     }
