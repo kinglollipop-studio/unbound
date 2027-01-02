@@ -32,4 +32,45 @@ struct OCVoiceShortcutLaunchTests {
         await task.value
         #expect(launch.pending == nil)
     }
+
+    @Test func aLaterSheetOrNavigationCancelsATapEvenWhenNothingIsLoading() throws {
+        let launch = OCVoiceShortcutLaunch()
+        let profile = "https://fixture.invalid"
+        launch.submit(profile: profile)
+        let sleeping = OCVoiceShortcutLaunch.Connection(scope: UUID(), epoch: 1, online: true, hasDirectory: false, liveCall: false)
+        #expect(launch.start(in: sleeping) { _ in .finished } == nil)
+        try #require(launch.pending != nil)
+        launch.cancelForNewDestination()
+        #expect(launch.pending == nil)
+        let ready = OCVoiceShortcutLaunch.Connection(scope: sleeping.scope, epoch: 1, online: true, hasDirectory: true, liveCall: false)
+        #expect(launch.start(in: ready) { _ in .finished } == nil)
+    }
+
+    @Test func theLiveCallCanOpenOfflineButAnEndingCallMustWait() async throws {
+        let launch = OCVoiceShortcutLaunch()
+        launch.submit(profile: "https://fixture.invalid")
+        let scope = UUID()
+        let ending = OCVoiceShortcutLaunch.Connection(scope: scope, epoch: 1, online: true, hasDirectory: true,
+                                                       liveCall: false, endingCall: true)
+        #expect(launch.start(in: ending) { _ in .finished } == nil)
+        #expect(launch.pending != nil)
+        let running = OCVoiceShortcutLaunch.Connection(scope: scope, epoch: 1, online: false, hasDirectory: false, liveCall: true)
+        let reopen = try #require(launch.start(in: running) { _ in .finished })
+        await reopen.value
+        #expect(launch.pending == nil)
+    }
+
+    @Test func aCallEndingBeforeReopenCanResolveTheFolderOnceOnTheSameConnection() async throws {
+        let launch = OCVoiceShortcutLaunch()
+        launch.submit(profile: "https://fixture.invalid")
+        let scope = UUID()
+        let call = OCVoiceShortcutLaunch.Connection(scope: scope, epoch: 1, online: true, hasDirectory: false, liveCall: true)
+        let first = try #require(launch.start(in: call) { _ in .awaitReconnect })
+        await first.value
+        #expect(launch.pending != nil)
+        let folder = OCVoiceShortcutLaunch.Connection(scope: scope, epoch: 1, online: true, hasDirectory: true, liveCall: false)
+        let retry = try #require(launch.start(in: folder) { _ in .awaitReconnect })
+        await retry.value
+        #expect(launch.start(in: folder) { _ in .finished } == nil)
+    }
 }
