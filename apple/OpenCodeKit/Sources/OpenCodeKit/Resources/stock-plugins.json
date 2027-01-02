@@ -344,14 +344,14 @@
   },
   {
     "id": "cc-safety-net",
-    "pin": "2.15.0",
+    "pin": "2.10.2",
     "title": "CC Safety Net",
     "summary": "Check shell commands for destructive operations.",
     "notice": "Adds its own command checks and may stop some operations before execution.",
     "logo": null,
-    "target": "cc-safety-net@2.15.0",
-    "source": "https://www.npmjs.com/package/cc-safety-net/v/2.15.0",
-    "version": "2.15.0",
+    "target": "cc-safety-net@2.10.2",
+    "source": "https://www.npmjs.com/package/cc-safety-net/v/2.10.2",
+    "version": "2.10.2",
     "publisher": "Community"
   },
   {
