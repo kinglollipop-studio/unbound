@@ -75,7 +75,7 @@ struct OCPluginRequirementsTests {
     }
 
     @Test func renderPluginsSeparateToolFeesFromOtherCosts() throws {
-        for id in ["unbound.openfilm", "unbound.bloodshot"] {
+        for id in ["unbound.openfilm", "unbound.bloodshot", "unbound.bloodmotion"] {
             let facts = try requirements(id)
             #expect(facts.account == "No account needed.")
             #expect(facts.key == nil)

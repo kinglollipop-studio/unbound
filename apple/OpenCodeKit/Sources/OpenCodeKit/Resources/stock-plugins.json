@@ -465,6 +465,19 @@
     "category": "Design & media"
   },
   {
+    "id": "unbound.bloodmotion",
+    "title": "Bloodmotion",
+    "summary": "Make fast HTML motion graphics and short videos with Bloodmotion: titles, product clips and animated pages, with still pictures to check the look.",
+    "source": "Bundled with Unbound",
+    "version": "0.1.0",
+    "target": "@unbound/opencode-bloodmotion@0.1.0",
+    "pin": "0.1.0",
+    "publisher": "Unbound",
+    "notice": "A film is a program and runs with the same rights as OpenCode. Only run films you made or read first. A web address or redirect can still reach a local service; Bloodmotion does not return the local response. Adds a Bloodmotion skill and tool that writes, checks and renders HTML pages as videos and motion graphics. The first film takes longer because the app downloads Bloodmotion first: about 63 MB, usually a minute or two. No account is needed. Short clips render on the server; full-length or high-resolution renders are best on a Mac with room.",
+    "bundleSHA256": "c5907ef61b4caf0ea2ef1b55616111a848434f52bc9f8cb52ec058ba544b9c01",
+    "category": "Design & media"
+  },
+  {
     "id": "unbound.help",
     "title": "Unbound Help",
     "summary": "Answer questions about setting up and using Unbound from the same guides as the app and web tutorial.",

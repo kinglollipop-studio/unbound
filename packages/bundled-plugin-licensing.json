@@ -80,6 +80,14 @@
       "imports": "settled",
       "reviewedArchiveSHA256": "70f08827f2ab4650144028ed44dd42de4bfb1f4c58fe9cca59da0bfb7e3f36ee",
       "bundleSHA256": "70f08827f2ab4650144028ed44dd42de4bfb1f4c58fe9cca59da0bfb7e3f36ee"
+    },
+    "bloodmotion": {
+      "version": "0.1.0",
+      "license": "AGPL-3.0-only",
+      "approval": "approved",
+      "imports": "settled",
+      "reviewedArchiveSHA256": "c5907ef61b4caf0ea2ef1b55616111a848434f52bc9f8cb52ec058ba544b9c01",
+      "bundleSHA256": "c5907ef61b4caf0ea2ef1b55616111a848434f52bc9f8cb52ec058ba544b9c01"
     }
   }
 }
