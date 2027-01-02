@@ -14,6 +14,7 @@ struct OCFullScreenFrame: View {
     let close: () -> Void
     @Environment(\.duetPalette) private var palette
     @State private var zoomed = false
+    @State private var wasPlaying = false
     #if os(macOS)
     @FocusState private var focused: Bool
     #endif
@@ -26,7 +27,7 @@ struct OCFullScreenFrame: View {
         }
         .background(background.ignoresSafeArea())
         .overlay(alignment: .topTrailing) {
-            Button("Exit Full Screen", systemImage: "arrow.down.right.and.arrow.up.left") { close() }
+            Button("Exit Full Screen", systemImage: "arrow.down.right.and.arrow.up.left") { leaveFullScreen() }
                 .labelStyle(.iconOnly)
                 .font(.title3.weight(.medium))
                 .foregroundStyle(.white)
@@ -44,22 +45,43 @@ struct OCFullScreenFrame: View {
             guard drag.translation.height > 80,
                   abs(drag.translation.height) > abs(drag.translation.width) else { return }
             if case .picture = media, zoomed { return }
-            close()
+            leaveFullScreen()
         })
+        .onDisappear { resumeVideoIfNeeded() }
         #if os(iOS)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
-        .ocOnEscape { close() }
+        .ocOnEscape { leaveFullScreen() }
         #else
         .focusable()
         .focusEffectDisabled()
         .focused($focused)
         .onAppear { focused = true }
         .onKeyPress(keys: [.escape]) { _ in
-            close()
+            leaveFullScreen()
             return .handled
         }
         #endif
+    }
+
+    private func leaveFullScreen() {
+        if case .video(let player) = media {
+            wasPlaying = player.timeControlStatus == .playing || player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+        }
+        close()
+    }
+
+    /// Leaving a native player view can pause its shared AVPlayer; keep the playing state.
+    private func resumeVideoIfNeeded() {
+        guard case .video(let player) = media else { return }
+        if player.timeControlStatus == .playing || player.timeControlStatus == .waitingToPlayAtSpecifiedRate {
+            wasPlaying = true
+        }
+        guard wasPlaying else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(200))
+            if player.timeControlStatus == .paused { player.play() }
+        }
     }
 
     private var background: Color {
@@ -81,6 +103,9 @@ struct OCFullScreenFrame: View {
             OCVideoPlayerView(player: player, pausesOnDisappear: false)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color.black)
+                .onReceive(player.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main)) { status in
+                    wasPlaying = status == .playing || status == .waitingToPlayAtSpecifiedRate
+                }
         }
     }
 }
