@@ -15,13 +15,14 @@ The relay is described in [deploy/apple-push/README.md](../deploy/apple-push/REA
 ## Build the app
 
 1. Set your team and bundle ID in `apple/UnboundApp/project.yml`, or in Xcode's Signing & Capabilities for the `Unbound` target and its iOS extensions. The base settings are `DEVELOPMENT_TEAM` and `UNBOUND_APP_BUNDLE_ID` (default `org.example.unbound`); every embedded target derives its identifier from that bundle ID.
-2. The checked-in `apple/UnboundApp/project.yml` already puts `UnboundPushTopic` in the app's Info.plist as `$(PRODUCT_BUNDLE_IDENTIFIER)`:
+2. The checked-in `apple/UnboundApp/project.yml` puts `UnboundPushTopic` in the app's Info.plist as `$(PRODUCT_BUNDLE_IDENTIFIER)` and generates the capability contract from `$(UNBOUND_PUSH_CAPABILITY)`:
 
    ```yaml
    UnboundPushTopic: $(PRODUCT_BUNDLE_IDENTIFIER)
+   UnboundPushCapability: $(UNBOUND_PUSH_CAPABILITY)
    ```
 
-   Keep it equal to the app's `CFBundleIdentifier`. If you changed or removed it, restore that line under `targets.Unbound.info.properties` and run `xcodegen generate` in `apple/UnboundApp`, or set the same key directly in the generated `Info.plist` if you do not regenerate. At runtime `UnboundPushTopic` must equal the app's `CFBundleIdentifier`; `OCBuildProfile` treats a missing or mismatched value as "notifications aren't configured for this build". The `deploy/apple-build-profile.py` iOS profile overlay sets this value automatically for the app bundle ID if you build through that script.
+   Keep `UnboundPushTopic` equal to the app's `CFBundleIdentifier`. The project sets `UNBOUND_PUSH_CAPABILITY` to `NO` for simulator and other non-device builds and `YES` for `iphoneos*` device builds, matching the checked-in push entitlement. If your signing profile removes `aps-environment` from the signed app, set `UNBOUND_PUSH_CAPABILITY=NO` (or write `UnboundPushCapability` `NO` into the generated Info.plist) so the app does not offer enrollment it cannot complete. The app reads only these public Info.plist values; it does not query code-signature entitlements at runtime. Verify the built app's Info.plist and signed entitlements agree with `codesign -d --entitlements :- /path/to/Unbound.app` before distribution. If you changed or removed these keys, restore them under `targets.Unbound.info.properties` and run `xcodegen generate` in `apple/UnboundApp`, or set the same keys directly in the generated `Info.plist` if you do not regenerate.
 3. Keep the app's push entitlement in `Direct/UnboundPush.entitlements` (or `Direct/UnboundPushWithWidgets.entitlements` when companion features are enabled). For delivery through the relay's default production environment, set `aps-environment` to `production` and sign with a provisioning profile that carries the production APNs entitlement (for example an App Store, TestFlight, or Ad Hoc distribution profile; a development-signed build receives a sandbox APNs token, which production APNs rejects). Verify the signed app with:
 
    ```sh
@@ -30,7 +31,7 @@ The relay is described in [deploy/apple-push/README.md](../deploy/apple-push/REA
 
    The current app insists that `GET /apple-delivery/info` reports `"environment":"production"`, so run the relay with the default `APPLE_PUSH_ENVIRONMENT=production` unless you also change the app.
 4. Keep the app and its `UnboundNotifications` Notification Service extension signed by the same team with the same `keychain-access-groups` entitlement (`$(AppIdentifierPrefix)$(UNBOUND_APP_BUNDLE_ID)` in the checked-in entitlements files). With manual signing, make sure both provisioning profiles authorize that keychain group; with automatic signing, add the shared group to both targets' Keychain Sharing capability. The extension is already in `project.yml` and `NotificationService/`: it is embedded in the iOS app, decrypts the box with the device identity in the shared Keychain, and replaces the generic banner with the conversation title and preview. The `UIBackgroundModes` value `remote-notification` is also already set in `project.yml`.
-5. Install a signed build on a physical iPhone or iPad. Check the built app's Info.plist has `UnboundPushTopic` equal to its bundle ID and the signed entitlement has `aps-environment` `production`.
+5. Install a signed build on a physical iPhone or iPad. Check the built app's Info.plist has `UnboundPushTopic` equal to its bundle ID and `UnboundPushCapability` true, and the signed entitlement has `aps-environment` `production`. A build without that signed entitlement must declare `UnboundPushCapability` false (and simulator builds always declare it false); Notifications, Help, search and the chat offer then show one plain sentence instead of enrollment controls.
 
 ## Run the relay
 
@@ -74,7 +75,7 @@ Routes last 60 days and are renewed while the app is used. If you change `APPLE_
 
 - **No hosted relay.** You run the relay and HTTPS endpoint, and no one else's relay or keys are used. A relay only accepts routes for its own route key.
 - **No notification alerts on the Mac app.** The Mac app needs no relay, and the ready-made public Mac app embeds none. It has no remote push, no local system notifications, no sounds, and no app-icon badge; Sparkle update prompts are separate. See the section below for exactly what a Mac user sees.
-- **iOS Simulator limits.** Use a physical iPhone or iPad for end-to-end alerts. `xcrun simctl push` only injects a payload locally; it does not exercise registration, your relay, or APNs. Some recent Xcode versions can register a Simulator for sandbox APNs, but this app checks the relay's `production` environment and Simulator signing/token behavior does not prove production delivery. Treat Simulator results as local UI checks.
+- **iOS Simulator limits.** Use a physical iPhone or iPad for end-to-end alerts. Simulator builds declare no push capability, so alert enrollment shows the plain unavailable sentence instead of a switch. `xcrun simctl push` only injects a payload locally; it does not exercise registration, your relay, or APNs. Some recent Xcode versions can register a Simulator for sandbox APNs, but this app checks the relay's `production` environment and Simulator signing/token behavior does not prove production delivery. Treat Simulator results as local UI checks.
 - **No direct push to Apple Watch.** The Watch app has no APNs entitlement; it runs independently against the server and plays a haptic only when a reply arrives while you wait in an open Watch chat. iOS can mirror iPhone alerts to a paired Apple Watch if notification mirroring is enabled.
 - **No sandbox relay with the stock app.** The app checks that the relay reports `production`; it does not accept a relay configured for `sandbox`. Use a production profile/entitlement.
 - **No plain HTTP.** Notifications settings require a paired HTTPS server.

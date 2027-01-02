@@ -31,12 +31,37 @@ struct OCBuildProfileTests {
     @Test func neutralSourceMacToolsAndPushMetadataAreAccepted() {
         let profile = OCBuildProfile(info: [
             "UnboundPushTopic": "org.example.unbound",
+            "UnboundPushCapability": "YES",
             "UnboundMacToolsAgentPlist": "org.example.unbound.tools.plist",
             "UnboundMacToolsStoragePath": "Unbound/Tools"
         ], bundleIdentifier: "org.example.unbound")
         #expect(profile.pushTopic == "org.example.unbound")
+        #expect(profile.pushCapability)
         #expect(profile.macToolsAgentPlist == "org.example.unbound.tools.plist")
         #expect(profile.macToolsStoragePath == "Unbound/Tools")
+    }
+
+    @Test func pushCapabilityRequiresAnExplicitGeneratedTrueFlag() {
+        let missing = OCBuildProfile(info: ["UnboundPushTopic": "net.fixture.App"],
+                                     bundleIdentifier: "net.fixture.App")
+        #expect(missing.pushTopic == "net.fixture.App")
+        #expect(!missing.pushCapability)
+        #expect(!OCAlertBuild(pushTopic: missing.pushTopic, hasPushCapability: missing.pushCapability).canDeliverAlerts)
+
+        for value in [true, "YES", "yes", "true", "1"] as [Any] {
+            let profile = OCBuildProfile(info: [
+                "UnboundPushTopic": "net.fixture.App", "UnboundPushCapability": value
+            ], bundleIdentifier: "net.fixture.App")
+            #expect(profile.pushCapability, "\(value)")
+        }
+        for value in [false, "NO", "no", "false", "0", "", "$(UNBOUND_PUSH_CAPABILITY)", 42] as [Any] {
+            let profile = OCBuildProfile(info: [
+                "UnboundPushTopic": "net.fixture.App", "UnboundPushCapability": value
+            ], bundleIdentifier: "net.fixture.App")
+            #expect(!profile.pushCapability, "\(value)")
+            #expect(!OCAlertBuild(pushTopic: profile.pushTopic, hasPushCapability: profile.pushCapability).canDeliverAlerts)
+        }
+        #expect(!OCAlertBuild(pushTopic: nil, hasPushCapability: true).canDeliverAlerts)
     }
 
     @Test func publicRepoBuildsNeutralDocumentationIssueAndFeedLinks() throws {

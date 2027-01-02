@@ -31,22 +31,22 @@ struct OCNotificationWordingTests {
         #expect(OCAlertSetupCopy.insecure.localizedCaseInsensitiveContains("https"))
     }
 
-    @Test func buildCapabilityNeedsBothTopicAndEntitlement() {
-        let noTopic = OCAlertBuild(pushTopic: nil, hasPushEntitlement: true)
-        let noEntitlement = OCAlertBuild(pushTopic: "net.fixture.App", hasPushEntitlement: false)
-        let ready = OCAlertBuild(pushTopic: "net.fixture.App", hasPushEntitlement: true)
+    @Test func buildCapabilityNeedsBothTopicAndGeneratedCapability() {
+        let noTopic = OCAlertBuild(pushTopic: nil, hasPushCapability: true)
+        let noCapability = OCAlertBuild(pushTopic: "net.fixture.App", hasPushCapability: false)
+        let ready = OCAlertBuild(pushTopic: "net.fixture.App", hasPushCapability: true)
         #expect(!noTopic.canDeliverAlerts)
-        #expect(!noEntitlement.canDeliverAlerts)
+        #expect(!noCapability.canDeliverAlerts)
         #expect(ready.canDeliverAlerts)
     }
 
     @Test func deliveryCombinesBuildCapabilityAndServerCompatibility() {
-        let ready = OCAlertBuild(pushTopic: "net.fixture.App", hasPushEntitlement: true)
-        let noTopic = OCAlertBuild(pushTopic: nil, hasPushEntitlement: true)
-        let noEntitlement = OCAlertBuild(pushTopic: "net.fixture.App", hasPushEntitlement: false)
+        let ready = OCAlertBuild(pushTopic: "net.fixture.App", hasPushCapability: true)
+        let noTopic = OCAlertBuild(pushTopic: nil, hasPushCapability: true)
+        let noCapability = OCAlertBuild(pushTopic: "net.fixture.App", hasPushCapability: false)
 
         #expect(OCAlertSetupCopy.delivery(build: noTopic, server: .compatible) == .unavailable(.build))
-        #expect(OCAlertSetupCopy.delivery(build: noEntitlement, server: .compatible) == .unavailable(.build))
+        #expect(OCAlertSetupCopy.delivery(build: noCapability, server: .compatible) == .unavailable(.build))
         #expect(OCAlertSetupCopy.delivery(build: ready, server: .unknown) == .checking)
         #expect(OCAlertSetupCopy.delivery(build: ready, server: .compatible) == .available)
         #expect(OCAlertSetupCopy.delivery(build: ready, server: .incompatible) == .unavailable(.server))

@@ -11,6 +11,9 @@ struct OCBuildProfile: Sendable {
     let usesIsolatedMacStorage: Bool
     let allowsMacChromeBridge: Bool
     let pushTopic: String?
+    /// Declared by build tooling from the app's push entitlement contract and
+    /// verified against the archived signed entitlements before distribution.
+    let pushCapability: Bool
     let macToolsAgentPlist: String?
     let macToolsStoragePath: String?
     let publicRepoURL: URL?
@@ -100,6 +103,17 @@ struct OCBuildProfile: Sendable {
         return URL(string: publicRepoURL.absoluteString + "/releases/latest/download/appcast.xml")
     }
 
+    private static func flag(_ value: Any?) -> Bool {
+        if let value = value as? Bool { return value }
+        if let value = value as? String {
+            switch value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "yes", "true", "1": return true
+            default: return false
+            }
+        }
+        return false
+    }
+
     private static func publicRepoFileURL(_ path: String, base: URL) -> URL? {
         let relative = String(path.drop(while: { $0 == "/" }))
         guard !relative.isEmpty, !relative.contains(where: \.isWhitespace) else { return nil }
@@ -127,6 +141,7 @@ struct OCBuildProfile: Sendable {
         let topic = identifier("UnboundPushTopic")
         // An APNs token belongs to this executable. The topic cannot select another one.
         pushTopic = topic == bundleIdentifier ? topic : nil
+        pushCapability = Self.flag(info["UnboundPushCapability"])
 
         let agent = identifier("UnboundMacToolsAgentPlist")
         let path = text("UnboundMacToolsStoragePath")

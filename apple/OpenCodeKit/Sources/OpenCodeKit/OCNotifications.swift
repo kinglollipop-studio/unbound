@@ -1,56 +1,27 @@
 import Foundation
-#if os(iOS)
-import Darwin
-#endif
 
-/// What this signed build can receive. A push topic without the signed APNs
-/// entitlement cannot register with Apple; a build without a topic cannot ask
-/// for delivery.
+/// What this signed build declares it can receive. The build generates the
+/// capability flag from its push entitlement contract and verifies the
+/// archived signed entitlements; runtime only reads public Info.plist values.
 struct OCAlertBuild: Equatable, Sendable {
     let pushTopic: String?
-    let hasPushEntitlement: Bool
+    let hasPushCapability: Bool
 
-    init(pushTopic: String?, hasPushEntitlement: Bool = true) {
+    init(pushTopic: String?, hasPushCapability: Bool) {
         self.pushTopic = pushTopic
-        self.hasPushEntitlement = hasPushEntitlement
+        self.hasPushCapability = hasPushCapability
     }
 
-    var canDeliverAlerts: Bool { pushTopic != nil && hasPushEntitlement }
+    var canDeliverAlerts: Bool { pushTopic != nil && hasPushCapability }
 
     static let current: OCAlertBuild = {
-        let topic = OCBuildProfile.current.pushTopic
-        return OCAlertBuild(pushTopic: topic, hasPushEntitlement: Self.hasPushEntitlement())
-    }()
-
-    private static func hasPushEntitlement() -> Bool {
-        #if os(iOS)
-        // SecTask lives in Security.framework on iOS but is not declared in
-        // the iOS SDK, so resolve it at runtime to read this signed app's
-        // own aps-environment entitlement.
-        guard let handle = dlopen("/System/Library/Frameworks/Security.framework/Security", RTLD_NOW) else {
-            return false
-        }
-        defer { dlclose(handle) }
-        typealias CreateFn = @convention(c) (UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
-        typealias CopyFn = @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?,
-                                           UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?
-        guard let createPointer = dlsym(handle, "SecTaskCreateFromSelf"),
-              let copyPointer = dlsym(handle, "SecTaskCopyValueForEntitlement") else { return false }
-        let makeTask = unsafeBitCast(createPointer, to: CreateFn.self)
-        let copyEntitlement = unsafeBitCast(copyPointer, to: CopyFn.self)
-        guard let taskRaw = makeTask(nil) else { return false }
-        let task = Unmanaged<AnyObject>.fromOpaque(taskRaw)
-        defer { task.release() }
-        let key = "aps-environment" as CFString
-        let keyPointer = Unmanaged.passUnretained(key).toOpaque()
-        guard let valueRaw = copyEntitlement(taskRaw, keyPointer, nil) else { return false }
-        let value = Unmanaged<AnyObject>.fromOpaque(valueRaw).takeRetainedValue()
-        guard let environment = value as? String else { return false }
-        return !environment.isEmpty
+        #if targetEnvironment(simulator)
+        return OCAlertBuild(pushTopic: OCBuildProfile.current.pushTopic, hasPushCapability: false)
         #else
-        return true
+        let profile = OCBuildProfile.current
+        return OCAlertBuild(pushTopic: profile.pushTopic, hasPushCapability: profile.pushCapability)
         #endif
-    }
+    }()
 }
 
 /// Why this build cannot offer alert enrollment for the paired server.
