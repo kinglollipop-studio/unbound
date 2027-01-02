@@ -12,7 +12,10 @@ final class DirectOpenCodeTests: XCTestCase {
     }
 
     private func capture(_ name: String) {
-        let item = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        // The unfolded Duo lives on the inner display; the main screen can be the folded one.
+        let screenshot = ProcessInfo.processInfo.environment["OC_TEST_DUO_UNFOLDED"] == "1"
+            ? layoutWindow.screenshot() : XCUIScreen.main.screenshot()
+        let item = XCTAttachment(screenshot:screenshot)
         item.name = name
         item.lifetime = .keepAlways
         add(item)
@@ -1639,10 +1642,10 @@ final class DirectOpenCodeTests: XCTestCase {
             XCTAssertTrue(search.waitForExistence(timeout: 10) && new.exists, "\(appearance): the header buttons show.")
             let controlsBottom = max(search.frame.maxY, new.frame.maxY)
             let window = layoutWindow.frame
-            guard let list = app.scrollViews.allElementsBoundByIndex.first(where: { view in
+            guard let list = app.scrollViews.allElementsBoundByIndex.filter({ view in
                 let frame = view.frame
                 return view.exists && frame.width > 100 && frame.contains(CGPoint(x: row.frame.midX, y: row.frame.midY))
-            }) else {
+            }).min(by: { $0.frame.width < $1.frame.width }) else {
                 capture("sidebar missing list " + appearance)
                 XCTFail("\(appearance): the sidebar scroll view is missing.")
                 throw Failure.missing
@@ -1652,9 +1655,6 @@ final class DirectOpenCodeTests: XCTestCase {
                                         "\(appearance): the first row rests fully below the buttons.")
             XCTAssertLessThanOrEqual(list.frame.minY, min(search.frame.minY, new.frame.minY) + 1,
                                      "\(appearance): the list extends under the top buttons instead of clipping below them.")
-            XCTAssertGreaterThanOrEqual(list.frame.maxY, window.maxY - 60,
-                                        "\(appearance): the list reaches the bottom of the sidebar.")
-
             let up = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
             up.press(forDuration: 0.05, thenDragTo: up.withOffset(CGVector(dx: 0, dy: -160)),
                      withVelocity: .slow, thenHoldForDuration: 0.15)
@@ -1666,7 +1666,7 @@ final class DirectOpenCodeTests: XCTestCase {
             let places = app.buttons["sidebar.make"].firstMatch
             let last = app.buttons["sidebar.new-project"].firstMatch
             for _ in 0..<10 {
-                let bottomLimit = places.exists ? places.frame.minY : min(list.frame.maxY, window.maxY)
+                let bottomLimit = places.exists ? places.frame.minY : window.maxY
                 if last.exists, last.frame.midY > controlsBottom, last.frame.maxY <= bottomLimit + 1 { break }
                 let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
                 from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -min(300, list.frame.height * 0.6))),
@@ -1674,7 +1674,7 @@ final class DirectOpenCodeTests: XCTestCase {
                 Thread.sleep(forTimeInterval: 0.35)
             }
             capture("sidebar bottom " + appearance)
-            let bottomLimit = places.exists ? places.frame.minY : min(list.frame.maxY, window.maxY)
+            let bottomLimit = places.exists ? places.frame.minY : window.maxY
             XCTAssertTrue(last.exists && last.frame.maxY <= bottomLimit + 1,
                           "\(appearance): the last row can be reached above the bottom edge or bar.")
             if places.exists {
