@@ -42,4 +42,4 @@ Who does what: Person taps allow notifications and approves Apple signing/relay 
 
 Data and state: Stock OpenCode chooses recipients and encrypts content; the relay/Apple receive a generic notification plus encrypted data; the device extension decrypts title/preview. Apple never gets the plaintext from the app's encrypted payload in this design, but the relay/Apple still see metadata.
 
-Not verified: Actual APNs delivery, background/force-quit behavior, and any hosted relay on the public release. The server guide's current test build note says push alerts are not yet delivered; code supports private relay. Confirm on a physical iPhone with a disposable server + relay.
+Not verified: Actual APNs delivery, background/force-quit behavior, and any hosted relay on the public release. A new server has no relay. Confirm on a physical iPhone with a disposable server + relay.

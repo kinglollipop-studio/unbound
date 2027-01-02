@@ -12,7 +12,10 @@ final class DirectOpenCodeTests: XCTestCase {
     }
 
     private func capture(_ name: String) {
-        let item = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        // The unfolded Duo lives on the inner display; the main screen can be the folded one.
+        let screenshot = ProcessInfo.processInfo.environment["OC_TEST_DUO_UNFOLDED"] == "1"
+            ? layoutWindow.screenshot() : XCUIScreen.main.screenshot()
+        let item = XCTAttachment(screenshot:screenshot)
         item.name = name
         item.lifetime = .keepAlways
         add(item)
@@ -1670,6 +1673,82 @@ final class DirectOpenCodeTests: XCTestCase {
         }
     }
 
+    /// A long message fills the screen. Every emoji in the full grid still shows whole in light and dark, with no column cut.
+    func testEmojiGridShowsEveryEmojiOnALongMessage() throws {
+        let fixture = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(fixture["OC_TEST_MENU_PAIR"] != nil, "Use the isolated --message-menu emoji fixture.")
+        continueAfterFailure = false
+        let orientation = fixture["OC_TEST_WIDE"]
+        if let orientation { XCUIDevice.shared.orientation = orientation == "2" ? .landscapeRight : .landscapeLeft }
+        defer { if orientation != nil { XCUIDevice.shared.orientation = .portrait } }
+        let words = try XCTUnwrap(fixture["OC_TEST_LONG_WORDS"])
+        let choices = ["👍", "👎", "❤️", "😂", "🎉", "👀", "🙏", "🔥", "👏", "🤔", "😮", "😢",
+                       "✅", "❌", "💯", "🚀", "😍", "😅", "🙌", "💡", "👌", "🤯", "😴", "☕️"]
+        let light = ["-unbound.appearance", "<integer>1</integer>"]
+        let dark = ["-unbound.appearance", "<integer>2</integer>"]
+
+        func check(_ appearance: String) throws {
+            let held = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", String(words.prefix(60)))).firstMatch
+            XCTAssertTrue(held.waitForExistence(timeout: 20), "\(appearance): the long message shows.")
+            if ProcessInfo.processInfo.environment["OC_TEST_DUO_UNFOLDED"] == "1" {
+                // The wide phone gives the chat every column, as the owner reads it.
+                let sidebar = app.buttons["sidebar.everything"].firstMatch
+                if sidebar.exists {
+                    let menu = app.buttons["sidebar.menu"].firstMatch
+                    if menu.exists {
+                        menu.tap()
+                        let hide = app.descendants(matching: .any)["sidebar.close"].firstMatch
+                        if hide.waitForExistence(timeout: 4) { hide.tap() }
+                    }
+                    XCTAssertTrue(sidebar.waitForNonExistence(timeout: 6), "\(appearance): the sidebar hides.")
+                }
+                // Both ends of the reply sit off screen, so there is no room above or below its bubble.
+                let start = layoutWindow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.40))
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 200)),
+                            withVelocity: .slow, thenHoldForDuration: 0.1)
+                Thread.sleep(forTimeInterval: 0.6)
+            }
+            try openMenu(of: held, named: "long \(appearance)")
+            app.buttons["More emoji"].firstMatch.tap()
+            XCTAssertTrue(app.buttons["message.react.👍"].firstMatch.waitForExistence(timeout: 5), "\(appearance): the grid opens.")
+            let window = layoutWindow.frame
+            capture("emoji grid long " + appearance)
+            // Moving only up and down must reach every emoji; a column cut sideways never becomes tappable.
+            var reached = Set<String>()
+            for _ in 0..<12 {
+                for emoji in choices {
+                    let button = app.buttons["message.react." + emoji].firstMatch
+                    guard button.exists else { continue }
+                    let frame = button.frame
+                    guard !frame.isEmpty, frame.midY > window.minY, frame.midY < window.maxY else { continue }
+                    XCTAssertGreaterThanOrEqual(frame.width, 40, "\(appearance): \(emoji) is whole, not cut off: \(frame).")
+                    XCTAssertGreaterThanOrEqual(frame.minX, window.minX - 0.5, "\(appearance): \(emoji) starts inside the screen: \(frame).")
+                    XCTAssertLessThanOrEqual(frame.maxX, window.maxX + 0.5, "\(appearance): \(emoji) ends inside the screen: \(frame).")
+                    if button.isHittable { reached.insert(emoji) }
+                }
+                if reached.count == choices.count { break }
+                let anchor = choices.compactMap { name -> XCUIElement? in
+                    let button = app.buttons["message.react." + name].firstMatch
+                    return button.exists && button.isHittable ? button : nil
+                }.max { $0.frame.midY < $1.frame.midY }
+                guard let anchor else { break }
+                let from = anchor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                let to = from.withOffset(CGVector(dx: 0, dy: -min(160, window.height * 0.25)))
+                from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.1)
+                Thread.sleep(forTimeInterval: 0.4)
+            }
+            XCTAssertEqual(reached, Set(choices), "\(appearance): every emoji can be tapped and no column is cut off.")
+        }
+
+        try launchAndPair("OC_TEST_MENU_PAIR", arguments: light, verifyDisplayedAddress: true)
+        try check("light")
+        app.terminate()
+        app.launchArguments = dark
+        app.launch()
+        if ProcessInfo.processInfo.environment["OC_TEST_DUO_UNFOLDED"] == "1" { try requireUnfoldedDuo() }
+        try check("dark")
+    }
+
     /// The short Undo restores the original, and the conversation can still restore it after the notice is gone.
     func testDeleteAndUndoSettledMessage() async throws {
         let fixture = ProcessInfo.processInfo.environment
@@ -1951,7 +2030,7 @@ final class DirectOpenCodeTests: XCTestCase {
             XCTFail("\(name): the message is not in the open. It is at \(last), the header at \(header) and the message box at \(box).")
             throw Failure.missing
         }
-        app.coordinate(withNormalizedOffset: .zero)
+        layoutWindow.coordinate(withNormalizedOffset: .zero)
             .withOffset(CGVector(dx: place.minX + 60, dy: place.midY)).press(forDuration: 0.9)
         guard app.buttons["message.copy"].firstMatch.waitForExistence(timeout: 8) else {
             capture("no menu " + name)

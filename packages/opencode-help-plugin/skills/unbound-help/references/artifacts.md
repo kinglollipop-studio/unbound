@@ -6,7 +6,7 @@ Status: Works right after install, A few taps — Works right after install on a
 
 Devices: Mac, iPhone, iPad.
 
-You need: Native OpenCode artifact API and the owning project/server; optional **Settings** → **Connections** → **Plugins** → **Unbound Artifacts** → **Install** for the Make skills and verified revision capture. Chat model provider bills ordinary use; the local artifact feature has no separate fee. About 1–3 minutes to start; generation/render time varies.
+You need: Native OpenCode artifact API and the owning project/server; optional **Settings** → **Connections** → **Add a connection or skill** → **Plugins** → **Unbound Artifacts** → **Install** for the Make skills and verified revision capture. Chat model provider bills ordinary use; the local artifact feature has no separate fee. About 1–3 minutes to start; generation/render time varies.
 
 ## Steps
 

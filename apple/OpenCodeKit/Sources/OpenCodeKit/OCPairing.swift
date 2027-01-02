@@ -41,11 +41,15 @@ struct OCPairing: Equatable, Sendable {
     /// What the owner pastes can be the server's own link or the one another copy of Unbound shared.
     static func pasted(_ text: String) throws -> Self {
         let link = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return try URL(string: link).flatMap(invitationLink) ?? Self(link: link)
+        if let url = URL(string: link) {
+            if let pairing = invitationLink(from: url) { return pairing }
+            if let pairing = invitationLink(from: url, scheme: OCBuildProfile.current.pairingURLScheme) { return pairing }
+        }
+        return try Self(link: link)
     }
 
-    static func invitationLink(from url: URL) -> Self? {
-        guard url.scheme == "unbound", url.host == "pair", url.user == nil, url.password == nil,
+    static func invitationLink(from url: URL, scheme: String = "unbound") -> Self? {
+        guard url.scheme?.lowercased() == scheme, url.host == "pair", url.user == nil, url.password == nil,
               url.port == nil, url.query == nil, url.path.isEmpty || url.path == "/",
               let value = URLComponents(url:url,resolvingAgainstBaseURL:false)?.fragment else { return nil }
         return try? Self(link:value)
@@ -195,6 +199,10 @@ final class OCServerSelection {
     @ObservationIgnored private var startingMac = false
     @ObservationIgnored private var redeeming = false
     private(set) var servers: [URL]
+    /// The servers this device is paired with, readable without opening one.
+    static func savedServers(_ defaults: UserDefaults? = .standard) -> [URL] {
+        (defaults?.stringArray(forKey: recentKey) ?? []).compactMap { URL(string:$0) }.filter(OCAPI.valid)
+    }
     let setupChecklist: OCSetupChecklistVisit
     /// The first-open tutorial's own progress on this device.
     let learn: OCLearnVisit
@@ -244,8 +252,7 @@ final class OCServerSelection {
         self.loadToken = loadToken
         self.transport = transport
         self.defaults = defaults
-        let values = defaults?.stringArray(forKey: Self.recentKey) ?? []
-        let savedServers = values.compactMap { URL(string:$0) }.filter(OCAPI.valid)
+        let savedServers = Self.savedServers(defaults)
         let savedKnown = defaults?.data(forKey: Self.knownKey)
             .flatMap { try? JSONDecoder().decode([String: Known].self, from: $0) } ?? [:]
         let last = defaults?.string(forKey: Self.lastKey)

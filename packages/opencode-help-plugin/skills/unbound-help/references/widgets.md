@@ -6,7 +6,7 @@ Status: A few taps, Advanced — Advanced for distributor/signing; A few taps on
 
 Devices: iPhone/iPad on supported OS.
 
-You need: A companion-enabled signed build with the widget extension profiles/App Group. In the checked-in base project, `CompanionFeatures.yml` is disabled, so building/TestFlight of the base app alone does not include widgets or Watch. The extensions must be included when the companion build is made. No separate widget fee; Apple signing and optional voice/provider costs are separate. About 2–5 minutes once signed.
+You need: A companion-enabled signed build with the widget extension profiles/App Group. The source includes the widgets and the Watch app by default; an app generated with `./generate.sh --without-companions` has neither. No separate widget fee; Apple signing and optional voice/provider costs are separate. About 2–5 minutes once signed.
 
 ## Steps
 - On the Home Screen use Apple's widget picker to add **Unbound** → **Launcher** (medium), **Needs you**, or **Activity** (small); on a supported Lock Screen add **Live voice** in the system widget editor.
