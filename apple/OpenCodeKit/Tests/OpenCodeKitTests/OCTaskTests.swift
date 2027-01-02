@@ -134,9 +134,10 @@ import Testing
         let scope = OCTaskDraftScope(profile: "fixture", parentID: "ses_research")
         let state = OCTaskDraftState.open(scope, draftDirectory: directory)
         let destination = state.dictationDestination(start: { _ in })
-        state.text = "First task"
+        let words = "  First task\n"
+        state.text = words
         let sent = await state.submit { _ in
-            #expect(destination.text.wrappedValue == "First task")
+            #expect(destination.text.wrappedValue == words)
             destination.text.wrappedValue = "Kept words"
             #expect(!destination.save(), "An in-flight launch cannot store these words.")
             throw URLError(.timedOut)
@@ -145,7 +146,7 @@ import Testing
         let pending = try #require(state.draft.pending)
         destination.text.wrappedValue = "Kept words"
         #expect(!destination.save(), "An unconfirmed launch cannot store these words either.")
-        #expect(state.text == "First task" && state.draft.pending == pending)
+        #expect(state.text == words && pending.text == words && state.draft.pending == pending)
         let confirmed = await state.submit { #expect($0 == pending) }
         #expect(confirmed)
         destination.text.wrappedValue = "Kept words"
