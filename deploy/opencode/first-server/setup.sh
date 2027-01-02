@@ -34,7 +34,7 @@ starter_packages=(
     "unbound.limits 0.2.6 fb840187d47c573dec0fda78b8a1d365812375d6a3bab4624f7d3c4cf8f98ca7 unbound-opencode-limits-0.2.6.tgz"
     "unbound.onscreen 0.2.31 ae6ea78a3a7be141385fda774fda71990a8ef36d74abf5cd2b123f2013c69998 unbound-opencode-onscreen-0.2.31.tgz"
     "unbound.proactive 0.7.13 c54badda10a45bb51093e904185c6c1d2909a962ab7dfd8cff3a65edfdabe39d unbound-opencode-proactive-0.7.13.tgz"
-    "unbound.help 0.1.17 eae9f8afc0bf8129836d2b70e01130c0d7ecd3f2b41bd14ac337c1e7c76d3760 unbound-opencode-help-0.1.17.tgz"
+    "unbound.help 0.1.17 499ac50239505192ec96cf5449ece875897b2419530de69f49cc2c3ff0d25d5c unbound-opencode-help-0.1.17.tgz"
 )
 starter_instructions_checksum=5cd6c8eff2f90906ceedbc9aa366039b4d6efaf46a48bdabce1e27b967d949af
 starter_permissions_checksum=d608d6a1905d48757550c4491469159d39542a3c2f28c6f96afed457aed9f781
@@ -827,7 +827,7 @@ show_pair() {
     say 'Unbound already set up there? Open Settings → Server, choose the server listed there and find Pair with a server.'
     printf '%s' "$link" | qrencode -t ANSIUTF8 -m 4 2>"$work/qr.log" || say 'Copy the pairing link below into Unbound.'
     say "$link"
-    say 'Check that the address matches, then choose Connect this device (or Pair with OpenCode).'
+    say 'Check that the address matches, then choose Allow and connect.'
     say 'This link works once and expires in 5 minutes; run sudo unbound-server pair for a new one.'
     if [[ ${1:-pair} == install ]]; then
         say 'Starter add-ons are installed: coordinator, Artifacts, Proactive, Fallback, Limits, Quiet Alerts, and Unbound Help. Updates refresh them, and your own settings are kept.'

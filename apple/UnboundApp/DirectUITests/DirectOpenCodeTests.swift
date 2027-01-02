@@ -245,7 +245,7 @@ final class DirectOpenCodeTests: XCTestCase {
             field.typeText(link + "\n")
         }
         let confirm = app.buttons["server.confirm"].firstMatch
-        let pairing = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Pair with OpenCode"),
+        let pairing = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Allow and connect"),
                                                 object: confirm)
         XCTAssertEqual(XCTWaiter.wait(for: [pairing], timeout: 8), .completed)
         if verifyDisplayedAddress || pasteLink {

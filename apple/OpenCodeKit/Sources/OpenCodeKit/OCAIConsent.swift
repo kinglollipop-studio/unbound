@@ -37,13 +37,13 @@ struct OCAIConsentNotice: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(verbatim: OCAIConsent.statement)
-                .font(.footnote)
+                .font(.body)
                 .foregroundStyle(palette.muted)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("ai.consent.statement")
             if let line = OCAIConsent.serviceLine(serviceNames) {
                 Text(verbatim: line)
-                    .font(.footnote.weight(.medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(palette.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("ai.consent.services")
@@ -61,7 +61,7 @@ struct OCAIConsentServices: View {
     var body: some View {
         if let line = OCAIConsent.serviceLine(serviceNames) {
             Text(verbatim: line)
-                .font(.footnote.weight(.medium))
+                .font(.subheadline.weight(.medium))
                 .foregroundStyle(palette.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier("ai.consent.services")

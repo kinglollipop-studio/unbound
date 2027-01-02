@@ -9,7 +9,7 @@ body:
     id: what
     attributes:
       label: What happened, and what did you expect?
-      placeholder: I chose Connect this device and got "…". I expected my chats to open.
+      placeholder: I chose Allow and connect and got "…". I expected my chats to open.
     validations:
       required: true
   - type: textarea

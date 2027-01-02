@@ -65,11 +65,11 @@ class SetupTests(unittest.TestCase):
         self.assertIn("New Mac: open Unbound, send the first message, choose Another computer", run.stdout)
         self.assertIn("paste the link below into Pairing link, then click Continue", run.stdout)
         self.assertIn("find Pair with a server", run.stdout)
-        self.assertIn("choose Connect this device (or Pair with OpenCode)", run.stdout)
+        self.assertIn("choose Allow and connect", run.stdout)
         app = SCRIPT.parents[3] / "apple/OpenCodeKit/Sources/OpenCodeKit"
-        screens = (app / "OCLearnViews.swift").read_text() + (app / "OCServerViews.swift").read_text()
+        screens = (app / "OCLearnViews.swift").read_text() + (app / "OCServerViews.swift").read_text() + (app / "OCAIConsent.swift").read_text()
         for label in ("Scan the code", "Another computer", "Pairing link", "Continue", "Pair with a server",
-                      "Connect this device", "Pair with OpenCode"):
+                      "Allow and connect", "Pair with OpenCode"):
             self.assertIn(f'"{label}"', screens)
         self.assertIn("Claude Code is optional. To use Claude Agent, run sudo unbound-server claude.", run.stdout)
 

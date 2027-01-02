@@ -369,9 +369,9 @@ function pair(){
 function confirm(){
  return {title:'Check the address',notice:'',
  lead:`Unbound shows this screen after you scan or paste the link. Look at the link in the server console. Compare just the part from <strong>https://</strong> through <strong>.ts.net</strong>—ignore the rest of the link—with the address in Unbound.`,
- more:`<p class="method">If they match, choose <strong>Pair with OpenCode</strong>. If they don’t, choose <strong>Use another link</strong>. Don’t pair with an address you don’t recognize.</p>`+
+ more:`<p class="method">If they match, choose <strong>Allow and connect</strong>. If they don’t, choose <strong>Use another link</strong>. Don’t pair with an address you don’t recognize.</p>`+
  note('Only pair your own devices. Each one gets full access to this OpenCode server and the files its account can reach.'),
- image:frame(`${inTitle}<div class="inbox"><div class="inrow">${icon('rack')}Pair with OpenCode</div><div class="addr">https://lake.example.ts.net</div><div class="inmut">This device will have full access to the server. Check the address before pairing.</div><div class="inbtn">Pair with OpenCode</div><div class="linkText">Use another link</div></div>`,'Example only. Ignore everything after .ts.net when comparing.','phone'),
+ image:frame(`${inTitle}<div class="inbox"><div class="inrow">${icon('rack')}Allow and connect</div><div class="addr">https://lake.example.ts.net</div><div class="inmut">This device will have full access to the server. Check the address before pairing.</div><div class="inbtn">Allow and connect</div><div class="linkText">Use another link</div></div>`,'Example only. Ignore everything after .ts.net when comparing.','phone'),
  help:expire+tailHelp,next:'Connect your AI'}
 }
 const good=`<details class="good"><summary>Good to know${icon('plus')}</summary><div class="fold">

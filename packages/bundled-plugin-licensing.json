@@ -78,8 +78,8 @@
       "license": "AGPL-3.0-only",
       "approval": "approved",
       "imports": "settled",
-      "reviewedArchiveSHA256": "eae9f8afc0bf8129836d2b70e01130c0d7ecd3f2b41bd14ac337c1e7c76d3760",
-      "bundleSHA256": "eae9f8afc0bf8129836d2b70e01130c0d7ecd3f2b41bd14ac337c1e7c76d3760"
+      "reviewedArchiveSHA256": "499ac50239505192ec96cf5449ece875897b2419530de69f49cc2c3ff0d25d5c",
+      "bundleSHA256": "499ac50239505192ec96cf5449ece875897b2419530de69f49cc2c3ff0d25d5c"
     },
     "bloodmotion": {
       "version": "0.1.0",
