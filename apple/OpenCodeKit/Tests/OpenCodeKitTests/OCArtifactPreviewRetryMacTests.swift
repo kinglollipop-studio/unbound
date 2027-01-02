@@ -99,6 +99,50 @@ struct OCArtifactPreviewRetryMacTests {
         try await fixture.page("First preview")
     }
 
+    @Test func liveUpdatesDoNotDismissAnOpenSharePanel() async throws {
+        let fixture = try PreviewRetryFixture(deck: false)
+        defer { fixture.close() }
+        fixture.showDetail()
+        try await fixture.page("First preview")
+        let share = try await fixture.until("the Share button") {
+            fixture.control("artifacts.detail.share")
+        }
+        try #require(fixture.press(share))
+        _ = try await fixture.until("the open Share panel") {
+            fixture.control("artifacts.share", actionable: false)
+        }
+
+        let reads = fixture.reads
+        fixture.update(title: "Second preview")
+        fixture.showDetail(changes: 1)
+        let _: Bool = try await fixture.until("the artifact change check") { fixture.reads > reads ? true : nil }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(fixture.control("artifacts.share", actionable: false) != nil)
+        try await fixture.page("First preview")
+    }
+
+    @Test func changingVisitorDockWidthDoesNotDismantleItsEditor() async throws {
+        let fixture = try PreviewRetryFixture(deck: false)
+        defer { fixture.close() }
+        var arrivals = 0
+        var departures = 0
+        func show(floating: Bool) {
+            fixture.host.rootView = AnyView(Color.clear.modifier(OCVisitorReaderDock {
+                TextField("Owner note", text: .constant(""))
+                    .onAppear { arrivals += 1 }
+                    .onDisappear { departures += 1 }
+            } floating: { floating } typing: { true } paper: { nil } opened: { true }))
+        }
+        show(floating: true)
+        let _: Bool = try await fixture.until("the opened dock") { arrivals == 1 ? true : nil }
+        show(floating: false)
+        try await Task.sleep(for: .milliseconds(300))
+        show(floating: true)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(arrivals == 1)
+        #expect(departures == 0)
+    }
+
     @Test(arguments: [401, 403, 404])
     func aPublicationThatBecomesUnavailableWithholdsPreviewAndShare(_ status: Int) async throws {
         let fixture = try PreviewRetryFixture(deck: false)
