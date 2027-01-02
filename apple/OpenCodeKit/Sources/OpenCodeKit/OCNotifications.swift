@@ -61,8 +61,9 @@ struct OCPushTapRoute {
 
     func route(current: String?, connecting: Bool, now: ContinuousClock.Instant = .now) -> Route {
         guard now < expires else { return .expired }
+        guard !connecting else { return .waiting }
         guard let destination, destination != current else { return .open }
-        return connecting ? .waiting : .connect(destination)
+        return .connect(destination)
     }
 }
 
