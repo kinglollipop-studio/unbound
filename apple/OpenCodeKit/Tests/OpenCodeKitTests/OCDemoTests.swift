@@ -89,7 +89,7 @@ struct OCDemoTests {
             run.story.children.count == 3 && run.story.active.isSuperset(of: OCDemoStory.Work.allCases.map(\.sessionID))
         }
         try await toReport(run)
-        #expect(run.workspace.sessions.filter { $0.parentID == run.root }.count == 3)
+        try await wait("The chat knows its three tasks") { run.thread.transcriptChildren.count == 3 }
         #expect(words(run).contains("Browse the shop") && words(run).contains("All three checkout tests passed."))
         #expect(run.thread.replyFollowUps()?.actions.map(\.label) == ["View code", "Run tests again", "Start over"])
         let changes = try await run.workspace.client.api.get("/api/session/\(run.root)/diff")
@@ -143,7 +143,7 @@ struct OCDemoTests {
         try await decide(run, try await toPermission(run), .reject)
         try await toReport(run)
         #expect(!run.story.tested && run.story.testRuns == 0)
-        #expect(run.workspace.sessions.contains { $0.title == "Review test cases" })
+        try await wait("The task reviews the cases") { run.thread.transcriptChildren.contains { $0.title == "Review test cases" } }
         #expect(run.thread.replyFollowUps()?.actions.map(\.label).contains("Run tests") == true)
         #expect(run.thread.submitTutorialMessage("Run tests") != nil)
         try await wait("The approval is asked") { !run.thread.permissions.isEmpty }
