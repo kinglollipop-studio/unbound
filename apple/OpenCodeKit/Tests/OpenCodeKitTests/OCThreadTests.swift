@@ -5447,6 +5447,26 @@ struct OCThreadTests {
         #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs } == [pending.id])
     }
 
+    @Test @MainActor func anEarlierHealthyReadCannotSpendTheWakeForALaterWaitingMessage() async throws {
+        let fixture = try makeFixture(retryDelays: [30])
+        defer { cleanup(fixture) }
+        let thread = fixture.thread
+        await thread.synchronize()
+        try #require(thread.connected)
+
+        OCThreadProtocol.wire.withLock { $0.failBeforeAcceptance = true }
+        thread.composer.text = "Send even though the read connection stayed open"
+        await thread.submit()
+        let pending = try #require(thread.pendingDelivery)
+        try #require(thread.deliveryError == "Reconnecting to confirm delivery…")
+
+        // The reads stayed live; the failed POST did not advance the read epoch.
+        await thread.synchronize()
+        try await waitForDeliveryFixture { thread.pendingDelivery == nil && !thread.sending }
+        #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs } == [pending.id, pending.id])
+        #expect(thread.rows.filter { $0.id == pending.id }.count == 1)
+    }
+
     @Test @MainActor func interruptingAReceiptCheckCannotConsumeTheReconnect() async throws {
         let fixture = try makeFixture(retryDelays: [30])
         defer { OCThreadProtocol.releaseMessageLookup(); cleanup(fixture) }
