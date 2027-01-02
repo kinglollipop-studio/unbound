@@ -1,108 +1,112 @@
 # Set up your own Unbound server
 
-Use a spare Linux computer you can leave on, or a fresh Linux server you rent. OpenCode does the work there; Unbound on your iPhone or Mac connects to it over a private Tailscale network. The computer needs internet access and a terminal where you can use an administrator account (`sudo` or a root login).
+OpenCode does the work on a Linux computer that stays on. Unbound on your iPhone, iPad or Mac connects to it over Tailscale, a private network between your own devices. Setup takes a few minutes, plus two sign-ins.
 
-This guide runs the installer from a clone of this repository on your Linux server. You don't need a hosted installer. If you'd rather configure the server yourself, follow the [manual instructions](first-server.md).
+You need:
 
-Choose **Ubuntu 24.04 LTS** on **x86-64 (amd64) or arm64**, or **Debian 13** on **x86-64**. Ubuntu 24.04 x86-64 and Debian 13 x86-64 went through the full installer walkthrough. Ubuntu 24.04 arm64 was tried earlier with real Tailscale HTTPS and a command-line Apple client, not with the current OpenCode 2.7.0 build or a physical iPhone; Debian 13 arm64 is accepted by the installer but has not been rehearsed. A physical iPhone and a Mac pairing still need a live check before outside use. Don't install over another OpenCode setup or on a computer that already serves something else over Tailscale HTTPS port 443 or uses port 4096.
+- **An empty Linux computer or rented server** with Ubuntu 24.04 LTS or Debian 13, internet, and an administrator account (`sudo` or `root`). If you rent, 2 vCPUs, 4 GB of memory and 20 GB of disk is a reasonable start for an online AI; that is a suggestion, not a tested minimum. Large projects and local models need more.
+- **Unbound** on the device you want to connect. See [Start here](../README.md#start-here).
+- **A Tailscale account.** The [free Personal plan](https://tailscale.com/pricing) is enough for your own devices.
+- **An AI you already use**, or a local model. Its provider may charge you.
 
-If you're renting, start with **2 vCPUs, 4 GB of memory and 20 GB of disk** for chat using an online AI provider. This is a suggested starter size, not a tested minimum. Large projects, local models and model downloads need more. Check the final rental price before you create the server; AI charges are separate.
+Don't use a computer that already runs OpenCode, serves something over Tailscale HTTPS on port 443, or uses port 4096. Prefer to do it by hand? Follow the [manual steps](first-server.md).
 
-## 1. Get your devices ready
+## 1. Put Tailscale on your devices
 
-Open the Unbound build you already have on the iPhone or Mac you want to pair. If you don't have one, this guide doesn't provide an iPhone build or a Mac download; install the Unbound app before you pair. On a Mac, the server pairing steps work in a new macOS user account with the app's **Welcome to Unbound** screen, and on a Mac that already has a local server through **Settings → Server**.
+Install Tailscale on each iPhone, iPad or Mac you will connect: from the App Store, or from [tailscale.com/download](https://tailscale.com/download). Sign in with the same account everywhere and keep it on. Tailscale lets your devices reach the server without opening a public port.
 
-Install Tailscale on each iPhone or Mac you will pair, and sign in with the same account. Tailscale lets your devices reach the server on a private network without opening a public port. Its [free Personal plan](https://tailscale.com/pricing) is enough for this noncommercial setup. On iPhone, install Tailscale from the App Store; on Mac, install it from [tailscale.com/download/mac](https://tailscale.com/download/mac). Connect Tailscale on each device and keep it on while you use Unbound. Setup installs Tailscale on the Linux server and connects it to this same private network. Have the apps ready before making a pairing code so you have the full five minutes to use it.
+Do this first, because the pairing link in step 3 is valid for only five minutes.
 
-## 2. Open the Linux terminal
+## 2. Run setup on the server
 
-On a computer in front of you, open its **Terminal** app. For a rented server, sign in to the hosting website, select the new server, and open its web console. On [Akamai/Linode](https://techdocs.akamai.com/cloud-computing/docs/access-your-system-console-using-lish), choose **Launch LISH Console** and sign in as `root` using the password you set when creating the server. On [DigitalOcean](https://docs.digitalocean.com/products/droplets/how-to/connect-with-console/), open the Droplet and choose **Web Console**, or **Actions → Connect**. If your provider gives you an SSH command instead, paste that command into Terminal on your own computer first. When the prompt belongs to the Linux server, paste the setup command there—not in the hosting website's address bar or in Unbound.
-
-If Git isn't installed on the server, run `sudo apt-get update && sudo apt-get install -y git ca-certificates`. If you signed in as root, omit `sudo` here and in the commands below.
-
-On this repository's GitHub page, choose **Code → HTTPS** and copy the clone URL. In the Linux terminal, run `git clone URL unbound`, replacing `URL` with the address you copied. Run `cd unbound` to enter the clone, then run:
+Open a terminal on the server. For a rented server that is the web console or the SSH command your provider gives you ([Akamai/Linode](https://techdocs.akamai.com/cloud-computing/docs/access-your-system-console-using-lish): **Launch LISH Console**, [DigitalOcean](https://docs.digitalocean.com/products/droplets/how-to/connect-with-console/): **Web Console**). Then run:
 
 ```sh
-bash deploy/opencode/first-server/setup.sh
+git clone https://github.com/kinglollipop-studio/unbound && bash unbound/deploy/opencode/first-server/setup.sh
 ```
 
-Keep the `unbound` folder for retries and updates. Run the setup command from that folder each time rather than copying the script out by itself. Setup installs any missing tools, Tailscale and stock OpenCode; it still needs internet access for those downloads.
+If it says `git: command not found`, install Git and run the command again:
 
-### What setup shows in the terminal
+```sh
+sudo apt-get update && sudo apt-get install -y git ca-certificates
+```
 
-You may be asked for your Linux administrator password. Start with the terminal open and follow the messages shown there:
+Signed in as `root`? Leave out `sudo`, here and below. Keep the `unbound` folder: retries and updates run from it.
 
-1. **Setting up OpenCode on this computer…**
-2. If the server isn't signed in yet: **Open this link to sign in to Tailscale, then return here.** Open the Tailscale link in a browser on your computer or phone, sign in with the same Tailscale account you use on your iPhone or Mac, and approve the new computer if asked.
-3. If needed: **In the Tailscale admin console, open DNS → HTTPS Certificates, turn on HTTPS certificates, then press Enter here.** Enable **MagicDNS** first if the console asks. A network administrator may need to do this. Tailscale publishes the server's hostname in certificate records; the server itself stays private. Return to the same Linux terminal. If it closed, paste the setup command again. If setup skips either Tailscale step, that part is already ready on this server.
-4. The terminal shows a QR code and the same private link as text:
-   - **On your iPhone, open Unbound, find Pair with a server, and tap Scan pairing code.**
-   - **On your Mac, open Unbound, choose Connect to another computer, paste the link below into Pairing link, then click Continue.**
-   - **Check that the address matches, then choose Pair with OpenCode.**
+Setup downloads about 130 MB and asks for two things:
 
-Setup downloads about 130 MB and usually takes a few minutes. It does not install Claude Code or sign in to an AI account. If you want to use Claude Agent with a Claude subscription, run `sudo unbound-server claude` on the Linux server after setup. Otherwise, skip it and choose your provider in Unbound.
+1. **Open this link to sign in to Tailscale, then return here.** Open the link in any browser, sign in with the same Tailscale account, and approve the new computer if asked. Setup waits three minutes.
+2. Only if it is still off: **In the Tailscale admin console, open DNS → HTTPS Certificates, turn on HTTPS certificates, then press Enter here.** Turn on **MagicDNS** first if the console asks. Tailscale then publishes the server's name in public certificate records; the server itself stays private.
 
-Shared home memory is on by default for new servers: OpenCode can send recent chat text from your projects to the AI model it uses for daily cleanup; turn it off in **Settings → Server → Advanced → Experiments → Shared home memory**.
+If setup skips one of these, it is already done. If setup stops or the terminal closes, run `bash unbound/deploy/opencode/first-server/setup.sh` again; it continues where it left off.
 
-OpenCode is the only server installed for Unbound. It runs as a separate account without administrator rights; systemd starts it after a crash or restart. Tailscale Serve connects to the local OpenCode listener with trusted HTTPS. There is no public Funnel or public OpenCode port to enable.
+At the end, the terminal shows a QR code and the same private link as text.
 
-Setup also installs the same starting add-ons as the ready-made Unbound Mac app: Coordinator, Artifacts, Proactive, Fallback, Limits, Quiet Alerts, and Unbound Help. The seven package archives, `new-workspace-instructions.md` and `new-workspace-permissions.json` are checked into the clone under [`deploy/opencode/first-server/site/unbound/packages/`](../deploy/opencode/first-server/site/unbound/packages/). Setup reads these files from the clone and checks their SHA-256 hashes against the pins in `setup.sh` before installing them. It does not fetch starter add-ons from the website.
+## 3. Connect your devices
 
-## 3. Pair your devices
+The link works once, for one device, for five minutes. For a new one, run `sudo unbound-server pair`. Treat it like a password: whoever uses it gets full access to this server and its files. Don't open it in a browser or paste it into a chat.
 
-The pairing link works once, for one device, and expires in five minutes. Don't open it in a browser or put it in a chat or ticket. If it expires, run `sudo unbound-server pair` in the Linux console for a new one (leave off `sudo` if signed in as root). Whoever pairs gets full access to this OpenCode server and the files its account can access, so pair only your own devices.
+**New iPhone or iPad:** open Unbound, send the first message, choose **Scan the code** and point it at the QR code. Use the scanner inside Unbound, not the Camera app. Can't scan? Choose **Use a link instead**, paste the whole link into **Pairing link** and choose **Continue**.
 
-### On iPhone
+**New Mac:** open Unbound, send the first message, choose **Another computer**, paste the whole link into **Pairing link** and click **Continue**.
 
-On a new account, Unbound opens with **Pair with a server**. If Unbound is already set up on the iPhone, open **Settings → Server**, click the server row, and scroll to **Pair with a server**. Under **Pair with a server**, tap **Scan pairing code** and point the iPhone at the QR in the terminal. Use the scanner inside Unbound, not the iPhone Camera app. Give Unbound camera access if prompted. If you can't scan, transfer the link securely to your own phone, paste it into **Pairing link**, then tap **Continue** (the button appears after you paste). Don't open the link in a browser.
+On **Is this your computer?**, compare the address with the `https://…ts.net` address in the terminal. If they match, choose **Connect this device**. If not, choose **Use another link**.
 
-Compare the address on the **Pair with OpenCode** screen with the `https://…ts.net` address in the terminal's link. If they match, tap **Pair with OpenCode**. If they don't, tap **Use another link** and use the correct link.
+**Unbound is already set up on the device:** open **Settings → Server**, choose the server listed there and find **Pair with a server**. Use **Scan pairing code**, or paste the link into **Pairing link** and choose **Continue**. Compare the address, then choose **Pair with OpenCode**.
 
-### On Mac
+**One more device later:** run `sudo unbound-server pair` again, or choose **Settings → Server → Pair another device** on a device that is already connected.
 
-In a new macOS user account, Unbound opens with **Welcome to Unbound**. Choose **Connect to another computer**—it's the smaller link below **Get started** when the bundled local server is available, or the main button when it isn't. If you chose **Get started** and see **Sign in to your AI**, choose **Connect to another computer** at the bottom instead. If Unbound is already set up on that Mac, open **Settings → Server**, choose the server listed there, and find **Pair with a server**.
+## 4. Connect your AI
 
-Under **Pair with a server**, paste the complete link from the terminal into **Pairing link**. The **Continue** button appears after you paste; click **Continue**. On the **Pair with OpenCode** screen, check that the server address matches the `https://…ts.net` address in the terminal's link, then click **Pair with OpenCode**. If you see **Use another link**, use that to try a different link.
+A new server takes you to **Choose your AI**. A server that already has chats opens straight away; there, and any time later, use **Settings → Connections → Sign in to a model provider**.
 
-To pair a second device later, run `sudo unbound-server pair` in the Linux console for a fresh QR and text link. On an already paired iPhone or Mac, **Settings → Server → Pair another device** also shows a QR code for another phone.
+- **ChatGPT, or an API key:** choose **OpenAI** or **Other providers** and follow the sign-in. If OpenCode offers no sign-in for your provider, see [OpenCode's provider setup](https://opencode.ai/docs/providers/).
+- **Claude subscription:** this needs Claude Code on the server, which setup doesn't install. Run `sudo unbound-server claude` there once. In Unbound choose **Claude Agent**, then **Use Claude Code sign-in**. A terminal sheet opens: choose **Open sign-in in browser**, approve, copy the code Claude shows, go back to the terminal, paste it and press Return. Unbound then closes the terminal sheet. If it doesn't say **Connected** yet, choose **Check sign-in again**. A free Claude account doesn't include Claude Code.
+- **Local model:** choose **Use a local model** if Ollama, LM Studio or oMLX runs on the server.
 
-### Connect an AI provider
+When the provider says **Ready**, choose it. Unbound creates the channel **General** and sends your first message. When the answer arrives, you're done.
 
-After pairing, Unbound opens **Setup checklist** on an iPhone and in a new macOS user account. If it doesn't open, open **Settings → Setup checklist**. Under **To start chatting**, **Server** should say **Connected**; **AI provider** says **Not connected**. Choose **Connect an AI provider**. It opens **Connections** with **Models** selected, under the **Model providers** heading.
+Left the tutorial with **Later**? **Settings → Setup checklist** shows what is still open.
 
-- **Claude subscription:** Choose **Claude Agent**, then choose **Use Claude Code sign-in**. Unbound opens a terminal sheet titled **Sign in to Claude Code**. Open Claude's sign-in link in the browser—choose **Open sign-in in browser** below the terminal, or click the link in the terminal. On iPhone the browser opens inside Unbound; on Mac it opens in your browser. Approve the sign-in in the browser (sign in to your Claude account if Claude asks), copy the code Claude shows, close the browser sheet to return to the terminal sheet, paste the code at the prompt, and press Return. Unbound closes the terminal sheet and returns to the **Claude Agent** screen. Wait for **Connected**. If it says **Claude Code signed in** without **Connected**, or offers **Check sign-in again**, choose **Check sign-in again**. You can finish sign-in without returning to the Linux console once Claude Code is installed. If you skipped the optional install or it failed, run `sudo unbound-server claude` on the server, then try again in Unbound. You can also open that provider screen directly from **Settings → Connections → Models → Claude Agent**. If Unbound says the host uses specific Claude profiles, use [Claude Code's host sign-in](https://code.claude.com/docs/en/authentication) with the intended account, then reopen **Connections** and choose **Check sign-in again**. A free Claude account doesn't include Claude Code.
-- **Other providers:** Choose the provider you already use under **Model providers**. Follow the browser, device-code or API-key prompt when OpenCode offers one. If it doesn't offer interactive sign-in, follow [OpenCode's provider setup](https://opencode.ai/docs/providers/) on the server. A separate provider subscription or usage charges may apply. You don't need Claude Code to use other providers.
+## Optional
 
-Return to **Setup checklist** after signing in. The AI provider row should show the provider as **Connected**. The checklist also offers optional **Dictation** and **Notifications** steps; if it stays open, choose **Skip optional steps** to finish it. You can change Dictation and Notifications later in **Settings**.
+- **Dictation** works with Apple's own on the device. [Transcription on your server](set-up-dictation.md) needs its own setup.
+- **Alerts when the app is closed** aren't part of this setup. They need your own relay and an iPhone or iPad app you build yourself: [Push alerts for your own build](push-alerts.md). On a Mac, the checklist says **Push alerts are available on iPhone and iPad.**
 
-## 4. Send your first message
+## What setup changes on the server
 
-If you don't see a channel yet, choose **New channel**, enter a **Channel name** such as `First chat`, and choose **Create**. Send **“Reply with: first-day check complete.”** and check that you get one reply. Pairing and signing in don't send a message or choose a model for every future chat.
-
-Dictation is optional; [server transcription needs its own setup](set-up-dictation.md). This setup doesn't send push alerts; open Unbound to check for replies and approvals. Apple push alerts need your own relay on a self-built iPhone or iPad app, described in [Push alerts for your own build](push-alerts.md). On Mac, the checklist's Notifications row says **Push alerts are available on iPhone and iPad.**
+- OpenCode 2.7.0 runs under its own account, `unbound-opencode`, without administrator rights. It starts again after a crash or restart.
+- It listens only on the server itself. Tailscale Serve gives it a private HTTPS address. No public port, no Tailscale Funnel.
+- It adds seven starter add-ons, the same as in the Mac app: Coordinator, Artifacts, Proactive, Fallback, Limits, Quiet Alerts and Unbound Help. They, `new-workspace-instructions.md` and `new-workspace-permissions.json` come from [your clone](../deploy/opencode/first-server/site/unbound/packages/), not from a website, and are checked against the SHA-256 checksums in `setup.sh`.
+- **Shared home memory is on.** OpenCode can send recent chat text from your projects to the AI model it uses for daily cleanup. To turn it off: **Settings → Server → Advanced → Experiments → Shared home memory**. [More about it](data-and-connections.md#shared-home-memory).
+- Chats, files and settings are in `/var/lib/unbound-opencode`. Don't delete that folder to repair an installation.
 
 ## Update your server
 
-When no work is running, open a terminal in the `unbound` clone on the server and run:
+When no work is running, go to the `unbound` folder on the server and run:
 
 ```sh
 git pull --ff-only && bash deploy/opencode/first-server/setup.sh update-pinned
 ```
 
-This uses the OpenCode version and starter files pinned by the updated checkout and keeps your chats, files and settings. It does not use the hosted installer; `sudo unbound-server update` requires that installer to be available. Changed starter add-ons can restart the service even when OpenCode stays on the same version. If the new version can't start, setup puts the previous binary back, checks that it answers, and tells you. If setup is interrupted, run the update command again.
+This installs the OpenCode version and add-ons that belong to the updated source and keeps your chats, files and settings. Updated add-ons can restart OpenCode even when its version stays the same. If the new version doesn't start, setup puts the previous one back and tells you. If the update is interrupted, run it again.
 
-## If you need to come back
+`sudo unbound-server update` needs a hosted installer that doesn't exist yet, so use the command above.
+
+## If something goes wrong
 
 | What happened | What to do |
 | --- | --- |
-| The link expired or was used | In the Linux console run `sudo unbound-server pair`. Use the new code; it works once for five minutes. On an already paired iPhone or Mac, **Settings → Server → Pair another device** also makes a code for another phone. You don't need to reinstall or sign into Tailscale again. |
-| Unbound can't reach the server | Make sure Tailscale is connected on your iPhone or Mac and the server is online in the same private network. In the server console, `tailscale status` should print the server; Tailscale on your iPhone or Mac should show it connected. If the installer didn't finish setting up the private address, run the setup command again. On Mac, the server must also be awake. |
-| You want to update | Follow [Update your server](#update-your-server) from the clone. |
-| Setup stopped about Tailscale Funnel or a route | Setup leaves existing routes alone. Run `tailscale serve status` in the Linux console to see them. Turn Funnel off with `sudo tailscale funnel --https=443 off`, or another route on port 443 with `sudo tailscale serve --https=443 off`, then run setup again. If that route belongs to something else, use another server. |
-| Setup stopped about port 4096 | Run `sudo ss -ltnp 'sport = :4096'` in the Linux console to see which program uses OpenCode's port. Keep it running and use another server, or stop it and run setup again. |
-| You want to remove the server | Run `sudo unbound-server remove`. This stops the service, removes the private route created by setup (not Tailscale itself), and removes the `unbound-server` command; run the setup command again if you want to reinstall. Your files and chats stay on the computer. |
-| You want to sign out paired devices | Run `sudo unbound-server reset-sign-ins` in the server console. This restarts OpenCode and signs out every paired device. Run `sudo unbound-server pair` for each device you still have. |
-| You lost an iPhone or Mac | In [Tailscale Machines](https://console.tailscale.com/admin/machines), verify the lost device, open its menu, choose **Remove**, then **Remove machine**. Mark an iPhone as lost in Find My. This blocks that network route but doesn't clear the device's OpenCode sign-in. If you think the sign-in was exposed, run `sudo unbound-server reset-sign-ins`; this restarts OpenCode and signs out every paired device. Run `sudo unbound-server pair` once for each device you still have. |
-| Install or repair Claude Code (optional) | In the Linux console run `sudo unbound-server claude`. It installs or repairs Claude Code for the OpenCode account and tells you where to sign in on your iPhone or Mac. |
+| The link expired or was used | Run `sudo unbound-server pair` for a new one. |
+| Unbound can't reach the server | Check that Tailscale is on, on your device and on the server (`tailscale status`), with the same account. Then run setup again. |
+| Setup stopped about Tailscale Funnel or a route | Setup leaves existing routes alone. `tailscale serve status` shows them. Turn Funnel off with `sudo tailscale funnel --https=443 off`, or a route on port 443 with `sudo tailscale serve --https=443 off`, and run setup again. If something else needs that route, use another server. |
+| Setup stopped about port 4096 | `sudo ss -ltnp 'sport = :4096'` shows the program that uses it. Stop it and run setup again, or use another server. |
+| Claude Code is missing or too old | Run `sudo unbound-server claude`. |
+| Unbound says the host uses specific Claude profiles | Use [Claude Code's own sign-in](https://code.claude.com/docs/en/authentication) on the server with the right account, then choose **Check sign-in again**. |
+| You want to sign out all devices | Run `sudo unbound-server reset-sign-ins`. It restarts OpenCode. Then pair each device you still have. |
+| You lost a device | Remove it under [Tailscale Machines](https://console.tailscale.com/admin/machines) (**Remove**, then **Remove machine**), and mark an iPhone as lost in Find My. That closes its way in, but its sign-in stays valid. To end that too, run `sudo unbound-server reset-sign-ins`. |
+| You want to remove the server | Run `sudo unbound-server remove`. It removes OpenCode, its private route and the `unbound-server` command. Tailscale, your chats and your files stay. |
 
-Working files, settings, and chat data are kept under `/var/lib/unbound-opencode`, the server account's home. Don't delete that folder to repair an installation.
+## What has been tried
+
+On January 2, 2027, these commands were followed in empty Ubuntu 24.04 and Debian 13 systems, on x86-64 and arm64: setup, the pairing link, the update, Claude Code, signing out all devices, a crash, removal and a second installation. Setup reached Tailscale's real sign-in page; from there a stand-in took Tailscale's place. An earlier version was used with real Tailscale HTTPS on Ubuntu 24.04 arm64 with a command-line Apple client. Scanning the code with a physical iPhone and connecting a real Mac haven't been checked with this version.
