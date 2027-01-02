@@ -757,7 +757,9 @@ public final class OpenCodeApplication {
     }
 
     func openPairingLink(_ url: URL) -> Bool {
-        guard let pairing = OCPairing.invitationLink(from: url) else { return false }
+        guard let pairing = OCPairing.invitationLink(from: url, scheme: OCBuildProfile.current.pairingURLScheme) else {
+            return false
+        }
         closeArtifact()
         reviewPairing(OCPairingReview(pairing))
         return true

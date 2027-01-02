@@ -41,11 +41,15 @@ struct OCPairing: Equatable, Sendable {
     /// What the owner pastes can be the server's own link or the one another copy of Unbound shared.
     static func pasted(_ text: String) throws -> Self {
         let link = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return try URL(string: link).flatMap(invitationLink) ?? Self(link: link)
+        if let url = URL(string: link) {
+            if let pairing = invitationLink(from: url) { return pairing }
+            if let pairing = invitationLink(from: url, scheme: OCBuildProfile.current.pairingURLScheme) { return pairing }
+        }
+        return try Self(link: link)
     }
 
-    static func invitationLink(from url: URL) -> Self? {
-        guard url.scheme == "unbound", url.host == "pair", url.user == nil, url.password == nil,
+    static func invitationLink(from url: URL, scheme: String = "unbound") -> Self? {
+        guard url.scheme?.lowercased() == scheme, url.host == "pair", url.user == nil, url.password == nil,
               url.port == nil, url.query == nil, url.path.isEmpty || url.path == "/",
               let value = URLComponents(url:url,resolvingAgainstBaseURL:false)?.fragment else { return nil }
         return try? Self(link:value)
