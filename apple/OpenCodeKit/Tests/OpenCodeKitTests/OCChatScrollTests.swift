@@ -747,9 +747,8 @@ struct OCChatScrollTests {
 
         func scrollToBottom(offsetFromEnd: CGFloat) throws {
             let scroll = try transcript(), clip = scroll.contentView
-            let far = NSRect(x: clip.bounds.minX, y: CGFloat.greatestFiniteMagnitude, width: clip.bounds.width, height: clip.bounds.height)
-            let end = clip.constrainBoundsRect(far).minY
-            clip.scroll(to: CGPoint(x: clip.bounds.minX, y: end - offsetFromEnd))
+            let bottom = clip.constrainBoundsRect(clip.bounds.offsetBy(dx: 0, dy: 1_000_000)).origin.y
+            clip.scroll(to: CGPoint(x: clip.bounds.minX, y: bottom - offsetFromEnd))
             scroll.reflectScrolledClipView(clip)
         }
 
