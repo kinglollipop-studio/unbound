@@ -158,6 +158,7 @@ struct OCArtifactSlides: View {
                            marks: marks, onMark: { mark, path in
                                if case .openVisitor(let key) = mark { onVisitor?(key, path) }
                                else if case .visitorPlacements = mark { onPlacements?(mark, path) }
+                               else if case .showSlide(let index) = mark { slide = min(max(index, 0), count - 1) }
                                else { comments?.take(mark, path: path) }
                            },
                            resume: place.before.map { .init(before: $0, after: String(decoding: html, as: UTF8.self), tint: palette.accentSoft.ocHex) },

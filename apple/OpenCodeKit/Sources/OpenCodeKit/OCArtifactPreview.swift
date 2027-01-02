@@ -1823,7 +1823,7 @@ private struct OCArtifactFileBody: View {
                                            openVisitorPin(key, on: file)
                                        } else if case .visitorPlacements = mark {
                                            noteVisitorPlacements(mark, on: file)
-                                       }
+                                       } else if case .showSlide = mark {}
                                        else { comments?.take(mark, path: file) }
                                    },
                                    resume: resume(page), answers: answers, pageState: pageState, bottomInset: bottomInset)

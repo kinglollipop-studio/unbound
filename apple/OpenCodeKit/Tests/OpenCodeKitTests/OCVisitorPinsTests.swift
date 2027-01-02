@@ -80,6 +80,17 @@ struct OCVisitorPinsTests {
         #expect(layer.on("map.html").marks.isEmpty)
     }
 
+    @Test func visitorPinCanAskForItsSlide() {
+        if case .showSlide(let index) = OCPageMark(["showSlide": 2]) {
+            #expect(index == 2)
+        } else {
+            Issue.record("A visitor pin on another slide must use the slide channel.")
+        }
+        if case .some = OCPageMark(["showSlide": -1]) {
+            Issue.record("A negative slide index must not be accepted.")
+        }
+    }
+
     @Test func visitorPinCannotOpenAnOwnerNote() {
         let identifier = "106FB469-4C97-4EA8-9E53-F5A5F2B6C91D"
         let mark = OCPageMark(["openVisitor": identifier])

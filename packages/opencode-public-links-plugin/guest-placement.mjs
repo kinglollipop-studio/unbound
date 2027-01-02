@@ -150,6 +150,18 @@ export function guestPlacement(surface, report, tapped) {
     return best?.text ?? ""
   }
 
+  function pointInQuad(quad, x, y) {
+    const points = [quad.p1, quad.p2, quad.p3, quad.p4]
+    let side = 0
+    for (let i = 0; i < points.length; i++) {
+      const a = points[i], b = points[(i + 1) % points.length]
+      const cross = (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)
+      if (!cross) continue
+      if (side && Math.sign(cross) !== side) return false
+      side = Math.sign(cross)
+    }
+    return true
+  }
   function hiddenOrClipped(element, x, y) {
     const rootStyle = getComputedStyle(root)
     for (let node = element; node; node = node.parentElement) {
@@ -163,9 +175,18 @@ export function guestPlacement(surface, report, tapped) {
           if (rootStyle.overflowY === "visible") down = false
         }
         if (across || down) {
+          const quads = across && down && typeof node.getBoxQuads === "function" ? node.getBoxQuads({ box: "padding" }) : null
+          if (quads && quads.length) {
+            if (!pointInQuad(quads[0], x, y)) return true
+            continue
+          }
           const rect = node.getBoundingClientRect()
-          if (across && (x < rect.left + node.clientLeft || x >= rect.left + node.clientLeft + node.clientWidth)) return true
-          if (down && (y < rect.top + node.clientTop || y >= rect.top + node.clientTop + node.clientHeight)) return true
+          const scaleX = node.offsetWidth > 0 ? rect.width / node.offsetWidth : 1
+          const scaleY = node.offsetHeight > 0 ? rect.height / node.offsetHeight : 1
+          if (across && (x < rect.left + node.clientLeft * scaleX ||
+              x >= rect.left + (node.clientLeft + node.clientWidth) * scaleX)) return true
+          if (down && (y < rect.top + node.clientTop * scaleY ||
+              y >= rect.top + (node.clientTop + node.clientHeight) * scaleY)) return true
         }
       }
       if (node === root || node === surface) break

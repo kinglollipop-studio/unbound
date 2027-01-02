@@ -437,6 +437,7 @@ struct OCPageMarks: Encodable, Equatable {
       const visitorLabel = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
       const visitorText = (element) => visitorLabel(element.innerText ?? element.textContent);
       let revealVisitor, resolvedVisitors, lastVisitorPlacement;
+      let suppressReveal = false;
       // Keep in sync with guest-placement.mjs.
       const sharedText = (element) => {
         let text = '';
@@ -476,8 +477,8 @@ struct OCPageMarks: Encodable, Equatable {
         if (!element?.isConnected) return false;
         for (let node = element; node; node = node.parentElement) {
           const style = css(node);
-          if (node.hidden || style.display === 'none' ||
-              style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+          if (node.hidden || style.display === 'none' || style.visibility === 'hidden' ||
+              style.visibility === 'collapse' || Number(style.opacity) === 0) return false;
         }
         return true;
       };
@@ -514,6 +515,18 @@ struct OCPageMarks: Encodable, Equatable {
           visitorVisibility.set(key, record.visible);
         }
       }
+      function pointInQuad(quad, x, y) {
+        const points = [quad.p1, quad.p2, quad.p3, quad.p4];
+        let side = 0;
+        for (let i = 0; i < points.length; i++) {
+          const a = points[i], b = points[(i + 1) % points.length];
+          const cross = (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+          if (!cross) continue;
+          if (side && Math.sign(cross) !== side) return false;
+          side = Math.sign(cross);
+        }
+        return true;
+      }
       function pointInClips(element, x, y, css) {
         const rootStyle = css(root);
         for (let node = element.parentElement; node && node !== root; node = node.parentElement) {
@@ -525,9 +538,15 @@ struct OCPageMarks: Encodable, Equatable {
             if (rootStyle.overflowY === 'visible') down = false;
           }
           if (!across && !down) continue;
-          const rect = node.getBoundingClientRect(), scaled = style.transform && style.transform !== 'none';
-          const scaleX = scaled && node.offsetWidth > 0 ? rect.width / node.offsetWidth : 1;
-          const scaleY = scaled && node.offsetHeight > 0 ? rect.height / node.offsetHeight : 1;
+          // Transformed ancestors rotate or scale the clipping box; use its real padding quad when available.
+          const quads = across && down && typeof node.getBoxQuads === 'function' ? node.getBoxQuads({ box: 'padding' }) : null;
+          if (quads && quads.length) {
+            if (!pointInQuad(quads[0], x, y)) return false;
+            continue;
+          }
+          const rect = node.getBoundingClientRect();
+          const scaleX = node.offsetWidth > 0 ? rect.width / node.offsetWidth : 1;
+          const scaleY = node.offsetHeight > 0 ? rect.height / node.offsetHeight : 1;
           if (across && (x < rect.left + node.clientLeft * scaleX ||
               x >= rect.left + (node.clientLeft + node.clientWidth) * scaleX)) return false;
           if (down && (y < rect.top + node.clientTop * scaleY ||
@@ -859,15 +878,22 @@ struct OCPageMarks: Encodable, Equatable {
             const target = resolvedVisitors.get(visitor.key);
             const revealing = revealVisitor === visitor.key;
             const slide = target?.element.closest?.('section.slide');
-            // A comment on another slide is not unavailable; it returns when its slide shows.
-            if (slide && currentSlide && slide !== currentSlide) continue;
+            // A comment on another slide is not unavailable; reveal asks for its slide.
+            if (slide && currentSlide && slide !== currentSlide) {
+              if (revealing) {
+                const slides = [...document.querySelectorAll('section.slide')];
+                const index = slides.indexOf(slide);
+                if (index >= 0) send({ showSlide: index });
+              }
+              continue;
+            }
             const onScreen = !!target && (revealing || visitor.chosen || visitorVisibility.get(visitor.key) === true);
             let placed;
             if (onScreen) {
               placed = shown(target.element, css);
               visitorShown.set(visitor.key, placed);
             } else {
-              placed = !!target && (visitorShown.get(visitor.key) ?? true);
+              placed = !!target && (visitorShown.get(visitor.key) ?? target.element.getClientRects().length > 0);
             }
             visitorPlacements[visitor.key] = placed;
             if (!placed && !revealing) continue;
@@ -887,7 +913,7 @@ struct OCPageMarks: Encodable, Equatable {
             if (!placed) continue;
             // A clipped place is still found; it keeps its page position and
             // appears when its own scroll container shows it.
-            if (precise && !pointInClips(element, xPoint, yPoint, css)) continue;
+            if (!pointInClips(element, xPoint, yPoint, css)) continue;
             // A precise badge belongs next to the highlighted spot, not on
             // top of it. Use the tap itself only for a page-sized target.
             const targetBox = precise && (box.width > innerWidth * .9 || box.height > innerHeight * .6)
@@ -948,16 +974,21 @@ struct OCPageMarks: Encodable, Equatable {
         };
         for (let box = element.parentElement; box && box !== root; box = box.parentElement) {
           const style = getComputedStyle(box), rect = box.getBoundingClientRect(), p = point();
-          const left = /^(auto|scroll|hidden|clip)$/.test(style.overflowX) ? offset(p.x, rect.left + box.clientLeft, box.clientWidth) : 0;
-          const top = /^(auto|scroll|hidden|clip)$/.test(style.overflowY) ? offset(p.y, rect.top + box.clientTop, box.clientHeight) : 0;
+          const scaleX = box.offsetWidth > 0 ? rect.width / box.offsetWidth : 1;
+          const scaleY = box.offsetHeight > 0 ? rect.height / box.offsetHeight : 1;
+          const left = /^(auto|scroll)$/.test(style.overflowX) && box.scrollWidth > box.clientWidth
+            ? offset(p.x, rect.left + box.clientLeft * scaleX, box.clientWidth * scaleX) / scaleX : 0;
+          const top = /^(auto|scroll)$/.test(style.overflowY) && box.scrollHeight > box.clientHeight
+            ? offset(p.y, rect.top + box.clientTop * scaleY, box.clientHeight * scaleY) / scaleY : 0;
           if (left || top) box.scrollBy({ left, top, behavior: 'instant' });
         }
         const p = point(), left = offset(p.x, 0, innerWidth);
         const b = (text ?? element).getBoundingClientRect();
         const gap = Math.min(26, innerHeight / 2);
-        // Keep the whole small label in view; on a tall element follow its actual tap.
-        const y = b.height > innerHeight - gap * 2 ? p.y : b.top < gap ? b.top : b.bottom;
-        const top = offset(y, 0, innerHeight);
+        // Keep the whole small label in view; center a tall target so a reveal threshold can fire.
+        const tall = b.height > innerHeight - gap * 2;
+        const y = tall ? p.y : b.top < gap ? b.top : b.bottom;
+        const top = tall ? Math.round(y - innerHeight / 2) : offset(y, 0, innerHeight);
         if (left || top) scrollBy({ left, top, behavior: 'instant' });
       }
       function addPin(mark, x, y) {
@@ -1018,7 +1049,6 @@ struct OCPageMarks: Encodable, Equatable {
       for (const name of ['animationend', 'transitionend', 'animationcancel', 'transitioncancel'])
         addEventListener(name, refresh, true);
       addEventListener('resize', () => {
-        revealVisitor = chosenVisitor(state);
         current = null;
         lineCache = new WeakMap();
         found.clear();
@@ -1102,8 +1132,12 @@ struct OCPageMarks: Encodable, Equatable {
       addEventListener('scroll', () => { clearTimeout(moved); moved = setTimeout(() => send({ scroll: scrollY }), 150); }, { passive: true });
 
       globalThis.unboundMark = (next) => {
-        const chosen = chosenVisitor(next);
-        if (chosen !== chosenVisitor(state) || next.visitorReveal !== state.visitorReveal) revealVisitor = chosen;
+        const chosen = chosenVisitor(next), priorChosen = chosenVisitor(state);
+        if (next.visitorReveal !== state.visitorReveal) revealVisitor = chosen;
+        else if (next.visitors.length === 0) {
+          if (state.visitors.length > 0) { suppressReveal = true; revealVisitor = undefined; }
+        } else if (suppressReveal) suppressReveal = false;
+        else if (chosen !== priorChosen) revealVisitor = chosen;
         if (next.visitors.length !== state.visitors.length || next.visitors.some((pin, i) => {
           const old = state.visitors[i];
           return pin.key !== old.key || pin.nearby !== old.nearby || JSON.stringify(pin.anchor) !== JSON.stringify(old.anchor);
@@ -1195,6 +1229,7 @@ enum OCPageMark {
     case openPin(UUID)
     case openVisitor(String)
     case scroll(Double)
+    case showSlide(Int)
     case placements([String: Placement])
     case visitorPlacements([String: Bool], paper: String?)
 
@@ -1206,6 +1241,7 @@ enum OCPageMark {
         else if let id = value["openPin"].string.flatMap(UUID.init(uuidString:)) { self = .openPin(id) }
         else if let key = value["openVisitor"].string, !key.isEmpty, key.utf8.count <= 1024 { self = .openVisitor(key) }
         else if let scroll = (body as? [String: Any])?["scroll"] as? Double, scroll.isFinite { self = .scroll(max(scroll, 0)) }
+        else if let index = value["showSlide"].int, (0...10_000).contains(index) { self = .showSlide(index) }
         else if let values = (body as? [String: Any])?["visitorPlacements"] as? [String: Bool] {
             let paper = (body as? [String: Any])?["paper"] as? String
             self = .visitorPlacements(values, paper: paper?.range(of: #"^#[0-9a-fA-F]{6}$"#, options: .regularExpression) != nil ? paper : nil)

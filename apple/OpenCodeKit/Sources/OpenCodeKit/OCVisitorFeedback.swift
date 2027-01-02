@@ -248,7 +248,7 @@ struct OCVisitorFeedback: ViewModifier {
     }
 
     private func pruneSelection() {
-        guard !failed else { return }
+        guard !failed, !loading, !hasMore else { return }
         let eligible = displayedRows.lazy.filter { $0.done == review.showsDone }.map(\.id)
         review.retainSelection(Set(eligible))
     }
