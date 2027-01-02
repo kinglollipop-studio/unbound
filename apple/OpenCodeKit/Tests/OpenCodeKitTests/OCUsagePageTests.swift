@@ -391,10 +391,10 @@ private final class FailingRefreshWire: URLProtocol {
         }
         Self.requests.withLock { _ = $0[host]?.append(fresh ? .fresh : .cached) }
         let status = fresh ? 500 : 200
-        let plan = #"{"provider":"example-plan","name":"Example 1","group":"example","kind":"plan","state":"ok","balance":{"left":0.99,"currency":"USD"},"plan":{"name":"Plan"},"note":null,"usage":{"counted":"server","timeZone":"America/New_York","today":{"answers":42,"tokens":231000000,"costUsd":12.1},"last7Days":{"answers":1204,"tokens":9200000000,"costUsd":176.3},"wait":{"averageMs":2100,"samples":38,"minutes":15},"live":{"limit":16,"answering":3,"waiting":2,"peak":12,"peakSince":1798054190000}},"billingUrl":"https://billing.example.com/credits","checkedAt":1798054190000}"#
+        let plan = ##"{"provider":"example-plan","name":"Example 1","group":"example","kind":"plan","state":"ok","balance":{"left":0.99,"currency":"USD"},"plan":{"name":"Plan"},"note":null,"usage":{"counted":"server","timeZone":"America/New_York","today":{"answers":42,"tokens":231000000,"costUsd":12.1},"last7Days":{"answers":1204,"tokens":9200000000,"costUsd":176.3},"wait":{"averageMs":2100,"samples":38,"minutes":15},"live":{"limit":16,"answering":3,"waiting":2,"peak":12,"peakSince":1798054190000}},"billingUrl":"https://billing.example.com/credits","checkedAt":1798054190000}"##
         let reply = fresh
-            ? #"{"error":"Fixture refresh failed"}"#
-            : #"{"output":{"alerts":true,"providers":[],"balances":["# + plan + "]}}"#
+            ? ##"{"error":"Fixture refresh failed"}"##
+            : ##"{"output":{"alerts":true,"providers":[],"balances":["## + plan + ##"]}}"##
         guard let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"]) else {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
             return
