@@ -1,6 +1,11 @@
 import CryptoKit
 import Foundation
 
+/// The APNs environment declared by the signed build's push contract.
+enum OCPushBuildEnvironment: String, Equatable, Sendable {
+    case development, production
+}
+
 /// Settings for this executable, not the Swift package or its containing app.
 /// A release may give the app and its extensions the same storage namespace.
 struct OCBuildProfile: Sendable {
@@ -11,6 +16,9 @@ struct OCBuildProfile: Sendable {
     let usesIsolatedMacStorage: Bool
     let allowsMacChromeBridge: Bool
     let pushTopic: String?
+    /// Declared by build tooling from the app's signed push entitlement
+    /// environment and verified against the archived signed entitlements.
+    let pushEnvironment: OCPushBuildEnvironment?
     let macToolsAgentPlist: String?
     let macToolsStoragePath: String?
     let publicRepoURL: URL?
@@ -127,6 +135,8 @@ struct OCBuildProfile: Sendable {
         let topic = identifier("UnboundPushTopic")
         // An APNs token belongs to this executable. The topic cannot select another one.
         pushTopic = topic == bundleIdentifier ? topic : nil
+        let environment = text("UnboundPushEnvironment")?.lowercased()
+        pushEnvironment = environment.flatMap(OCPushBuildEnvironment.init(rawValue:))
 
         let agent = identifier("UnboundMacToolsAgentPlist")
         let path = text("UnboundMacToolsStoragePath")

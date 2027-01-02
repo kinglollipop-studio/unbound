@@ -683,7 +683,7 @@ struct OCSettingsHome: View {
     private var hits: [OCSettingsHit] {
         let listed = Set(groups.flatMap(\.pages).map(title))
         var rows = OCSettingsSearch.hits(search, usage: usage?.limits != nil, planLimit: usage?.offersPlanLimit == true,
-                                         catalog: model?.catalog)
+                                         catalog: model?.catalog, alerts: alertsDelivery)
             .filter { !listed.contains($0.title) }
         if let session = settingsThread?.session {
             let keys = OCSettingsSchema.bundled.map { Set($0.properties.keys) } ?? []
@@ -691,6 +691,14 @@ struct OCSettingsHome: View {
                                                  nativeKeys: keys, catalog: projectCatalog)
         }
         return rows
+    }
+
+    private var alertsDelivery: OCAlertDelivery {
+        #if os(iOS)
+        OCNotificationSummary.delivery(for: api)
+        #else
+        .available
+        #endif
     }
 
     /// An option without a page of its own is in Advanced, which opens with the same search.

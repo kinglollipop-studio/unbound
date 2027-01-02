@@ -294,7 +294,7 @@ final class DirectMockupApprovalTests: XCTestCase {
         }
         let confirm = button("server.confirm")
         try tap(confirm)
-        try waitForLabel("Pair with OpenCode", on: confirm)
+        try waitForLabel("Allow and connect", on: confirm)
         let display = app.staticTexts["server.review-address"].firstMatch
         try wait("the exact loopback endpoint before pairing", timeout: 8) {
             guard display.exists, let reviewed = URLComponents(string: display.label) else { return false }

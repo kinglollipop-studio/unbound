@@ -19,6 +19,7 @@ struct OCServerView: View {
     @State private var newName = ""
     @State private var showLink = false
     @State private var disconnecting = false
+    @State private var knownServiceNames: [String] = []
 
     var body: some View {
         let preview = selection.currentReview(pairing ?? connecting)
@@ -47,8 +48,22 @@ struct OCServerView: View {
                 }
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !isPage && selection.api == nil {
+                OCPrivacyPolicyLink(identifier: "server.privacy")
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 2)
+                    .background(palette.background)
+            }
+        }
         .ocStack(unless: isPage)
         .onDisappear { selection.stay(in: listID) }
+        .task(id: preview?.server) {
+            guard let server = preview?.server else { knownServiceNames = []; return }
+            let names = await selection.aiServiceNames(for: server)
+            guard !Task.isCancelled, preview?.server == server else { return }
+            knownServiceNames = names
+        }
         .onChange(of:text) { _, _ in
             if issue != nil && editingLink { issue = nil }
         }
@@ -172,6 +187,7 @@ struct OCServerView: View {
                         .accessibilityIdentifier("server.review-address")
                     Text("This device will have full access to the server. Check the address before pairing.")
                         .font(.footnote).foregroundStyle(palette.muted)
+                    OCAIConsentNotice(serviceNames: knownServiceNames)
                 } else {
                     // A connected device mostly comes here to add another device.
                     if let api = selection.api, !selection.local {
@@ -202,7 +218,7 @@ struct OCServerView: View {
                 }
                 // The button appears once there is something to continue with.
                 if preview != nil || !text.isEmpty {
-                    Button(preview == nil ? "Continue" : "Pair with OpenCode") {
+                    Button(preview == nil ? "Continue" : OCAIConsent.buttonTitle) {
                         if let preview {
                             issue = nil
                             Task.immediate {

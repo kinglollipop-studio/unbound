@@ -50,9 +50,9 @@ The link works once, for one device, for five minutes. For a new one, run `sudo 
 
 **New Mac:** open Unbound, send the first message, choose **Another computer**, paste the whole link into **Pairing link** and click **Continue**.
 
-On **Is this your computer?**, compare the address with the `https://…ts.net` address in the terminal. If they match, choose **Connect this device**. If not, choose **Use another link**.
+On **Is this your computer?**, compare the address with the `https://…ts.net` address in the terminal. If they match, choose **Allow and connect**. If not, choose **Use another link**.
 
-**Unbound is already set up on the device:** open **Settings → Server**, choose the server listed there and find **Pair with a server**. On an iPhone or iPad use **Scan pairing code**; otherwise paste the link into **Pairing link** and choose **Continue**. Compare the address, then choose **Pair with OpenCode**.
+**Unbound is already set up on the device:** open **Settings → Server**, choose the server listed there and find **Pair with a server**. On an iPhone or iPad use **Scan pairing code**; otherwise paste the link into **Pairing link** and choose **Continue**. Compare the address, then choose **Allow and connect**.
 
 **One more device later:** run `sudo unbound-server pair` again, or choose **Settings → Server → Pair another device** on a device that is already connected.
 

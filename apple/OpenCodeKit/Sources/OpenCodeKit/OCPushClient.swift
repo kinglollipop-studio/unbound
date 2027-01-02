@@ -57,6 +57,18 @@ struct OCPushRelayInfo: Decodable, Sendable {
     let environment: String
 }
 
+/// Whether the paired server has a production relay for this signed app.
+enum OCPushRelayState: Equatable, Sendable {
+    case unknown, compatible, incompatible, unreachable
+
+    /// The latest check replaces an earlier compatibility result, including a
+    /// transient failure replacing a previously good check. An absent check
+    /// keeps the earlier state.
+    func merged(with checked: OCPushRelayState) -> OCPushRelayState {
+        checked == .unknown ? self : checked
+    }
+}
+
 struct OCPushClient: Sendable {
     let api: OCAPI
     private let store: any OCPushIdentityStore
@@ -233,7 +245,31 @@ struct OCPushClient: Sendable {
         return api.baseURL.appending(path: "apple-delivery/" + path)
     }
 
+    private enum RelayFailure: Error, Sendable {
+        case unreachable
+        case refused
+        case unavailable(status: Int?)
+        case invalidResponse
+
+        var error: OCError {
+            switch self {
+            case .unreachable: OCError("Couldn’t reach this server’s Apple notification relay.")
+            case .refused: OCError("This server didn’t accept this device for notifications. Check that it’s using the Tailscale account this server expects, then try again.")
+            case .unavailable(_): OCError("This server’s Apple notification relay is unavailable.")
+            case .invalidResponse: OCError("The Apple notification relay returned an invalid response.")
+            }
+        }
+    }
+
     private func relay<T: Decodable>(_ path: String, body: OCValue? = nil) async throws -> T {
+        do {
+            return try await rawRelay(path, body: body)
+        } catch let failure as RelayFailure {
+            throw failure.error
+        }
+    }
+
+    private func rawRelay<T: Decodable>(_ path: String, body: OCValue? = nil) async throws -> T {
         let url = try relayURL(path)
         var request = URLRequest(url: url)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -245,23 +281,47 @@ struct OCPushClient: Sendable {
         }
         let (bytes, response): (Data, URLResponse)
         do { (bytes, response) = try await relayTransport.data(for: request) }
-        catch {
+        catch is CancellationError {
+            throw CancellationError()
+        } catch {
             try Task.checkCancellation()
-            throw OCError("Couldn’t reach this server’s Apple notification relay.")
+            throw RelayFailure.unreachable
         }
         guard let http = response as? HTTPURLResponse, http.url == url else {
-            throw OCError("This server’s Apple notification relay is unavailable.")
+            throw RelayFailure.unavailable(status: nil)
         }
-        if path == "register", http.statusCode == 403 {
-            throw OCError("This server didn’t accept this device for notifications. Check that it’s using the Tailscale account this server expects, then try again.")
-        }
-        guard http.statusCode == 200 else {
-            throw OCError("This server’s Apple notification relay is unavailable.")
-        }
+        if path == "register", http.statusCode == 403 { throw RelayFailure.refused }
+        guard http.statusCode == 200 else { throw RelayFailure.unavailable(status: http.statusCode) }
         guard let result = try? JSONDecoder().decode(T.self, from: bytes) else {
-            throw OCError("The Apple notification relay returned an invalid response.")
+            throw RelayFailure.invalidResponse
         }
         return result
+    }
+
+    /// Checks this build's paired server for a relay that can deliver to it,
+    /// without storing an identity or asking Apple for a token.
+    func relayState() async throws -> OCPushRelayState {
+        try Task.checkCancellation()
+        guard topic != nil else { return .incompatible }
+        do {
+            let info: OCPushRelayInfo = try await rawRelay("info")
+            try Task.checkCancellation()
+            guard info.version == 1, info.topic == topic, info.environment == Self.environment else {
+                return .incompatible
+            }
+            return .compatible
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch RelayFailure.unreachable {
+            return .unreachable
+        } catch RelayFailure.unavailable(let status) {
+            if let status, status == 408 || status == 425 || status == 429 || status >= 500 {
+                return .unreachable
+            }
+            return .incompatible
+        } catch {
+            return .incompatible
+        }
     }
 
     private func readDevice(id: String) async throws -> OCPushDevice? {

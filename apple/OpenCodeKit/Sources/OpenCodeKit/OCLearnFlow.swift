@@ -277,6 +277,7 @@ struct OCLearnFlow: View {
         case .provider:
             OCLearnProviderScreen(
                 connectedNote: connectedNote,
+                serviceNames: OCAIConsent.serviceNames(from: providerList.providers),
                 providers: providerRows,
                 busy: sending,
                 checking: providerList.state == .loading

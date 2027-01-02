@@ -31,12 +31,47 @@ struct OCBuildProfileTests {
     @Test func neutralSourceMacToolsAndPushMetadataAreAccepted() {
         let profile = OCBuildProfile(info: [
             "UnboundPushTopic": "org.example.unbound",
+            "UnboundPushEnvironment": "production",
             "UnboundMacToolsAgentPlist": "org.example.unbound.tools.plist",
             "UnboundMacToolsStoragePath": "Unbound/Tools"
         ], bundleIdentifier: "org.example.unbound")
         #expect(profile.pushTopic == "org.example.unbound")
+        #expect(profile.pushEnvironment == .production)
         #expect(profile.macToolsAgentPlist == "org.example.unbound.tools.plist")
         #expect(profile.macToolsStoragePath == "Unbound/Tools")
+    }
+
+    @Test func pushEnvironmentIsGeneratedFromTheSignedBuildContract() {
+        let missing = OCBuildProfile(info: ["UnboundPushTopic": "net.fixture.App"],
+                                     bundleIdentifier: "net.fixture.App")
+        #expect(missing.pushTopic == "net.fixture.App")
+        #expect(missing.pushEnvironment == nil)
+        #expect(!OCAlertBuild(pushTopic: missing.pushTopic, pushEnvironment: missing.pushEnvironment).canDeliverAlerts)
+
+        let development = OCBuildProfile(info: [
+            "UnboundPushTopic": "net.fixture.App", "UnboundPushEnvironment": "development"
+        ], bundleIdentifier: "net.fixture.App")
+        #expect(development.pushEnvironment == .development)
+        #expect(!OCAlertBuild(pushTopic: development.pushTopic, pushEnvironment: development.pushEnvironment).canDeliverAlerts)
+
+        for value in ["production", "PRODUCTION"] as [String] {
+            let profile = OCBuildProfile(info: [
+                "UnboundPushTopic": "net.fixture.App", "UnboundPushEnvironment": value
+            ], bundleIdentifier: "net.fixture.App")
+            #expect(profile.pushEnvironment == .production, "\(value)")
+            #expect(OCAlertBuild(pushTopic: profile.pushTopic, pushEnvironment: profile.pushEnvironment).canDeliverAlerts)
+        }
+        for value in ["none", "", "$(UNBOUND_PUSH_ENVIRONMENT)", "sandbox", "false", "YES"] as [String] {
+            let profile = OCBuildProfile(info: [
+                "UnboundPushTopic": "net.fixture.App", "UnboundPushEnvironment": value
+            ], bundleIdentifier: "net.fixture.App")
+            #expect(profile.pushEnvironment == nil, "\(value)")
+        }
+        let wrongType = OCBuildProfile(info: [
+            "UnboundPushTopic": "net.fixture.App", "UnboundPushEnvironment": 42
+        ], bundleIdentifier: "net.fixture.App")
+        #expect(wrongType.pushEnvironment == nil)
+        #expect(!OCAlertBuild(pushTopic: nil, pushEnvironment: .production).canDeliverAlerts)
     }
 
     @Test func publicRepoBuildsNeutralDocumentationIssueAndFeedLinks() throws {

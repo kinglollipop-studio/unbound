@@ -26,7 +26,7 @@ final class DriveVideoMacTests: XCTestCase {
         let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: confirm)
         XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 10), .completed, "The pair button stayed disabled.")
         confirm.click()
-        let reviewed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Pair with OpenCode"), object: confirm)
+        let reviewed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Allow and connect"), object: confirm)
         if XCTWaiter().wait(for: [reviewed], timeout: 8) == .completed {
             confirm.click()
         }
