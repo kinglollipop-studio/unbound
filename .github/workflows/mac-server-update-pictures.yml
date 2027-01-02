@@ -1,0 +1,59 @@
+name: Mac server update pictures
+
+on:
+  push:
+    branches: [verify/server-update-mac-pictures]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-server-update-pictures-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+
+jobs:
+  mac-update-pictures:
+    name: Capture Mac server update screens
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the Xcode toolchain and host
+        run: |
+          sw_vers
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          swift --version
+      - name: Build the Mac test bundle
+        run: |
+          swift build --build-tests --package-path apple/OpenCodeKit \
+            --scratch-path "$RUNNER_TEMP/OpenCodeKit" --jobs 3 \
+            --disable-index-store \
+            -Xswiftc -warnings-as-errors
+      - name: Capture the server update screens
+        env:
+          OC_SERVER_UPDATE_MAC_PICTURES: ${{ runner.temp }}/server-update-mac-pictures
+        run: |
+          set -euo pipefail
+          mkdir -p "$OC_SERVER_UPDATE_MAC_PICTURES"
+          swift test --package-path apple/OpenCodeKit --scratch-path "$RUNNER_TEMP/OpenCodeKit" \
+            --skip-build --no-parallel \
+            --filter 'OpenCodeKitTests.OCServerUpdateMacPicturesTests/'
+          test -n "$(find "$OC_SERVER_UPDATE_MAC_PICTURES" -name '*.png' -size +0c -print -quit)"
+      - name: Keep the Mac server update pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-update-mac-pictures
+          path: ${{ runner.temp }}/server-update-mac-pictures/*.png
+          retention-days: 14
+          if-no-files-found: warn
