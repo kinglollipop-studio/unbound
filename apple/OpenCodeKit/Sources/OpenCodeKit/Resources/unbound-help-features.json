@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-12-31",
+  "updated": "2027-01-02",
   "openCodeVersion": "2.7.0",
   "statusLabels": [
     "Works right after install",
@@ -243,39 +243,40 @@
         "download Unbound",
         "Get started"
       ],
-      "summary": "Set up Unbound on a Mac: it starts a private server on this Mac, connects an AI account, and opens a first chat.",
+      "summary": "Set up Unbound on a Mac: it runs its own private server on this Mac, connects your AI and sends your first message.",
       "devices": "Mac only for the local server.",
       "status": [
         "Works right after install",
         "Needs an account"
       ],
       "statusDetail": "Works right after install for the server; Needs an account (or a reachable configured model) for the first reply.",
-      "needs": "Apple silicon Mac (documented release route), macOS 27 or later, intact signed app, writable private home folder, internet for provider sign-in. The app has no purchase step; provider plan/API charges follow the chosen model. About 2–5 minutes excluding download and sign-in.",
+      "needs": "The Mac download from the Releases page at https://github.com/kinglollipop-studio/unbound/releases, macOS 27 or later, and an AI account or a local model. An app you built from source has no server of its own, so it must connect to another computer. Unbound is free; your AI provider may charge. About 2–5 minutes, not counting the download and sign-in.",
       "steps": [
         {
           "heading": "",
           "items": [
-            "Download the official Mac build (extract the ZIP) when its public download link is available, move **Unbound** to **Applications**, and open it.",
-            "On **Welcome to Unbound**, click **Get started** (the big button; **Run on this Mac** is the button in the server chooser, not this screen).",
-            "Unbound starts its bundled server and shows **Choose your AI**.",
-            "Choose **ChatGPT** → **Sign in**, **Claude** → **Sign in** (or **Install and sign in** / **Update and sign in** if Claude Code needs it), or **Use a different provider** and finish that provider's method. Or choose **Use a local model** if you already run Ollama, LM Studio or oMLX on the computer.",
-            "Return and click **Continue**; if there is no chat yet, Unbound creates **General**.",
-            "Type a short prompt (for example, “Reply with: first-day check complete.”) and wait for a reply."
+            "Download the Mac app from the Releases page, open the ZIP, move Unbound to Applications, and open it.",
+            "Unbound opens with a short tutorial and a message that is ready to send. Change it if you like, then send it.",
+            "On **Where should I work?**, choose **Use this Mac**. Unbound starts the server that comes with it.",
+            "On **Choose your AI**, choose **OpenAI**, **Claude Agent** or **Other providers** and sign in. Claude Agent needs Claude Code on this Mac. If you already run Ollama, LM Studio or oMLX, choose **Use a local model** instead.",
+            "When the provider says **Ready**, choose it. Unbound creates **General** and sends your message.",
+            "Left the tutorial with **Later**? Open Help and choose **Resume tutorial**. To start over, choose **Replay tutorial**; your connections are kept."
           ]
         }
       ],
-      "success": "**General** opens and a real model reply appears. The setup checklist should show **2 of 2 ready** under **To start chatting**.",
+      "success": "**General** opens with a reply from your AI, and **Choose what to try next** appears above it. **Settings** → **Setup checklist** shows **2 of 2 ready**.",
       "fixes": [
-        "**Continue** stays disabled → finish a provider connection first; a saved key alone may not count until checked.",
-        "“Missing its bundled OpenCode server” or signature error → use the trusted signed package or **Connect to another computer**; don't bypass Gatekeeper.",
-        "“OpenCode didn’t become ready” → wait for shutdown and retry; if it persists, reopen the app.",
-        "Workspace permission error → run from your own account's private workspace; don't make it world-writable."
+        "“Couldn’t get this Mac ready” → an app you built from source has no server of its own; choose **Another computer**. With the downloaded app, try again, then quit and reopen it.",
+        "“The bundled OpenCode server’s signature couldn’t be verified” → delete the app and download it again from the Releases page; don't bypass Gatekeeper.",
+        "The provider doesn't say **Ready** → open it again and finish the sign-in, or choose another provider.",
+        "“Your computer isn’t connected” → wait a moment and choose the provider again; your draft is kept.",
+        "Workspace permission error → run Unbound from your own account's private home folder; don't make it world-writable."
       ],
       "agent": {
         "check": "`GET /api/info` confirms the local server is up; `GET /api/provider`/`GET /api/integration` show connected accounts; a harmless provider/tool read plus a real user-visible reply confirms the model. App-local setup is not server-visible.",
-        "roles": "Agent can inspect server status and suggest the next step. Person clicks **Get started**, completes browser sign-in, approves macOS prompts, and sends the test message.",
-        "data": "The local server listens only on loopback and stops when the app quits. Workspace data is in the app's Application Support folder, with projects under `Files`. Prompts and model inputs go to the chosen provider (for example OpenAI or Anthropic). Shared home memory is on by default for a new Mac workspace; the welcome notice says OpenCode can send recent chat text to its cleanup model; turn off in **Settings** → **Server** → **Advanced** → **Experiments** → **Shared home memory**.",
-        "unverified": "The public Mac download URL and a clean-account click-through of this exact flow. The current preview build is signed, notarized, stapled and scanned, but was not launched on a clean Mac or quarantined via Gatekeeper. Confirm by installing the published signed build in a new macOS user account and getting a real reply."
+        "roles": "Agent can inspect server status and suggest the next step. Person chooses **Use this Mac**, completes the browser sign-in, approves macOS prompts, and sends the first message.",
+        "data": "The local server listens only on loopback and stops when the app quits. Workspace data is in the app's Application Support folder, with projects under `Files`. Prompts and model inputs go to the chosen provider (for example OpenAI or Anthropic). Shared home memory is on by default for a new Mac workspace; **Where are my chats kept?** on **Where should I work?** says OpenCode can send recent chat text to its cleanup model; turn off in **Settings** → **Server** → **Advanced** → **Experiments** → **Shared home memory**.",
+        "unverified": "A real provider sign-in on a clean Mac. Confirm in a new macOS user account with the downloaded app and a real reply."
       },
       "links": [
         {
@@ -316,37 +317,37 @@
         "Advanced"
       ],
       "statusDetail": "Needs a server; Advanced to set up for provisioning; pairing is A few taps once ready.",
-      "needs": "One spare Linux computer left on, or a fresh rented server, with internet and a terminal using an administrator account (`sudo` or root login). Tested choices: Ubuntu 24.04 LTS x86-64 and Debian 13 x86-64; Ubuntu 24.04 arm64 and Debian 13 arm64 are accepted by the installer but have not been rehearsed with OpenCode 2.7.0 and a physical device. Suggested rental starter 2 vCPU / 4 GB RAM / 20 GB disk for chat with an online provider (not a tested minimum). Do not install over another OpenCode setup or on a server already serving Tailscale HTTPS port 443 or using port 4096. Install the Unbound app on your iPhone/Mac first (this guide provides no app download), and Tailscale on each iPhone/Mac signed in with the same account; free Tailscale Personal is enough. The installer needs `curl`; on a minimal image run `sudo apt-get update && sudo apt-get install -y curl ca-certificates` first (omit `sudo` if signed in as root). Hosting is billed by your chosen host/provider; AI usage is separate. Setup downloads about 130 MB and usually takes a few minutes.",
+      "needs": "One spare Linux computer left on, or a fresh rented server, with internet and a terminal using an administrator account (`sudo` or root login). Tested choices: Ubuntu 24.04 LTS x86-64 and Debian 13 x86-64; Ubuntu 24.04 arm64 and Debian 13 arm64 are accepted by the installer but have not been tried with a physical device. Suggested rental starter 2 vCPU / 4 GB RAM / 20 GB disk for chat with an online provider (not a tested minimum). Do not install over another OpenCode setup or on a server already serving Tailscale HTTPS port 443 or using port 4096. Install Unbound and Tailscale on each iPhone, iPad or Mac first, with Tailscale signed in to the same account everywhere; free Tailscale Personal is enough. Setup runs from a copy of the repository, so the server needs `git`; if it is missing, run `sudo apt-get update && sudo apt-get install -y git ca-certificates` first (omit `sudo` if signed in as root). Hosting is billed by your chosen host/provider; AI usage is separate. Setup downloads about 130 MB and usually takes a few minutes.",
       "steps": [
         {
           "heading": "",
           "items": [
-            "Install Tailscale on each iPhone/Mac and sign in with the same account; keep it on. On the Linux server, run the public installer command once it is live (the public installer address is not live yet and returns 404).",
+            "Install Tailscale on each iPhone, iPad or Mac, sign in with the same account and keep it on. Then run this on the Linux server: `git clone https://github.com/kinglollipop-studio/unbound && bash unbound/deploy/opencode/first-server/setup.sh`. Keep the `unbound` folder; updates run from it.",
             "Follow the terminal in order: it prints `Setting up OpenCode on this computer…`; if needed, `Open this link to sign in to Tailscale, then return here.` (open the link in a browser, sign in with the same account, approve the new computer if asked); if needed, enable MagicDNS and in the Tailscale admin console open DNS → HTTPS Certificates, turn on HTTPS certificates, then press Enter in the same terminal.",
             "Setup installs OpenCode 2.7.0 and runs it under a separate non-administrator account with systemd (restarts after crash or reboot, listens only on `127.0.0.1:4096`), sets up private Tailscale Serve HTTPS (no public Funnel and no public OpenCode port), and installs the seven checksum-verified starter add-ons: coordinator, Artifacts, Proactive, Fallback, Limits, Quiet Alerts, and Unbound Help, with the same starter instructions and ask-first rules as the Mac app.",
-            "It prints a QR code and the same private link as text, with these messages: `On your iPhone, open Unbound, find Pair with a server, and tap Scan pairing code.` and `On your Mac, open Unbound, choose Connect to another computer, paste the link below into Pairing link, then click Continue.` and `Check that the address matches, then choose Pair with OpenCode.` The link works once for one device and expires in 5 minutes; `sudo unbound-server pair` makes a new one.",
-            "It also tries to install Claude Code for Claude subscriptions without signing in; if that fails, setup continues and says how to retry with `sudo unbound-server claude`. If setup says nothing about Claude Code, it was installed or already available.",
-            "Setup finishes with `Starter add-ons are installed: coordinator, Artifacts, Proactive, Fallback, Limits, Quiet Alerts, and Unbound Help. Updates refresh them, and your own settings are kept.`",
+            "It prints a QR code and the same private link as text. On a new iPhone or iPad, open Unbound, send the first message, choose **Scan the code** and point it at the QR code. On a new Mac, open Unbound, send the first message, choose **Another computer**, paste the link into **Pairing link** and click **Continue**. Where Unbound is already set up, open **Settings** → **Server**, choose the server listed there and find **Pair with a server**. Check that the address matches before you connect. The link works once for one device and expires in 5 minutes; `sudo unbound-server pair` makes a new one.",
+            "Claude Code is optional and isn't installed by setup. To use a Claude subscription, run `sudo unbound-server claude` afterwards, then sign in from Unbound.",
+            "Setup then says that the starter add-ons are installed. Later updates refresh them and keep your own settings.",
             "Shared home memory is on by default for new servers: OpenCode can send recent chat text from projects to the AI model used for daily cleanup. Turn it off in **Settings** → **Server** → **Advanced** → **Experiments** → **Shared home memory**."
           ]
         }
       ],
       "success": "The terminal prints the pairing link/QR and the starter add-ons message; on the server `tailscale status` shows connected; all seven starter add-ons are active; after pairing, a chat gets a one-line reply and can make an artifact.",
       "fixes": [
-        "Public installer command returns 404 → the installer is not live yet; don't rent a server for it or use a placeholder.",
+        "`git: command not found` → `sudo apt-get update && sudo apt-get install -y git ca-certificates`, then run the setup command again.",
         "Tailscale HTTPS step → enable MagicDNS first if asked and HTTPS certificates in the admin console, then return to the same terminal and press Enter; setup leaves existing routes alone.",
         "Setup stops about Tailscale Funnel/port 443 → run `tailscale status` and `tailscale serve status`; turn Funnel off with `sudo tailscale funnel --https=443 off` or another route with `sudo tailscale serve --https=443 off` if that route belongs to nothing else, then rerun; if it belongs to another service, use another server.",
         "Setup stops about port 4096 → run `sudo ss -ltnp 'sport = :4096'` to see the program; keep it and use another server, or stop it and rerun setup.",
         "Pairing link expired or already used → `sudo unbound-server pair` makes a new one (valid once, five minutes).",
         "Can't reach server → check Tailscale is connected on iPhone/Mac and the server is awake/online; if setup didn't finish the private address, rerun setup.",
-        "Claude Code didn't install → `sudo unbound-server claude`.",
+        "Claude Agent says Claude Code is missing → `sudo unbound-server claude`.",
         "Remove the server service or reset paired devices → `sudo unbound-server remove` or `sudo unbound-server reset-sign-ins`; see backup and lost-device entries."
       ],
       "agent": {
         "check": "`GET /api/info` reports version (expected 2.7.0), `GET /api/plugin` and `/api/provider` show server state. Server admin commands below are operator-only.",
         "roles": "Person/operator creates the server, signs in to Tailscale, and runs `sudo` commands; the guide's commands can be pasted by the person. An agent with shell/root access could assist, but must not install over another service or expose the server.",
         "data": "Chats, working files, settings, and credentials live under `/var/lib/unbound-opencode` on the server; don't delete that folder to repair. Tailscale keeps the server on a private network; the guide sets up no public Funnel and no public OpenCode port. Model inputs go to the chosen provider from the server.",
-        "unverified": "Real Tailscale sign-in and HTTPS certificate prompts, physical iPhone scan and Mac pairing against a live server, app screens on a physical device, Ubuntu 24.04 arm64 on OpenCode 2.7.0, Debian 13 arm64, non-root sudo flow, real provider sign-in, the 130 MB/few-minute duration, and public deployment. Offline unit tests pass and container walks on Ubuntu 24.04 x86-64 and Debian 13 x86-64 passed fresh install, guards, reboot, pairing, update, rollback, interrupted update, route and Funnel rejection, all seven starters active, reset sign-ins, and remove. Confirm by running the public page's steps on a fresh supported server and pairing both a physical iPhone and a Mac."
+        "unverified": "Real Tailscale sign-in and HTTPS certificate prompts, pairing a physical iPhone, iPad or Mac with a live server, and a real provider sign-in. Confirm on a fresh supported server."
       },
       "links": [
         {
@@ -384,24 +385,23 @@
         "Needs a server"
       ],
       "statusDetail": "Needs a server; then A few taps.",
-      "needs": "Reachable private HTTPS server (for example on the same Tailscale network), a fresh single-use server invitation (valid once for one device, expires in 5 minutes), and private network access on the device. Pairing has no fee; host/network plans are separate. About 2–5 minutes if the server is ready.",
+      "needs": "Reachable private HTTPS server (for example on the same Tailscale network), a fresh pairing link (works once for one device, expires in 5 minutes), and private network access on the device. Pairing has no fee; host/network plans are separate. About 2–5 minutes if the server is ready.",
       "steps": [
         {
           "heading": "",
           "items": [
-            "New iPhone or iPad: Unbound opens with **Pair with a server**; tap **Scan pairing code** and point it at the terminal QR code (use the scanner inside Unbound, not the Camera app; grant camera permission if prompted). Or transfer the link securely to your own phone, paste it into **Pairing link**, and tap **Continue** (appears after you paste). Don't open the link in a browser.",
-            "iPhone already set up: **Settings** → **Server** → server row → **Pair with a server** → **Scan pairing code**.",
-            "New Mac: choose **Connect to another computer** from **Welcome to Unbound** (or from **Choose your AI**; it is the smaller link below **Get started** if a local server is available and the main button if not). Paste the complete link into **Pairing link**, click **Continue** (appears after you paste).",
-            "Existing Mac: **Settings** → **Server** → server row → **Pair with a server**, paste the link, click **Continue**.",
-            "On **Pair with OpenCode**, compare the address with the server's `https://…ts.net` address, then tap **Pair with OpenCode**. If it doesn't match, choose **Use another link**.",
-            "After pairing, **Setup checklist** opens on iPhone and in a new macOS account.",
-            "For another device later, run `sudo unbound-server pair` in the server console for a fresh QR/text link (valid once, five minutes), or use **Settings** → **Server** → **Pair another device** (remote pairing shows a QR code for another phone)."
+            "On the server, run `sudo unbound-server pair` for a fresh QR code and link, or on a device that is already connected open **Settings** → **Server** → **Pair another device**.",
+            "New iPhone or iPad: open Unbound, send the first message, then choose **Scan the code** and point it at the QR code. Use the scanner inside Unbound, not the Camera app, and allow the camera if asked. No second screen? Choose **Use a link instead**, paste the whole link into **Pairing link** and choose **Continue**. Don't open the link in a browser.",
+            "New Mac: open Unbound, send the first message, choose **Another computer**, paste the whole link into **Pairing link** and click **Continue**.",
+            "On **Is this your computer?**, compare the address with the `https://…ts.net` address on the server, then choose **Connect this device**. If it doesn't match, choose **Use another link**.",
+            "Unbound already set up on that device: **Settings** → **Server** → the server listed there → **Pair with a server**. Scan with **Scan pairing code** or paste the link and choose **Continue**, compare the address, then choose **Pair with OpenCode**.",
+            "A server that already has chats opens straight away. On a new server, **Choose your AI** comes next, and then your first message is sent."
           ]
         }
       ],
       "success": "The existing server and its conversations appear; reopen the app and it reconnects; **Settings** → **Server** shows the server as **Connected**; a harmless prompt gets a reply.",
       "fixes": [
-        "Used/expired or malformed link → get a fresh single-use link/QR with `sudo unbound-server pair` (valid once, five minutes); don't open the link in a browser.",
+        "Used, expired or malformed link → get a fresh one with `sudo unbound-server pair` or **Pair another device**; don't open the link in a browser.",
         "“Couldn’t reach OpenCode” → connect Tailscale/private network, check host awake/HTTPS service and retry.",
         "“This server didn’t report OpenCode 2” → server admin checks endpoint/version; don't expose it publicly.",
         "Camera denied → paste the link instead.",
@@ -411,7 +411,7 @@
         "check": "`GET /api/info` from the server confirms it answers; device-side connection state is app-local. The agent can list sessions to confirm a paired client sees the same server, but should not print tokens.",
         "roles": "Person taps/scans/pastes the link and compares the address; server admin generates a new code if expired. Agent can explain the steps or read server status.",
         "data": "The pairing token is stored in the device Keychain. Chats and files remain on the server. A second pair is not a guest account; recipients can see the whole server and its files.",
-        "unverified": "Physical iPhone camera scan and Mac paste against the final public server; clean-device pairing on the signed release. Confirm by pairing a fresh iPhone and Mac to a fresh server and checking the conversation list and reply."
+        "unverified": "Scanning with a physical iPhone and pasting on a Mac against a real server. Confirm by pairing both with a fresh server and checking the conversation list and a reply."
       },
       "links": [
         {
@@ -445,7 +445,7 @@
         {
           "heading": "",
           "items": [
-            "It opens automatically after a fresh Mac **Continue**, and after a qualifying first pairing (on iPhone and in a new macOS account); existing paired installs don't repeat it.",
+            "The tutorial covers the same steps on a new device. The checklist shows what is still open; if you leave the tutorial with **Later**, it is one way to finish.",
             "Reopen **Settings** → **Setup checklist**.",
             "Under **To start chatting**, check **Server** (badge **Connected**; **Check connection** if offline) and the provider row. A paired server initially shows **AI provider** → **Not connected**; tap **Connect an AI provider** to open **Connections** with **Models** selected under **Model providers**.",
             "For Claude choose **Claude Agent** → **Use Claude Code sign-in** (see provider-claude); for other providers choose one under **Model providers** and follow the browser, device-code, or API-key prompt when offered, or follow OpenCode provider setup on the server. Charges may apply; Claude Code is not needed.",
@@ -467,7 +467,7 @@
         "check": "App-local checklist state. Server side: `/api/info`, `/api/provider`, `/api/integration`. Agent can tell the person which row is failing but cannot see the checklist UI.",
         "roles": "Person taps rows/buttons; agent can inspect server/provider status and guide the fix.",
         "data": "Reads the current server/provider/dictation/notification status; no separate storage.",
-        "unverified": "Exact automatic-offer behavior on a signed clean install and existing upgrade; confirm in a new macOS user account and on a freshly paired iPhone."
+        "unverified": "A clean signed install and an upgrade from an older one. Confirm in a new macOS user account and on a freshly paired iPhone."
       },
       "links": [
         {
@@ -498,7 +498,7 @@
         {
           "heading": "",
           "items": [
-            "Fresh Mac: **Choose your AI** → **ChatGPT** → **Sign in**; finish in the browser; return to **Signed in** / **Ready to use** → **Continue**.",
+            "In the tutorial: **Choose your AI** → **OpenAI**, sign in with ChatGPT in the browser, and choose **OpenAI** again when it says **Ready**. On a Mac where you left the tutorial with **Later**: **ChatGPT** → **Sign in**, then **Continue**.",
             "Later or from a paired server: **Settings** → **Connections** → **Models** (or **Settings** → **Setup checklist** → **AI provider** → **Connect an AI provider**), find **OpenAI** under **Model providers**, and follow the browser or device-code prompt.",
             "If offered for a headless server, choose **Sign in with a device code** → **Copy** → **Open sign-in**, finish in the browser, then return to the app; some flows use **Finish sign-in**. Return to **Setup checklist** and check the **AI provider** row."
           ]
@@ -550,9 +550,9 @@
         {
           "heading": "",
           "items": [
-            "Fresh Mac: **Choose your AI** → **Claude** → **Sign in**.",
-            "If missing, choose **Install and sign in**; if old, **Update and sign in**.",
-            "Follow the browser, wait for **Signed in** / **Ready to use** → **Continue**.",
+            "In the tutorial: **Choose your AI** → **Claude Agent** → **Use Claude Code sign-in**, and choose **Claude Agent** again when it says **Ready**. Claude Code must already be on the computer that does the work.",
+            "On a Mac where you left the tutorial with **Later**: **Claude** → **Sign in**. If Claude Code is missing, that row offers **Install and sign in**; if it is old, **Update and sign in**.",
+            "Follow the browser and wait for **Signed in** / **Ready to use** → **Continue**.",
             "Later, from **Settings** → **Connections** → **Models** → **Claude Agent** (also reachable from **Setup checklist** → **Connect an AI provider**), choose **Use Claude Code sign-in** (or **Replace Claude Code sign-in** when offered; this replaces the host login, not just this device's choice).",
             "In the **Sign in to Claude Code** terminal sheet, choose **Open sign-in in browser** (or click the terminal link), approve in Claude, copy the code, close the browser sheet to return to the terminal sheet, paste the code at the prompt, and press Return.",
             "Unbound closes the terminal sheet and returns to the **Claude Agent** screen; wait for **Connected**. If **Claude Code signed in** appears without **Connected**, or **Check sign-in again** appears, choose **Check sign-in again**.",
@@ -563,7 +563,7 @@
       "success": "Claude Agent shows **Connected** (or the welcome row is ready) and a real Claude model reply appears.",
       "fixes": [
         "Missing/old Claude Code on a remote server → install/update on that host (or `sudo unbound-server claude` on your Linux server), not on the iPhone.",
-        "Setup said Claude Code couldn't install → run `sudo unbound-server claude`; if setup said nothing about Claude Code, it was installed or already available.",
+        "Linux server → setup doesn't install Claude Code; run `sudo unbound-server claude` on it once.",
         "Local installer fails → check internet, **Try again**, or **Open Anthropic’s download page**.",
         "Browser canceled/terminal timed out → retry after checking whether the host actually signed in.",
         "Host uses specific Claude profiles/shared accounts → use Claude Code's host sign-in with the intended account, then **Check sign-in again**; don't replace someone else's login.",
@@ -702,29 +702,29 @@
         "Xcode build",
         "developer mode"
       ],
-      "summary": "Installs the Unbound iPhone or iPad app by building it from source or through a TestFlight invitation. There is no App Store download. The phone connects to your server; it does not run one.",
+      "summary": "Puts Unbound on an iPhone or iPad. TestFlight by invitation is coming; until then you build it yourself with Xcode. There is no App Store download. The phone connects to your server; it does not run one.",
       "devices": "iPhone and iPad (target iOS/iPadOS 27.0 in this revision).",
       "status": [
         "Needs an account",
         "Advanced"
       ],
-      "statusDetail": "Advanced for source build; Needs an invitation for TestFlight.",
-      "needs": "For source build: Mac with Xcode and matching SDK, XcodeGen, package access, Apple signing team/profiles, and a reachable server; about 20–60 minutes the first time. For TestFlight: an authorized invitation for the exact app, Apple's TestFlight app, and about 5–10 minutes for the tester. Apple Developer Program paid membership is US $99/year (local currency varies) for distribution; a Personal Team build of the stock target was not verified. Server/model costs separate.",
+      "statusDetail": "Advanced: today you build it yourself. TestFlight by invitation is coming.",
+      "needs": "A Mac with Xcode 27 or later (iOS 27 and macOS 27 SDKs), XcodeGen, an Apple developer team for signing, an iPhone or iPad with iOS or iPadOS 27 or later, and a server to connect to. Allow 20–60 minutes the first time. Apple's Developer Program costs US $99 a year (local currency varies). A build signed with a free Apple account has not been tried. Server and AI costs are separate.",
       "steps": [
         {
-          "heading": "source build",
+          "heading": "Build it yourself",
           "items": [
-            "From the public source root, `cd apple/UnboundApp`, run `xcodegen generate`, open `Unbound.xcodeproj`; under Signing & Capabilities, choose your own team and matching bundle/App Group/extension identifiers and profiles (not the checked-in team's).",
-            "Select the Unbound scheme and your device; unlock and cable-connect it; accept Trust This Computer; in Xcode use Run or Device Hub.",
-            "Enable Developer Mode if required and confirm after restart.",
-            "Launch Unbound, pair to the server (`pair-device`); **Setup checklist** opens after a new pairing, then send a harmless prompt."
+            "Get the source: `git clone https://github.com/kinglollipop-studio/unbound && cd unbound/apple/UnboundApp`. The full steps are linked from the README at https://github.com/kinglollipop-studio/unbound.",
+            "In `project.yml`, set `DEVELOPMENT_TEAM` to your team and `UNBOUND_APP_BUNDLE_ID` to an identifier of your own. The other identifiers follow from it.",
+            "Run `./generate.sh`, or `./generate.sh --without-companions` to leave out the widgets and the Watch app. Then open `Unbound.xcodeproj`.",
+            "Connect and unlock the iPhone or iPad, accept Trust This Computer, choose the Unbound scheme and your device, and press Run. Turn on Developer Mode when the device asks.",
+            "Open Unbound, send the first message and connect it to your server (see `pair-device`)."
           ]
         },
         {
           "heading": "TestFlight",
           "items": [
-            "Install Apple's TestFlight, accept the invitation for this app, tap **Install**, open Unbound, pair, and send a test message.",
-            "There is no verified public TestFlight link or current build; don't present it as a general download."
+            "TestFlight by invitation is coming. There is no public link and no date yet."
           ]
         }
       ],
@@ -732,14 +732,13 @@
       "fixes": [
         "Signing fails → correct team/bundle IDs/capabilities/profiles/device registration.",
         "Xcode doesn't see device → unlock, trust cable, update Xcode/device support, enable Developer Mode.",
-        "No TestFlight build → check invitation account/group, processing, and OS eligibility with the distributor.",
         "Missing build permission/entitlement → verify your own team actually supports the extension/app group/APNs capability used."
       ],
       "agent": {
         "check": "Server side `/api/info`; device-side app build is visible under **Settings** → **Server** → **About** → **App build**; server can list sessions but not verify the client binary.",
-        "roles": "Person owns Apple signing/team invitations, Xcode signing, device trust/Developer Mode, and TestFlight acceptance. Agent can prepare commands/docs and check server pairing.",
-        "data": "The app stores pairing material in Keychain; chats/files stay on the server. TestFlight/Apple handle distribution; app data stays on the phone.",
-        "unverified": "Any signed physical iPhone/iPad install from the public copy, TestFlight distribution, and clean source build of public branch. Confirm on a fresh Mac/Xcode and a registered device."
+        "roles": "Person owns Apple signing, device trust and Developer Mode. Agent can prepare the commands and check server pairing.",
+        "data": "The app stores pairing material in the Keychain; chats and files stay on the server.",
+        "unverified": "Signing and installing this source on a physical iPhone or iPad. The unsigned build runs in GitHub's checks."
       },
       "links": [
         {
@@ -760,37 +759,36 @@
         "server update"
       ],
       "summary": "Updates the Mac app, iPhone or iPad app and server separately; updating one does not update the others.",
-      "devices": "Mac app (Sparkle or manual replace); iPhone/iPad (TestFlight or rebuild); server (admin command).",
+      "devices": "Mac app (updates itself after you agree, or rebuild); iPhone and iPad (rebuild today); server (one command).",
       "status": [
         "A few taps",
         "Advanced"
       ],
-      "statusDetail": "A few taps on a Sparkle/TestFlight-enabled build; Advanced for source/server administration.",
-      "needs": "Trusted signed build/feed or TestFlight invitation; for server, admin access and a safe moment when no work is running. No provider charges for app updates; distribution/hosting fees belong to their providers. A few minutes plus download; server update usually a few minutes.",
+      "statusDetail": "A few taps for the downloaded Mac app; Advanced for apps you built yourself and for the server.",
+      "needs": "The downloaded Mac app, or the source you built from. For the server, an administrator account and a moment when no work is running. Updates are free. A few minutes plus the download.",
       "steps": [
         {
           "heading": "",
           "items": [
-            "Mac (Sparkle-enabled build): menu **Unbound** → **Check for Updates…**, follow the updater sheet.",
-            "The prepared public ready-made Mac app is intended to use Sparkle with a public feed, but that feed is not live; the current Mac preview build has no self-update, so quit, replace **Unbound** in Applications with the new trusted download, and reopen.",
-            "Plain source targets also do not self-update. iPhone and iPad: in Apple's **TestFlight** → **Unbound** → **Update** (or enable Automatic Updates), or install a newer signed build over the app from the signing Mac; don't uninstall first if you want to keep pairing.",
-            "Server: when idle, run `sudo unbound-server update` in the server console once the public installer is live. It prints `Updating OpenCode and the starter add-ons…` and then `OpenCode 2.7.0 is ready; the starter add-ons are up to date, and your chats, settings, and files were kept.`",
-            "The server update installs only the verified OpenCode version from the current official installer, refreshes the seven starter add-ons without changing your own settings, keeps chats and settings, restores the previous binary if the new one fails to start and checks that it answers, and tells you to rerun if interrupted."
+            "Downloaded Mac app: it looks for new versions by itself and asks before it installs one. To look now, open the **Unbound** menu and choose **Check for Updates…**.",
+            "An app you built yourself doesn't update itself: run `git pull --ff-only`, generate the project and build again. On an iPhone or iPad, install over the old app instead of deleting it first, so it stays paired.",
+            "Server: when no work is running, open the `unbound` folder you set it up from and run `git pull --ff-only && bash deploy/opencode/first-server/setup.sh update-pinned`. It prints `Updating OpenCode and the starter add-ons…` and then `OpenCode 2.7.0 is ready; the starter add-ons are up to date, and your chats, settings, and files were kept.`",
+            "The server update installs the OpenCode version pinned in the source, refreshes the seven starter add-ons without changing your own settings, and keeps chats and settings. If the new version doesn't start, the previous one is put back."
           ]
         }
       ],
       "success": "**Settings** → **Server** → **About** → **App build** / **Server version** shows the expected new build/version; existing projects open; a test message works.",
       "fixes": [
-        "No **Check for Updates…** menu → your build isn't updater-enabled; update manually.",
-        "Feed unreachable/invalid signature → retry on the required network and use the official signed bundle; don't bypass verification.",
-        "TestFlight has no newer build → check processing/group/OS compatibility or build number; same-bundle install fails → verify team/profile and cable/unlock.",
-        "Server update fails or is interrupted → run `sudo unbound-server update` again; it restores the previous binary if the new version fails to start and checks that it answers; check the service before trying again."
+        "No **Check for Updates…** in the menu → this app was built from source; build a newer one.",
+        "The updater can't reach GitHub or rejects the signature → try again on another network; don't bypass the check.",
+        "A new iPhone build doesn't install over the old one → use the same team and bundle identifier as before.",
+        "The server update stops or fails → run the same command again. `sudo unbound-server update` needs a hosted installer that doesn't exist yet, so use the command from the `unbound` folder."
       ],
       "agent": {
         "check": "`GET /api/info` reports server version; app build is app-local (**Settings** → **Server** → **About** → **App build**). Agent cannot verify Mac/iPhone binary version from the server.",
         "roles": "Person taps app-update controls and enters admin password on server; agent/operator can run a server update if authorized, after checking no work is active.",
         "data": "App update preserves local app data on normal signed update; server update keeps `/var/lib/unbound-opencode` data. Uninstalling or replacing the Mac app manually doesn't delete the app's Application Support data unless you remove it. Replacing an earlier Mac build with a newer one keeps the app's workspace and existing `opencode.jsonc`, but an existing workspace keeps its old starter plugins and old ask-first rules.",
-        "unverified": "Public Mac Sparkle feed/signature, public iPhone distribution channel, and clean update installs. The current preview build is signed and notarized but has no self-update; a real update from an earlier build preserving history was checked in the source only, not tried. Confirm with a signed update from the public feed/TestFlight and verify build number + existing chat."
+        "unverified": "An update of the published Mac app from one release to the next, and an update of a signed iPhone build. Confirm the build number and an existing chat afterwards."
       },
       "links": [
         {
@@ -2083,7 +2081,7 @@
         "Advanced"
       ],
       "statusDetail": "Advanced for distributor/signing; A few taps once the companion build is installed/signed.",
-      "needs": "A companion-enabled signed build with the widget extension profiles/App Group. In the checked-in base project, `CompanionFeatures.yml` is disabled, so building/TestFlight of the base app alone does not include widgets or Watch. The extensions must be included when the companion build is made. No separate widget fee; Apple signing and optional voice/provider costs are separate. About 2–5 minutes once signed.",
+      "needs": "A companion-enabled signed build with the widget extension profiles/App Group. The source includes the widgets and the Watch app by default; an app generated with `./generate.sh --without-companions` has neither. No separate widget fee; Apple signing and optional voice/provider costs are separate. About 2–5 minutes once signed.",
       "steps": [
         {
           "heading": "",

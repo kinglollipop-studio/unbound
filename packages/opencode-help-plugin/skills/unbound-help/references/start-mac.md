@@ -1,30 +1,31 @@
 # Start on your Mac
 
-Set up Unbound on a Mac: it starts a private server on this Mac, connects an AI account, and opens a first chat.
+Set up Unbound on a Mac: it runs its own private server on this Mac, connects your AI and sends your first message.
 
 Status: Works right after install, Needs an account — Works right after install for the server; Needs an account (or a reachable configured model) for the first reply.
 
 Devices: Mac only for the local server.
 
-You need: Apple silicon Mac (documented release route), macOS 27 or later, intact signed app, writable private home folder, internet for provider sign-in. The app has no purchase step; provider plan/API charges follow the chosen model. About 2–5 minutes excluding download and sign-in.
+You need: The Mac download from the Releases page at https://github.com/kinglollipop-studio/unbound/releases, macOS 27 or later, and an AI account or a local model. An app you built from source has no server of its own, so it must connect to another computer. Unbound is free; your AI provider may charge. About 2–5 minutes, not counting the download and sign-in.
 
 ## Steps
-- Download the official Mac build (extract the ZIP) when its public download link is available, move **Unbound** to **Applications**, and open it.
-- On **Welcome to Unbound**, click **Get started** (the big button; **Run on this Mac** is the button in the server chooser, not this screen).
-- Unbound starts its bundled server and shows **Choose your AI**.
-- Choose **ChatGPT** → **Sign in**, **Claude** → **Sign in** (or **Install and sign in** / **Update and sign in** if Claude Code needs it), or **Use a different provider** and finish that provider's method. Or choose **Use a local model** if you already run Ollama, LM Studio or oMLX on the computer.
-- Return and click **Continue**; if there is no chat yet, Unbound creates **General**.
-- Type a short prompt (for example, “Reply with: first-day check complete.”) and wait for a reply.
+- Download the Mac app from the Releases page, open the ZIP, move Unbound to Applications, and open it.
+- Unbound opens with a short tutorial and a message that is ready to send. Change it if you like, then send it.
+- On **Where should I work?**, choose **Use this Mac**. Unbound starts the server that comes with it.
+- On **Choose your AI**, choose **OpenAI**, **Claude Agent** or **Other providers** and sign in. Claude Agent needs Claude Code on this Mac. If you already run Ollama, LM Studio or oMLX, choose **Use a local model** instead.
+- When the provider says **Ready**, choose it. Unbound creates **General** and sends your message.
+- Left the tutorial with **Later**? Open Help and choose **Resume tutorial**. To start over, choose **Replay tutorial**; your connections are kept.
 
 ## Check that it worked
-**General** opens and a real model reply appears. The setup checklist should show **2 of 2 ready** under **To start chatting**.
+**General** opens with a reply from your AI, and **Choose what to try next** appears above it. **Settings** → **Setup checklist** shows **2 of 2 ready**.
 
 ## If something goes wrong
 
-- **Continue** stays disabled → finish a provider connection first; a saved key alone may not count until checked.
-- “Missing its bundled OpenCode server” or signature error → use the trusted signed package or **Connect to another computer**; don't bypass Gatekeeper.
-- “OpenCode didn’t become ready” → wait for shutdown and retry; if it persists, reopen the app.
-- Workspace permission error → run from your own account's private workspace; don't make it world-writable.
+- “Couldn’t get this Mac ready” → an app you built from source has no server of its own; choose **Another computer**. With the downloaded app, try again, then quit and reopen it.
+- “The bundled OpenCode server’s signature couldn’t be verified” → delete the app and download it again from the Releases page; don't bypass Gatekeeper.
+- The provider doesn't say **Ready** → open it again and finish the sign-in, or choose another provider.
+- “Your computer isn’t connected” → wait a moment and choose the provider again; your draft is kept.
+- Workspace permission error → run Unbound from your own account's private home folder; don't make it world-writable.
 
 ## Links
 
@@ -39,8 +40,8 @@ Tapping a link opens that page in the Unbound app on iPhone, iPad and Mac. A lin
 
 Check first (read-only): `GET /api/info` confirms the local server is up; `GET /api/provider`/`GET /api/integration` show connected accounts; a harmless provider/tool read plus a real user-visible reply confirms the model. App-local setup is not server-visible.
 
-Who does what: Agent can inspect server status and suggest the next step. Person clicks **Get started**, completes browser sign-in, approves macOS prompts, and sends the test message.
+Who does what: Agent can inspect server status and suggest the next step. Person chooses **Use this Mac**, completes the browser sign-in, approves macOS prompts, and sends the first message.
 
-Data and state: The local server listens only on loopback and stops when the app quits. Workspace data is in the app's Application Support folder, with projects under `Files`. Prompts and model inputs go to the chosen provider (for example OpenAI or Anthropic). Shared home memory is on by default for a new Mac workspace; the welcome notice says OpenCode can send recent chat text to its cleanup model; turn off in **Settings** → **Server** → **Advanced** → **Experiments** → **Shared home memory**.
+Data and state: The local server listens only on loopback and stops when the app quits. Workspace data is in the app's Application Support folder, with projects under `Files`. Prompts and model inputs go to the chosen provider (for example OpenAI or Anthropic). Shared home memory is on by default for a new Mac workspace; **Where are my chats kept?** on **Where should I work?** says OpenCode can send recent chat text to its cleanup model; turn off in **Settings** → **Server** → **Advanced** → **Experiments** → **Shared home memory**.
 
-Not verified: The public Mac download URL and a clean-account click-through of this exact flow. The current preview build is signed, notarized, stapled and scanned, but was not launched on a clean Mac or quarantined via Gatekeeper. Confirm by installing the published signed build in a new macOS user account and getting a real reply.
+Not verified: A real provider sign-in on a clean Mac. Confirm in a new macOS user account with the downloaded app and a real reply.

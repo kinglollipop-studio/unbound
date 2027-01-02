@@ -9,7 +9,7 @@ Devices: Mac first-run, or any paired Mac/iPhone/iPad when the server offers the
 You need: Browser, eligible ChatGPT account/workspace, and an OpenCode host with OpenAI integration. Official pricing checked 2026-12-31: Free $0, Go $8/mo, Plus $20/mo, Pro from $100/mo; plan/workspace eligibility for third-party/CLI sign-in varies and Free/Go have limited Codex offerings. OpenAI bills the plan and any enabled extra usage; API-key billing is separate. About 1–5 minutes.
 
 ## Steps
-- Fresh Mac: **Choose your AI** → **ChatGPT** → **Sign in**; finish in the browser; return to **Signed in** / **Ready to use** → **Continue**.
+- In the tutorial: **Choose your AI** → **OpenAI**, sign in with ChatGPT in the browser, and choose **OpenAI** again when it says **Ready**. On a Mac where you left the tutorial with **Later**: **ChatGPT** → **Sign in**, then **Continue**.
 - Later or from a paired server: **Settings** → **Connections** → **Models** (or **Settings** → **Setup checklist** → **AI provider** → **Connect an AI provider**), find **OpenAI** under **Model providers**, and follow the browser or device-code prompt.
 - If offered for a headless server, choose **Sign in with a device code** → **Copy** → **Open sign-in**, finish in the browser, then return to the app; some flows use **Finish sign-in**. Return to **Setup checklist** and check the **AI provider** row.
 

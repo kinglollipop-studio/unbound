@@ -9,7 +9,7 @@ Devices: Mac, iPhone, iPad.
 You need: A local Mac workspace or a paired server; no separate charge. About 30–60 seconds to review.
 
 ## Steps
-- It opens automatically after a fresh Mac **Continue**, and after a qualifying first pairing (on iPhone and in a new macOS account); existing paired installs don't repeat it.
+- The tutorial covers the same steps on a new device. The checklist shows what is still open; if you leave the tutorial with **Later**, it is one way to finish.
 - Reopen **Settings** → **Setup checklist**.
 - Under **To start chatting**, check **Server** (badge **Connected**; **Check connection** if offline) and the provider row. A paired server initially shows **AI provider** → **Not connected**; tap **Connect an AI provider** to open **Connections** with **Models** selected under **Model providers**.
 - For Claude choose **Claude Agent** → **Use Claude Code sign-in** (see provider-claude); for other providers choose one under **Model providers** and follow the browser, device-code, or API-key prompt when offered, or follow OpenCode provider setup on the server. Charges may apply; Claude Code is not needed.
@@ -42,4 +42,4 @@ Who does what: Person taps rows/buttons; agent can inspect server/provider statu
 
 Data and state: Reads the current server/provider/dictation/notification status; no separate storage.
 
-Not verified: Exact automatic-offer behavior on a signed clean install and existing upgrade; confirm in a new macOS user account and on a freshly paired iPhone.
+Not verified: A clean signed install and an upgrade from an older one. Confirm in a new macOS user account and on a freshly paired iPhone.

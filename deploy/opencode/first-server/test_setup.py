@@ -61,10 +61,16 @@ class SetupTests(unittest.TestCase):
         self.assertIn("can send recent chat text from your projects", notice)
         self.assertIn("AI model it uses for daily cleanup", notice)
         self.assertIn("Experiments → Shared home memory", notice)
-        self.assertIn("On your iPhone, open Unbound, find Pair with a server, and tap Scan pairing code.", run.stdout)
-        self.assertIn("On your Mac, open Unbound, choose Connect to another computer", run.stdout)
+        self.assertIn("New iPhone or iPad: open Unbound, send the first message, then choose Scan the code.", run.stdout)
+        self.assertIn("New Mac: open Unbound, send the first message, choose Another computer", run.stdout)
         self.assertIn("paste the link below into Pairing link, then click Continue", run.stdout)
-        self.assertIn("choose Pair with OpenCode", run.stdout)
+        self.assertIn("find Pair with a server", run.stdout)
+        self.assertIn("choose Connect this device (or Pair with OpenCode)", run.stdout)
+        app = SCRIPT.parents[3] / "apple/OpenCodeKit/Sources/OpenCodeKit"
+        screens = (app / "OCLearnViews.swift").read_text() + (app / "OCServerViews.swift").read_text()
+        for label in ("Scan the code", "Another computer", "Pairing link", "Continue", "Pair with a server",
+                      "Connect this device", "Pair with OpenCode"):
+            self.assertIn(f'"{label}"', screens)
         self.assertIn("Claude Code is optional. To use Claude Agent, run sudo unbound-server claude.", run.stdout)
 
     def test_partial_download_never_runs_or_sets_up_the_installer(self):

@@ -3,7 +3,7 @@
   "package": "@unbound/opencode-help",
   "packageVersion": "0.1.16",
   "openCodeVersion": "2.7.0",
-  "factsUpdated": "2026-12-31",
+  "factsUpdated": "2027-01-02",
   "features": 48,
-  "contentSha256": "55b6239b5bd3bfe591d76710010a9dbc63cb7ef47098a924c5f9da23b16b7e37"
+  "contentSha256": "5bb74bb5ce1b1939f7a3504c41526eccb1ffd6bef25b8ff9df69bc1a0d16d370"
 }
