@@ -894,6 +894,34 @@ struct OCDictationTests {
         #expect(kept.read() == nil)
     }
 
+    @Test func aSavedEditDuringRecoveryDoesNotRepeatPreviewWords() async throws {
+        let profile = "recovery-saved-edit-" + UUID().uuidString
+        defer { OCKeptRecording.removeAll(profile: profile) }
+        let place = OCKeptRecording.Place(profile: profile, sessionID: "ses_main")
+        let kept = try #require(OCKeptRecording.create(for: place))
+        let shown = Data(repeating: 1, count: 6_400)
+        let after = Data(repeating: 2, count: 6_400)
+        let writer = try #require(kept.writer())
+        writer.append(shown + after)
+        writer.close()
+        var tail = OCLiveDraft()
+        _ = tail.apply("Hello.", to: "")
+        kept.mark(shown: shown.count, replay: .init(offset: 0, tail: tail))
+        // The owner edited the saved draft before the app closed, so the preview no longer matches.
+        draft.text = "Hi. Daniel"
+        var introduced: [Int] = []
+        let dictation = OCDictation(control: OCDictationControl(recorder: recorder))
+        let started = dictation.recover(kept, scope: scope, to: draft.destination, resolve: { model }, transcribe: { wav, _ in
+            introduced.append(wav.count - 44)
+            return wav.count - 44 == shown.count + after.count ? "Hello. World." : "World."
+        })
+        #expect(started)
+        await dictation.settled()
+        #expect(introduced == [after.count])
+        #expect(draft.text == "Hi. Daniel World.")
+        #expect(kept.read() == nil)
+    }
+
     @Test func aFailingPassageWaitsBeforeAskingAgain() async throws {
         let recorder = StubDictationRecorder()
         recorder.audio = OCDictationTestAudio.longSpeech(seconds: 60)

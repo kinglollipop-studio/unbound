@@ -180,7 +180,11 @@ final class OCDictation {
                  resolve: @escaping OCDictationControl.Resolve, transcribe: @escaping OCDictationControl.Transcribe,
                  probe: OCDictationControl.Probe? = nil) -> Bool {
         guard !needsDraft, let (pcm, shown, replay) = recording.read() else { return false }
-        let restart = replay?.offset ?? shown
+        let draft = destination.text.wrappedValue
+        // The provisional preview is still in the draft only when it wasn't edited. If it was,
+        // those preview words are settled by the owner's edit and only the audio after them is new.
+        let matchingTail = replay.flatMap { $0.tail?.matches(draft) == true ? $0 : nil }
+        let restart = matchingTail?.offset ?? shown
         guard pcm.count > restart else {
             recording.remove()
             return false
@@ -192,7 +196,7 @@ final class OCDictation {
         canRetryWithApple = false
         self.destination = destination
         words = OCLiveDraft()
-        if let tail = replay?.tail, tail.matches(destination.text.wrappedValue) { words = tail }
+        if let tail = matchingTail?.tail { words = tail }
         sending = false
         arrivedUnseen = false
         control.recover(pcm, from: restart, shown: shown, scope: scope, resolve: resolve, transcribe: transcribe,

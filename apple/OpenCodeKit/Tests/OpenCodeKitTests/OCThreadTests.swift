@@ -5155,6 +5155,38 @@ struct OCThreadTests {
         #expect(thread.composer.text == "Red.")
     }
 
+    @Test @MainActor func aKeptRecordingStaysAvailableAfterDismissingItsIssue() async throws {
+        let fixture = try makeFixture()
+        defer {
+            cleanup(fixture)
+            OCKeptRecording.removeAll(profile: fixture.profile)
+        }
+        let thread = fixture.thread
+        let recorder = StubDictationRecorder()
+        thread.dictation = OCDictation(control: OCDictationControl(recorder: recorder, liveInterval: .seconds(60)))
+        let scope = OCDictationControl.Scope(server: fixture.client.api.scopeID, directory: thread.directory, context: thread.id)
+        let destination = OCDictation.Destination(
+            text: Binding(get: { thread.composer.text }, set: { thread.composer.text = $0 }),
+            save: { thread.saveDraft() }, send: nil,
+            place: .init(profile: fixture.profile, sessionID: thread.id))
+        thread.dictation.start(scope: scope, to: destination,
+                               resolve: { OCModelReference(providerID: "fixture", modelID: "speech") },
+                               transcribe: { _, _ in throw OCTranscriptionError.modelUnavailable })
+        await thread.dictation.control.operation?.value
+        try #require(thread.dictation.control.phase == .recording)
+        thread.dictation.leave()
+        recorder.completion?(.success(.init(pcm: OCDictationTestAudio.speech())))
+        await thread.dictation.settled()
+        #expect(thread.dictation.issue != nil && thread.dictation.control.canRetry)
+        #expect(!thread.showsKeptDictationBar)
+        thread.dictation.dismissIssue()
+        #expect(thread.showsKeptDictationBar)
+        let kept = try #require(recorder.kept)
+        #expect(kept.read() != nil)
+        thread.dictation.discardRecording()
+        #expect(!thread.showsKeptDictationBar && kept.read() == nil)
+    }
+
     @Test @MainActor func aRecordingThatFailsDuringAnEditHoldsTheEditUntilItIsRetriedOrDiscarded() async throws {
         let fixture = try makeFixture()
         defer {

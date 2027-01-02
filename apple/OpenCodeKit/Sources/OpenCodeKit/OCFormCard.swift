@@ -74,6 +74,26 @@ enum OCFormReadiness: Equatable {
 /// The question on screen, kept beside the answers.
 struct OCFormPagerPosition: Hashable { let target: OCDecisionTarget }
 
+/// One answer on its way, shared by every view of the same form and kept after the view leaves.
+@MainActor @Observable
+final class OCFormSend {
+    let submission = OCDecisionSubmission<OCFormAction>()
+    private(set) var completed = false
+    private static var sends: [OCDecisionTarget: OCFormSend] = [:]
+
+    static func shared(for target: OCDecisionTarget) -> OCFormSend {
+        if let existing = sends[target] { return existing }
+        if sends.count > 64 {
+            sends = sends.filter { !$0.value.completed || $0.value.submission.isBusy }
+        }
+        let send = OCFormSend()
+        sends[target] = send
+        return send
+    }
+
+    func complete() { completed = true }
+}
+
 private struct OCFormRequestView: View {
     private let client: OCSessionClient
     private let target: OCDecisionTarget
@@ -94,7 +114,7 @@ private struct OCFormRequestView: View {
     @Environment(\.ocRowTitle) private var row
     @State private var selection = OCDecisionSelection()
     @State private var readiness: OCFormReadiness
-    @State private var localSubmission = OCDecisionSubmission<OCFormAction>()
+    @State private var formSend: OCFormSend
     @State private var page: Int
     @State private var errorMessage: String?
     /// OpenCode has the answer. The question can stay in the list until the next refresh.
@@ -125,6 +145,7 @@ private struct OCFormRequestView: View {
         _readiness = State(initialValue: readiness)
         _formAnswers = State(initialValue: seed)
         _questionDraft = State(initialValue: workspace == nil ? nil : OCQuestionAnswerDraft.open(target: target, raw: item))
+        _formSend = State(initialValue: OCFormSend.shared(for: target))
         _page = State(initialValue: OCUnsent.value(OCFormPagerPosition(target: target)) ?? 0)
     }
 
@@ -137,7 +158,7 @@ private struct OCFormRequestView: View {
     }
 
     private var answers: OCFormAnswers { questionDraft?.answers ?? formAnswers }
-    private var submission: OCDecisionSubmission<OCFormAction> { questionDraft?.submission ?? localSubmission }
+    private var submission: OCDecisionSubmission<OCFormAction> { questionDraft?.submission ?? formSend.submission }
     private var blocksCommit: Bool { submission.isBusy || questionDraft?.blocksCommit == true }
 
     private var answersBinding: Binding<OCFormAnswers> {
@@ -148,7 +169,7 @@ private struct OCFormRequestView: View {
     }
 
     var body: some View {
-        if !done, questionDraft?.finished != true {
+        if !done, questionDraft?.finished != true, !formSend.completed {
             let form = OCFormData(raw: raw)
             let eval = form.evaluate(answers)
             VStack(alignment: .leading, spacing: 6) {
@@ -183,8 +204,7 @@ private struct OCFormRequestView: View {
             .task { await loadIfNeeded() }
             .onDisappear {
                 if editing != nil { typing(false) }
-                // A native question can be on screen twice. The request's Send outlives either view.
-                localSubmission.invalidate()
+                // The answer on its way outlives either view and finishes into the same shared state.
             }
         }
     }
@@ -349,7 +369,7 @@ private struct OCFormRequestView: View {
     }
 
     private func allowsChange(_ form: OCFormData, isBusy: Bool) -> Bool {
-        !selection.isActive && questionDraft?.finished != true &&
+        !selection.isActive && questionDraft?.finished != true && !formSend.completed &&
             readiness.allowsChange(status: form.status, targetIsValid: target.isValid, isBusy: isBusy)
     }
 
@@ -359,7 +379,13 @@ private struct OCFormRequestView: View {
         if let questionDraft {
             questionDraft.startSubmission(action, allowingCurrentText: allowingCurrentText, operation: operation, onSuccess: onSuccess)
         }
-        else { localSubmission.start(action, operation: operation, onSuccess: onSuccess) }
+        else {
+            let send = formSend
+            send.submission.start(action, operation: operation) {
+                send.complete()
+                onSuccess()
+            }
+        }
     }
 
 }

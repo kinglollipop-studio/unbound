@@ -220,6 +220,28 @@ struct OCQuestionDictationTests {
         #expect(draft.answers.multi[field.key] == nil)
     }
 
+    @Test func aFormSendOutlivesItsCardAndStaysLocked() async throws {
+        let api = try makeAPI()
+        var raw = question(id: "plugin-form")
+        raw["metadata"] = ["kind": "question"] // A plugin form, not an agent question.
+        let target = OCDecisionTarget(api: api, sessionID: "fixture-chat", item: raw)
+        let first = OCFormSend.shared(for: target)
+        let second = OCFormSend.shared(for: target)
+        #expect(first === second)
+        let hold = AsyncStream<Void>.makeStream()
+        var finished = 0
+        let task = first.submission.start(.answer, operation: { for await _ in hold.stream {} }, onSuccess: { finished += 1 })
+        #expect(task != nil && first.submission.isBusy && !first.completed)
+        // Reopening the form while the first answer is on its way shares the same send lock.
+        #expect(second.submission.isBusy)
+        #expect(second.submission.start(.answer, operation: {}, onSuccess: { Issue.record("Sent twice") }) == nil)
+        hold.continuation.finish()
+        await task?.value
+        #expect(!first.submission.isBusy && finished == 1 && !first.completed)
+        first.complete()
+        #expect(first.completed)
+    }
+
     @Test func duplicateCardsShareTheSendLock() async throws {
         let api = try makeAPI()
         let raw = question(id: "duplicate")

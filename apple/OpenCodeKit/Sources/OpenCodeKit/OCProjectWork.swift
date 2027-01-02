@@ -1429,6 +1429,13 @@ private struct OCTaskComposer: View {
             } else if focused || !state.text.isEmpty {
                 Text("Add to \(channel)").font(.footnote).foregroundStyle(palette.muted)
             }
+            if state.dictation.control.canRetry, !state.dictation.busy {
+                OCDictationKeptBar(dictation: state.dictation, enabled: visible, idPrefix: "tasks.dictation.kept", retry: {
+                    guard visible, state.dictation.control.canRetry else { return }
+                    state.dictation.retry()
+                    if state.dictation.busy { onDictate(state.dictation, dictationDestination) }
+                })
+            }
             HStack(spacing: 4) {
                 TextField("Add a task…", text: $state.text,
                           prompt: Text("Add a task…").foregroundStyle(palette.muted), axis: .vertical)

@@ -3282,6 +3282,7 @@ struct OCChat: View {
             || (isVisible && thread.artifactDraftNotice != nil) || thread.pendingDelivery?.isCommand == true
             || thread.waitingDeliveries.contains(where: \.isCommand)
             || thread.dictation.isSlow || thread.dictation.sending
+            || thread.showsKeptDictationBar
             || (isVisible && (thread.messageDeletions.undo != nil || thread.messageDeletions.issue != nil))
     }
 
@@ -3396,7 +3397,7 @@ struct OCChat: View {
             if thread.dictation.isSlow || thread.dictation.sending {
                 OCSlowDictation(sending: thread.dictation.sending).padding(.horizontal, 9).padding(.top, 5)
             }
-            if thread.dictation.control.canRetry, thread.dictation.issue == nil {
+            if thread.showsKeptDictationBar {
                 OCDictationKeptBar(dictation: thread.dictation, enabled: isVisible, retry: {
                     guard isVisible, !workspace.editorHoldsMicrophone else { return }
                     thread.dictation.retry()

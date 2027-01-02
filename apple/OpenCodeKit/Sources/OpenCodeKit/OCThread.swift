@@ -312,6 +312,8 @@ final class OCThread: Identifiable {
     private var pendingDeliveryID: String? { pendingDelivery?.id ?? waitingDeliveries.first?.id }
     var awaitsDelivery: Bool { pendingDeliveryID != nil }
     var dictation = OCDictation() { didSet { watchDictation() } }
+    /// The kept recording needs its Retry and Discard bar while no issue alert is up.
+    var showsKeptDictationBar: Bool { !deactivated && dictation.control.canRetry && dictation.issue == nil }
     @ObservationIgnored private var replyAfterDictation: OCReplyTo?
     var error: String?
     private(set) var draftReadFailed = false
