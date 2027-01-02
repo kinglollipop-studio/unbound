@@ -659,6 +659,8 @@ final class OCWorkspace {
     @ObservationIgnored private var needsActivity = false
     @ObservationIgnored private var activityRead: Task<Set<String>, Error>?
     @ObservationIgnored private var retainedThreads: [String: OCThread] = [:]
+    @ObservationIgnored private var savedOutboxRead: Task<Void, Never>?
+    @ObservationIgnored private var readSavedOutbox = false
     /// What recently open conversations last showed, newest last, so coming back doesn't start with an empty screen.
     @ObservationIgnored private var recent: [(id: String, messages: [OCMessage], children: [OCSession], deleted: OCMessageDeletionCopy?,
                                               place: OCReadingPlace?, end: String?)] = []
@@ -980,8 +982,11 @@ final class OCWorkspace {
                 draft.dictation.cancel()
                 return
             }
+            if self.editorHoldsMicrophone {
+                draft.dictation.cancel()
+                return
+            }
             if draft.dictation.listening { self.replySpeech.stop() }
-            self.editorDictation?.leave()
             // What the last call had to say makes room for the dictation.
             self.dismissVoice()
             self.spokenDraft = draft
@@ -989,7 +994,6 @@ final class OCWorkspace {
         // Only one draft has the microphone. A second one can't take it from the first.
         if let current = spokenDraft, current.dictation !== draft.dictation, current.dictation.listening { return }
         if draft.dictation.listening { replySpeech.stop() }
-        editorDictation?.leave()
         // What the last call had to say makes room for the dictation.
         dismissVoice()
         spokenDraft = draft
@@ -1019,7 +1023,7 @@ final class OCWorkspace {
     private func keepTaskDictation(_ dictation: OCDictation, for id: String) {
         taskDictations[id] = dictation
         dictation.onSettled = { [weak self, weak dictation] in
-            guard let self, let dictation, !dictation.control.canRetry, taskDictations[id] === dictation else { return }
+            guard let self, let dictation, !dictation.ownsDraft, taskDictations[id] === dictation else { return }
             taskDictations[id] = nil
         }
     }
@@ -1077,9 +1081,11 @@ final class OCWorkspace {
         let correction = thread.composer.editing?.correction
         let reply = thread.composer.replyTo
         let visitorFeedback = thread.composer.visitorFeedback
+        let place = OCKeptRecording.Place(profile: profile, sessionID: thread.id, originID: origin ?? visit?.origin.id,
+                                          correctionID: correction?.messageID, visitorReview: thread.visitorDictationKey)
         return .init(text: Binding(get: { thread.composer.text }, set: { thread.composer.text = $0 }),
                      save: { thread.saveDraft() }, send: nil,
-                     place: .init(profile: profile, sessionID: thread.id, originID: origin ?? visit?.origin.id),
+                     place: place, acceptsWords: { thread.acceptsDictation(for: place) },
                      acceptsQuietWords: { [weak self] in
                          guard let self, !deactivated, thread.session.archivedAt == nil,
                                self.thread === thread || shownOrigin === thread else { return false }
@@ -1088,7 +1094,7 @@ final class OCWorkspace {
                      }) {
             let draft = thread.composer
             return .init(text: draft.text) { text in
-                guard thread.submitDictatedDraft(draft, text: text) else { return false }
+                guard thread.submitDictatedDraft(text: text) else { return false }
                 Task { await self.refresh() }
                 return true
             }
@@ -1111,14 +1117,17 @@ final class OCWorkspace {
                               fromBoard: true)
             }
             let dictation: OCDictation, destination: OCDictation.Destination
+            let checkpoint: OCKeptRecording.Checkpoint?
             if place.isNewTask {
                 let draft = OCTaskDraftState.open(.init(profile: profile, parentID: session.id))
-                guard draft.ready, draft.draft.pending == nil, !draft.submitting else { continue }
+                checkpoint = draft.draft.recordingCheckpoints?.first { $0.recording == recording.id }
+                guard draft.canWriteDraft || checkpoint?.finished == true else { continue }
                 dictation = draft.dictation
                 destination = draft.dictationDestination(start: { try await self.start($0) })
             } else {
                 let thread = retainThread(session)
-                guard !thread.draftReadFailed else { continue }
+                checkpoint = thread.savedRecordingCheckpoint(recording.id)
+                guard thread.canRecoverDictation(for: place) || checkpoint?.finished == true else { continue }
                 dictation = thread.dictation
                 destination = dictationDestination(in: thread, origin: place.originID)
             }
@@ -1126,7 +1135,7 @@ final class OCWorkspace {
             let service = OCTranscriptionClient(api: api).dictation(directory: directory,
                                                                     preference: .success(recording.dictation))
             guard dictation.recover(recording, scope: .init(server: api.scopeID, directory: directory, context: session.id),
-                                    to: destination, resolve: service.resolve, transcribe: service.transcribe,
+                                    to: destination, checkpoint: checkpoint, resolve: service.resolve, transcribe: service.transcribe,
                                     probe: service.probe) else { continue }
             if spokenDraft?.state == nil {
                 dictating(.init(dictation: dictation, destination: destination, session: session, visit: visit,
@@ -1170,18 +1179,14 @@ final class OCWorkspace {
             if !draft.isNewTask, let current = retainedThreads[draft.session.id], current.dictation !== draft.dictation {
                 source = dictationDestination(in: current)
             }
+            guard source.acceptsWords() else { return }
             let words = source.text.wrappedValue
             let movedWords: String
             if case let .cleanupFailed(savedWords) = draft.move {
                 movedWords = savedWords
             } else {
                 guard words.contains(where: { !$0.isWhitespace }) else { return }
-                let previous = chat.composer
-                var added = OCLiveDraft()
-                guard let text = added.apply(words, to: previous.text) else { return }
-                chat.composer.text = text
-                guard chat.saveDraft() else {
-                    chat.composer = previous
+                guard chat.appendMovedDictation(words) else {
                     spokenDraft?.move = .saveFailed
                     return
                 }
@@ -1189,9 +1194,8 @@ final class OCWorkspace {
             }
             // A retry clears only the source text that made it into the other draft.
             let remaining = words == movedWords ? "" : words
-            if words != remaining { source.text.wrappedValue = remaining }
-            guard source.text.wrappedValue == remaining, source.save() else {
-                if words != remaining { source.text.wrappedValue = words }
+            guard (words == remaining || source.write(remaining)), source.save() else {
+                if words != remaining { _ = source.write(words) }
                 spokenDraft?.move = .cleanupFailed(movedWords)
                 return
             }
@@ -1523,6 +1527,7 @@ final class OCWorkspace {
                     select(row, readMetadata: true)
                 }
                 hasDirectorySnapshot = true
+                if !archived { findSavedOutbox(in: list, epoch: epoch) }
                 if firstDirectoryRead == .pending, !archived {
                     firstDirectoryRead = hasChats ? .chats : .empty
                 }
@@ -2037,6 +2042,8 @@ final class OCWorkspace {
 
     private func pauseReads() {
         connectionEpoch &+= 1
+        savedOutboxRead?.cancel()
+        savedOutboxRead = nil
         rootUnread.reset()
         catalogs.invalidateClaudeModels()
         catalogs.sidebarProjectIDs = []
@@ -2199,10 +2206,51 @@ final class OCWorkspace {
     /// What still needs reads offscreen: a task's origin, live voice, or an unsettled send.
     private var otherThreads: [OCThread] {
         var seen = Set([thread?.id].compactMap { $0 })
-        let sending = retainedThreads.values.filter {
-            $0.awaitsQuestionClosure || ($0.composer.pending != nil && $0.composer.queued != nil)
-        }
+        let sending = retainedThreads.values.filter(\.needsOffscreenDeliveryReads)
         return ([shownOrigin].compactMap { $0 } + (voice?.threads ?? []) + sending).filter { seen.insert($0.id).inserted }
+    }
+
+    /// The sidebar opens just one chat on launch. Find the others with a saved
+    /// FIFO head using the same scoped filenames as the draft writer.
+    private func findSavedOutbox(in known: [OCSession], epoch: UInt64) {
+        guard !sceneInBackground, !readSavedOutbox, savedOutboxRead == nil else { return }
+        savedOutboxRead = Task { [weak self] in
+            guard let self else { return }
+            defer { if connectionEpoch == epoch { savedOutboxRead = nil } }
+            let scan = await OCDraftFile.savedOutboxFiles()
+            do {
+                try requireConnection(epoch)
+                var remaining = scan.files
+                @MainActor func retainWaiting(_ rows: [OCSession]) {
+                    var reads: Set<RefreshKind> = []
+                    for row in rows where row.archivedAt == nil {
+                        let name = OCDraftFile.path(profile: profile, id: row.id).lastPathComponent
+                        guard remaining.remove(name) != nil else { continue }
+                        let chat = retainedThreads[row.id] ?? retainThread(row)
+                        if chat.needsOffscreenDeliveryReads { reads.insert(chat === thread ? .thread : .others) }
+                        else { pruneThread(row.id) }
+                    }
+                    if !reads.isEmpty { changed(reads) }
+                }
+                retainWaiting(known)
+                // An older draft only has an opaque filename. Match those
+                // not found in the root list against the native task rows too.
+                var cursor: String?
+                var seen = Set<String>()
+                while !remaining.isEmpty {
+                    let page = try await client.list(cursor: cursor, limit: OCSessionClient.wholeList, archived: false,
+                                                     requireComplete: true)
+                    try requireConnection(epoch)
+                    retainWaiting(page.rows)
+                    guard let next = page.next else { break }
+                    guard seen.insert(next).inserted else { throw OCError("OpenCode repeated a page of conversations.") }
+                    cursor = next
+                }
+                readSavedOutbox = scan.complete
+            } catch {
+                // Don't consume the launch recovery if the read was cut off.
+            }
+        }
     }
 
     func reconcileOpenChildren() {
@@ -2562,7 +2610,8 @@ final class OCWorkspace {
             kinds.insert(.others)
         }
         if relevant, targets.contains(where: {
-            $0 != thread?.id && retainedThreads[$0]?.composer.queued != nil
+            guard $0 != thread?.id, let chat = retainedThreads[$0] else { return false }
+            return chat.needsOffscreenDeliveryReads
         }) { kinds.insert(.others) }
         changed(kinds)
     }
@@ -2753,6 +2802,8 @@ struct OCOutgoing: Codable, Equatable, Sendable {
     var delivery: OCDelivery?
     var holdRejected: Bool?
     var stopped: Bool?
+    /// An explicit refusal stays manual even if the app is closed and reopened.
+    var retryBlocked: Bool?
     /// When Send was tapped during a choice, wait for that native selection before posting.
     var requiredModel: OCValue?
     /// The guarded POST may have reached OpenCode even if this device never saw a receipt.
@@ -2763,12 +2814,21 @@ struct OCOutgoing: Codable, Equatable, Sendable {
     var questionIDs: [String]?
     var visitorFeedback: OCVisitorFeedbackBatch? = nil
     var visitorPostStarted: Bool? = nil
+    /// Older drafts have no date. Only a recent, explicitly submitted item can send itself.
+    var submittedAt: Date? = .now
     /// One answer to whether OpenCode may already have this message, including older saved drafts.
     var postMayHaveStarted: Bool { postStarted == true || modelCheckedPostStarted == true || visitorPostStarted == true }
     var deliveryFailureHeading: String {
         postMayHaveStarted ? String(localized: "Delivery not confirmed") : String(localized: "Not sent yet")
     }
     var isCommand: Bool { correction == nil && visitorFeedback == nil && text.hasPrefix("/") }
+    var automaticallyRetries: Bool { !isCommand && delivery != .queue && stopped != true && retryBlocked != true }
+    var isRecentlySubmitted: Bool {
+        guard let submittedAt else { return false }
+        let age = Date().timeIntervalSince(submittedAt)
+        return age >= 0 && age <= 24 * 60 * 60
+    }
+    var resumesOnConnection: Bool { automaticallyRetries && isRecentlySubmitted }
     /// The message as OpenCode stores it, with the quote it answers, the message it replaces and its long pastes.
     var sentText: String {
         visitorFeedback?.prompt ?? OCSentText.prompt(text, pastes: pastes ?? [], replyTo: replyTo, correction: correction)
@@ -2815,12 +2875,15 @@ struct OCDraftFile: Codable, Equatable, Sendable {
     var pending: OCOutgoing?
     /// Later submissions wait on this device until the head has a receipt.
     var queued: [OCOutgoing]?
+    var recordingCheckpoints: [OCKeptRecording.Checkpoint]?
     /// Questions to close for messages OpenCode already has. No prompt is retried for these.
     var admittedQuestionIDs: [String]?
     var mentionedAgents: [String]?
     var selectedSkillHasDraft: Bool?
     var selectedCommand: String?
     var replyTo: OCReplyTo?
+    /// A reply chosen while Send is finishing belongs to the next draft.
+    var replyAfterSend: OCReplyTo?
     /// Kept until OpenCode confirms whether the owner took it back or the agent received it.
     var heldReturn: OCOutgoing?
     /// Uncertain admissions are recoverable, but neither drafts to send nor a reason to block the composer.
@@ -2905,31 +2968,36 @@ struct OCDraftFile: Codable, Equatable, Sendable {
 
     /// What stays once the message is on its way. An edit gives the earlier draft back.
     var withoutMessage: Self {
-        var rest = Self(pending: pending, queued: queued, admittedQuestionIDs: admittedQuestionIDs, heldReturn: heldReturn,
+        var rest = Self(pending: pending, queued: queued, recordingCheckpoints: recordingCheckpoints,
+                        admittedQuestionIDs: admittedQuestionIDs, heldReturn: heldReturn,
                         unconfirmedHolds: unconfirmedHolds, artifactDraft: artifactDraft)
         if let editing { rest.written = editing.draft }
+        rest.replyAfterSend = replyAfterSend
+        _ = rest.activateNextReply()
         return rest
     }
 
-    mutating func endEditing() {
-        guard let editing else { return }
-        self.editing = nil
-        written = editing.draft
+    /// A restored draft can take a reply chosen for it even if the edit
+    /// was cancelled rather than sent.
+    private mutating func activateNextReply() -> Bool {
+        guard let replyAfterSend, visitorFeedback == nil else { return false }
+        self.replyAfterSend = nil
+        replyTo = replyAfterSend
+        return true
     }
 
-    /// If the owner kept editing after Send, the quote belongs to the draft that returns after that edit.
-    mutating func quoteNext(_ quote: OCReplyTo) {
-        if let editing {
-            if editing.draft.visitorFeedback == nil { self.editing?.draft.replyTo = quote }
-        } else if visitorFeedback == nil {
-            replyTo = quote
-        }
+    @discardableResult
+    mutating func endEditing() -> Bool {
+        guard let editing else { return false }
+        self.editing = nil
+        written = editing.draft
+        return activateNextReply()
     }
 
     /// A quote belongs to the answer being written, and an edit to its changes. Without any they would only be in the way later.
     mutating func dropUnused() {
-        if let editing {
-            if isEmpty || editing.isUnchanged(in: self) { endEditing() }
+        if let editing, isEmpty || editing.isUnchanged(in: self) {
+            if endEditing() { return }
         }
         if isEmpty, editing == nil { replyTo = nil }
     }
@@ -3060,9 +3128,38 @@ struct OCDraftFile: Codable, Equatable, Sendable {
         selectedSkillHasDraft = selectedCommand.hasPrefix("/skills ") && draft.contains { !$0.isWhitespace } ? true : nil
     }
 
+    private static let folder = URL.applicationSupportDirectory.appending(path: "\(OCBuildProfile.current.storageDirectory)/Unsent")
+
     static func path(profile: String, id: String) -> URL {
         let digest = SHA256.hash(data: Data((profile + "\u{0}" + id).utf8)).map { String(format: "%02x", $0) }.joined()
-        return URL.applicationSupportDirectory.appending(path: "\(OCBuildProfile.current.storageDirectory)/Unsent").appending(component: digest + ".json")
+        return folder.appending(component: digest + ".json")
+    }
+
+    private struct SavedHead: Decodable { let pending: OCOutgoing? }
+
+    /// Read only the stored head, never the unrelated words in the composer.
+    static func savedOutboxFiles(in folder: URL = folder) async -> (files: Set<String>, complete: Bool) {
+        await Task.detached(priority: .utility) {
+            let paths: [URL]
+            do {
+                paths = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil,
+                                                                     options: .skipsHiddenFiles)
+            } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile { return ([], true) }
+            catch { return ([], false) }
+            var found = Set<String>()
+            var complete = true
+            for path in paths where path.pathExtension == "json" && path.deletingPathExtension().lastPathComponent.count == 64 {
+                do {
+                    let stored = try JSONDecoder().decode(SavedHead.self, from: Data(contentsOf: path))
+                    if stored.pending?.resumesOnConnection == true { found.insert(path.lastPathComponent) }
+                } catch is DecodingError {
+                    // An unreadable draft remains for the existing draft recovery in its chat.
+                } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
+                    // A receipt can remove the file between listing and reading it.
+                } catch { complete = false }
+            }
+            return (found, complete)
+        }.value
     }
 
     func store(at path: URL) throws {

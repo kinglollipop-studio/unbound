@@ -145,10 +145,9 @@ struct OCLiveAPI: Sendable {
     static func isRetryableDuringReconnect(_ error: any Error) -> Bool {
         if isConnectionLoss(error) { return true }
         guard let http = error as? OCError, let status = http.status else { return false }
-        switch http.providerRequest?.status {
-        case 401, 403, 429: return false
-        default: return [408, 500, 502, 503, 504].contains(status)
-        }
+        // A broker's 502 can wrap a permanent provider refusal. Its status
+        // wins over the outer transport status, including when it is a limit.
+        return !http.providerRefusal && [408, 500, 502, 503, 504].contains(http.providerRequest?.status ?? status)
     }
 
     private static func isModelName(_ name: String) -> Bool {

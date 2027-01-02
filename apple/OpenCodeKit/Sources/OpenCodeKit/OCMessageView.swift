@@ -461,8 +461,7 @@ struct OCMessageView: View {
     @discardableResult private func reply(_ text: String, key: String, mine: Bool) -> Bool {
         guard selecting != key else { return false }
         let target = OCReplyTo(messageID: message.id, partID: key, mine: mine, text: text, date: message.createdAt)
-        thread.reply(to: target)
-        return thread.composer.replyTo == target
+        return thread.reply(to: target)
     }
 
     private var canEdit: Bool {
