@@ -184,6 +184,46 @@ struct OCWindowArtifactIsolationTests {
         #expect(second.composer.text == "Keep B's draft")
     }
 
+    @Test func aReaderKeepsItsTaskChatWhenAnotherWindowChangesChannel() throws {
+        let fixture = try TwoWindowFixture()
+        defer { fixture.finish() }
+        let room = try #require(fixture.roomA)
+        let origin = try #require(fixture.workspace.thread)
+        let task = try OCSession(raw: ["id": "ses_fixture_task", "parentID": .string(origin.id),
+                                       "title": "Draft a task", "location": ["directory": "/fixture/alpha"]])
+        fixture.workspace.openTask(.init(session: task, channel: origin.session, status: .idle, decision: nil), fromBoard: true)
+        let taskChat = try #require(fixture.workspace.thread)
+        #expect(taskChat.id == task.id)
+        fixture.app.tab = .tasks
+        fixture.app.open(fixture.item, room: room, from: taskChat)
+        taskChat.composer.text = "Keep this task draft"
+
+        fixture.workspace.select(fixture.secondSession)
+        fixture.app.tab = .make
+        #expect(fixture.workspace.activeID == fixture.secondSession.id)
+        #expect(fixture.app.visibleTab(in: room) == .tasks)
+        #expect(fixture.app.windowPresentation(in: room)?.readerChat === taskChat)
+        #expect(fixture.workspace.openThread(origin.id) === origin)
+        #expect(taskChat.composer.text == "Keep this task draft")
+
+        fixture.app.closeArtifact(in: room)
+        #expect(fixture.app.windowPresentation(in: room)?.readerChat === taskChat)
+    }
+
+    @Test func nextChannelMovesTheWindowThatReturnedFromAReader() throws {
+        let fixture = try TwoWindowFixture()
+        defer { fixture.finish() }
+        let room = try #require(fixture.roomA)
+        let first = try #require(fixture.workspace.thread)
+        fixture.app.open(fixture.item, room: room, from: first)
+        fixture.app.closeArtifact(in: room)
+        #expect(fixture.app.windowPresentation(in: room)?.readerChat === first)
+
+        fixture.app.changeChannel(by: 1, in: fixture.sceneA)
+        #expect(fixture.workspace.activeID == fixture.secondSession.id)
+        #expect(fixture.app.windowPresentation(in: room)?.readerChat == nil)
+    }
+
     @Test func actionsWithoutAMeasuredSceneLeaveBothWindowsAlone() throws {
         let fixture = try TwoWindowFixture()
         defer { fixture.finish() }
@@ -210,7 +250,12 @@ struct OCWindowArtifactIsolationTests {
         fixture.app.open(fixture.other, room: unmeasuredRoom, from: second)
         fixture.app.closeArtifact(in: nil)
         fixture.app.closeArtifact(in: unmeasuredRoom)
-        fixture.app.sceneClosed(UUID())
+        let missingScene = UUID()
+        for place in OpenCodeApplication.Place.allCases {
+            fixture.app.show(place, in: missingScene)
+            #expect(fixture.app.tab == .chat)
+        }
+        fixture.app.sceneClosed(missingScene)
 
         let afterA = try #require(fixture.app.windowPresentation(in: roomA)?.artifact)
         let afterB = try #require(fixture.app.windowPresentation(in: roomB)?.artifact)

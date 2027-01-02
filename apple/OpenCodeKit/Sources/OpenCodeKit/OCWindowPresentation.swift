@@ -8,6 +8,7 @@ final class OCWindowPresentation {
     /// The transcript under a reader or docked editor belongs to this window even if
     /// selecting a chat elsewhere changes the workspace's default selection.
     var readerChat: OCThread?
+    var readerTab: DuetTab = .chat
     var visitorNotice: OCVisitorNotice?
     var pane: OCPane?
     var paneOrigin: OCThread?
@@ -25,6 +26,7 @@ final class OCWindowPresentation {
         artifact = nil
         visitorNotice = nil
         readerChat = nil
+        readerTab = .chat
         pane = nil
         paneOrigin = nil
         paneChat = nil
