@@ -86,11 +86,16 @@ struct OCPushKeychain: OCPushIdentityStore, OCPushLocalRegistrationLookup {
     /// extension never loads one. Select its exact device UUID within the push
     /// service before requesting any key material.
     func loadEnrolled(deviceID: String) throws -> OCPushIdentity? {
+        guard let identity = try loadLocalIdentity(deviceID: deviceID), identity.serverPublicKey != nil else { return nil }
+        return identity
+    }
+
+    /// Includes registrations whose notifications were removed or whose server was forgotten.
+    func loadLocalIdentity(deviceID: String) throws -> OCPushIdentity? {
         guard let origin = try enrolledOrigin(deviceID: deviceID) else { return nil }
         var exact = query(origin)
         exact[kSecAttrGeneric as String] = Data(deviceID.utf8)
-        guard let identity = try load(matching: exact),
-              identity.id == deviceID, identity.serverPublicKey != nil else { return nil }
+        guard let identity = try load(matching: exact), identity.id == deviceID else { return nil }
         return identity
     }
 
@@ -113,10 +118,12 @@ struct OCPushKeychain: OCPushIdentityStore, OCPushLocalRegistrationLookup {
     }
 
     /// Notifications from a forgotten server keep only the relay's generic text.
-    func forget(_ origin: String) throws {
-        guard var identity = try load(origin) else { return }
+    @discardableResult
+    func forget(_ origin: String) throws -> String? {
+        guard var identity = try load(origin) else { return nil }
         identity.serverPublicKey = nil
         try save(identity, for: origin)
+        return identity.id
     }
 
     func save(_ identity: OCPushIdentity, for origin: String) throws {

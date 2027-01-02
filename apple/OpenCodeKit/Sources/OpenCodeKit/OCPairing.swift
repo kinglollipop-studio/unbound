@@ -458,7 +458,14 @@ final class OCServerSelection {
                     // The server would go on sending this device notifications that it can't open anymore.
                     Task { try? await OCPushClient(api: api).unregister() }
                 }
-                try? OCPushKeychain().forget(origin)
+                #if os(iOS)
+                let forgottenAt = Date()
+                if let deviceID = try? OCPushKeychain().forget(origin) {
+                    OCNotificationDelegate.forgetAlerts(deviceID: deviceID, through: forgottenAt)
+                }
+                #else
+                _ = try? OCPushKeychain().forget(origin)
+                #endif
             }
             try removeToken(server)
             #if os(iOS)
