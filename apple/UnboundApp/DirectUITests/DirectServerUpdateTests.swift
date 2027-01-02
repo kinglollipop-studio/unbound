@@ -69,6 +69,8 @@ final class DirectServerUpdateTests: XCTestCase {
         try wait(composer, named: "conversation composer", timeout: 15)
         let anchor = try await transcriptAnchor()
         capture("01-chat-notice")
+        XCTAssertLessThanOrEqual(review.frame.maxY, composer.frame.minY,
+                                 "The update notice must not cover the message field before editing.")
 
         // Scrolling the transcript updates what is read while the notice stays put.
         let noticeBeforeScroll = review.frame

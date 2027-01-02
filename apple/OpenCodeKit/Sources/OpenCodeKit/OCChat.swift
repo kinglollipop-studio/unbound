@@ -3487,9 +3487,10 @@ struct OCChat: View {
         .overlay(alignment: .top) {
             if showsUpdate {
                 OCServerUpdateNotice(review: { update.review(from: .chat) }, dismiss: { update.dismissNotice() })
+                    .fixedSize(horizontal: false, vertical: true)
                     .background(palette.background)
-                    .alignmentGuide(.top) { $0[.bottom] }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { serverUpdateNoticeHeight = $0 }
+                    .offset(y: -serverUpdateNoticeHeight)
                     .transaction { $0.animation = nil }
             }
         }
