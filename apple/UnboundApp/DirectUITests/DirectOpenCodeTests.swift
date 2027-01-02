@@ -1306,11 +1306,22 @@ final class DirectOpenCodeTests: XCTestCase {
         XCTAssertEqual(title.label, taskTitle)
         capture("swipe-back-04-task-page-again")
 
+        // The task's own chat has a back arrow to the task page. Its edge swipe does the same.
+        try tapVisibleButton("tasks.progress.chat")
+        let chatBack = app.buttons["chat.parent"].firstMatch
+        try waitForVisibleFrame(chatBack, named: "task-chat-back", timeout: 12)
+        capture("swipe-back-05-task-chat")
+        edgeSwipe(at: edgeY + 40, to: window.width * 0.78, velocity: .fast, hold: 0.05)
+        XCTAssertTrue(chatBack.waitForNonExistence(timeout: 8), "The edge swipe must leave the task's chat.")
+        try waitForVisibleFrame(title, named: "task-page-after-chat", timeout: 8)
+        XCTAssertEqual(title.label, taskTitle)
+        capture("swipe-back-06-task-page-after-chat")
+
         // The task page's own edge swipe still returns to the list, and the list keeps its place.
         edgeSwipe(at: edgeY, to: window.width * 0.78, velocity: .fast, hold: 0.05)
         XCTAssertTrue(title.waitForNonExistence(timeout: 8), "The task page must still close by its edge swipe.")
         try waitForVisibleFrame(row, named: "task-row-restored")
-        print("SWIPE-BACK task page and Changes passed.")
+        print("SWIPE-BACK task page, Changes and the task chat passed.")
     }
 
     func testOnePreviewDoesNotReplaceTheChoices() throws {
