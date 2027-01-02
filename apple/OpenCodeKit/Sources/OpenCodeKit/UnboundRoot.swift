@@ -1891,6 +1891,7 @@ private struct OCSystemBackLayer<Content: View>: View {
                 .navigationDestination(for: OCBackLayerRoute.self) { _ in
                     content
                         .toolbar(.hidden, for: .navigationBar)
+                        .ocSystemBackGesture()
                 }
         }
         .background(Color.clear)

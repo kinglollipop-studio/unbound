@@ -357,6 +357,7 @@ struct OCProjectWork: View {
             if let task = selectedProgressTask {
                 taskPages(task)
                     .background(palette.background.ignoresSafeArea())
+                    .ocSystemBackGesture()
                     .ocOnEscape(!panel && workspace.taskVisit == nil, perform: closeProgress)
             }
         }

@@ -1241,7 +1241,7 @@ final class DirectOpenCodeTests: XCTestCase {
 
     /// A back arrow and a swipe from the leading edge do the same thing on a task page and on
     /// the page pushed from it. The previous screen stays under the finger until the swipe commits.
-    func testTaskPageAndChangesSwipeBack() throws {
+    func testTaskPageAndChangesSwipeBack() async throws {
         continueAfterFailure = false
         let fixture = ProcessInfo.processInfo.environment
         try XCTSkipUnless(fixture["OC_TEST_SWIPE_BACK_PAIR"] != nil, "Use the isolated --swipe-back fixture.")
@@ -1262,13 +1262,11 @@ final class DirectOpenCodeTests: XCTestCase {
             let end = windowPoint(x + distance, y)
             start.press(forDuration: 0.06, thenDragTo: end, withVelocity: velocity, thenHoldForDuration: hold)
         }
-        func record(_ path: String) {
+        func record(_ path: String) async {
             guard let base = fixture["OC_TEST_SWIPE_RECORD"], let url = URL(string: base + path) else { return }
             var request = URLRequest(url: url)
             request.httpMethod = "POST"
-            let done = expectation(description: "record " + path)
-            URLSession.shared.dataTask(with: request) { _, _, _ in done.fulfill() }.resume()
-            wait(for: [done], timeout: 20)
+            _ = try? await URLSession.shared.data(for: request)
         }
 
         try openTasks()
@@ -1290,7 +1288,7 @@ final class DirectOpenCodeTests: XCTestCase {
             guard !frame.isEmpty else { return window.minX + 4 }
             return max(window.minX + 4, frame.minX - 10)
         }
-        record("/record-start")
+        await record("/record-start")
         // Letting go early returns to the same page with its content still in place.
         edgeSwipe(from: pageEdge(title), at: edgeY, to: window.width * 0.22, velocity: .slow, hold: 0.3)
         XCTAssertTrue(title.exists, "Releasing an edge swipe early must leave the task page open.")
@@ -1301,7 +1299,7 @@ final class DirectOpenCodeTests: XCTestCase {
         edgeSwipe(from: pageEdge(title), at: edgeY, to: window.width * 0.78, velocity: .fast, hold: 0.05)
         XCTAssertTrue(title.waitForNonExistence(timeout: 8), "The leading-edge swipe must return to the task list.")
         try waitForVisibleFrame(row, named: "task-row-after-swipe")
-        record("/record-stop")
+        await record("/record-stop")
         capture("swipe-back-02-task-list")
 
         // A page pushed from the task page uses the same system back gesture.
