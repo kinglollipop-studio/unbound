@@ -3,6 +3,8 @@ name: Drive inline pictures
 # Run by hand to look at the Drive card, picture, video and document in light and dark.
 on:
   workflow_dispatch:
+  push:
+    branches: [feature/drive-inline-preview]
 
 permissions:
   contents: read
