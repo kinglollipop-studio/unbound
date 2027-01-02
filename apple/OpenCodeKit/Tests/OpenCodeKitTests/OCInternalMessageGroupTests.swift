@@ -39,12 +39,10 @@ struct OCInternalMessageGroupTests {
 
     /// Run the same visible-row and native grouping projections as the chat.
     private func transcriptItems(_ rows: [OCMessage], children: [OCSession] = [], hasEarlier: Bool = false,
-                                 keeping: Set<String> = [], unreadAnchor: String? = nil,
-                                 quotedRows: Set<String> = [], quotedParts: Set<String> = []) -> [OCInternalMessages.Item] {
+                                 keeping: Set<String> = [], unreadAnchor: String? = nil) -> [OCInternalMessages.Item] {
         let links = OCTranscriptChildIndex(messages: rows, children: children, parentID: "ses_channel")
         let shown = Set(OCConversationRows.visible(rows, links: links).map(\.id))
-        return OCInternalMessages.project(in: rows, shown: shown, keeping: keeping, unreadAnchor: unreadAnchor, hasEarlier: hasEarlier,
-                                          quotedParts: quotedParts, quotedRows: quotedRows).items
+        return OCInternalMessages.items(in: rows, shown: shown, keeping: keeping, unreadAnchor: unreadAnchor, hasEarlier: hasEarlier)
     }
 
     private func ids(_ items: [OCInternalMessages.Item]) -> [[String]] {
@@ -300,9 +298,9 @@ struct OCInternalMessageGroupTests {
         #expect(item.notes.map(\.text) == ["I’ll send the copy to the layout desk."])
         #expect(item.first.parts.compactMap { item.first.words(in: $0) } == ["The layout desk has your sample."])
 
-        let quoted = try #require(transcriptItems(rows, keeping: [boundary], unreadAnchor: boundary).first { $0.id == boundary })
-        #expect(quoted.notes.isEmpty, "Being unread must not remove the normal protection for a quote target.")
-        #expect(quoted.first.words(in: mixed.parts[0]) == "I’ll send the copy to the layout desk.")
+        let kept = try #require(transcriptItems(rows, keeping: [boundary], unreadAnchor: boundary).first { $0.id == boundary })
+        #expect(kept.notes.isEmpty, "Being unread must not undo a content pin.")
+        #expect(kept.first.words(in: mixed.parts[0]) == "I’ll send the copy to the layout desk.")
     }
 
     @Test func closingProseAfterTheHandoffInTheSameStepStaysFull() throws {
@@ -398,39 +396,6 @@ struct OCInternalMessageGroupTests {
         #expect(ids(items) == [["received"], ["final"]])
         #expect(items[0].notes.map(\.text) == ["I’ll check the sample."])
         #expect(items[0].notes.map(\.sourceMessage) == [note.id])
-    }
-
-    @Test func quotingAnInternalMessageKeepsTheTurnsNotesFolded() throws {
-        let start = try handoff("received", from: "ses_worker", text: "The sample is ready to check.", at: 11)
-        let note = try row("note", "assistant", at: 12, ["finish": "tool-calls", "content": [
-            ["type": "text", "text": "I’ll check the sample."],
-            ["type": "tool", "name": "read", "id": "tool_read", "state": ["status": "completed"]],
-        ]])
-        let final = try assistant("final", "The sample passed.", at: 13)
-        let rows = [start, note, final, try idle("done", at: 20)]
-        let normal = transcriptItems(rows)
-        #expect(ids(normal) == [["received"], ["final"]])
-        #expect(normal[0].notes.map(\.id) == [note.parts[0].id])
-
-        let quotedHandoff = transcriptItems(rows, keeping: [start.id], quotedRows: [start.id], quotedParts: [start.id])
-        #expect(quotedHandoff[0].notes.map(\.id) == [note.parts[0].id])
-        #expect(quotedHandoff.first { $0.id == note.id }?.showsMessage != true)
-
-        let quotedNote = transcriptItems(rows, keeping: [note.id], quotedRows: [note.id], quotedParts: [note.parts[0].id])
-        #expect(quotedNote.flatMap(\.notes).map(\.id).contains(note.parts[0].id))
-        #expect(quotedNote.first { $0.id == note.id }?.showsMessage != true)
-
-        let owner = try row("owner", "user", at: 11, ["text": "Please check the proof."])
-        let workNote: OCValue = ["type": "text", "text": "I’ll send the new page to the copy desk."]
-        let read: OCValue = ["type": "tool", "name": "read", "id": "read", "state": ["status": "running"]]
-        let handoffTool: OCValue = ["type": "tool", "name": "subagent", "id": "delegate", "state": [
-            "status": "completed", "input": ["prompt": "Check the page."], "metadata": ["sessionID": "ses_copy"],
-        ]]
-        let combined = try row("step", "assistant", at: 12, ["finish": "tool-calls", "content": [read, workNote, handoffTool]])
-        let answer = try assistant("answer", "The copy desk has your proof.", at: 13)
-        let outgoing = transcriptItems([owner, combined, answer], keeping: [combined.id], quotedRows: [combined.id],
-                                       quotedParts: [combined.parts[1].id])
-        #expect(outgoing.flatMap(\.notes).map(\.id).contains(combined.parts[1].id))
     }
 
     @Test(arguments: [false, true])
@@ -823,7 +788,7 @@ struct OCInternalMessageGroupTests {
         #expect(OCFindInProject.bodyText(reply) == "I’ll check its receipt.\nI couldn't open the receipt.")
     }
 
-    @Test func aQuotedLiveNoteDoesNotLeaveAnEmptyKeptRow() throws {
+    @Test func aFoldedLiveNoteDoesNotLeaveAnEmptyRow() throws {
         let cause = try handoff("received", from: "ses_worker", text: "Check the sample.", at: 11)
         let tool: OCValue = ["type": "tool", "name": "read", "id": "read", "state": ["status": "running"]]
         let live = try row("live", "assistant", at: 12, ["content": [
@@ -831,7 +796,7 @@ struct OCInternalMessageGroupTests {
         ]])
         let part = live.parts[0].id
         let projection = OCInternalMessages.project(in: [cause, live], shown: [cause.id, live.id],
-                                                    keeping: [live.id], liveStep: live.id, quotedParts: [part])
+                                                    liveStep: live.id)
         #expect(projection.items.map(\.id) == [cause.id])
         #expect(projection.items.first?.notes.map(\.id) == [part])
     }

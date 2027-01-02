@@ -118,9 +118,9 @@ enum OCInternalMessages {
 
     static func items(in rows: [OCMessage], shown: Set<String>, keeping: Set<String> = [],
                       preserving: Set<String> = [], unreadAnchor: String? = nil, coordinator: Bool = true,
-                      hasEarlier: Bool = false, quotedParts: Set<String> = []) -> [Item] {
+                      hasEarlier: Bool = false) -> [Item] {
         project(in: rows, shown: shown, keeping: keeping, preserving: preserving, unreadAnchor: unreadAnchor,
-                coordinator: coordinator, hasEarlier: hasEarlier, quotedParts: quotedParts).items
+                coordinator: coordinator, hasEarlier: hasEarlier).items
     }
 
     struct Projection {
@@ -142,12 +142,11 @@ enum OCInternalMessages {
                         quietTurns: OCQuietTurns? = nil, removed: Set<String> = [],
                         hasEarlier: Bool = false, liveStep: String? = nil, releasedParts: Set<String> = [],
                         gaps: [String: String] = [:], watchingHandoff: Set<String> = [], correctionHistory: [OCMessage]? = nil,
-                        quotedParts: Set<String> = [], quotedRows: Set<String> = [],
                         taskLinks: (OCMessage) -> [TaskLink] = { _ in [] }) -> Projection {
         let anchored = unreadAnchor.map { Set([$0]) } ?? []
         let turns = quietTurns ?? OCQuietTurns(in: rows, hasEarlier: hasEarlier, gaps: Set(gaps.keys))
-        var notes = coordinator ? workingNotes(in: rows, shown: shown, keeping: keeping.union(anchored).subtracting(quotedRows),
-                                                keepingOutgoing: keeping.subtracting(quotedRows), preserving: preserving,
+        var notes = coordinator ? workingNotes(in: rows, shown: shown, keeping: keeping.union(anchored),
+                                                keepingOutgoing: keeping, preserving: preserving,
                                                 hasEarlier: hasEarlier, liveStep: liveStep,
                                                 releasedParts: releasedParts, gaps: Set(gaps.keys),
                                                 watchingHandoff: watchingHandoff, quietTurns: turns) : WorkingNotes()
@@ -177,10 +176,8 @@ enum OCInternalMessages {
             if let hidden = notes.hidden[original.id] {
                 // Keep native part indices for tasks, reactions, attachments and Copy.
                 row = original.replacingTextContent(original.parts.map { hidden.contains($0.id) ? .null : $0.raw })
-                // A quoted part that became a note is shown in that disclosure, not as an empty kept row.
-                let quotedElsewhere = !quotedParts.isDisjoint(with: hidden)
                 showsMessage = showsMessage && (row.hasConversationContent || preserving.contains(row.id) ||
-                    (keeping.contains(row.id) && !quotedElsewhere) || anchored.contains(row.id) ||
+                    keeping.contains(row.id) || anchored.contains(row.id) ||
                     (row.type == "assistant" && attached.contains { $0.handoff != nil }))
             }
             let inspections = shown.contains(row.id) ? row.inspections.map {
