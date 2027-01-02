@@ -16,10 +16,11 @@ struct OpenCodeBundledSkill: Identifiable {
         let superpowers = "https://github.com/obra/superpowers/tree/522986dabe61efd8bee711a6ffe30df679cf6195"
         let chrisBanes = "https://github.com/chrisbanes/skills/tree/336d64c170d5edbe8e09f1dd1b063828c229c5d6"
         let tartiner = "https://github.com/tartinerlabs/skills/tree/727b66921bd6653304dcaf3d3e0d3b84cb6bdc52/plugins"
-        let nax = "https://github.com/nathapp-io/nax-spec-kit-skills/tree/a61788fd2c693a15509b8076c298a848033889d3"
+        let tartiner234 = "https://github.com/tartinerlabs/skills/tree/40607c9cdda25818ade4380d7cc0dd057e950265/plugins"
+        let nax = "https://github.com/nathapp-io/nax-spec-kit-skills/tree/e4636770fd3371945b0bb39114f2c3fc4fa3d510"
         let monkey = "https://github.com/kouko/monkey-skills/tree/02b7581440f89d0ea91d0b6d83ec45d5811918a2"
         let sjors = "https://github.com/sjors-agentic/opencode-plugins/tree/ddaef6c14de967a50555fcdddf3fb3188cde0336/plugins"
-        let figma = "https://github.com/anomalyco/opencode/tree/bd15a6c20e7fc1af357e209f5627f184e644c40c/packages/plugins/figma"
+        let figma = "https://github.com/anomalyco/opencode/tree/0bca64a044e2313bc4120aabb9b7eef995dcee1c/packages/plugins/figma"
 
         switch (item.id, item.version, item.source) {
         case ("unbound.artifacts", "0.3.11", "Bundled with Unbound"):
@@ -43,15 +44,15 @@ struct OpenCodeBundledSkill: Identifiable {
             return [.init("OpenFilm", "Make, look at and render videos or motion graphics from web pages with OpenFilm.")]
         case ("unbound.help", "0.1.16", "Bundled with Unbound"):
             return [.init("Unbound Help", "Answer setup and feature questions from the guides that match the app and web tutorial.")]
-        case ("opencode.figma", "2.6.6", figma): return figmaSkills
+        case ("opencode.figma", "2.7.0", figma): return figmaSkills
         case ("superpowers", "7.1.0", superpowers): return superpowersSkills
         case ("chrisbanes-skills", "2026.12.20", chrisBanes): return chrisBanesSkills
         case ("tartinerlabs.design", "2.30.0", tartiner + "/design"): return designSkills
         case ("tartinerlabs.workflow", "2.30.0", tartiner + "/workflow"): return workflowSkills
-        case ("tartinerlabs.quality", "2.30.0", tartiner + "/quality"): return qualitySkills
+        case ("tartinerlabs.quality", "2.34.0", tartiner234 + "/quality"): return qualitySkills
         case ("tartinerlabs.tooling", "2.30.0", tartiner + "/tooling"): return toolingSkills
-        case ("tartinerlabs.business", "2.30.0", tartiner + "/business"): return businessSkills
-        case ("nax-spec-kit", "0.4.17", nax): return naxSkills
+        case ("tartinerlabs.business", "2.34.0", tartiner234 + "/business"): return businessSkills
+        case ("nax-spec-kit", "0.5.1", nax): return naxSkills
         case ("monkey-skills-deconstruct-toolkit", "0.0.1", monkey + "/deconstruct-toolkit"): return deconstructSkills
         case ("monkey-skills-four-dx-coach", "0.0.1", monkey + "/four-dx-coach"): return fourDxSkills
         case ("monkey-skills-philosophers-toolkit", "0.0.1", monkey + "/philosophers-toolkit"): return philosophySkills
@@ -173,6 +174,7 @@ struct OpenCodeBundledSkill: Identifiable {
     ]
 
     private static let naxSkills: [Self] = [
+        .init("Spec to PRD", "Compile a reviewed specification into a PRD with a script, then have a fresh reviewer compare them."),
         .init("Spec review", "Check a specification against the codebase, or compare a generated requirements document with the spec."),
         .init("Spec writing", "Turn an agreed design into a specification with implementation stories and acceptance criteria."),
     ]
