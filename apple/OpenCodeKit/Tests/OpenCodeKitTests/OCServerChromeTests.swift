@@ -403,6 +403,20 @@ private final class Server: Sendable {
         #expect(turn.phase == .over && server.paths.count == 1)
     }
 
+    @Test func leavingWhileUsingGivesChromeBackAndEndsTheTurn() async throws {
+        let server = Server()
+        let turn = try turn(server, paused: expenses)
+        let screen = Task { await turn.run() }
+        defer { screen.cancel() }
+        try await wait { turn.phase == .using }
+        #expect(server.held.withLock { $0 })
+        screen.cancel()
+        turn.abandon()
+        #expect(turn.phase == .over)
+        try await wait { !server.held.withLock { $0 } }
+        #expect(server.paths.last == "/api/rpc/unbound.server-chrome/release")
+    }
+
     private func wait(_ done: () -> Bool) async throws {
         for _ in 0..<200 where !done() { try await Task.sleep(for: .milliseconds(10)) }
         #expect(done())

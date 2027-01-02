@@ -339,12 +339,21 @@ final class OCServerChromeTurn: Identifiable {
     }
 
     /// The owner left before Chrome opened, or because it didn't. The server may have kept it for them all the same.
+    /// Leaving while using it also gives it back, so no lock or turn stays held behind the screen.
     func abandon() {
         switch phase {
-        case .starting, .failed: phase = .over
-        case .using, .ending, .over: return
+        case .starting, .failed:
+            phase = .over
+            Task { try? await release() }
+        case .using:
+            phase = .over
+            let pending = renewal
+            Task {
+                await pending?.value
+                try? await release()
+            }
+        case .ending, .over: return
         }
-        Task { try? await release() }
     }
 
     /// Gives Chrome back, and lets the conversation that was using it carry on when the owner wants that.

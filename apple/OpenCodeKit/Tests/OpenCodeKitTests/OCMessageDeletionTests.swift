@@ -843,6 +843,53 @@ struct OCMessageDeletionTests {
         #expect(b.calls.records.map(\.0) == ["delete"])
         #expect(current.removedIDs == ["msg_target"])
     }
+    @Test func watchChatAndCallKeepSeparateVisibilityWhileReadingTheSameSession() async throws {
+        let gate = AsyncStream.makeStream(of: DeletionWire.Release.self)
+        let requests = Mutex(0)
+        let wire = try makeWire { _, _ in
+            let count = requests.withLock { value in
+                value += 1
+                return value
+            }
+            return count == 1 ? .hold(gate.continuation) : .result(Self.reply(1, ["msg_hidden"]))
+        }
+        let client = OCSessionClient(api: wire.api)
+        let session = try makeSession("ses_watch_chat_and_call")
+        let chat = WatchHistoryVisibility()
+        let call = WatchHistoryVisibility()
+        let opening = Task { try await chat.snapshot(client: client, session: session, requiresFresh: true) }
+        var waiting = gate.stream.makeAsyncIterator()
+        let pending = try #require(await waiting.next())
+        let callMask = try await call.snapshot(client: client, session: session, requiresFresh: true)
+        #expect(callMask.confirmed && callMask.removed == ["msg_hidden"])
+        pending.succeed(Self.reply(1, ["msg_hidden"]))
+        let chatMask = try await opening.value
+        #expect(chatMask.confirmed && chatMask.removed == ["msg_hidden"])
+    }
+
+    @Test func anOverlappingRefreshDoesNotDiscardVisibilityConfirmedByAnother() async throws {
+        let gate = AsyncStream.makeStream(of: DeletionWire.Release.self)
+        let requests = Mutex(0)
+        let wire = try makeWire { _, _ in
+            let count = requests.withLock { value in
+                value += 1
+                return value
+            }
+            return count == 1 ? .hold(gate.continuation) : .result(Self.reply(4, ["msg_hidden"]))
+        }
+        let state = OCMessageDeletions()
+        let session = try makeSession("ses_watch_overlap")
+        let first = Task { await state.refresh(api: wire.api, session: session) }
+        var waiting = gate.stream.makeAsyncIterator()
+        let pending = try #require(await waiting.next())
+        let second = await state.refresh(api: wire.api, session: session)
+        #expect(second == .confirmed)
+        pending.drop()
+        let firstResult = await first.value
+        #expect(firstResult == .confirmed)
+        #expect(state.removedIDs == ["msg_hidden"])
+    }
+
     @Test func nonProseMessagesUseTheirExistingActionSurfaces() throws {
         let file = try OCMessage(raw: ["id": "msg_file", "type": "user",
             "files": [["name": "test.txt", "mime": "text/plain", "uri": "data:text/plain,fixture"]]])

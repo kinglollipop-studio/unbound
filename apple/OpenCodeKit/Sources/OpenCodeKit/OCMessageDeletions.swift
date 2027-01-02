@@ -7,7 +7,7 @@ final class OCMessageDeletions {
     static let plugin = "unbound.message-delete"
     static let changed = "rpc.\(plugin).changed"
 
-    enum VisibilityRead: Equatable { case confirmed, unavailable, unconfirmed }
+    enum VisibilityRead: Equatable, Sendable { case confirmed, unavailable, unconfirmed }
 
     private struct Scope: Hashable {
         let server: String
@@ -37,9 +37,16 @@ final class OCMessageDeletions {
         let scope = Scope(api: api, session: session)
         if let current = scopes[scope]?.state { return current }
         scopes = scopes.filter { $0.value.state != nil }
-        let state = OCMessageDeletions(scope: scope)
+        let state = OCMessageDeletions(scope: scope, registered: true)
         scopes[scope] = Reference(state)
         return state
+    }
+
+    /// A reader that keeps its own confirmed list instead of sharing the transcript's state.
+    /// Watch chat and a live call read the same session at the same time, and neither may
+    /// invalidate or supersede the other's check.
+    static func local(api: OCAPI, session: OCSession) -> OCMessageDeletions {
+        OCMessageDeletions(scope: Scope(api: api, session: session), registered: false)
     }
 
     struct Restoration: Equatable, Sendable {
@@ -75,6 +82,7 @@ final class OCMessageDeletions {
     }
 
     private let scope: Scope?
+    private let registered: Bool
     private(set) var generation = UUID()
     private(set) var revision: Int?
     private(set) var removedIDs: Set<String> = [] {
@@ -91,14 +99,14 @@ final class OCMessageDeletions {
     @ObservationIgnored private var confirmedRevision: Int?
     @ObservationIgnored private var confirmedMask: Set<String> = []
     @ObservationIgnored private var roots: Set<String> = []
-    @ObservationIgnored private var read = UUID()
+    @ObservationIgnored private var confirmations = 0
     @ObservationIgnored private var unavailableGeneration: UUID?
     @ObservationIgnored private(set) var visibilityKnown = false
     @ObservationIgnored private var expiry: Task<Void, Never>?
     @ObservationIgnored var onProjectionChanged: (() -> Void)?
 
-    init() { scope = nil }
-    private init(scope: Scope) { self.scope = scope }
+    init() { scope = nil; registered = false }
+    private init(scope: Scope, registered: Bool) { self.scope = scope; self.registered = registered }
 
     func invalidate(clear: Bool = false) {
         generation = UUID()
@@ -130,7 +138,7 @@ final class OCMessageDeletions {
     }
 
     private func keepRecovery() {
-        guard let scope, let reference = Self.scopes[scope] else { return }
+        guard registered, let scope, let reference = Self.scopes[scope] else { return }
         reference.recovery = writing || candidate != nil ? self : nil
     }
 
@@ -158,6 +166,7 @@ final class OCMessageDeletions {
         }
         setMask(snapshot.ids)
         keepRecovery()
+        confirmations += 1
         return true
     }
 
@@ -166,16 +175,20 @@ final class OCMessageDeletions {
         let generation = generation
         guard !Task.isCancelled else { return .unconfirmed }
         if unavailableGeneration == generation { return .unavailable }
-        let read = UUID()
-        self.read = read
         let before = revisionFloor
+        let confirmedBefore = confirmations
         do {
             let output = try await rpc("list", api: api, session: session)
-            guard !Task.isCancelled, self.read == read else { return .unconfirmed }
-            return update(output, generation: generation) ? .confirmed : .unconfirmed
+            guard !Task.isCancelled, generation == self.generation else { return .unconfirmed }
+            if update(output, generation: generation) { return .confirmed }
+            // A concurrent reader may already have applied the same list or a newer one.
+            if Snapshot(output) != nil, confirmations != confirmedBefore, visibilityKnown { return .confirmed }
+            return .unconfirmed
         } catch {
-            guard !Task.isCancelled, self.read == read, before == revisionFloor,
-                  generation == self.generation else { return .unconfirmed }
+            guard !Task.isCancelled, generation == self.generation else { return .unconfirmed }
+            // Another reader confirmed visibility while this request was in flight.
+            if confirmations != confirmedBefore { return .confirmed }
+            guard before == revisionFloor else { return .unconfirmed }
             if (error as? OCError)?.rpcUnavailable == true {
                 // No actions without the plugin, but a temporary absence isn't
                 // an authoritative restore of this scope's last known mask.

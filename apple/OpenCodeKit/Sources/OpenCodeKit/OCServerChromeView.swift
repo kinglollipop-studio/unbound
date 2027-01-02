@@ -153,6 +153,11 @@ struct OCServerChromeScreen: View {
         }
         .background(palette.background.ignoresSafeArea())
         .task { await turn.run() }
+        .onDisappear {
+            // Leaving the Computer page or dismissing the screen without Done must not keep the turn or Chrome held.
+            if turn.phase != .over, turn.phase != .ending { turn.abandon() }
+            close()
+        }
         .task(id: display.link) { await reconnect() }
         .onChange(of: scenePhase) { _, phase in
             // The connection ends while the app is away. Start fresh instead of showing an old picture.

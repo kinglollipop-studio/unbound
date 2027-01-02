@@ -201,11 +201,15 @@ final class WatchCall: Identifiable {
                     socket.send(command)
                 }
                 if answers.contains(where: { $0.payload.isChatBacked }) {
+                    let ids = Set(answers.compactMap { $0.payload.isChatBacked ? $0.payload.requestID : nil })
                     checkingReplay = true
-                    let confirmed = await voiceHistory(limit: 60)
+                    let confirmed = await voiceHistory(limit: 60, containing: ids)
                     checkingReplay = false
                     guard phase != .ended, !Task.isCancelled, self.socket === socket else { return }
-                    answers.removeAll { !$0.payload.canReplay(in: confirmed, own: requests) }
+                    // A failed check keeps the answer for the next connection instead of dropping it.
+                    if let confirmed {
+                        answers.removeAll { !$0.payload.canReplay(in: confirmed, own: requests) }
+                    }
                 }
                 if !answers.isEmpty {
                     answers.forEach(send)
@@ -216,10 +220,10 @@ final class WatchCall: Identifiable {
         }
     }
 
-    private func voiceHistory(limit: Int) async -> WatchTranscript? {
+    private func voiceHistory(limit: Int, containing ids: Set<String> = []) async -> WatchTranscript? {
         guard let client else { return nil }
         let session = model?.chat(chat.id) ?? chat
-        return try? await client.recentWatchTranscript(session, visibility: visibility, limit: limit)
+        return try? await client.recentWatchTranscript(session, visibility: visibility, limit: limit, containing: ids)
     }
 
     private func listen() async {
@@ -385,11 +389,12 @@ final class WatchCall: Identifiable {
             audio.feedbackWorkPending(admittedWork > 0)
             audio.resetFeedback()
         }
+        var poll = WatchAnswerPoll(client: client, visibility: visibility, requestID: message)
         while phase != .ended, !Task.isCancelled {
             try? await Task.sleep(for: .seconds(2))
             guard !Task.isCancelled, phase != .ended else { break }
-            if let transcript = await voiceHistory(limit: 60),
-               let answer = WatchTurn.response(to: message, in: transcript, own: requests) { return answer }
+            let session = model?.chat(chat.id) ?? chat
+            if let answer = await poll.check(session: session, own: requests) { return answer }
         }
         return .init("The call ended first. The answer is in the chat.")
     }
