@@ -64,11 +64,13 @@ jobs:
     outputs:
       commit: ${{ steps.revision.outputs.commit }}
       devices: ${{ steps.revision.outputs.devices }}
+      fold_only: ${{ steps.revision.outputs.fold_only }}
     steps:
       - id: revision
         env:
           PR: ${{ inputs.pr }}
-          FOLD_ONLY: ${{ inputs.artifact_fold || inputs.artifact_fold_record }}
+          # A hinge-only dispatch needs one simulator; combined fixtures still need the full matrix.
+          FOLD_ONLY: ${{ (inputs.artifact_fold || inputs.artifact_fold_record) && !(inputs.emoji_grid || inputs.sidebar_edge || inputs.sidebar_close || inputs.plans) }}
         run: |
           set -euo pipefail
           commit=$GITHUB_SHA
@@ -78,6 +80,7 @@ jobs:
           fi
           [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
           printf 'commit=%s\n' "$commit" >> "$GITHUB_OUTPUT"
+          printf 'fold_only=%s\n' "$FOLD_ONLY" >> "$GITHUB_OUTPUT"
           if [[ "$FOLD_ONLY" == true ]]; then
             printf '%s\n' 'devices=[{"kind":"Duo","prefix":"iPhone Duo"}]' >> "$GITHUB_OUTPUT"
           else
@@ -87,7 +90,7 @@ jobs:
   unfold-duo:
     name: Prove iPhone Duo unfolds
     needs: select-revision
-    if: inputs.artifact_fold != true && inputs.artifact_fold_record != true
+    if: needs.select-revision.outputs.fold_only != 'true'
     runs-on: xcode-27
     timeout-minutes: 20
     steps:
@@ -197,7 +200,7 @@ jobs:
           bash .github/scripts/duo_unfold.sh "$UDID" \
             "$RUNNER_TEMP/duo-unfolded-app.png" "$RUNNER_TEMP/displays-app.json" "$RUNNER_TEMP/screenshot-app.txt"
       - name: Run simulator smoke test
-        if: inputs.artifact_fold != true && inputs.artifact_fold_record != true
+        if: needs.select-revision.outputs.fold_only != 'true'
         env:
           SMOKE_TEST: ${{ matrix.kind == 'Duo' && 'testSimulatorTrialLaunchesUnfoldedDuo' || 'testSimulatorTrialLaunchesApp' }}
         run: |
@@ -270,6 +273,23 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+      - name: Run flat plan usage and live agent pictures
+        if: github.event_name == 'workflow_dispatch' && inputs.plans && (matrix.kind == 'iPhone' || matrix.kind == 'Duo') && steps.stock.outcome == 'success'
+        run: |
+          extra=()
+          if [[ "${{ matrix.kind }}" == "Duo" ]]; then extra+=(--duo); fi
+          python3 -IB .github/scripts/run_plans_flow.py \
+            "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$(cat "$RUNNER_TEMP/device-id")" \
+            "$RUNNER_TEMP/plans-flow" "${extra[@]}"
+      - name: Keep the flat plan pictures
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.plans && (matrix.kind == 'iPhone' || matrix.kind == 'Duo')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plans-flow-${{ matrix.kind }}
+          path: ${{ runner.temp }}/plans-flow/screenshots
+          retention-days: 14
+          if-no-files-found: warn
+
       - name: Fold and unfold the Duo with an artifact open
         if: github.event_name == 'workflow_dispatch' && inputs.artifact_fold && matrix.kind == 'Duo' && steps.stock.outcome == 'success'
         run: |
@@ -294,22 +314,5 @@ jobs:
         with:
           name: duo-folded-artifact-recording
           path: ${{ runner.temp }}/artifact-compact/folded-compact.mov
-          retention-days: 14
-          if-no-files-found: warn
-
-      - name: Run flat plan usage and live agent pictures
-        if: github.event_name == 'workflow_dispatch' && inputs.plans && (matrix.kind == 'iPhone' || matrix.kind == 'Duo') && steps.stock.outcome == 'success'
-        run: |
-          extra=()
-          if [[ "${{ matrix.kind }}" == "Duo" ]]; then extra+=(--duo); fi
-          python3 -IB .github/scripts/run_plans_flow.py \
-            "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$(cat "$RUNNER_TEMP/device-id")" \
-            "$RUNNER_TEMP/plans-flow" "${extra[@]}"
-      - name: Keep the flat plan pictures
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.plans && (matrix.kind == 'iPhone' || matrix.kind == 'Duo')
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: plans-flow-${{ matrix.kind }}
-          path: ${{ runner.temp }}/plans-flow/screenshots
           retention-days: 14
           if-no-files-found: warn
