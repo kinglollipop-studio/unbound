@@ -28,7 +28,7 @@ struct OpenCodeBundledSkill: Identifiable {
                 .init("Draw in Replies", "Show a chart, drawing, picture or small interactive piece inside a reply."),
                 .init("Animate Video", "Draw and animate a short video. Needs Chrome and ffmpeg on the server."),
             ]
-        case ("unbound.proactive", "0.7.10", "Bundled with Unbound"):
+        case ("unbound.proactive", "0.7.13", "Bundled with Unbound"):
             return [.init("Proactive Workflows", "Check for project changes and propose a task grounded in the project’s existing work.")]
         case ("unbound.nanolize", "0.1.0", "Bundled with Unbound"):
             return [
