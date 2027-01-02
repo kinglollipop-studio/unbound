@@ -49,6 +49,17 @@ final class OCOpenEdit {
     }
 }
 
+/// Pages pushed on top of a Settings page. While one is open, the settings
+/// layout keeps its current stack instead of rebuilding it on a resize.
+@MainActor @Observable
+final class OCPageStack {
+    private var tokens: Set<UUID> = []
+    var isPushed: Bool { !tokens.isEmpty }
+
+    func opened(_ token: UUID) { tokens.insert(token) }
+    func closed(_ token: UUID) { tokens.remove(token) }
+}
+
 private struct OCPageItem<Item: Identifiable>: Hashable {
     let value: Item
 
@@ -61,11 +72,12 @@ extension View {
     /// Not for use inside a lazy stack or grid, where a page may never open.
     func ocPage<Item: Identifiable, Page: View>(_ item: Binding<Item?>, onClose: @escaping () -> Void = {},
                                                 @ViewBuilder page: @escaping (Item) -> Page) -> some View {
-        navigationDestination(item: Binding<OCPageItem<Item>?>(
-            get: { item.wrappedValue.map { OCPageItem(value: $0) } },
-            set: { item.wrappedValue = $0?.value }
-        )) { page($0.value) }
-        .onChange(of: item.wrappedValue?.id) { _, id in if id == nil { onClose() } }
+        modifier(OCPageStackMember(item: item))
+            .navigationDestination(item: Binding<OCPageItem<Item>?>(
+                get: { item.wrappedValue.map { OCPageItem(value: $0) } },
+                set: { item.wrappedValue = $0?.value }
+            )) { page($0.value) }
+            .onChange(of: item.wrappedValue?.id) { _, id in if id == nil { onClose() } }
     }
 
     /// A screen that can open as a page inside Settings, or in a window of its own elsewhere.
@@ -87,6 +99,20 @@ extension View {
             Button("Discard changes", role: .destructive, action: discard)
             Button("Keep editing", role: .cancel) {}
         }
+    }
+}
+
+private struct OCPageStackMember<Item: Identifiable>: ViewModifier {
+    let item: Binding<Item?>
+    @Environment(OCPageStack.self) private var stack: OCPageStack?
+    @State private var token = UUID()
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: item.wrappedValue?.id, initial: true) { _, id in
+                if id == nil { stack?.closed(token) } else { stack?.opened(token) }
+            }
+            .onDisappear { stack?.closed(token) }
     }
 }
 
