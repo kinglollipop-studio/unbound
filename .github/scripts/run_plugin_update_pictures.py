@@ -48,10 +48,11 @@ class UpdateWire:
             + ', "options": {"fixture": "orchard"} }]\n}\n'
         ).encode()
         self.candidate = self.original.replace(
-            json.dumps(self.previous["target"]).encode(), json.dumps(item["target"]).encode(), 1)
+            json.dumps(self.previous["target"]).encode(), json.dumps(self.item["target"]).encode(), 1)
         assert self.candidate != self.original
         self.saved = self.original
         self.writes = []
+        self.trace = []
         self.state = "held"
         self.lock = Lock()
 
@@ -123,8 +124,11 @@ class WireHandler(BaseHTTPRequestHandler):
         query = parse_qs(url.query)
         directory = query.get("location[directory]", [str(wire.stock.project)])[0]
         if self.command == "POST" and url.path.startswith("/fixture/plugin-update/"):
+            action = url.path.rsplit("/", 1)[-1]
             with wire.lock:
-                self.reply(wire.control(url.path.rsplit("/", 1)[-1]))
+                code = wire.control(action)
+                wire.trace.append(("control", action, code, wire.state, len(wire.writes)))
+                self.reply(code)
         elif self.command == "GET" and url.path == "/api/plugin":
             with wire.lock:
                 self.json(wire.inventory(directory))
@@ -140,6 +144,7 @@ class WireHandler(BaseHTTPRequestHandler):
                 self.reply(200, wire.saved)
         elif self.command == "GET" and url.path == wire.archive_route and directory == wire.directory:
             with wire.lock:
+                wire.trace.append(("read-archive", wire.archive_received))
                 if wire.archive_received:
                     self.reply(200, wire.archive)
                 else:
@@ -148,11 +153,15 @@ class WireHandler(BaseHTTPRequestHandler):
             with wire.lock:
                 path = query.get("path", [""])[0]
                 if path == "opencode.jsonc":
-                    self.reply(wire.save(body))
+                    code = wire.save(body)
+                    wire.trace.append(("write-config", code, len(body), len(wire.writes), body == wire.candidate, body == wire.original))
+                    self.reply(code)
                 elif path == wire.archive_path and body == wire.archive and not wire.archive_received:
                     wire.archive_received = True
+                    wire.trace.append(("write-archive", 204, len(body)))
                     self.json({"location": {"directory": directory}, "data": {"path": path}})
                 else:
+                    wire.trace.append(("write-rejected", path == wire.archive_path, len(body), None if wire.archive is None else len(wire.archive), wire.archive_received))
                     self.reply(409)
         else:
             self.forward(wire.stock.port, body)
@@ -303,6 +312,8 @@ def main():
                 except Exception:
                     found = sorted(p.name for p in args.output.glob(args.variant + "-*.png"))
                     print(f"Pictures saved before failure for {args.variant}: {found}", flush=True)
+                    print("Wire trace:", wire.trace[-30:], flush=True)
+                    print("Remaining saved config:", wire.saved[:300], flush=True)
                     raise
     saved = [args.output / f"{args.variant}-{name}.png" for name in PICTURES]
     missing = [p.name for p in saved if not p.is_file()]

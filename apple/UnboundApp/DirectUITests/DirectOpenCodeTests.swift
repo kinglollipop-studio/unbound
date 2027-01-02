@@ -2493,9 +2493,17 @@ final class DirectOpenCodeTests: XCTestCase {
         app.launchEnvironment["OC_TEST_PLUGIN_UPDATE_ID"] = id
         try launchAndPair(pair, arguments: ["-unbound.appearance", theme], pasteLink: true, pauseTutorial: true)
         try tapVisibleButton("conversation.settings", timeout: 30)
-        try openSettingsConnections()
+        // Open Connections without waiting for the directory search field, because the fixture hook
+        // can push the plugin detail page as soon as its inventory arrives.
+        let connectionsRow = try revealSettingsButton("settings.connections")
+        connectionsRow.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+        let add = app.buttons["connections.add"].firstMatch
+        revealFormRow(add)
+        try revealSettingsControl(add, named: "connections-add")
+        add.tap()
         let status = app.descendants(matching: .any)["plugin.status"].firstMatch
         let progress = app.descendants(matching: .any)["plugin.progress"].firstMatch
+        let issue = app.descendants(matching: .any)["plugin.issue"].firstMatch
         let update = app.buttons["plugin.update"].firstMatch
         let refresh = app.buttons["plugin.refresh"].firstMatch
         func version(_ value: String) -> XCUIElement {
@@ -2522,7 +2530,17 @@ final class DirectOpenCodeTests: XCTestCase {
         try await picture("01-update-available")
 
         try tapAction(update, named: "plugin.update")
-        try waitForVisibleFrame(progress, named: "updating progress", timeout: 15)
+        let started = Date()
+        while Date().timeIntervalSince(started) < 15 {
+            if progress.exists && !progress.frame.isEmpty { break }
+            if issue.exists && !issue.frame.isEmpty {
+                try await picture("02-issue")
+                XCTFail("Update stopped before progress: " + issue.label)
+                throw Failure.missing
+            }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        try waitForVisibleFrame(progress, named: "updating progress", timeout: 5)
         XCTAssertTrue(progress.label.contains("Updating…"))
         try await picture("02-updating")
         // The synthetic wire holds the candidate inactive until XCTest has the picture.
@@ -2538,7 +2556,6 @@ final class DirectOpenCodeTests: XCTestCase {
         XCTAssertTrue(waitForLabel("Update available", on: status, timeout: 25))
         try waitForVisibleFrame(update, named: "update action after refresh")
         try tapAction(update, named: "plugin.update rollback")
-        let issue = app.descendants(matching: .any)["plugin.issue"].firstMatch
         try waitForVisibleFrame(issue, named: "rollback notice", timeout: 25)
         XCTAssertTrue(issue.label.contains("restored the previous version"))
         XCTAssertTrue(waitForLabel("Update available", on: status, timeout: 15))
