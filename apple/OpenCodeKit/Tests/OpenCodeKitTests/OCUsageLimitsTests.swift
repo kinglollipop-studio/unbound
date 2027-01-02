@@ -849,6 +849,12 @@ private final class UsageLimitsWire: URLProtocol {
     #expect(OCSettingsFacts.Usage.rings(snapshot, online: true, expected: .waiting(4)) == nil)
     #expect(OCSettingsFacts.Usage.label(snapshot, online: true) == "OpenScale")
     #expect(OCSettingsFacts.Usage.label(limits) == "OpenScale")
+    #expect(limits.planGroups.first?.plans.map(\.id) == ["openscale-plan", "openscale-plan-2"])
+    let separate = try #require(OCUsageLimits(["providers": [], "balances": [
+        ["provider": "example-plan", "name": "Example One", "kind": "plan", "state": "ok"],
+        ["provider": "example-plan-2", "name": "Example Two", "kind": "plan", "state": "ok"],
+    ]]))
+    #expect(separate.planGroups.count == 2, "Names alone do not establish a shared provider.")
     let none = try #require(OCUsageLimits(["providers": [], "balances": []]))
     #expect(OCSettingsFacts.Usage.label(none) == "No subscriptions")
 }

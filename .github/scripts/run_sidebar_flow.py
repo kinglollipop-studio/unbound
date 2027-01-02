@@ -8,6 +8,7 @@ from pathlib import Path
 import plistlib
 import runpy
 import subprocess
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 OFFLINE = runpy.run_path(str(ROOT / "scripts/test_opencode_offline.py"))
@@ -25,11 +26,10 @@ def test_manifest(source, environment):
     if len(targets) != 1 or not targets[0].get("IsUITestBundle"):
         raise RuntimeError("Expected only the Unbound UI test target.")
     targets[0].setdefault("EnvironmentVariables", {}).update(environment)
-    target = source.with_name("sidebar-edge.xctestrun")
-    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "wb") as handle:
+    # Xcode resolves __TESTROOT__ beside this file; each fixture needs its own copy there.
+    with tempfile.NamedTemporaryFile(dir=source.parent, prefix="sidebar-", suffix=".xctestrun", delete=False) as handle:
         plistlib.dump(payload, handle)
-    return target
+        return Path(handle.name)
 
 
 def export_pictures(result, workspace):
@@ -71,15 +71,18 @@ def run_test(manifest, device, workspace, environment, kind, test=TEST):
                f"-only-testing:UnboundUITests/DirectOpenCodeTests/{test}", "-resultBundlePath", str(result)]
     log = workspace / "ui.log"
     timed_out = False
-    with log.open("w", encoding="utf-8") as output:
-        child = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
-        try:
-            status = child.wait(timeout=950)
-        except subprocess.TimeoutExpired:
-            status = 124
-            timed_out = True
-        finally:
-            OFFLINE["stop_child"](child)
+    try:
+        with log.open("w", encoding="utf-8") as output:
+            child = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+            try:
+                status = child.wait(timeout=950)
+            except subprocess.TimeoutExpired:
+                status = 124
+                timed_out = True
+            finally:
+                OFFLINE["stop_child"](child)
+    finally:
+        manifest.unlink()
     for line in log.read_text(errors="replace").splitlines():
         if any(marker in line for marker in ("Unfolded Duo window:", "XCTAssert", "error:", "Test Case ",
                                              "** TEST ", "Could not scroll", "Couldn’t tap", "Picture:")):

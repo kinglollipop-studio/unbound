@@ -520,10 +520,11 @@ struct OCProviderBalance: Sendable, Equatable, Identifiable {
         )
     }
 
-    /// Rows of one provider share this key when the server names it, else the billing host or the row id.
+    /// Prefer the server's group and billing host; older OpenScale rows may have neither.
     var providerGroupKey: String {
         if let group { return group }
         if let host = billingURL?.host?.lowercased(), !host.isEmpty { return host }
+        if isOpenScalePlan { return "app.openscale.so" }
         return id
     }
 

@@ -2118,12 +2118,7 @@ final class DirectOpenCodeTests: XCTestCase {
                 // The wide phone gives the chat every column, as the owner reads it.
                 let sidebar = app.buttons["sidebar.everything"].firstMatch
                 if sidebar.exists {
-                    let menu = app.buttons["sidebar.menu"].firstMatch
-                    if menu.exists {
-                        menu.tap()
-                        let hide = app.descendants(matching: .any)["sidebar.close"].firstMatch
-                        if hide.waitForExistence(timeout: 4) { hide.tap() }
-                    }
+                    try tapVisibleButton("sidebar.close", timeout: 8)
                     XCTAssertTrue(sidebar.waitForNonExistence(timeout: 6), "\(appearance): the sidebar hides.")
                 }
                 // Both ends of the reply sit off screen, so there is no room above or below its bubble.
