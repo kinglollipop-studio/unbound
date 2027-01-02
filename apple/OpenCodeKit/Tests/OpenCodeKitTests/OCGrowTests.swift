@@ -33,6 +33,21 @@ struct OCGrowTests {
         #expect(first.growSourceID != page.growSourceID)
     }
 
+    @Test @MainActor func anArtifactSwipeWaitsForEveryOpenEditorToLeave() {
+        let reading = OCArtifactReading()
+        let comment = UUID()
+        let share = UUID()
+        #expect(reading.canSwipeBack)
+        reading.setSwipeBlocked(true, by: comment)
+        reading.setSwipeBlocked(true, by: share)
+        #expect(!reading.canSwipeBack)
+        reading.setSwipeBlocked(false, by: share)
+        #expect(!reading.canSwipeBack)
+        reading.setSwipeBlocked(false, by: comment)
+        #expect(reading.canSwipeBack)
+        #expect(OCArtifactReading(reading.saved).canSwipeBack)
+    }
+
     @Test @MainActor func slidesWhenTheRowIsNotThere() {
         let place = OCRowFrames().place(of: "gone")
         #expect(place == .edge(of: .zero))
