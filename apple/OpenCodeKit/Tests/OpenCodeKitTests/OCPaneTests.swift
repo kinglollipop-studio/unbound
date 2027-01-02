@@ -296,9 +296,12 @@ struct OCPaneTests {
         let otherThread = try #require(workspace.thread)
         #expect(workspace.taskVisit == nil && otherThread.id == other.id)
 
-        let header = OCChatHeader(app: app, thread: taskChat, showMenu: false, toggleSidebar: {})
-        #expect(header.showsBack)
+        #expect(app.canGoBack(from: taskChat, in: room))
+        let launch = app.voiceShortcutLaunch
+        launch.submit(profile: workspace.profile)
+        #expect(launch.pending != nil)
         app.backFromTask(in: room, split: true)
+        #expect(launch.pending == nil)
 
         #expect(workspace.activeID == other.id && workspace.thread === otherThread && workspace.taskVisit == nil)
         #expect(workspace.readerChat(in: scene) === origin)
@@ -306,7 +309,127 @@ struct OCPaneTests {
         #expect(workspace.openThread(main.id) === origin)
         #expect(app.windowPresentation(in: room)?.artifact != nil)
         #expect(app.visibleThread(in: room) === origin)
-        #expect(!header.showsBack)
+        #expect(!app.canGoBack(from: taskChat, in: room))
+    }
+
+    @Test func backFromADirectChildReleasesItsHoldAfterOpeningTheParent() async throws {
+        let workspace = try #require(app.workspace)
+        let main = try #require(workspace.thread?.session)
+        let child = try OCSession(raw: ["id": "ses_direct_child", "parentID": .string(main.id),
+                                        "title": "Child", "location": ["directory": "/fixture/alpha"]])
+        let other = try OCSession(raw: ["id": "ses_other", "title": "Other", "location": ["directory": "/fixture/beta"]])
+        workspace.sessions = [main, child, other]
+        let scene = UUID()
+        app.updateWindowRoom(.init(), for: scene)
+        let room = try #require(app.windowRoom(in: scene))
+        defer {
+            app.sceneClosed(scene)
+            cleanUpSelection(in: workspace)
+        }
+        workspace.select(child)
+        let childThread = try #require(workspace.thread)
+        app.open(note, room: room)
+        #expect(workspace.readerChat(in: scene) === childThread)
+
+        workspace.select(other)
+        let otherThread = try #require(workspace.thread)
+        #expect(workspace.readerChat(in: scene) === childThread && workspace.thread === otherThread)
+        #expect(app.canGoBack(from: childThread, in: room))
+
+        await app.returnToParent(of: childThread, in: room)
+        #expect(workspace.activeID == main.id && workspace.thread?.id == main.id)
+        #expect(workspace.readerChat(in: scene) == nil)
+        #expect(app.visibleThread(in: room)?.id == main.id)
+        #expect(!app.canGoBack(from: childThread, in: room))
+    }
+
+    @Test func backFromTaskLeavesASharedTaskWithADifferentVisitAlone() throws {
+        let workspace = try #require(app.workspace)
+        let (main, child) = try taskSessions(in: workspace)
+        let scene = UUID()
+        app.updateWindowRoom(.init(hasSideRoom: true, hasPaneRoom: true, split: true), for: scene)
+        let room = try #require(app.windowRoom(in: scene))
+        defer {
+            app.sceneClosed(scene)
+            cleanUpSelection(in: workspace)
+        }
+        workspace.openLinkedTask(child)
+        let origin = try #require(workspace.taskVisit?.origin)
+        let taskChat = try #require(workspace.thread)
+        app.open(note, room: room)
+        #expect(workspace.readerTaskVisit(in: scene)?.fromBoard == false)
+
+        let sharedVisit = OCTaskRecord(session: child, channel: main, status: .idle, decision: nil)
+        workspace.openTask(sharedVisit, fromBoard: true)
+        #expect(workspace.taskVisit?.item.id == child.id && workspace.taskVisit?.fromBoard == true)
+
+        app.backFromTask(in: room, split: false)
+        #expect(workspace.taskVisit?.item.id == child.id && workspace.taskVisit?.fromBoard == true)
+        #expect(workspace.activeID == child.id && workspace.thread === taskChat)
+        #expect(workspace.readerChat(in: scene) === origin && workspace.readerTaskVisit(in: scene) == nil)
+        #expect(app.visibleThread(in: room) === origin)
+    }
+
+    @Test func returningToTasksKeepsALocalHeldTaskWhenAnotherWindowHasAnotherChat() throws {
+        let workspace = try #require(app.workspace)
+        let (main, child) = try taskSessions(in: workspace)
+        let scene = UUID()
+        app.updateWindowRoom(.init(hasSideRoom: true, hasPaneRoom: true, split: true), for: scene)
+        let room = try #require(app.windowRoom(in: scene))
+        defer {
+            app.sceneClosed(scene)
+            cleanUpSelection(in: workspace)
+        }
+        workspace.openLinkedTask(child)
+        let origin = try #require(workspace.taskVisit?.origin)
+        let taskChat = try #require(workspace.thread)
+        app.open(note, room: room)
+        #expect(workspace.readerChat(in: scene) === taskChat)
+
+        let other = try OCSession(raw: ["id": "ses_other", "title": "Other", "location": ["directory": "/fixture/other"]])
+        workspace.select(other)
+        let otherThread = try #require(workspace.thread)
+        #expect(workspace.activeID == other.id && workspace.taskVisit == nil)
+
+        app.choose(.tasks, room: room)
+        #expect(workspace.activeID == other.id && workspace.thread === otherThread && workspace.taskVisit == nil)
+        #expect(workspace.readerChat(in: scene) === origin && workspace.readerTaskVisit(in: scene) == nil)
+        #expect(workspace.openThread(main.id) === origin)
+        #expect(app.windowPresentation(in: room)?.artifact == nil)
+        #expect(app.tab == .tasks && app.visibleTab(in: room) == .tasks)
+        #expect(app.visibleThread(in: room) === origin && app.visibleTaskVisit(in: room) == nil)
+    }
+
+    @Test func returningToTasksLeavesAnotherWindowsTaskOpen() throws {
+        let workspace = try #require(app.workspace)
+        let (main, child) = try taskSessions(in: workspace)
+        let scene = UUID()
+        app.updateWindowRoom(.init(hasSideRoom: true, hasPaneRoom: true, split: true), for: scene)
+        let room = try #require(app.windowRoom(in: scene))
+        defer {
+            app.sceneClosed(scene)
+            cleanUpSelection(in: workspace)
+        }
+        workspace.openLinkedTask(child)
+        let origin = try #require(workspace.taskVisit?.origin)
+        let taskChat = try #require(workspace.thread)
+        app.open(note, room: room)
+        #expect(workspace.readerChat(in: scene) === taskChat)
+
+        let other = try OCSession(raw: ["id": "ses_other_task", "parentID": .string(main.id),
+                                        "title": "Other task", "location": ["directory": "/fixture/alpha"]])
+        let otherRecord = OCTaskRecord(session: other, channel: main, status: .idle, decision: nil)
+        workspace.openTask(otherRecord, fromBoard: true)
+        let otherThread = try #require(workspace.thread)
+        #expect(workspace.activeID == other.id && workspace.taskVisit?.item.id == other.id)
+
+        app.choose(.tasks, room: room)
+        #expect(workspace.activeID == other.id && workspace.thread === otherThread)
+        #expect(workspace.taskVisit?.item.id == other.id && workspace.taskVisit?.fromBoard == true)
+        #expect(workspace.readerChat(in: scene) === origin && workspace.readerTaskVisit(in: scene) == nil)
+        #expect(app.windowPresentation(in: room)?.artifact == nil)
+        #expect(app.tab == .tasks && app.visibleThread(in: room) === origin)
+        #expect(app.visibleTaskVisit(in: room) == nil)
     }
 
     @Test func closingAnArtifactLetsANewChatShow() throws {

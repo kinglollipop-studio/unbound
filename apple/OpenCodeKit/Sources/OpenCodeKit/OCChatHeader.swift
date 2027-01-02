@@ -87,10 +87,7 @@ struct OCChatHeader: View {
     private var stepPosition: Binding<OCStepPosition?> { sharedSteps ?? $localSteps }
     private var steps: OCStepPosition? { stepPosition.wrappedValue }
 
-    var showsBack: Bool {
-        guard app.visibleThread(in: room) === thread else { return false }
-        return thread.session.parentID != nil || app.visibleTaskVisit(in: room) != nil
-    }
+    var showsBack: Bool { app.canGoBack(from: thread, in: room) }
 
     var task: OCTaskRecord? {
         guard let workspace = app.workspace else { return nil }
@@ -169,11 +166,11 @@ struct OCChatHeader: View {
     @ViewBuilder private var leadingControl: some View {
         if showsBack {
             Button {
-                guard app.visibleThread(in: room) === thread, let workspace = app.workspace else { return }
+                guard app.visibleThread(in: room) === thread else { return }
                 if app.visibleTaskVisit(in: room) != nil {
                     app.backFromTask(in: room, split: split)
-                } else if let parent = thread.session.parentID {
-                    Task { await workspace.open(parent) }
+                } else if thread.session.parentID != nil {
+                    Task { await app.returnToParent(of: thread, in: room) }
                 }
             } label: {
                 Image(systemName: "chevron.backward").font(.body.weight(.medium))
@@ -629,7 +626,7 @@ struct OCTasksButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Tasks")
-        .accessibilityHint(app.canReturnToTasks ? "Back to tasks" : app.showsTasks(in: room) ? "Hides the task panel" : "Shows the task panel")
+        .accessibilityHint(app.canReturnToTasks(in: room) ? "Back to tasks" : app.showsTasks(in: room) ? "Hides the task panel" : "Shows the task panel")
         .accessibilityValue(DuetFloatingTabBar.openTaskText(openCount))
         .accessibilityIdentifier("dock.tasks")
         .accessibilityActivationPoint(.center)

@@ -1688,7 +1688,7 @@ struct OCChat: View {
         #if os(iOS)
         return canvas.modifier(OCChatSwipes(
             enabled: transcriptExposed && phase == .active && selectingText == nil,
-            canOpenTasks: app.canReturnToTasks || !app.showsTasks(in: room),
+            canOpenTasks: app.canReturnToTasks(in: room) || !app.showsTasks(in: room),
             openTasks: { openTasksBySwipe() },
             focusReply: { if canUseComposer && !typesInCard { focused = true } }
         ))
@@ -1787,7 +1787,7 @@ struct OCChat: View {
         app.workspace?.saveDrafts()
         withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) {
             let savesPreference = app.widgetActivityVisit == nil
-            if app.canReturnToTasks { app.toggleTasks(in: room) } else { app.openTasks(room: room) }
+            if app.canReturnToTasks(in: room) { app.toggleTasks(in: room) } else { app.openTasks(room: room) }
             if savesPreference, split, UIDevice.current.userInterfaceIdiom == .pad { remembersTasks = true }
         }
     }

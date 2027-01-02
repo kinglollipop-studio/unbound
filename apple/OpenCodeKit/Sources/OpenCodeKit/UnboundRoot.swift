@@ -146,6 +146,12 @@ public final class OpenCodeApplication {
         taskVisit(in: room)
     }
 
+    /// Whether this window can go back from the conversation it is actually showing.
+    func canGoBack(from thread: OCThread, in room: OCWindowRoom?) -> Bool {
+        guard visibleThread(in: room) === thread else { return false }
+        return thread.session.parentID != nil || visibleTaskVisit(in: room) != nil
+    }
+
     private func sameVisit(_ first: OCWorkspace.TaskVisit?, _ second: OCWorkspace.TaskVisit?) -> Bool {
         if first == nil || second == nil { return first == nil && second == nil }
         guard let first, let second else { return false }
@@ -444,10 +450,14 @@ public final class OpenCodeApplication {
         }
     }
 
-    var canReturnToTasks: Bool {
-        (tab == .chat || tab == .tasks) &&
-            (taskPage != nil || workspace?.taskVisit != nil ||
-             workspace?.thread?.session.parentID != nil && !showsTaskListWithoutChat)
+    var canReturnToTasks: Bool { canReturnToTasks(in: nil) }
+
+    func canReturnToTasks(in room: OCWindowRoom?) -> Bool {
+        let visible = visibleTab(in: room)
+        guard visible == .chat || visible == .tasks else { return false }
+        let thread = visibleThread(in: room)
+        return taskPage != nil || taskVisit(in: room) != nil ||
+            (thread?.session.parentID != nil && !showsTaskListWithoutChat)
     }
 
     var showsTaskListWithoutChat: Bool {
@@ -457,26 +467,56 @@ public final class OpenCodeApplication {
 
     /// Returning to the list is not a fresh request for tasks: keep its filters and position.
     private func returnFromTask(in room: OCWindowRoom?) -> Bool {
-        guard let workspace, canReturnToTasks else { return false }
+        guard let workspace, canReturnToTasks(in: room) else { return false }
+        let scene = room?.sceneID
+        let held = scene.flatMap { workspace.readerChat(in: $0) }
+        let visible = visibleThread(in: room)
+        let visit = taskVisit(in: room)
         if let room {
-            releaseReaderChat(in: room)
             hidePane(in: room)
             closeArtifact(in: room)
         }
         taskPage = nil
         var uncached: (child: String, parent: String)?
-        if workspace.taskVisit != nil {
-            workspace.closeTask()
-        } else if !showsTaskListWithoutChat, let child = workspace.thread?.session, let parent = child.parentID {
+        var board = visit?.origin ?? visible
+        if let visit {
+            if sameVisit(workspace.taskVisit, visit) {
+                workspace.closeTask()
+                if workspace.thread === visit.origin, workspace.taskVisit == nil {
+                    releaseReaderChat(in: room)
+                } else if held != nil {
+                    keepReaderChat(visit.origin, on: .tasks, in: room)
+                }
+            } else if workspace.thread === visit.origin, workspace.taskVisit == nil {
+                releaseReaderChat(in: room)
+            } else if let room {
+                // Keep this window's task origin without closing another window's task.
+                keepReaderChat(visit.origin, on: .tasks, in: room)
+            }
+            board = visit.origin
+        } else if !showsTaskListWithoutChat, let child = visible?.session, let parent = child.parentID {
             // Search, a pin or a notification can select a child without an originating visit.
             if let channel = workspace.taskDirectory?.channel(for: child.id) ??
                 workspace.sessions.first(where: { $0.id == parent && $0.parentID == nil }) {
-                workspace.select(channel, clearingUnread: false)
+                if let room, held === visible, (workspace.thread !== visible || workspace.taskVisit != nil) {
+                    if let channelThread = workspace.unreadThread(channel.id) {
+                        keepReaderChat(channelThread, on: .tasks, in: room)
+                        board = channelThread
+                    } else {
+                        workspace.select(channel, clearingUnread: false)
+                        releaseReaderChat(in: room)
+                        board = workspace.thread
+                    }
+                } else {
+                    workspace.select(channel, clearingUnread: false)
+                    if held != nil { releaseReaderChat(in: room) }
+                    board = workspace.thread
+                }
             } else {
                 uncached = (child.id, parent)
             }
         }
-        workspace.boardThread?.taskBoardFilters?.plan = false
+        board?.taskBoardFilters?.plan = false
         taskListReturns += 1
         tab = .tasks
         if let uncached { lookUpTaskChannel(in: workspace, child: uncached.child, parent: uncached.parent) }
@@ -521,13 +561,13 @@ public final class OpenCodeApplication {
         guard let workspace else { return }
         voiceShortcutLaunch.userNavigated()
         let previous = visibleTab(in: room)
-        if next != .chat { keepReaderChat(nil, in: room) }
         cancelArtifactReturn()
         if next == .tasks, returnFromTask(in: room) { return }
         if next == .chat, returnToConversation(in: room) {
             workspace.clearSelectedUnreadMark()
             return
         }
+        if next != .chat { keepReaderChat(nil, in: room) }
         let visiting = next == .chat && workspace.taskVisit != nil
         if next == previous, !visiting {
             // Like any tab that is already open, it goes to the newest message.
@@ -594,12 +634,27 @@ public final class OpenCodeApplication {
         return tab == .tasks && !(split && workspace?.thread != nil && !showsTaskListWithoutChat)
     }
 
+    /// Returns a directly opened child conversation to its parent in this window, dropping only its own held reader.
+    func returnToParent(of thread: OCThread, in room: OCWindowRoom?) async {
+        guard let workspace, let parent = thread.session.parentID,
+              visibleThread(in: room) === thread else { return }
+        await workspace.open(parent)
+        guard !Task.isCancelled, self.workspace === workspace,
+              workspace.activeID == parent, visibleThread(in: room) === thread else { return }
+        releaseReaderChat(in: room)
+    }
+
     /// Leaves the task visible in this window, returning to the conversation it came from.
     /// Another window's selection stays where it is; this window keeps the origin if needed.
     func backFromTask(in room: OCWindowRoom?, split: Bool) {
         guard let workspace, let visit = taskVisit(in: room) else { return }
         workspace.saveDrafts()
-        if workspace.taskVisit?.item.id == visit.item.id { workspace.closeTask() }
+        if sameVisit(workspace.taskVisit, visit) {
+            workspace.closeTask()
+        } else {
+            // No shared task was closed, so Back still counts as the owner's navigation for Voice.
+            voiceShortcutLaunch.userNavigated()
+        }
         let destination: DuetTab = !split || tab != .tasks ? (visit.fromBoard ? .tasks : .chat) : .tasks
         if workspace.readerChat(in: room?.sceneID) != nil {
             if workspace.thread === visit.origin, workspace.taskVisit == nil {
