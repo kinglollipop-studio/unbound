@@ -154,6 +154,48 @@ class UpdateTransactionTests(unittest.TestCase):
         self.assertNotEqual(run.returncode, 0, run.stdout)
         self.assertIn("custom OpenCode database", run.stderr)
 
+    def test_failed_database_recovery_rearms_the_boot_guard_before_a_manual_start(self):
+        run = self.shell(r'''
+            checkpoint=$control/update-backup
+            mkdir "$checkpoint"
+            printf 'releases/2.7.0\n' >"$checkpoint/previous"
+            printf '8\n' >"$checkpoint/sequence"
+            touch "$checkpoint/settings" "$checkpoint/database"
+            restore_signed_files() { return 1; }
+            recover_signed_update
+        ''')
+        self.assertNotEqual(run.returncode, 0, run.stdout)
+        self.assertIn("stop unbound-server-update-boot.service", run.stdout)
+        self.assertTrue((self.scratch / "update-backup" / "database").exists())
+
+    def test_restore_does_not_use_the_copy_time_limit(self):
+        run = self.shell(r'''
+            program=$work/opencode
+            service_user() { printf '%s\n' "$*"; }
+            database_update restore
+        ''')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertNotIn("/usr/bin/timeout", run.stdout)
+
+    def test_recovery_marker_is_detached_before_cleanup_can_remove_sequence(self):
+        run = self.shell(r'''
+            checkpoint=$control/update-backup
+            mkdir "$checkpoint"
+            printf 'releases/2.7.0\n' >"$checkpoint/previous"
+            printf '8\n' >"$checkpoint/sequence"
+            restore_signed_files() { return 0; }
+            rm() {
+                if [[ -e $checkpoint ]]; then
+                    command rm -f "$checkpoint/sequence"
+                    return 1
+                fi
+                command rm "$@"
+            }
+            recover_before_start
+        ''')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertFalse((self.scratch / "update-backup").exists())
+
     def test_terminal_update_can_rearm_a_failed_path_watcher(self):
         run = self.shell("rearm_update_watcher")
         self.assertEqual(run.returncode, 0, run.stderr)

@@ -103,6 +103,16 @@ class SetupTests(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertEqual(run.stderr, "")
 
+    def test_boot_does_not_take_the_update_lock_after_settings_are_restored(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "update-backup").mkdir()
+            run = self.shell(r'''
+                control=$1
+                create_work_dir() { echo "unexpected temporary directory" >&2; return 1; }
+                main recover-before-start
+            ''', directory)
+            self.assertEqual(run.returncode, 0, run.stderr)
+
     def test_installed_command_recreates_the_complete_entry_point(self):
         run = self.shell("write_installer")
         self.assertEqual(run.returncode, 0, run.stderr)

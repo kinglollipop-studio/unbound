@@ -39,10 +39,10 @@ def require_space(path, control_free, same_filesystem):
         if file.exists() or file.is_symlink():
             verify_file(file)
             size += file.stat().st_size
-    # Allow for the root-owned copy, the temporary SQLite snapshot/restore,
-    # and the candidate engine's journal during startup.
+    # Leave room for a complete rewrite plus temporary SQLite files on
+    # the data filesystem, in addition to the copy beside the checkpoint.
     reserve = size + 16 * 1024 * 1024
-    if control_free < reserve or free_space(path.parent) < reserve * (2 if same_filesystem else 1):
+    if control_free < reserve or free_space(path.parent) < reserve * (2 if same_filesystem else 1) + size:
         raise DatabaseError("There isn't enough free disk space to back up the OpenCode database safely.")
 
 
@@ -59,6 +59,25 @@ def sync_directory(path):
         os.close(fd)
 
 
+def remove_partial_copies(parent):
+    for partial in parent.glob(".unbound-db-*"):
+        if not re.fullmatch(r"\.unbound-db-[a-z0-9_]{8}", partial.name):
+            continue
+        if partial.is_dir() and not partial.is_symlink():
+            shutil.rmtree(partial)
+        else:
+            partial.unlink(missing_ok=True)
+
+
+def check(snapshot):
+    connection = connect_readonly(snapshot)
+    try:
+        if connection.execute("PRAGMA quick_check").fetchone() != ("ok",):
+            raise DatabaseError("The OpenCode database backup couldn't be verified.")
+    finally:
+        connection.close()
+
+
 def backup(path, output):
     # SQLite's backup API produces a standalone database including all
     # committed WAL frames, without changing the original database schema.
@@ -69,21 +88,20 @@ def backup(path, output):
             target.execute("PRAGMA journal_mode=DELETE")
         source.close()
         target.close()
+        check(snapshot)
         with snapshot.open("rb") as data:
             shutil.copyfileobj(data, output)
 
 
 def restore(path, source):
+    remove_partial_copies(path.parent)
     with tempfile.NamedTemporaryFile(prefix=".unbound-db-", dir=path.parent, delete=False) as temporary:
         snapshot = Path(temporary.name)
         try:
             shutil.copyfileobj(source, temporary)
             temporary.flush()
             os.fsync(temporary.fileno())
-            with connect_readonly(snapshot) as connection:
-                if connection.execute("PRAGMA quick_check").fetchone() != ("ok",):
-                    raise DatabaseError("The OpenCode database backup couldn't be verified.")
-            connection.close()
+            check(snapshot)
             # Only the stopped candidate can have created these sidecars.
             # Never let its WAL be replayed into the restored database.
             for file in sidecars(path):
@@ -108,6 +126,7 @@ def main(arguments):
     path = database_path()
     try:
         if len(arguments) == 3 and arguments[0] == "preflight":
+            remove_partial_copies(path.parent)
             require_space(path, int(arguments[1]), int(arguments[2]) == path.parent.stat().st_dev)
         elif arguments == ["backup"]:
             backup(path, sys.stdout.buffer)
