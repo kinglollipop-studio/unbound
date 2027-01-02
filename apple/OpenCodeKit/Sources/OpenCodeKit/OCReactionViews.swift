@@ -102,14 +102,16 @@ private struct OCReactionPopover: ViewModifier {
                         Color.clear.onAppear {
                             let bubble = CGRect(origin: .zero, size: proxy.size)
                             let viewport = proxy.bounds(of: .scrollView(axis: .vertical))
-                            anchor = OCPress.visibleAnchor(of: bubble, in: viewport) ?? .center
+                            let visible = OCPress.visibleAnchor(of: bubble, in: viewport) ?? .center
                             #if os(iOS)
                             if !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isFullKeyboardAccessEnabled,
                                let touch = press.anchor(in: key), let viewport,
                                viewport.contains(CGPoint(x: touch.x * bubble.width, y: touch.y * bubble.height)) {
                                 anchor = touch
+                                return
                             }
                             #endif
+                            anchor = visible
                         }
                     }
                     .allowsHitTesting(false).accessibilityHidden(true)
@@ -124,7 +126,7 @@ private struct OCReactionPopover: ViewModifier {
                 .presentationCompactAdaptation(.popover)
             }
             .onChange(of: isPresented) { _, showing in if !showing { anchor = nil } }
-            .onDisappear { anchor = nil }
+            .onDisappear { if anchor != nil { anchor = nil } }
     }
 }
 
