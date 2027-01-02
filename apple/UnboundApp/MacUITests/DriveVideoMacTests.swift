@@ -77,6 +77,23 @@ final class DriveVideoMacTests: XCTestCase {
         }
         XCTAssertTrue(playingNow(10), "The video did not play.")
 
+        let fullScreen = app.buttons.matching(NSPredicate(format: "label == %@ OR identifier == %@",
+            "Full Screen", "files.preview.fullscreen")).firstMatch
+        XCTAssertTrue(fullScreen.waitForExistence(timeout: 10), "The Full Screen button is missing.")
+        fullScreen.click()
+        let exitFullScreen = app.buttons["Exit Full Screen"].firstMatch
+        XCTAssertTrue(exitFullScreen.waitForExistence(timeout: 10), "Full screen did not open.")
+        XCTAssertTrue(playingNow(5), "The video stopped playing in full screen.")
+        exitFullScreen.click()
+        XCTAssertTrue(exitFullScreen.waitForNonExistence(timeout: 10), "Full screen did not close.")
+        XCTAssertTrue(playingNow(5), "The video stopped playing after leaving full screen.")
+
+        fullScreen.click()
+        XCTAssertTrue(exitFullScreen.waitForExistence(timeout: 10), "Full screen did not open again.")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(exitFullScreen.waitForNonExistence(timeout: 10), "Escape did not leave full screen.")
+        XCTAssertTrue(playingNow(5), "The video stopped playing after Escape.")
+
         let done = app.buttons["Done"].firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 10), "The preview has no Done button.")
         done.click()

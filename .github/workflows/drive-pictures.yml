@@ -4,7 +4,7 @@ name: Drive inline pictures
 on:
   workflow_dispatch:
   push:
-    branches: [feature/drive-inline-preview]
+    branches: [feature/drive-inline-preview, feature/preview-fullscreen]
 
 permissions:
   contents: read
