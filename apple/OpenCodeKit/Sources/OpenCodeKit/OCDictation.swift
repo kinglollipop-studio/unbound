@@ -421,7 +421,7 @@ final class OCDictation {
         }
         switch outcome.result {
         case let .transcript(transcript):
-            if let submission {
+            if submission != nil {
                 // The draft in the box is still the message being sent: edits made after Send go with it.
                 let current = destination.text.wrappedValue
                 var live = words
