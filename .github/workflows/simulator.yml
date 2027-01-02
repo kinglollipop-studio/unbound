@@ -44,6 +44,10 @@ on:
         description: Check flat plan usage and live agent counts on iPhone and the unfolded Duo
         type: boolean
         default: false
+      swipe_back:
+        description: Check swipe back on a task page and that chat edge swipes and sideways tables stay as they are
+        type: boolean
+        default: false
   pull_request:
     types: [labeled]
 
@@ -220,7 +224,7 @@ jobs:
             "-only-testing:UnboundUITests/DirectOpenCodeTests/$SMOKE_TEST"
       - name: Fetch pinned stock OpenCode for the fixture checks
         id: stock
-        if: github.event_name == 'workflow_dispatch' && (inputs.emoji_grid || inputs.sidebar_edge || inputs.sidebar_close || (inputs.plans && (matrix.kind == 'iPhone' || matrix.kind == 'Duo')) || ((inputs.question_choice || inputs.artifact_fold || inputs.artifact_fold_record || inputs.chrome_fold) && matrix.kind == 'Duo'))
+        if: github.event_name == 'workflow_dispatch' && (inputs.emoji_grid || inputs.sidebar_edge || inputs.sidebar_close || inputs.swipe_back || (inputs.plans && (matrix.kind == 'iPhone' || matrix.kind == 'Duo')) || ((inputs.question_choice || inputs.artifact_fold || inputs.artifact_fold_record || inputs.chrome_fold) && matrix.kind == 'Duo'))
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/opencode-darwin-arm64.zip"
@@ -297,6 +301,20 @@ jobs:
           path: ${{ runner.temp }}/plans-flow/screenshots
           retention-days: 14
           if-no-files-found: warn
+
+      - name: Run the swipe-back check on iPhone and iPad
+        if: github.event_name == 'workflow_dispatch' && inputs.swipe_back && (matrix.kind == 'iPhone' || matrix.kind == 'iPad') && steps.stock.outcome == 'success'
+        run: |
+          python3 -IB .github/scripts/run_swipe_back_flow.py \
+            "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$(cat "$RUNNER_TEMP/device-id")" \
+            "$RUNNER_TEMP/swipe-back-${{ matrix.kind }}" --test task
+
+      - name: Check chat edge swipe and sideways table stay as they are
+        if: github.event_name == 'workflow_dispatch' && inputs.swipe_back && matrix.kind == 'iPhone' && steps.stock.outcome == 'success'
+        run: |
+          python3 -IB .github/scripts/run_swipe_back_flow.py \
+            "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$(cat "$RUNNER_TEMP/device-id")" \
+            "$RUNNER_TEMP/swipe-back-chat" --test chat
 
       - name: Fold and unfold the Duo with an artifact open
         if: github.event_name == 'workflow_dispatch' && inputs.artifact_fold && matrix.kind == 'Duo' && steps.stock.outcome == 'success'

@@ -157,7 +157,9 @@ struct OCTaskPageFooter: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .circle)
+            .background(palette.surface, in: Circle())
+            .overlay(Circle().strokeBorder(palette.border, lineWidth: 0.7).allowsHitTesting(false))
+            .shadow(color: Color.black.opacity(0.06), radius: 14, y: 3)
             .accessibilityLabel("Open the task’s chat")
             .accessibilityIdentifier("tasks.progress.chat")
             Button { onReply(true) } label: {
@@ -167,13 +169,30 @@ struct OCTaskPageFooter: View {
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .background(palette.surface, in: Capsule())
+            .overlay(Capsule().strokeBorder(palette.border, lineWidth: 0.7).allowsHitTesting(false))
+            .shadow(color: Color.black.opacity(0.06), radius: 14, y: 3)
             .accessibilityIdentifier("tasks.progress.replyField")
         }
         .frame(maxWidth: 700)
-        .padding(.horizontal, 13)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 14)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
         .frame(maxWidth: .infinity)
+        .background {
+            // The same fade as the chat composer, so text never shows behind the reply field
+            // or in the strip above the home indicator.
+            VStack(spacing: 0) {
+                LinearGradient(colors: [palette.background.opacity(0), palette.background],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: 28)
+                palette.background
+            }
+            .padding(.top, -20)
+            .ignoresSafeArea(edges: .bottom)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
     }
 }
 

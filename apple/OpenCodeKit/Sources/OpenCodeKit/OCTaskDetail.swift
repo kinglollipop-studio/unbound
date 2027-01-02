@@ -273,10 +273,15 @@ struct OCTaskDetail: View {
         .sensoryFeedback(.impact(weight: .light), trigger: finish.count)
         .toolbar(.hidden, for: .navigationBar)
         #endif
-        .background(palette.background)
+        .background(palette.background.ignoresSafeArea(edges: .bottom))
         .foregroundStyle(palette.ink)
         .navigationDestination(isPresented: $showingChanges) {
-            OCSessionChanges(api: workspace.api, sessionID: item.id).ocEscapeGoesBack()
+            OCSessionChanges(api: workspace.api, sessionID: item.id)
+                .navigationTitle("Changes")
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+                .ocEscapeGoesBack()
         }
         .modifier(OCTaskRefresh(active: follows, signal: refreshScope) {
             await refreshTask(refreshScope)
@@ -774,6 +779,7 @@ struct OCTaskDetail: View {
 
     #if os(iOS)
     /// A quick flick to the task beside this one. Selecting text, wide code and the row of files keep their own drags.
+    /// A rightward swipe from the leading edge belongs to the navigation stack's back gesture.
     private func swipe(_ pages: OCTaskPages) -> some Gesture {
         DragGesture(minimumDistance: 20, coordinateSpace: .global)
             .onEnded { value in
@@ -781,8 +787,8 @@ struct OCTaskDetail: View {
                 let across = value.translation.width * forward
                 guard abs(value.velocity.width) > 300, OCSidewaysScroll.last < value.time.addingTimeInterval(-0.8),
                       abs(across) > 60, abs(across) > 1.8 * abs(value.translation.height) else { return }
-                if across < 0, value.startLocation.x <= 24, layoutDirection == .leftToRight { pages.onClose() }
-                else if let next = pages.navigation.neighbor(across > 0 ? 1 : -1) { pages.onSelect(next) }
+                if across < 0, value.startLocation.x <= 24, layoutDirection == .leftToRight { return }
+                if let next = pages.navigation.neighbor(across > 0 ? 1 : -1) { pages.onSelect(next) }
             }
     }
     #endif
