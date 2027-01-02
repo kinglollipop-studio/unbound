@@ -20,22 +20,17 @@ public final class OpenCodeApplication {
     var workspace: OCWorkspace? {
         didSet { workspace?.voiceShortcutLaunch = voiceShortcutLaunch }
     }
-    @ObservationIgnored private var correctingTabAfterSelection = false
     var tab: DuetTab = .chat {
         didSet {
-            if !correctingTabAfterSelection, oldValue != tab, let profile = workspace?.profile {
-                voiceShortcutLaunch.cancel(for: profile)
-            }
             if tab != .tasks {
                 forgetTaskReturn(ifNot: nil)
                 widgetActivityVisit = nil
             }
         }
     }
-    func showChatAfterSelection() {
-        correctingTabAfterSelection = true
-        tab = .chat
-        correctingTabAfterSelection = false
+    func chooseTab(_ destination: DuetTab) {
+        voiceShortcutLaunch.userNavigated()
+        tab = destination
     }
 
     struct WidgetChatRequest: Equatable {
@@ -215,7 +210,9 @@ public final class OpenCodeApplication {
     var learnSheetOpen: Bool { !learnSheetOwners.isEmpty }
 
     func setLearnSheetOpen(_ open: Bool, by owner: UUID) {
-        if open { learnSheetOwners.insert(owner) } else { learnSheetOwners.remove(owner) }
+        if open {
+            if learnSheetOwners.insert(owner).inserted { voiceShortcutLaunch.userNavigated() }
+        } else { learnSheetOwners.remove(owner) }
     }
 
     var canOpenExternalDestination: Bool {
@@ -334,6 +331,11 @@ public final class OpenCodeApplication {
     /// Shows a task among the others of the chat it belongs to.
     func showTask(_ id: String) {
         openTasks()
+        chooseTaskPage(id)
+    }
+
+    func chooseTaskPage(_ id: String) {
+        voiceShortcutLaunch.userNavigated()
         taskPage = id
     }
 
@@ -346,7 +348,7 @@ public final class OpenCodeApplication {
     }
 
     func openTasks(fromActivityWidget: Bool = false, room: OCWindowRoom? = nil) {
-        if let profile = workspace?.profile { voiceShortcutLaunch.cancel(for: profile) }
+        voiceShortcutLaunch.userNavigated()
         let room = room ?? windowRoom()
         hidePane(in: room)
         closeArtifact()
@@ -366,6 +368,7 @@ public final class OpenCodeApplication {
     }
 
     func toggleTasks(in room: OCWindowRoom? = nil) {
+        voiceShortcutLaunch.userNavigated()
         if returnFromTask() { return }
         if showsTasks(in: room ?? windowRoom()) { tab = .chat } else { openTasks(room: room) }
     }
@@ -442,7 +445,7 @@ public final class OpenCodeApplication {
     /// What a button of the dock does. Chat always means the main conversation, also from a task of it.
     func choose(_ next: DuetTab) {
         guard let workspace else { return }
-        voiceShortcutLaunch.cancel(for: workspace.profile)
+        voiceShortcutLaunch.userNavigated()
         cancelArtifactReturn()
         if next == .tasks, returnFromTask() { return }
         if next == .chat, returnToConversation() {
@@ -484,6 +487,7 @@ public final class OpenCodeApplication {
     func chooseChannelPill(in thread: OCThread, split: Bool, room: OCWindowRoom? = nil) {
         let room = room ?? windowRoom()
         if conversationIsCovered(split: split, room: room) {
+            voiceShortcutLaunch.userNavigated()
             returnToConversation(in: room)
             return
         }
@@ -564,6 +568,7 @@ public final class OpenCodeApplication {
 
     /// Every artifact opens here: from a chat, a link, a task or the Artifacts page.
     func open(_ item: OCOpened, publication: OCValue? = nil) {
+        voiceShortcutLaunch.userNavigated()
         cancelArtifactReturn()
         visitorFocus = nil
         visitorScope = nil
@@ -589,6 +594,7 @@ public final class OpenCodeApplication {
 
     /// Escape first gives the conversation its place back.
     func leaveArtifact(in room: OCWindowRoom? = nil) {
+        voiceShortcutLaunch.userNavigated()
         if artifactExpanded, (room ?? windowRoom()).hasSideRoom { artifactExpanded = false } else { closeArtifact() }
     }
 
@@ -716,10 +722,10 @@ public final class OpenCodeApplication {
                 guard session.archivedAt == nil, session.parentID != nil || live.contains(where: { $0.id == session.id }),
                       let channel = live.first(where: { $0.id == visit.channelID }) else { unavailable(); return }
                 let task = OCTaskRecord(session: session, channel: channel, status: .idle, decision: nil)
-                if visit.direct { workspace.select(task.session, clearingUnread: false, defersVoiceShortcut: true) }
+                if visit.direct { workspace.select(task.session, clearingUnread: false, choosing: false) }
                 else {
-                    if workspace.activeID != origin.id { workspace.select(origin, clearingUnread: false, defersVoiceShortcut: true) }
-                    workspace.openTask(task, fromBoard: visit.fromBoard, clearingUnread: false, restoringArtifact: true)
+                    if workspace.activeID != origin.id { workspace.select(origin, clearingUnread: false, choosing: false) }
+                    workspace.openTask(task, fromBoard: visit.fromBoard, clearingUnread: false, choosing: false)
                 }
             }
             pendingArtifact = nil
@@ -794,7 +800,7 @@ public final class OpenCodeApplication {
         guard canPresentPanel else { return }
         // The rest works in a conversation, and there is none before the setup is finished.
         guard !server.isSettingUp || [.settings, .server].contains(destination) else { return }
-        if let profile = workspace?.profile { voiceShortcutLaunch.cancel(for: profile) }
+        if destination != .setupChecklist { voiceShortcutLaunch.userNavigated() }
         if destination == .settings {
             initialSettingsPage = settingsPage
             initialSettingsLink = settingsLink ?? settingsPage.map { .page($0) }
@@ -814,6 +820,7 @@ public final class OpenCodeApplication {
 
     func openPairingLink(_ url: URL) -> Bool {
         guard let pairing = OCPairing.invitationLink(from: url) else { return false }
+        voiceShortcutLaunch.userNavigated()
         closeArtifact()
         reviewPairing(OCPairingReview(pairing))
         return true
@@ -985,8 +992,8 @@ public final class OpenCodeApplication {
             uncoverChat()
             choose(.chat)
         case .tasks: openTasks()
-        case .make: tab = .make
-        case .computer: tab = .sessions
+        case .make: chooseTab(.make)
+        case .computer: chooseTab(.sessions)
         }
     }
 
@@ -2083,7 +2090,7 @@ struct OCWorkbench: View {
                 drawer = false
                 editorFocused = false
                 typesBeside = false
-                if previous != nil && app.tab != .tasks && workspace.taskVisit == nil { app.showChatAfterSelection() }
+                if previous != nil && app.tab != .tasks && workspace.taskVisit == nil { app.tab = .chat }
                 if workspace.thread == nil { collapsed = false }
             }
         }
@@ -2108,7 +2115,7 @@ struct OCWorkbench: View {
     private func closeTasks(split: Bool) {
         if tablet && split && app.widgetActivityVisit == nil { showsTasks = false }
         // Beside the chat, a task's own chat stays. The list in its place takes the task with it.
-        withAnimation(animation) { if split { app.tab = .chat } else { app.choose(.chat) } }
+        withAnimation(animation) { if split { app.chooseTab(.chat) } else { app.choose(.chat) } }
     }
 
     /// `expanded` is left out where the pane already has the whole place of the chat.
@@ -2278,7 +2285,7 @@ struct OCWorkbench: View {
                         OCProjectWork(workspace:workspace, thread:origin, progressSplit:progressSplit,
                                       besideChat:beside, typesBeside:beside && typesBeside, page:Bindable(app).taskPage, requests:app.taskRequests,
                                       listReturns:app.taskListReturns, widgetActivityVisit:app.widgetActivityVisit, onSettings:{ app.presentBoardSettings() },
-                                      onClose:{ closeTasks(split:split) }, onOpenThread:{ app.tab = .chat },
+                                      onClose:{ closeTasks(split:split) }, onOpenThread:{ app.chooseTab(.chat) },
                                       onOpenConnections:{ app.openConnections(in: windowRoom) }, onOpenArtifact:{ app.open(.artifact($0)) }, editorFocused:$editorFocused,
                                       taskPageApplication: hasTasksDock ? nil : app)
                     }

@@ -13,6 +13,7 @@ public final class OCVoiceShortcutLaunch {
     struct Request: Equatable {
         let id = UUID()
         let profile: String
+        let navigation: UInt64
         let expires = ContinuousClock.now + .seconds(15)
     }
 
@@ -35,12 +36,13 @@ public final class OCVoiceShortcutLaunch {
     }
 
     private(set) var pending: Request?
+    @ObservationIgnored private var navigation: UInt64 = 0
     @ObservationIgnored private var opening: Task<Void, Never>?
     @ObservationIgnored private var attemptedCall: Attempt?
     @ObservationIgnored private var attemptedFolder: Attempt?
 
     func deferredArtifactRequest(for profile: String) -> Request? {
-        guard let pending, pending.profile == profile, .now < pending.expires else { return nil }
+        guard let pending, pending.profile == profile, isCurrent(pending) else { return nil }
         return pending
     }
 
@@ -50,8 +52,14 @@ public final class OCVoiceShortcutLaunch {
         if pending == request { cancel() }
     }
 
-    func cancel(for profile: String) {
-        if pending?.profile == profile { cancel() }
+    /// Called by an accepted navigation action, never by layout or a snapshot.
+    func userNavigated() {
+        navigation &+= 1
+        cancel()
+    }
+
+    func isCurrent(_ request: Request) -> Bool {
+        pending == request && request.navigation == navigation && .now < request.expires
     }
 
     #if os(iOS)
@@ -64,7 +72,7 @@ public final class OCVoiceShortcutLaunch {
 
     func submit(profile: String) {
         cancel()
-        pending = Request(profile: profile)
+        pending = Request(profile: profile, navigation: navigation)
     }
 
     /// Keep the tap across sleep and transient connection errors, but do not
@@ -72,7 +80,7 @@ public final class OCVoiceShortcutLaunch {
     @discardableResult
     func start(in connection: Connection, open: @escaping @MainActor (Request) async -> Result) -> Task<Void, Never>? {
         guard let request = pending else { return nil }
-        guard .now < request.expires else { cancel(); return nil }
+        guard isCurrent(request) else { cancel(); return nil }
         guard connection.canOpen else { return nil }
         let attempt = Attempt(scope: connection.scope, epoch: connection.epoch)
         if connection.liveCall {
@@ -86,7 +94,7 @@ public final class OCVoiceShortcutLaunch {
         let job = Task { [weak self] in
             guard !Task.isCancelled else { return }
             let result = await open(request)
-            guard let self, !Task.isCancelled, pending == request else { return }
+            guard let self, !Task.isCancelled, isCurrent(request) else { return }
             opening = nil
             if result == .finished { cancel() }
             if result == .waitForCall, !connection.liveCall { attemptedFolder = nil }
@@ -134,10 +142,7 @@ struct OCVoiceShortcutRoute: ViewModifier {
             .task(id: pending) {
                 if let pending { await launch.expire(pending) }
             }
-            .onChange(of: context) { previous, next in
-                if previous.canOpen, !next.canOpen { launch.cancel() }
-                start(next)
-            }
+            .onChange(of: context) { _, next in start(next) }
             .onChange(of: app.appInBackground) { _, background in
                 if background { launch.cancel() }
             }
@@ -157,12 +162,12 @@ struct OCVoiceShortcutRoute: ViewModifier {
         guard let workspace = app.workspace, workspace.profile == request.profile,
               app.server.api?.scopeID == workspace.api.scopeID, connection.scope == workspace.api.scopeID,
               !app.appInBackground, UIApplication.shared.applicationState == .active,
-              app.canOpenExternalDestination, ContinuousClock.now < request.expires else { return .finished }
+              app.canOpenExternalDestination, launch.isCurrent(request) else { return .finished }
         func reopenCall() -> OCVoiceShortcutLaunch.Result {
             guard app.prepareExternalNavigation(in: workspace) else { return .finished }
             app.closeArtifact()
             app.widgetChatRequest = .init(focus: nil)
-            app.openVoice(split: false, room: room)
+            app.openVoice(split: false, room: room, choosing: false)
             return .finished
         }
         if workspace.voice?.isOn == true { return reopenCall() }
@@ -175,7 +180,7 @@ struct OCVoiceShortcutRoute: ViewModifier {
         let choice = workspace.voiceSettings?.startIn(api: workspace.api).flatMap(OCVoiceShortcutChoice.init(rawValue:))
             ?? OCVoiceShortcutChoice.saved()
         func stillWanted() -> Bool {
-            !Task.isCancelled && ContinuousClock.now < request.expires && !app.appInBackground
+            !Task.isCancelled && launch.isCurrent(request) && !app.appInBackground
                 && UIApplication.shared.applicationState == .active && app.canOpenExternalDestination
                 && app.workspace === workspace && app.server.api?.scopeID == workspace.api.scopeID
                 && workspace.navigationGeneration != nil
@@ -198,7 +203,7 @@ struct OCVoiceShortcutRoute: ViewModifier {
         guard workspace.isOnline, workspace.hasDirectorySnapshot,
               workspace.connectionEpoch == connection.epoch else { return .awaitReconnect }
         guard let target, app.prepareExternalNavigation(in: workspace) else { return .finished }
-        workspace.select(target, clearingUnread: false, defersVoiceShortcut: true)
+        workspace.select(target, clearingUnread: false, choosing: false)
         guard let thread = workspace.thread, thread.id == target.id else { return .finished }
         app.closeArtifact()
         app.uncoverChat(in: room)

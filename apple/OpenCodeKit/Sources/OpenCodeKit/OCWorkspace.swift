@@ -937,8 +937,10 @@ final class OCWorkspace {
     }
     #endif
 
-    func select(_ row: OCSession, clearingUnread: Bool = true, defersVoiceShortcut: Bool = false) {
-        if !defersVoiceShortcut { voiceShortcutLaunch?.cancel(for: profile) }
+    func noteUserNavigation() { voiceShortcutLaunch?.userNavigated() }
+
+    func select(_ row: OCSession, clearingUnread: Bool = true, choosing: Bool = true) {
+        if choosing { noteUserNavigation() }
         select(row, readMetadata: true)
         if clearingUnread { reopened(row) }
     }
@@ -957,17 +959,18 @@ final class OCWorkspace {
         reopened(current)
     }
 
-    func openTask(_ item: OCTaskRecord, fromBoard: Bool, clearingUnread: Bool = true, restoringArtifact: Bool = false) {
+    func openTask(_ item: OCTaskRecord, fromBoard: Bool, clearingUnread: Bool = true, choosing: Bool = true) {
         guard !deactivated, let current = thread, item.session.archivedAt == nil else { return }
-        if !restoringArtifact { voiceShortcutLaunch?.cancel(for: profile) }
+        if choosing { noteUserNavigation() }
         let origin = taskVisit?.origin ?? current
         taskVisit = TaskVisit(origin: origin, item: item, fromBoard: taskVisit?.fromBoard == true || fromBoard)
         select(item.session, readMetadata: true, keepingVisit: true)
         if clearingUnread { reopened(item.session) }
     }
 
-    func closeTask() {
+    func closeTask(choosing: Bool = true) {
         guard !deactivated, let origin = taskVisit?.origin else { return }
+        if choosing { noteUserNavigation() }
         taskVisit = nil
         let latest = sessions.first { $0.id == origin.id } ?? origin.session
         select(latest, readMetadata: true)
@@ -1077,8 +1080,9 @@ final class OCWorkspace {
     }
 
     /// Goes to the conversation live voice talks with, or to the one that needs an answer first.
-    func openVoice() {
+    func openVoice(choosing: Bool = true) {
         guard let voice, !deactivated else { return }
+        if choosing { noteUserNavigation() }
         let place = voice.asking.flatMap { $0.thread.id == activeID ? nil : $0 } ?? voice.place
         reopen(place.visit?.item.session ?? place.thread.session, visit: place.visit)
     }
@@ -1214,6 +1218,7 @@ final class OCWorkspace {
     /// Goes back to the chat the owner dictated into.
     func openSpokenDraft() {
         guard let draft = spokenDraft, !deactivated else { return }
+        noteUserNavigation()
         if draft.isNewTask {
             if boardThread?.id != draft.session.id { select(draft.session) } else { closeTask() }
         } else {
@@ -1223,16 +1228,16 @@ final class OCWorkspace {
 
     private func reopen(_ session: OCSession, visit: OCSpokenDraft.Visit?) {
         if taskVisit?.origin.id == session.id {
-            closeTask()
+            closeTask(choosing: false)
         } else if activeID != session.id {
             if let visit {
                 if boardThread?.id != visit.origin.id {
                     // Only passing through, so the channel stays marked unread.
                     select(sessions.first { $0.id == visit.origin.id } ?? visit.origin, readMetadata: true)
                 }
-                openTask(visit.item, fromBoard: visit.fromBoard)
+                openTask(visit.item, fromBoard: visit.fromBoard, choosing: false)
             } else {
-                select(sessions.first { $0.id == session.id } ?? session)
+                select(sessions.first { $0.id == session.id } ?? session, choosing: false)
             }
         }
     }
@@ -1382,7 +1387,7 @@ final class OCWorkspace {
     }
 
     func open(_ id: String) async {
-        voiceShortcutLaunch?.cancel(for: profile)
+        noteUserNavigation()
         _ = await open(id, containingChannel: false, while: { true })
     }
 
@@ -1394,7 +1399,7 @@ final class OCWorkspace {
     private func open(_ id: String, containingChannel: Bool, while stillOpening: () -> Bool) async -> String? {
         guard !deactivated, !Task.isCancelled, stillOpening() else { return nil }
         if let found = sessions.first(where: { $0.id == id }), !containingChannel || found.parentID == nil {
-            select(found, clearingUnread: !containingChannel)
+            select(found, clearingUnread: !containingChannel, choosing: false)
             return found.id
         }
         let key = UUID()
@@ -1727,7 +1732,7 @@ final class OCWorkspace {
         }
         if let visit = taskVisit {
             let item = visit.item.viewed(id, through: confirmed)
-            if item != visit.item { taskVisit = TaskVisit(origin: visit.origin, item: item, fromBoard: visit.fromBoard) }
+            if item != visit.item { taskVisit = TaskVisit(origin: visit.origin, item: item, fromBoard: visit.fromBoard, choosing: false) }
         }
         if let taskDirectory, let updated = taskDirectory.viewed(id, through: confirmed) {
             self.taskDirectory = updated
@@ -1849,7 +1854,7 @@ final class OCWorkspace {
         acceptSession(current)
         confirmed?(current)
         if fields["archived"] == .bool(true), current.archivedAt != nil, activeID == current.id {
-            if taskVisit?.origin.id != current.id, taskVisit != nil { closeTask(); await refresh(); return }
+            if taskVisit?.origin.id != current.id, taskVisit != nil { closeTask(choosing: false); await refresh(); return }
             taskVisit = nil
             thread?.flushDraft()
             selected = nil
@@ -1878,7 +1883,7 @@ final class OCWorkspace {
         if let visit = taskVisit {
             // An open task goes with its own channel, which isn't always the one it was opened from.
             let gone = visit.item.id == id || visit.item.channel.id == id
-            if visit.origin.id == id { taskVisit = nil } else if gone { closeTask() }
+            if visit.origin.id == id { taskVisit = nil } else if gone { closeTask(choosing: false) }
             if gone { drop(visit.item.id) }
         }
         drop(id)
@@ -2474,7 +2479,7 @@ final class OCWorkspace {
                     taskVisit = nil
                     pruneThread(id)
                 } else if taskVisit?.item.id == id {
-                    closeTask()
+                    closeTask(choosing: false)
                 }
                 endVoice(in: id, "Live voice ended because its conversation was archived.")
             }

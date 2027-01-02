@@ -568,8 +568,8 @@ struct OCWorkspaceActions: View {
             .contextMenu {
                 let channel = thread ?? workspace.boardThread
                 Button(channel?.session.settingsTitle ?? "Channel settings", systemImage: "slider.horizontal.3") { app.present(.channel, in: channel) }
-                Button("Artifacts",systemImage:"rectangle.on.rectangle") { app.tab = .make }
-                Button("Computer",systemImage:"laptopcomputer") { app.tab = .sessions }
+                Button("Artifacts",systemImage:"rectangle.on.rectangle") { app.chooseTab(.make) }
+                Button("Computer",systemImage:"laptopcomputer") { app.chooseTab(.sessions) }
                 Button("Schedules",systemImage:"calendar.badge.clock") { app.present(.schedules, in: thread) }
                 Button("Files",systemImage:"folder") { app.present(.files, in: thread) }
                 Button("Changes",systemImage:"arrow.triangle.branch") { app.present(.changes, in: thread) }

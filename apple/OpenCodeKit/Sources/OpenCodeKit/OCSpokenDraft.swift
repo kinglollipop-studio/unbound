@@ -185,9 +185,9 @@ extension OpenCodeApplication {
     }
 
     /// Shows the conversation live voice talks with.
-    func openVoice(split: Bool, room: OCWindowRoom? = nil) {
+    func openVoice(split: Bool, room: OCWindowRoom? = nil, choosing: Bool = true) {
         guard let workspace, workspace.voice != nil else { return }
-        workspace.openVoice()
+        workspace.openVoice(choosing: choosing)
         showOpenedChat(split: split, room: room)
     }
 

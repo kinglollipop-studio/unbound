@@ -212,6 +212,7 @@ extension OpenCodeApplication {
     func openVisitorAlert(_ alert: OCVisitorAlert, in workspace: OCWorkspace,
                           patience: Duration = .seconds(8)) async -> Bool {
         guard self.workspace === workspace, workspace.isOnline else { return false }
+        voiceShortcutLaunch.userNavigated()
         cancelArtifactReturn()
         let navigation = workspace.navigationGeneration, shown = workspace.activeID
         let found: OCVisitorAlertDestination?
