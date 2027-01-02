@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import ImageIO
 import SwiftUI
@@ -174,8 +175,11 @@ struct OCFilePreview: View {
     @AppStorage("duet.code.fontFamily") private var fontFamily = "SF Mono"
     @AppStorage("duet.code.wrapLines") private var wrapLines = false
     @State private var state: LoadState = .loading
+    @State private var loadedKey: PreviewKey?
     @State private var reloadToken = 0
     @State private var requestedPreview = false
+    @State private var fullscreen = false
+    @State private var videoPlayer: AVPlayer?
     @State private var showSource = false
     @State private var finder = OCFileTextFinder()
     @State private var exporting = false
@@ -200,6 +204,20 @@ struct OCFilePreview: View {
     private struct PreviewKey: Equatable {
         let sourceID: String
         let revision: Int
+    }
+
+    private var fullScreenMedia: OCFullScreenMedia? {
+        guard case .ready(let original, let preview, _) = state else { return nil }
+        switch preview {
+        case .image(let image, let size):
+            return .picture(image, size, label: original.filename)
+        case .pdf:
+            return .pdf(original.file.url)
+        case .video:
+            return videoPlayer.map { .video($0) }
+        default:
+            return nil
+        }
     }
 
     private var isDrive: Bool {
@@ -300,6 +318,11 @@ struct OCFilePreview: View {
         .toolbar {
             if case .ready(let original, let preview, _) = state {
                 ToolbarItemGroup(placement: .primaryAction) {
+                    if fullScreenMedia != nil {
+                        Button("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") { fullscreen = true }
+                            .accessibilityIdentifier("files.preview.fullscreen")
+                            .help("Full Screen")
+                    }
                     if !formatted, let title = preview.findTitle {
                         Button(title, systemImage: "magnifyingglass") { finder.show() }
                             .accessibilityIdentifier("files.preview.find")
@@ -335,6 +358,7 @@ struct OCFilePreview: View {
             }
         }
         .task(id: key) { await load(force: requestedPreview || reloadToken > 0) }
+        .ocFullScreenMedia(isPresented: $fullscreen, media: fullScreenMedia)
         .fileExporter(isPresented: $exporting, document: exportOriginal.map { OCFileDocument($0.file) },
                       contentTypes: [exportOriginal?.exportKind ?? .data],
                       defaultFilename: exportOriginal?.filename) { result in
@@ -427,7 +451,7 @@ struct OCFilePreview: View {
         case .pdf:
             OCPDFPages(url: original.file.url)
         case .video:
-            OCFileVideoPreview(file: original.file)
+            OCFileVideoPreview(file: original.file, player: $videoPlayer, fullscreen: $fullscreen)
                 .id(original.file.url)
         case .audio:
             OCFileAudioPreview(file: original.file)
@@ -440,6 +464,9 @@ struct OCFilePreview: View {
     }
 
     private func load(force: Bool = false) async {
+        let currentKey = key
+        if !force, loadedKey == currentKey, case .ready = state { return }
+        loadedKey = nil
         state = .loading
         do {
             switch source {
@@ -454,6 +481,7 @@ struct OCFilePreview: View {
                     return (preview, nil)
                 }.value
                 try Task.checkCancellation()
+                loadedKey = currentKey
                 state = .ready(original, loaded.0, markdown: loaded.1)
             case .drive(let drive, let info, _):
                 if !force, !requestedPreview, let size = info.size, size > OCDrivePreviewLimits.automaticBytes {
@@ -473,6 +501,7 @@ struct OCFilePreview: View {
                     return (preview, nil)
                 }.value
                 try Task.checkCancellation()
+                loadedKey = currentKey
                 state = .ready(original, loaded.0, markdown: loaded.1)
             }
         } catch {

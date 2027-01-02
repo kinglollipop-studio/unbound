@@ -419,7 +419,21 @@ struct OCMediaPreview: View {
     @State private var player: AVPlayer?
     @State private var message: String?
     @State private var export = false
+    @State private var fullscreen = false
     @State private var loadID = 0
+
+    private var fullScreenMedia: OCFullScreenMedia? {
+        if let player, player.currentItem != nil { return .video(player) }
+        guard let file else { return nil }
+        switch content {
+        case .pdf:
+            return .pdf(file.url)
+        case .image(let image):
+            return .picture(image, CGSize(width: image.width, height: image.height), label: item.filename)
+        default:
+            return nil
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -444,7 +458,12 @@ struct OCMediaPreview: View {
             .ocEscapeGoesBack()
             #endif
             .toolbar {
-                ToolbarItem(placement: .primaryAction) {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    if fullScreenMedia != nil {
+                        Button("Full Screen", systemImage: "arrow.up.left.and.arrow.down.right") { fullscreen = true }
+                            .accessibilityIdentifier("files.preview.fullscreen")
+                            .help("Full Screen")
+                    }
                     Button("Save original", systemImage: "square.and.arrow.down") { export = true }.disabled(file == nil)
                 }
                 OCFinishToolbarItem {
@@ -455,7 +474,8 @@ struct OCMediaPreview: View {
                 }
             }
             .task(id: loadID) { await load() }
-            .onDisappear { player?.pause() }
+            .ocFullScreenMedia(isPresented: $fullscreen, media: fullScreenMedia)
+            .onDisappear { if !fullscreen { player?.pause() } }
             .fileExporter(isPresented: $export, document: file.map(OCMediaDocument.init),
                           contentType: item.contentType, defaultFilename: item.filename) { result in
                 if case .failure = result { message = "Couldn’t save this attachment." }
@@ -472,7 +492,7 @@ struct OCMediaPreview: View {
 
     @ViewBuilder private func preview(_ file: OCMediaFile) -> some View {
         if let player, player.currentItem != nil {
-            OCVideoPlayerView(player: player, onFailure: playbackFailed)
+            OCVideoPlayerView(player: player, onFailure: playbackFailed, pausesOnDisappear: !fullscreen)
                 .frame(minHeight: 210).padding()
         } else {
             switch content {
@@ -514,6 +534,7 @@ struct OCMediaPreview: View {
     }
 
     private func load() async {
+        guard file == nil else { return }
         message = nil
         player = nil
         content = nil

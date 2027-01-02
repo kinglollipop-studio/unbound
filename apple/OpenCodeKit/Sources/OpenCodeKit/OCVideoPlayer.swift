@@ -10,6 +10,7 @@ struct OCVideoPlayerView: View {
     let player: AVPlayer
     var onFailure: (AVPlayerItem) -> Void = { _ in }
     var onPlayingChange: (Bool) -> Void = { _ in }
+    var pausesOnDisappear = true
     @Environment(\.ocDecisionApp) private var app
 
     private var canPlay: Bool { app?.workspace?.canListen != false }
@@ -37,6 +38,7 @@ struct OCVideoPlayerView: View {
                     }
                 #endif
                 .onDisappear {
+                    guard pausesOnDisappear else { return }
                     player.pause()
                     OCMediaPlaybackSession.shared.end(player)
                 }
