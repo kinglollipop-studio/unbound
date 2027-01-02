@@ -217,9 +217,14 @@ export async function setupQuietView(ctx, { quietRoot = true, reviewedTaskReady 
       // Walk ancestry before taking fresh activity and job snapshots. The final session and card
       // recheck takes place after the inventory; a later ending still cannot inherit this view.
       const idleTree = await idleTaskTree(ctx, read, id, options);
-      const [fresh, forms, permissions] = await Promise.all([
-        ctx.session.get({ sessionID: id }), ctx.session.form.list({ sessionID: id }), ctx.permission.list({ sessionID: id }),
+      // Forms and permissions live in memory in the folder that owns the session. Read its own
+      // permission route, and only ask forms when that folder is loaded, so a sleeping folder stays asleep.
+      const [fresh, permissions] = await Promise.all([
+        ctx.session.get({ sessionID: id }), read(`/api/session/${encodeURIComponent(id)}/permission`),
       ]);
+      const locations = await loadedLocations();
+      const forms = Array.isArray(locations) && locations.some((location) => sameLocation(location, fresh.location))
+        ? await ctx.session.form.list({ sessionID: id }) : [];
       if (!idleTree || !sameEnd(fresh) || !unattended() || [forms, permissions].some((list) => !Array.isArray(rows(list)) || rows(list).length)) {
         await abandon();
         return false;
