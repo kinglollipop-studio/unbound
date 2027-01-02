@@ -90,6 +90,33 @@ struct OCBuildProfile: Sendable {
         return Self.publicRepoFileURL(path, base: publicRepoURL)
     }
 
+    /// A raw file or folder URL at one commit of the public GitHub repository.
+    func publicRepoRawURL(_ path: String, revision: String) -> URL? {
+        guard let publicRepoURL, publicRepoURL.host()?.lowercased() == "github.com" else { return nil }
+        let repo = publicRepoURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let relative = String(path.drop(while: { $0 == "/" }))
+        guard !repo.isEmpty, !relative.isEmpty,
+              !repo.contains(where: \.isWhitespace), !relative.contains(where: \.isWhitespace),
+              revision.count >= 7, revision.count <= 40, revision.allSatisfy(\.isHexDigit) else { return nil }
+        return URL(string: "https://raw.githubusercontent.com/\(repo)/\(revision)/\(relative)")
+    }
+
+    /// True when a URL is a commit-pinned file or folder under one skill path in our public repository.
+    func ownsPinnedSkillSource(_ url: URL, path: String) -> Bool {
+        guard let publicRepoURL, publicRepoURL.host()?.lowercased() == "github.com",
+              url.scheme?.lowercased() == "https", url.host()?.lowercased() == "raw.githubusercontent.com",
+              url.fragment == nil else { return false }
+        let repoParts = publicRepoURL.path.split(separator: "/").map(String.init)
+        let pathParts = String(path.drop(while: { $0 == "/" })).split(separator: "/").map(String.init)
+        let parts = url.path.split(separator: "/").map(String.init)
+        guard !repoParts.isEmpty, !pathParts.isEmpty,
+              parts.count == repoParts.count + 1 + pathParts.count,
+              Array(parts.prefix(repoParts.count)) == repoParts,
+              Array(parts.suffix(pathParts.count)) == pathParts else { return false }
+        let revision = parts[repoParts.count]
+        return revision.count >= 7 && revision.count <= 40 && revision.allSatisfy(\.isHexDigit)
+    }
+
     var issuesURL: URL? {
         guard let publicRepoURL else { return nil }
         return URL(string: publicRepoURL.absoluteString + "/issues")

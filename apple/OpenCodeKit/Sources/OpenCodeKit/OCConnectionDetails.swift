@@ -7,7 +7,7 @@ struct OCMCPDetailTarget: Identifiable {
 
     var id: String { live?.name ?? configured?.name ?? "" }
     var displayName: String {
-        live?.displayName(verifiedPreset: configured?.verifiedPreset) ?? configured?.displayName ?? id
+        live?.displayName(verifiedPreset: configured?.displayPreset) ?? configured?.displayPreset?.title ?? configured?.displayName ?? id
     }
 
     var customOverview: (symbol: String, description: String) {
@@ -39,6 +39,7 @@ struct OCMCPDetails: View {
     @State private var resourceIssue: String?
     @State private var readIssue: String?
     @State private var actionIssue: String?
+    @State private var actionNote: String?
     @State private var signIn: OCConnectionSignIn?
     @State private var removing: OCConnectionRemoval?
     @State private var mutation: Task<Void, Never>?
@@ -61,7 +62,7 @@ struct OCMCPDetails: View {
 
     var body: some View {
         Form {
-            if let preset = record.configured?.verifiedPreset {
+            if let preset = record.configured?.displayPreset {
                 OCMCPGuideSection(preset: preset, documentationIdentifier: "opencode-mcp.details.preset-docs")
             } else if record.live != nil || record.configured != nil {
                 Section {
@@ -75,6 +76,19 @@ struct OCMCPDetails: View {
             if record.live?.state == .connected { resourceSection }
             if let readIssue { Section { Label(readIssue, systemImage: "exclamationmark.circle") } }
             if let actionIssue { Section { Label(actionIssue, systemImage: "exclamationmark.circle") } }
+            if let actionNote {
+                Section {
+                    Label(actionNote, systemImage: "info.circle").font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if let server = record.live, server.state == .needsAuth,
+               record.configured?.authorization == "API key header" {
+                Section {
+                    Text("OpenCode didn’t accept the saved API key. Sign in, or remove this connection and add it again with a new key.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
         }
         .ocForm()
         .navigationTitle(record.displayName.isEmpty ? target.id : record.displayName)
@@ -104,7 +118,12 @@ struct OCMCPDetails: View {
         .alert("Remove \(removing?.name ?? "connection")?",
                isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                presenting: removing) { selection in
-            Button("Remove", role: .destructive) { perform { try await inventory.remove(selection) } }
+            Button("Remove", role: .destructive) {
+                perform {
+                    let kept = try await inventory.remove(selection)
+                    actionNote = kept
+                }
+            }
                 .accessibilityIdentifier("opencode-mcp.details.remove.confirm")
             Button("Cancel", role: .cancel) {}
         } message: { selection in
@@ -183,7 +202,7 @@ struct OCMCPDetails: View {
                     Button("Sign in") {
                         perform {
                             try await inventory.checkSignIn(server)
-                            let preset = record.configured?.verifiedPreset
+                            let preset = record.configured?.displayPreset
                             signIn = .init(id: integrationID, serviceName: server.displayName(verifiedPreset: preset),
                                            verifiedLogo: preset?.id, endpointHost: record.configured?.endpointHost)
                         }
@@ -199,11 +218,15 @@ struct OCMCPDetails: View {
                 .accessibilityIdentifier("opencode-mcp.details.\(action.rawValue)")
             }
             if let removal = record.configured?.removal {
-                Button("Remove…", role: .destructive) { removing = .global(removal) }
-                    .accessibilityIdentifier("opencode-mcp.details.remove-global")
+                Button("Remove…", role: .destructive) {
+                    removing = OCConnectionRemoval(global: removal, preset: record.configured?.displayPreset)
+                }
+                .accessibilityIdentifier("opencode-mcp.details.remove-global")
             } else if let server = record.live {
-                Button("Remove…", role: .destructive) { removing = .runtime(server) }
-                    .accessibilityIdentifier("opencode-mcp.details.remove-runtime")
+                Button("Remove…", role: .destructive) {
+                    removing = OCConnectionRemoval(runtime: server, preset: record.configured?.displayPreset)
+                }
+                .accessibilityIdentifier("opencode-mcp.details.remove-runtime")
             }
         } header: {
             Text("Manage")
@@ -213,7 +236,7 @@ struct OCMCPDetails: View {
         .disabled(!canAct)
     }
 
-    private func requestRefresh() { actionIssue = nil; refresh = UUID() }
+    private func requestRefresh() { actionIssue = nil; actionNote = nil; refresh = UUID() }
 
     private func load() async {
         guard mutation == nil else { return }
@@ -276,6 +299,7 @@ struct OCMCPDetails: View {
     private func perform(_ action: @escaping @MainActor () async throws -> Void) {
         guard canAct else { return }
         actionIssue = nil
+        actionNote = nil
         mutation = Task {
             defer {
                 mutation = nil

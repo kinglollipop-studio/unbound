@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 struct OCMCPServer: Equatable, Identifiable, Sendable {
     enum State: String, Sendable {
@@ -22,6 +23,8 @@ struct OCMCPServer: Equatable, Identifiable, Sendable {
     let title: String?
     let integrationID: String?
     let state: State
+    /// OpenCode’s reason when the connection needs sign-in or failed.
+    let error: String?
 
     var id: String { name }
     var displayName: String { title ?? name }
@@ -40,6 +43,7 @@ struct OCMCPServer: Equatable, Identifiable, Sendable {
         title = value["title"].string.flatMap { $0.isEmpty ? nil : $0 }
         integrationID = value["integrationID"].string.flatMap { $0.isEmpty ? nil : $0 }
         state = State(rawValue: status) ?? .unknown
+        error = value["status"]["error"].string
     }
 
     var action: OCMCPAction? {
@@ -105,6 +109,14 @@ struct OCConfiguredMCP: Equatable, Identifiable, Sendable {
         remoteURL.flatMap { URLComponents(string: $0)?.host }
     }
     var verifiedPreset: OpenCodeMCPPreset? { .verified(address: remoteURL) }
+    /// A connection named after a preset that asks for its own server still shows that preset’s name and guide.
+    var displayPreset: OpenCodeMCPPreset? {
+        if let verifiedPreset { return verifiedPreset }
+        let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return OpenCodeMCPPreset.all.first {
+            $0.requiresAddress && $0.id.caseInsensitiveCompare(label) == .orderedSame
+        }
+    }
     var displayName: String { verifiedPreset?.title ?? name }
 
     init(name: String, scope: Source, value: OCValue, removal: OCGlobalMCPEntry?) {
@@ -117,7 +129,11 @@ struct OCConfiguredMCP: Equatable, Identifiable, Sendable {
         default: nil
         }
         negotiatedProtocol = value["protocol"].string
+        let headers = value["headers"].object
         if value["identity"].string != nil { authorization = "OpenCode identity" }
+        else if headers.keys.contains(where: { $0.caseInsensitiveCompare("X-API-Key") == .orderedSame }) {
+            authorization = "API key header"
+        } else if !headers.isEmpty { authorization = "Request headers" }
         else if value["oauth"].bool == false { authorization = "OAuth disabled" }
         else if !value["oauth"].object.isEmpty { authorization = "OAuth" }
         else { authorization = nil }
@@ -150,26 +166,86 @@ struct OCMCPResourceInventory: Equatable, Sendable {
 struct OCMCPRemote: Equatable, Sendable {
     let name: String
     let url: String
+    let headers: [String: String]
 
     var endpointHost: String? { URLComponents(string: url)?.host }
 
-    init?(name: String, address: String, preset: OpenCodeMCPPreset? = nil) {
+    init?(name: String, address: String, preset: OpenCodeMCPPreset? = nil, key: String? = nil) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isRecapSetup = preset?.id == "recap"
         let isPresetAddress = preset?.requiresAddress == false && preset?.address == trimmed
-        let address = isRecapSetup && !isPresetAddress ? Self.recapAddress(trimmed) : trimmed
+        let address: String
+        if preset?.id == "recap", !isPresetAddress {
+            address = Self.recapAddress(trimmed)
+        } else if preset?.id == "graphban", !isPresetAddress {
+            address = Self.graphbanAddress(trimmed)
+        } else {
+            address = trimmed
+        }
         guard Self.validName(name),
-              let url = URLComponents(string: address), url.scheme?.lowercased() == "https",
-              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
+              let url = URLComponents(string: address), let scheme = url.scheme?.lowercased(),
+              let host = url.host, !host.isEmpty,
+              scheme == "https" || (scheme == "http" && preset?.allowsHTTP == true && Self.allowsPlainHTTP(host)),
+              url.user == nil, url.password == nil,
               url.fragment == nil, let validated = url.url,
               !Self.usesExampleAddress(address, preset: preset) else { return nil }
+        var headers: [String: String] = [:]
+        if let header = preset?.apiKeyHeader, let key {
+            let value = key.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !value.isEmpty {
+                guard value.utf8.count <= 4096,
+                      !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return nil }
+                headers[header] = value
+            }
+        }
         self.name = name
         self.url = validated.absoluteString
+        self.headers = headers
     }
 
     static func validName(_ name: String) -> Bool {
         name.trimmingCharacters(in: .whitespacesAndNewlines).wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9_-]{0,63}/) != nil
+    }
+
+    /// A host that refers to the computer OpenCode is running on.
+    static func isLocalHost(_ host: String?) -> Bool {
+        guard let host else { return false }
+        let value = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        return value == "localhost" || value == "::1" || value.hasPrefix("127.")
+    }
+
+    /// A host where plain http never leaves this computer, a private network or Tailscale.
+    static func allowsPlainHTTP(_ host: String?) -> Bool {
+        guard let raw = host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]")),
+              !raw.isEmpty else { return false }
+        let parts = raw.split(separator: ".", omittingEmptySubsequences: false)
+        let ordinaryIPv4 = parts.count == 4 && parts.allSatisfy { part in
+            !part.isEmpty && part.count <= 3 && (part.count == 1 || !part.hasPrefix("0"))
+                && part.unicodeScalars.allSatisfy { $0.value >= 48 && $0.value <= 57 }
+        }
+        if ordinaryIPv4, let address = IPv4Address(raw) {
+            let octets = [UInt8](address.rawValue)
+            guard octets.count == 4 else { return false }
+            let a = octets[0], b = octets[1]
+            return a == 127 || a == 10 || (a == 192 && b == 168) || (a == 172 && (16...31).contains(b))
+                || (a == 169 && b == 254) || (a == 100 && (64...127).contains(b))
+        }
+        if let address = IPv6Address(raw) {
+            let bytes = [UInt8](address.rawValue)
+            guard bytes.count == 16 else { return false }
+            if address.rawValue == IPv6Address.loopback.rawValue { return true }
+            if bytes[0] == 0xfe, (bytes[1] & 0xc0) == 0x80 { return true }
+            return (bytes[0] & 0xfe) == 0xfc
+        }
+        if raw.contains(":") { return false }
+        if raw == "localhost" || raw.hasSuffix(".localhost") || raw.hasSuffix(".local") || raw.hasSuffix(".lan")
+            || raw.hasSuffix(".home.arpa") || raw.hasSuffix(".ts.net") || raw.hasSuffix(".tailscale.net") {
+            return true
+        }
+        guard !raw.contains(".") else { return false }
+        let numeric = raw.unicodeScalars.allSatisfy { $0.value >= 48 && $0.value <= 57 }
+            || (raw.hasPrefix("0x") && raw.count > 2 && raw.dropFirst(2).allSatisfy(\.isHexDigit))
+        return !numeric && raw.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
     }
 
     static func usesExampleAddress(_ address: String, preset: OpenCodeMCPPreset?) -> Bool {
@@ -191,6 +267,18 @@ struct OCMCPRemote: Equatable, Sendable {
         url.scheme = "https"
         return url.url?.absoluteString ?? address
     }
+
+    /// Graphban serves MCP at /api/mcp. A base address is completed with it; a full address is kept.
+    private static func graphbanAddress(_ address: String) -> String {
+        guard var url = URLComponents(string: address), let scheme = url.scheme?.lowercased(),
+              ["https", "http"].contains(scheme), let host = url.host, !host.isEmpty,
+              url.user == nil, url.password == nil, url.fragment == nil else { return address }
+        if url.path.isEmpty || url.path == "/" {
+            url.path = "/api/mcp"
+        }
+        url.scheme = scheme
+        return url.url?.absoluteString ?? address
+    }
 }
 
 struct OCConnectionInventory: Sendable {
@@ -198,8 +286,12 @@ struct OCConnectionInventory: Sendable {
     let directory: String
 
     func mcpServers() async throws -> [OCMCPServer] {
-        let payload = try await api.get("/api/mcp", query: OCAPI.location(directory))
-        let servers = try Self.rows(payload, directory: directory).map(OCMCPServer.init)
+        try await mcpServers(directory: directory)
+    }
+
+    func mcpServers(directory target: String) async throws -> [OCMCPServer] {
+        let payload = try await api.get("/api/mcp", query: OCAPI.location(target))
+        let servers = try Self.rows(payload, directory: target).map(OCMCPServer.init)
         guard Set(servers.map(\.id)).count == servers.count else {
             throw OCError("OpenCode returned duplicate connection names.")
         }
@@ -244,9 +336,12 @@ struct OCConnectionInventory: Sendable {
 
     func addForRuntime(_ server: OCMCPRemote) async throws {
         try await ensureNew(server)
-        try await api.send("PUT", Self.path(server.name), body: [
-            "config": ["type": "remote", "url": .string(server.url)]
-        ], query: OCAPI.location(directory))
+        var config: [String: OCValue] = ["type": "remote", "url": .string(server.url)]
+        if !server.headers.isEmpty {
+            config["headers"] = .object(server.headers.mapValues { .string($0) })
+        }
+        try await api.send("PUT", Self.path(server.name), body: ["config": .object(config)],
+                           query: OCAPI.location(directory))
     }
 
     func change(_ server: OCMCPServer, action: OCMCPAction) async throws {
@@ -283,7 +378,7 @@ struct OCConnectionMark: Identifiable, Equatable {
     static func connected(servers: [OCMCPServer], providers: [OCProviderEntry],
                           configuration: OCMCPConfiguration?) -> [Self] {
         let services = servers.filter { $0.state == .connected }.map { server in
-            let preset = configuration?.definitions[server.name]?.verifiedPreset
+            let preset = configuration?.definitions[server.name]?.displayPreset
             return Self(id: "mcp:" + server.name, title: server.displayName(verifiedPreset: preset), logo: preset?.id)
         }
         let accounts = providers.filter(\.hasReadyConnection).map { provider in

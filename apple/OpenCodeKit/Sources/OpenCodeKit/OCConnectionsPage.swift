@@ -272,7 +272,7 @@ private struct OCConnectionsOverview: View {
     }
 
     private func title(_ server: OCMCPServer) -> String {
-        server.displayName(verifiedPreset: saved.value?.definitions[server.name]?.verifiedPreset)
+        server.displayName(verifiedPreset: saved.value?.definitions[server.name]?.displayPreset)
     }
 
     private var apps: some View {

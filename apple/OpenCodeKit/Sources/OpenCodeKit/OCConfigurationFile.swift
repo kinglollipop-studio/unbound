@@ -85,6 +85,8 @@ struct OCFileSaveUnconfirmed: LocalizedError {
 struct OCConfigurationPending: LocalizedError {
     var additionalProblem: String?
     var savedFile: OCFile?
+    /// Set by addServer so a rollback knows whether this call added the connection’s skill source.
+    var insertedSkillSource: Bool? = nil
     var errorDescription: String? {
         let pending = "The file was saved. OpenCode hasn’t confirmed the change is active yet."
         return additionalProblem.map { $0 + "\n" + pending } ?? pending

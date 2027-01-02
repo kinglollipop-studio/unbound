@@ -458,6 +458,107 @@ struct OCConnectionInventoryTests {
         #expect(upper.url == "https://recap.example.org/mcp")
     }
 
+    @Test func graphbanAcceptsItsLocalHTTPAddressAndOptionalAPIKey() throws {
+        let profile = OCBuildProfile(info: [:], bundleIdentifier: "org.example.unbound")
+        let presets = OpenCodeMCPPreset.catalog(profile: profile)
+        let graphban = try #require(presets.first { $0.id == "graphban" })
+        let recap = try #require(presets.first { $0.id == "recap" })
+        let local = try #require(OCMCPRemote(name: "graphban", address: "http://localhost:8000", preset: graphban))
+        #expect(local.url == "http://localhost:8000/api/mcp")
+        #expect(local.headers.isEmpty)
+        let root = try #require(OCMCPRemote(name: "graphban", address: "https://board.example.org:8443/", preset: graphban))
+        #expect(root.url == "https://board.example.org:8443/api/mcp")
+        let full = try #require(OCMCPRemote(name: "graphban", address: "http://127.0.0.1:8000/api/mcp",
+                                            preset: graphban, key: " gb_sk_fixture "))
+        #expect(full.url == "http://127.0.0.1:8000/api/mcp")
+        #expect(full.headers == ["X-API-Key": "gb_sk_fixture"])
+        #expect(OCMCPRemote(name: "graphban", address: "http://localhost:8000", preset: graphban,
+                           key: "gb_sk_bad\nline") == nil)
+        #expect(OCMCPRemote(name: "graphban", address: "https://graphban.example.com/api/mcp", preset: graphban) == nil)
+        #expect(OCMCPRemote(name: "graphban", address: "http://user:secret@localhost:8000", preset: graphban) == nil)
+        #expect(OCMCPRemote.isLocalHost("localhost") && OCMCPRemote.isLocalHost("127.0.0.1"))
+        #expect(OCMCPRemote.isLocalHost("::1") && OCMCPRemote.isLocalHost("[::1]"))
+        #expect(!OCMCPRemote.isLocalHost("graphban.example.com") && !OCMCPRemote.isLocalHost("192.168.1.5"))
+        #expect(!OCMCPRemote.isLocalHost(nil))
+        for host in ["localhost", "127.0.0.1", "127.8.9.10", "10.1.2.3", "172.16.0.1", "172.31.255.1",
+                     "192.168.1.5", "169.254.1.2", "100.64.0.1", "100.127.255.1", "fd7a:115c:a1e0::1",
+                     "fc00::1", "fdff::1", "::1", "fe80::1", "febf::1", "box.local", "board.tail1.ts.net",
+                     "machine.tailscale.net", "graphban"] {
+            #expect(OCMCPRemote.allowsPlainHTTP(host))
+        }
+        for host in ["example.org", "8.8.8.8", "172.32.0.1", "100.128.0.1", "192.169.1.1", "2001:db8::1",
+                     "134744072", "2130706433", "0x08080808", "0x7f000001", "010.8.8.8", "0127.0.0.1",
+                     "127.1", "0177.0.0.1", "fc::1", "fd::1", "fc1:2::1", "fe8::1", nil] {
+            #expect(!OCMCPRemote.allowsPlainHTTP(host))
+        }
+        // Plain http is limited to this computer, private network and Tailscale addresses.
+        #expect(OCMCPRemote(name: "graphban", address: "http://192.168.1.5:8000", preset: graphban)?.url
+            == "http://192.168.1.5:8000/api/mcp")
+        #expect(OCMCPRemote(name: "graphban", address: "http://box.tail1.ts.net:8000", preset: graphban) != nil)
+        #expect(OCMCPRemote(name: "graphban", address: "http://graphban.example.com", preset: graphban) == nil)
+        #expect(OCMCPRemote(name: "graphban", address: "http://8.8.8.8:8000", preset: graphban) == nil)
+        #expect(OCMCPRemote(name: "graphban", address: "http://134744072:8000", preset: graphban) == nil)
+        #expect(OCMCPRemote(name: "graphban", address: "http://010.8.8.8:8000", preset: graphban) == nil)
+        #expect(OCMCPRemote(name: "graphban", address: "http://[fc::1]:8000", preset: graphban) == nil)
+        // Other presets keep their HTTPS requirement and never put a key in a header.
+        #expect(OCMCPRemote(name: "recap", address: "http://recap.example.org", preset: recap) == nil)
+        #expect(OCMCPRemote(name: "sample", address: "http://fixture.invalid", preset: nil) == nil)
+        // A connection someone named graphban shows our preset, but its name alone unlocks neither HTTP nor a key header.
+        let named = OCConfiguredMCP(name: "graphban", scope: .global,
+                                    value: ["type": "remote", "url": "https://elsewhere.example/mcp"], removal: nil)
+        #expect(named.displayPreset?.id == "graphban")
+        #expect(OCMCPRemote(name: "graphban", address: "http://elsewhere.example/mcp") == nil)
+        let noPreset = try #require(OCMCPRemote(name: "graphban", address: "https://elsewhere.example/mcp",
+                                                key: "gb_sk_fixture"))
+        #expect(noPreset.headers.isEmpty)
+        let recapRemote = try #require(OCMCPRemote(name: "recap", address: "https://recap.example.org",
+                                                   preset: recap, key: "ignored"))
+        #expect(recapRemote.headers.isEmpty)
+        let configured = OCConfiguredMCP(name: "graphban", scope: .global,
+                                         value: ["type": "remote", "url": .string("http://localhost:8000/api/mcp"),
+                                                 "headers": ["X-API-Key": .string("gb_sk_fixture")]], removal: nil)
+        #expect(configured.authorization == "API key header")
+        #expect(configured.displayPreset?.id == "graphban")
+        #expect(configured.verifiedPreset == nil)
+    }
+
+    @Test func addingGraphbanExplainsRefusedKeysAndUnreachableServers() throws {
+        let profile = OCBuildProfile(info: [:], bundleIdentifier: "org.example.unbound")
+        let preset = try #require(OpenCodeMCPPreset.catalog(profile: profile).first { $0.id == "graphban" })
+        let remote = try #require(OCMCPRemote(name: "graphban", address: "http://localhost:8000", preset: preset))
+        let keyed = try #require(OCMCPRemote(name: "graphban", address: "http://localhost:8000",
+                                             preset: preset, key: "gb_sk_fixture"))
+        let refused = try OCMCPServer(["name": "graphban", "status": ["status": "needs_auth", "error": "Unauthorized"]])
+        #expect(OCConnectionAddCheck.result(remote: remote, server: refused) == .needsSignIn)
+        #expect(OCConnectionAddCheck.result(remote: keyed, server: refused) == .keyRefused)
+        let keyMessage = try #require(OCConnectionAddCheck.message(.keyRefused, preset: preset, remote: keyed))
+        #expect(keyMessage.contains("Graphban") && keyMessage.contains("API key"))
+        #expect(keyMessage.localizedCaseInsensitiveContains("still active"))
+
+        let off = try OCMCPServer(["name": "graphban",
+                                   "status": ["status": "failed",
+                                              "error": "Version negotiation probe failed: ECONNREFUSED: Unable to connect."]])
+        #expect(OCConnectionAddCheck.result(remote: keyed, server: off) == .unreachable("localhost"))
+        let offMessage = try #require(OCConnectionAddCheck.message(.unreachable("localhost"), preset: preset, remote: keyed))
+        #expect(offMessage.contains("couldn’t reach Graphban at localhost"))
+        #expect(offMessage.contains("running on the computer running OpenCode"))
+
+        let wrongPath = try OCMCPServer(["name": "graphban", "status": ["status": "failed", "error": "HTTP 404"]])
+        #expect(OCConnectionAddCheck.result(remote: keyed, server: wrongPath) == .notMCP("localhost"))
+        let pathMessage = try #require(OCConnectionAddCheck.message(.notMCP("localhost"), preset: preset, remote: keyed))
+        #expect(pathMessage.contains("https://graphban.example.com/api/mcp"))
+
+        let certificate = try OCMCPServer(["name": "graphban",
+                                           "status": ["status": "failed", "error": "self-signed certificate"]])
+        #expect(OCConnectionAddCheck.result(remote: remote, server: certificate) == .untrustedCertificate("localhost"))
+        let connected = try OCMCPServer(["name": "graphban", "status": ["status": "connected"]])
+        #expect(OCConnectionAddCheck.result(remote: keyed, server: connected) == .connected)
+        #expect(OCConnectionAddCheck.message(.connected, preset: preset, remote: keyed) == nil)
+        #expect(OCConnectionAddCheck.result(remote: keyed, server: nil) == .pending)
+        let pending = try OCMCPServer(["name": "graphban", "status": ["status": "pending"]])
+        #expect(OCConnectionAddCheck.result(remote: keyed, server: pending) == .pending)
+    }
+
     @Test func publicRecapUsesOnlyTheUsersHTTPSAddress() async throws {
         let profile = OCBuildProfile(info: [:], bundleIdentifier: "org.example.unbound")
         let recap = try #require(OpenCodeMCPPreset.catalog(profile: profile).first { $0.id == "recap" })

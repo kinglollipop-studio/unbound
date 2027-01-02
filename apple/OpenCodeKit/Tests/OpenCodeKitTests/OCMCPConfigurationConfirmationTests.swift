@@ -78,6 +78,48 @@ struct OCMCPConfigurationConfirmationTests {
         }
     }
 
+    @Test func addingAndRemovingAConnectionWithAnAPIKeyKeepsItsHeader() async throws {
+        let fixture = ConfigurationWire.self
+        try fixture.state.withLock { $0 = try .init() }
+        let config = OCGlobalConfig(api: try makeAPI())
+        let headers = ["X-API-Key": "gb_sk_fixture"]
+        let skill = URL(string: "https://raw.githubusercontent.com/example/unbound/main/docs/graphban-skill")!
+        try await config.addServer(name: "graphban", url: "http://localhost:8000/api/mcp",
+                                   headers: headers, allowsHTTP: true, skillSource: skill, directory: fixture.project)
+        let saved = try await config.mcpConfiguration(directory: fixture.project)
+        let definition = try #require(saved.definitions["graphban"])
+        #expect(definition.authorization == "API key header")
+        #expect(definition.removal?.url == "http://localhost:8000/api/mcp")
+        let before = try fixture.state.withLock { state in
+            #expect(state.writes == 1)
+            return try OCJSONDocument(state.contents).value
+        }
+        #expect(before["mcp"]["servers"]["graphban"]["headers"]["X-API-Key"].string == "gb_sk_fixture")
+        #expect(before["skills"].array.contains(.string(skill.absoluteString)))
+        let removal = try #require(definition.removal)
+        try await config.removeServer(removal, directory: fixture.project)
+        let after = try await config.mcpConfiguration(directory: fixture.project)
+        #expect(after.definitions["graphban"] == nil)
+        #expect(fixture.state.withLock { $0.writes } == 2)
+    }
+
+    @Test func addServerReportsWhetherItInsertedTheSkillSource() async throws {
+        let fixture = ConfigurationWire.self
+        try fixture.state.withLock { $0 = try .init() }
+        let config = OCGlobalConfig(api: try makeAPI())
+        let skill = URL(string: "https://raw.githubusercontent.com/example/unbound/abcdef0123456789/docs/graphban-skill/?unbound=graphban")!
+        let first = try await config.addServer(name: "one", url: fixture.endpoint,
+                                               skillSource: skill, directory: fixture.project)
+        #expect(first)
+        let second = try await config.addServer(name: "two", url: fixture.endpoint,
+                                                skillSource: skill, directory: fixture.project)
+        #expect(!second)
+        let saved = try fixture.state.withLock { state in
+            try OCJSONDocument(state.contents).value
+        }
+        #expect(saved["skills"].array.filter { $0 == .string(skill.absoluteString) }.count == 1)
+    }
+
     private func makeAPI() throws -> OCAPI {
         let session = URLSessionConfiguration.ephemeral
         session.protocolClasses = [ConfigurationWire.self]
