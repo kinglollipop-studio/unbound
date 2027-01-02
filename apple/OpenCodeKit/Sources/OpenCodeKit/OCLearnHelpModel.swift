@@ -336,7 +336,7 @@ enum OCLearnHelpRouter {
 
     /// Hidden guides behind the old welcome screen must not open while setup
     /// is still paused, or the overlay would have nowhere visible to appear.
-    /// "Back to connecting" from the sample resumes only setup or paused setup;
+    /// "Connect a real server" from the demo resumes only setup or paused setup;
     /// a paused goals/guide overlay opens Server settings instead.
     static func sampleConnectResumesSetup(_ visit: OCLearnVisit) -> Bool {
         visit.showsSetup || (visit.canResume && visit.progress.phase == .setup)
@@ -440,8 +440,8 @@ enum OCLearnHelpBuilder {
     // These questions provide a short answer for this screen and link to the
     // relevant feature in the shared guide for the full setup.
     private static let faqTopics: [(id: String, question: String, answer: String, featureID: String)] = [
-        ("sample", "Can I try this without an account?",
-         "Yes. On the Connect your computer screen, choose Try the sample page. You can check off items without signing in.", "sample"),
+        ("sample", "Can I try a demo without an account?",
+         "Yes. On the Connect your computer screen, choose Try the demo, or find it in Help. It’s built in, stays on this device, sends nothing to a server, and needs no account.", "sample"),
         ("claude", "Do I need Claude?",
          "No. Use a service you already pay for, a pay-as-you-go account, or an AI model you’ve set up on your computer.", "connections"),
         ("cost", "What will I pay for?",

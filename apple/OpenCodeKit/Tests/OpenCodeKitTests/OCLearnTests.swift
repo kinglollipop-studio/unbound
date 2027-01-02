@@ -348,7 +348,8 @@ struct OCLearnTests {
         #expect(Set(topics.map(\.id)).count == topics.count)
         let sample = topics.first { $0.id == "sample" }
         let phone = topics.first { $0.id == "mac-only" }
-        #expect(sample?.answer.contains("without signing in") == true)
+        #expect(sample?.question.localizedCaseInsensitiveContains("demo") == true)
+        #expect(sample?.answer.contains("sends nothing to a server") == true)
         #expect(phone?.answer.contains("can’t connect") == true)
     }
 

@@ -562,7 +562,7 @@ struct OCSettingsHome: View {
         stacked ? [page] : compactPath
     }
 
-    /// "Back to connecting" from the Help sample always lands on Server, even
+    /// "Connect a real server" from the Help demo always lands on Server, even
     /// when Settings was opened directly to Server and selection is unchanged.
     static func helpServerFromSample(selection: OCSettingsPage, compactPath: [OCSettingsPage],
                                      stacked: Bool) -> (selection: OCSettingsPage, compactPath: [OCSettingsPage]) {

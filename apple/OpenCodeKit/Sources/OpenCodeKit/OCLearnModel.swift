@@ -168,7 +168,7 @@ enum OCLearnFlowDecision {
         }
     }
 
-    /// Where "Back to connecting" returns: a fresh Mac first chooses where to
+    /// Where "Connect a real server" returns: a fresh Mac first chooses where to
     /// work, while phones and computers with a server go to the pairing step.
     static func resumedSetupPage(isMac: Bool, local: Bool, serversEmpty: Bool,
                                  showsWelcome: Bool, isSettingUp: Bool) -> String {
