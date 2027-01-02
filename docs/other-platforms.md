@@ -5,7 +5,7 @@ Unbound is made for Apple devices: its screens use Apple's own tools, so it can'
 ## What you can reuse
 
 - **The server.** Everything Unbound shows comes from [OpenCode](https://opencode.ai/), which already runs on Linux. The [server guide](first-server-setup.md) sets one up, so you can start with just the app.
-- **The API.** Your app talks to the same OpenCode API as ours. A running server describes it at `/openapi.json`. [How Unbound and OpenCode divide the work](opencode-ownership.md) explains which part does what.
+- **The API.** Your app talks to the same OpenCode API as ours. A running server describes it at `/openapi.json`, once you're signed in to it. [How Unbound and OpenCode divide the work](opencode-ownership.md) explains which part does what.
 - **The add-ons.** They run on the server, not in the app, and are in [`packages`](../packages). Plans and limits, shared pages and schedules work the same whatever app you connect.
 - **The design and the code.** [`apple`](../apple) shows how each screen behaves. Ideas, wording and layouts are yours to build on.
 
