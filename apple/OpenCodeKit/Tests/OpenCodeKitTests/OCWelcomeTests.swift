@@ -11,6 +11,7 @@ private final class WelcomeFixture: URLProtocol {
         var chatGPTStatus = "complete"
         var needsCode = false
         var chatGPT = false
+        var keyConnection = false
         /// nil: no link; false: linked while Claude Code was signed out.
         var claude: Bool?
         var claudeReads = 0
@@ -31,14 +32,16 @@ private final class WelcomeFixture: URLProtocol {
                 return (200, ["data": []])
             case ("GET", "/api/integration/openai"):
                 if state.missesLeft > 0 { state.missesLeft -= 1; return (404, .null) }
-                let saved: [OCValue] = state.chatGPT ? [["type": "credential", "id": "cred_gpt", "method": "oauth"]] : []
+                let saved: [OCValue] = state.keyConnection
+                    ? [["type": "credential", "id": "cred_key", "method": "key"]]
+                    : (state.chatGPT ? [["type": "credential", "id": "cred_gpt", "method": "oauth"]] : [])
                 return (200, ["data": ["id": "openai", "name": "OpenAI", "connections": .array(saved),
                                        "methods": [["type": "oauth", "id": "chatgpt-token-sharing"]]]])
             case ("POST", "/api/integration/openai/connect/oauth"):
                 return (200, ["data": ["attemptID": "con_gpt", "mode": state.needsCode ? "code" : "auto",
                                        "url": "https://auth.example.invalid/authorize"]])
             case ("GET", "/api/integration/openai/connect/oauth/con_gpt"):
-                if state.chatGPTStatus == "complete" { state.chatGPT = true }
+                if state.chatGPTStatus == "complete" { state.chatGPT = true; state.keyConnection = false }
                 return (200, ["data": ["status": .string(state.chatGPTStatus)]])
             case ("GET", "/api/integration/claude-agent"):
                 state.claudeReads += 1
@@ -94,15 +97,23 @@ struct OCWelcomeTests {
 
     private final class Opened { var urls: [URL] = [] }
 
-    private func accounts(_ computer: Computer, opened: Opened = Opened(),
-                          state: WelcomeFixture.State = .init(), pause: Duration = .milliseconds(1)) throws -> OCWelcomeAccounts {
+    private func fixtureAPI(_ state: WelcomeFixture.State = .init()) throws -> OCAPI {
         WelcomeFixture.state.withLock { $0 = state }
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [WelcomeFixture.self]
-        let api = try OCAPI(baseURL: #require(URL(string: "https://offline.invalid")), token: "fixture",
-                            transport: URLSession(configuration: config))
-        return OCWelcomeAccounts(auth: .init(api: api, directory: "/files"), tools: computer.tools,
-                                 pause: pause) { opened.urls.append($0) }
+        return try OCAPI(baseURL: #require(URL(string: "https://offline.invalid")), token: "fixture",
+                         transport: URLSession(configuration: config))
+    }
+
+    private func accounts(_ computer: Computer, opened: Opened = Opened(),
+                          state: WelcomeFixture.State = .init(), pause: Duration = .milliseconds(1)) throws -> OCWelcomeAccounts {
+        accounts(computer, opened: opened, api: try fixtureAPI(state), pause: pause)
+    }
+
+    private func accounts(_ computer: Computer, opened: Opened = Opened(),
+                          api: OCAPI, pause: Duration = .milliseconds(1)) -> OCWelcomeAccounts {
+        OCWelcomeAccounts(auth: .init(api: api, directory: "/files"), tools: computer.tools,
+                          pause: pause) { opened.urls.append($0) }
     }
 
     private func eventually(_ condition: () -> Bool) async throws {
@@ -152,6 +163,50 @@ struct OCWelcomeTests {
         try await eventually {
             WelcomeFixture.state.withLock { $0.log.contains("DELETE /api/integration/openai/connect/oauth/con_gpt") }
         }
+    }
+
+    @Test func aRefusedAPIKeyIsNotTreatedAsSignedInOnTheMacWelcome() async throws {
+        let api = try fixtureAPI(.init(keyConnection: true))
+        let checks = OCProviderKeyChecks.shared
+        let server = api.pendingTaskScope
+        func setKey(_ state: OCKeyCheckState?) {
+            checks.clear(server: server, integrationID: "openai", credentialID: "cred_key")
+            guard let state else { return }
+            guard let attempt = checks.begin(server: server, integrationID: "openai", credentialID: "cred_key") else {
+                Issue.record("Expected a new key check attempt")
+                return
+            }
+            checks.finish(state, server: server, integrationID: "openai", credentialID: "cred_key", attempt: attempt)
+        }
+        defer { setKey(nil) }
+
+        setKey(.refused)
+        let refused = accounts(Computer(.missing), opened: Opened(), api: api)
+        await refused.load()
+        #expect(refused.chatGPT == .signedOut && !refused.isReady)
+
+        // A key that looked saved before its check finished stops counting once it is refused.
+        setKey(.inconclusive(.server))
+        let pending = accounts(Computer(.missing), opened: Opened(), api: api)
+        await pending.load()
+        #expect(pending.chatGPT == .signedIn && pending.isReady)
+        setKey(.refused)
+        await pending.load()
+        #expect(pending.chatGPT == .signedOut && !pending.isReady)
+
+        setKey(.accepted)
+        let accepted = accounts(Computer(.missing), opened: Opened(), api: api)
+        await accepted.load()
+        #expect(accepted.chatGPT == .signedIn && accepted.isReady)
+
+        // Signing in with the refused key still on file opens the real sign-in flow.
+        setKey(.refused)
+        let opened = Opened()
+        let signingIn = accounts(Computer(.missing), opened: opened, api: api)
+        await signingIn.load()
+        signingIn.signInToChatGPT()
+        try await eventually { signingIn.chatGPT != .waiting }
+        #expect(signingIn.chatGPT == .signedIn && opened.urls.map(\.host) == ["auth.example.invalid"])
     }
 
     @Test func claudeAsksBeforeInstallingThenSignsInAndLinksOnce() async throws {
