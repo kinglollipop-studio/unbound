@@ -1703,7 +1703,7 @@ final class DirectOpenCodeTests: XCTestCase {
                     XCTAssertTrue(sidebar.waitForNonExistence(timeout: 6), "\(appearance): the sidebar hides.")
                 }
                 // Both ends of the reply sit off screen, so there is no room above or below its bubble.
-                let start = liveWindow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.40))
+                let start = layoutWindow.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.40))
                 start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 200)),
                             withVelocity: .slow, thenHoldForDuration: 0.1)
                 Thread.sleep(forTimeInterval: 0.6)
