@@ -1615,6 +1615,79 @@ final class DirectOpenCodeTests: XCTestCase {
         XCTAssertFalse(app.alerts.firstMatch.exists, "Tapping a coordinator note’s quote must reveal the note.")
     }
 
+    /// The list scrolls under the floating buttons and fades there, at the top and the bottom, in light and dark.
+    func testSidebarRowsScrollUnderButtonsAndFade() throws {
+        let fixture = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(fixture["OC_TEST_SIDEBAR_PAIR"] != nil, "Use the isolated --sidebar-edge fixture.")
+        continueAfterFailure = true
+        let orientation = fixture["OC_TEST_WIDE"]
+        if let orientation { XCUIDevice.shared.orientation = orientation == "2" ? .landscapeRight : .landscapeLeft }
+        defer { if orientation != nil { XCUIDevice.shared.orientation = .portrait } }
+        let light = ["-unbound.appearance", "<integer>1</integer>"]
+        let dark = ["-unbound.appearance", "<integer>2</integer>"]
+
+        func check(_ appearance: String) throws {
+            let row = app.buttons["sidebar.everything"].firstMatch
+            if !row.exists { try tap("conversation.sidebar") }
+            XCTAssertTrue(row.waitForExistence(timeout: 15), "\(appearance): the channel list shows.")
+            let search = app.buttons["sidebar.search"].firstMatch
+            let new = app.buttons["sidebar.new"].firstMatch
+            XCTAssertTrue(search.waitForExistence(timeout: 5) && new.exists, "\(appearance): the header buttons show.")
+            let controlsBottom = max(search.frame.maxY, new.frame.maxY)
+            let window = layoutWindow.frame
+            guard let list = app.scrollViews.allElementsBoundByIndex.first(where: { view in
+                let frame = view.frame
+                return view.exists && frame.width > 100 && frame.contains(CGPoint(x: row.frame.midX, y: row.frame.midY))
+            }) else {
+                capture("sidebar missing list " + appearance)
+                XCTFail("\(appearance): the sidebar scroll view is missing.")
+                throw Failure.missing
+            }
+            capture("sidebar top " + appearance)
+            XCTAssertGreaterThanOrEqual(row.frame.minY, controlsBottom - 0.5,
+                                        "\(appearance): the first row rests fully below the buttons.")
+            XCTAssertLessThanOrEqual(list.frame.minY, min(search.frame.minY, new.frame.minY) + 1,
+                                     "\(appearance): the list extends under the top buttons instead of clipping below them.")
+            XCTAssertGreaterThanOrEqual(list.frame.maxY, window.maxY - 60,
+                                        "\(appearance): the list reaches the bottom of the sidebar.")
+
+            let up = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+            up.press(forDuration: 0.05, thenDragTo: up.withOffset(CGVector(dx: 0, dy: -160)),
+                     withVelocity: .slow, thenHoldForDuration: 0.15)
+            Thread.sleep(forTimeInterval: 0.5)
+            capture("sidebar scrolled " + appearance)
+            XCTAssertTrue(search.isHittable && new.isHittable,
+                          "\(appearance): the header buttons stay easy to tap while the list scrolls under them.")
+
+            let places = app.buttons["sidebar.make"].firstMatch
+            let last = app.buttons["sidebar.new-project"].firstMatch
+            for _ in 0..<10 {
+                let bottomLimit = places.exists ? places.frame.minY : min(list.frame.maxY, window.maxY)
+                if last.exists, last.frame.midY > controlsBottom, last.frame.maxY <= bottomLimit + 1 { break }
+                let from = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8))
+                from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -min(300, list.frame.height * 0.6))),
+                           withVelocity: .slow, thenHoldForDuration: 0.1)
+                Thread.sleep(forTimeInterval: 0.35)
+            }
+            capture("sidebar bottom " + appearance)
+            let bottomLimit = places.exists ? places.frame.minY : min(list.frame.maxY, window.maxY)
+            XCTAssertTrue(last.exists && last.frame.maxY <= bottomLimit + 1,
+                          "\(appearance): the last row can be reached above the bottom edge or bar.")
+            if places.exists {
+                XCTAssertGreaterThanOrEqual(list.frame.maxY, places.frame.maxY - 1,
+                                            "\(appearance): the list runs under the bottom bar instead of clipping above it.")
+            }
+        }
+
+        try launchAndPair("OC_TEST_SIDEBAR_PAIR", arguments: light, verifyDisplayedAddress: true)
+        try check("light")
+        app.terminate()
+        app.launchArguments = dark
+        app.launch()
+        if ProcessInfo.processInfo.environment["OC_TEST_DUO_UNFOLDED"] == "1" { try requireUnfoldedDuo() }
+        try check("dark")
+    }
+
     /// Every emoji behind the plus can be reached where there is little room, and one tap is enough while the chat works.
     func testEmojiGridScrollsAndTakesOneTap() async throws {
         let fixture = ProcessInfo.processInfo.environment
