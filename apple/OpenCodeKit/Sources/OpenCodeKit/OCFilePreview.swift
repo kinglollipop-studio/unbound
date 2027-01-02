@@ -160,6 +160,17 @@ struct OCFileShare: Transferable {
     }
 }
 
+/// A loaded original that stays alive until the system has copied it for sharing.
+struct OCFileOriginalShare: Transferable {
+    let original: OCFileOriginal
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .data) { share in
+            return SentTransferredFile(try OCSharedCopy.make(of: share.original.file.url, named: share.original.filename))
+        }
+    }
+}
+
 struct OCFilePreview: View {
     enum Source: Sendable {
         case project(api: OCAPI, directory: String, filePath: String)
@@ -316,11 +327,7 @@ struct OCFilePreview: View {
                             exporting = true
                         }
                         .accessibilityIdentifier("files.preview.save")
-                        ShareLink(item: OCFileShare(api: api, directory: directory, path: filePath),
-                                  preview: SharePreview(original.filename, image: Image(systemName: "doc"))) {
-                            Label("Share original", systemImage: "square.and.arrow.up")
-                        }
-                        .accessibilityIdentifier("files.preview.share")
+                        shareOriginal(original)
                         if case .text = preview, !formatted {
                             Toggle("Wrap lines", isOn: $wrapLines)
                                 .accessibilityIdentifier("files.preview.wrap")
@@ -351,6 +358,24 @@ struct OCFilePreview: View {
         } message: { Text(exportError ?? "") }
         .ocHiddenInAppSwitcher()
         .accessibilityIdentifier("files.preview")
+    }
+
+    @ViewBuilder
+    private func shareOriginal(_ original: OCFileOriginal) -> some View {
+        switch source {
+        case .project(let api, let directory, let filePath):
+            ShareLink(item: OCFileShare(api: api, directory: directory, path: filePath),
+                      preview: SharePreview(original.filename, image: Image(systemName: "doc"))) {
+                Label("Share original", systemImage: "square.and.arrow.up")
+            }
+            .accessibilityIdentifier("files.preview.share")
+        case .drive:
+            ShareLink(item: OCFileOriginalShare(original: original),
+                      preview: SharePreview(original.filename, image: Image(systemName: "doc"))) {
+                Label("Share original", systemImage: "square.and.arrow.up")
+            }
+            .accessibilityIdentifier("files.preview.share")
+        }
     }
 
     private func waitingDescription(_ info: OCDriveInfo) -> String {
