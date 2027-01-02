@@ -428,14 +428,14 @@
   },
   {
     "id": "opencode.vercel-artifacts",
-    "pin": "bd15a6c20e7fc1af357e209f5627f184e644c40c",
+    "pin": "0bca64a044e2313bc4120aabb9b7eef995dcee1c",
     "title": "Vercel Artifacts",
     "summary": "Publish project artifacts through Vercel.",
     "notice": "Requires Vercel access. Deployed content can be public and may incur charges.",
     "logo": "vercel",
-    "target": "github:anomalyco/opencode#bd15a6c20e7fc1af357e209f5627f184e644c40c::path:packages/plugins/vercel-artifacts",
-    "source": "https://github.com/anomalyco/opencode/tree/bd15a6c20e7fc1af357e209f5627f184e644c40c/packages/plugins/vercel-artifacts",
-    "version": "2.6.6",
+    "target": "github:anomalyco/opencode#0bca64a044e2313bc4120aabb9b7eef995dcee1c::path:packages/plugins/vercel-artifacts",
+    "source": "https://github.com/anomalyco/opencode/tree/0bca64a044e2313bc4120aabb9b7eef995dcee1c/packages/plugins/vercel-artifacts",
+    "version": "2.7.0",
     "publisher": "OpenCode"
   },
   {
