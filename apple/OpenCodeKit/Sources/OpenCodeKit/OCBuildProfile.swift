@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Settings for this executable, not the Swift package or its containing app.
@@ -7,6 +8,8 @@ struct OCBuildProfile: Sendable {
 
     private let storageNamespace: String
     let isPortable: Bool
+    let usesIsolatedMacStorage: Bool
+    let allowsMacChromeBridge: Bool
     let pushTopic: String?
     let macToolsAgentPlist: String?
     let macToolsStoragePath: String?
@@ -27,6 +30,11 @@ struct OCBuildProfile: Sendable {
 
     var storageDirectory: String {
         #if os(macOS)
+        if usesIsolatedMacStorage {
+            // Keep Darwin's short AF_UNIX paths usable under a long user home.
+            let digest = SHA256.hash(data: Data(storageNamespace.lowercased().utf8)).prefix(5)
+            return "UB-" + digest.map { String(format: "%02x", $0) }.joined()
+        }
         guard isPortable else { return "Unbound" }
         let safe = String(storageNamespace.map { character -> Character in
             guard let ascii = character.asciiValue,
@@ -41,6 +49,34 @@ struct OCBuildProfile: Sendable {
         return "Unbound"
         #endif
     }
+
+    var sharedCopyPrefix: String {
+        #if os(macOS)
+        // Do not nest under "unbound-share-": existing builds would sweep it.
+        if usesIsolatedMacStorage { return "unbound-" + storageNamespace.lowercased() + "-share-" }
+        #endif
+        return "unbound-share-"
+    }
+
+    var pairingURLScheme: String {
+        #if os(macOS)
+        if usesIsolatedMacStorage { return "unbound-" + storageNamespace.lowercased() }
+        #endif
+        return "unbound"
+    }
+
+    #if os(macOS)
+    func macOpenCodeRoot(under home: URL) -> URL {
+        home.appending(path: "Library/Application Support/\(storageDirectory)/Personal Hub", directoryHint: .isDirectory)
+    }
+
+    func macOpenCodeHome(under home: URL) -> URL {
+        if isPortable || usesIsolatedMacStorage {
+            return macOpenCodeRoot(under: home).appending(path: "state/opencode/home", directoryHint: .isDirectory)
+        }
+        return home
+    }
+    #endif
 
     var pairingKeychainService: String { storageNamespace + ".stock-opencode" }
     var selectedServerKeychainService: String { pairingKeychainService + ".selected" }
@@ -99,6 +135,8 @@ struct OCBuildProfile: Sendable {
 
     init(info: [String: Any], bundleIdentifier: String?) {
         isPortable = (info["UnboundPortableBuild"] as? Bool) == true
+        usesIsolatedMacStorage = (info["UnboundIsolatedMacStorage"] as? Bool) == true
+        allowsMacChromeBridge = !isPortable && (info["UnboundDisableMacChromeBridge"] as? Bool) != true
         func text(_ key: String) -> String? {
             guard let value = info[key] as? String, !value.isEmpty,
                   value == value.trimmingCharacters(in: .whitespacesAndNewlines),

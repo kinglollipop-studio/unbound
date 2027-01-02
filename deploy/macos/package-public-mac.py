@@ -2,7 +2,7 @@
 """Stage, build, notarize and package a public Developer ID Mac release of Unbound.
 
 Everything project-specific is supplied through arguments or environment
-variables. The default bundle ID is org.example.unbound and no maintainer team,
+variables. Signing requires an explicit bundle ID and no maintainer team,
 path, repository address or signing account is built in. The Sparkle feed is
 derived from UNBOUND_PUBLIC_REPO_URL in apple/UnboundApp/project.yml (or
 --repo-url / UNBOUND_PUBLIC_REPO_URL). Requires Python 3.11+, macOS 27 SDK,
@@ -37,7 +37,8 @@ FETCH = runpy.run_path(str(HERE / "fetch-opencode.py"))
 DEFAULT_BUNDLE_ID = "org.example.unbound"
 DEFAULT_THEME_ALIAS = "candy"
 DEFAULT_THEME_TITLE = "Candy"
-DEFAULT_TOOLS_STORAGE_PATH = "Unbound/Tools"
+SOURCE_TOOLS_STORAGE_PATH = "Unbound/Tools"
+PUBLIC_APP_NAME = "Unbound for Mac.app"
 DEFAULT_VERSION = "0.1.0"
 DEFAULT_PUBLIC_AGENT = "MacTools/org.example.unbound.tools.plist"
 OPENCODE_VERSION = FETCH["VERSION"]
@@ -362,13 +363,23 @@ def resolve_repo_url(args, project_file=None):
     return validate_repo_url(resolved[0][1])
 
 
+def mac_identity(bundle_id):
+    lower = bundle_id.lower()
+    # Match OCBuildProfile.storageDirectory; Darwin's socket paths are short.
+    digest = hashlib.sha256(lower.encode("ascii")).hexdigest()[:10]
+    return f"UB-{digest}/Tools", f"unbound-{lower}"
+
+
 def validate_config(args, project_file=None):
     def option(attr, env, default=None):
         return getattr(args, attr, None) or os.environ.get(env) or default
 
-    bundle = option("bundle_id", "UNBOUND_BUNDLE_ID", DEFAULT_BUNDLE_ID)
+    stage_only = getattr(args, "stage_only", False)
+    bundle = option("bundle_id", "UNBOUND_BUNDLE_ID", DEFAULT_BUNDLE_ID if stage_only else None)
+    require(stage_only or (isinstance(bundle, str) and not bundle.lower().startswith("org.example.")),
+            "Provide an explicit non-example bundle ID for a signed release.")
     require(isinstance(bundle, str) and re.fullmatch(BUNDLE_ID, bundle),
-            "Provide a bundle identifier such as org.example.unbound.")
+            "Provide a valid reverse-DNS bundle identifier.")
     team = option("team_id", "UNBOUND_TEAM_ID")
     require(isinstance(team, str) and re.fullmatch(TEAM_ID, team), "Provide a 10-character Apple team ID.")
     version = option("version", "UNBOUND_VERSION", DEFAULT_VERSION)
@@ -396,11 +407,9 @@ def validate_config(args, project_file=None):
     title = option("theme_title", "UNBOUND_THEME_TITLE", DEFAULT_THEME_TITLE)
     require(isinstance(title, str) and title == title.strip() and 0 < len(title) <= 80
             and not re.search(r"[\x00-\x1f\x7f$]", title), "Choose a short theme title.")
-    storage = option("tools_storage_path", "UNBOUND_TOOLS_STORAGE_PATH", DEFAULT_TOOLS_STORAGE_PATH)
-    require(isinstance(storage, str) and storage == storage.strip()
-            and not re.search(r"[\x00-\x1f\x7f$]", storage)
-            and all(part not in ("", ".", "..") for part in storage.split("/")),
-            "Choose a relative Mac tools storage path without . or .. parts.")
+    storage, scheme = mac_identity(bundle)
+    require(option("tools_storage_path", "UNBOUND_TOOLS_STORAGE_PATH", storage) == storage,
+            f"The public release uses its own isolated Mac tools storage: {storage}.")
     account = option("sparkle_account", "UNBOUND_SPARKLE_ACCOUNT", bundle + ".private")
     require(isinstance(account, str) and re.fullmatch(r"[A-Za-z0-9._-]+", account),
             "Choose a simple Sparkle key account name.")
@@ -409,7 +418,7 @@ def validate_config(args, project_file=None):
     return {"bundleID": bundle, "teamID": team, "version": version, "build": build,
             "repoURL": repo_url, "feed": feed,
             "signingStyle": style, "provisioningProfile": profile, "signingIdentity": identity,
-            "themeAlias": alias, "themeTitle": title, "toolsStoragePath": storage,
+            "themeAlias": alias, "themeTitle": title, "toolsStoragePath": storage, "pairingScheme": scheme,
             "sparkleAccount": account, "arch": arch}
 
 
@@ -562,7 +571,7 @@ def rewrite_build_audience(project, agent_filename):
     require(isinstance(properties, dict) and properties.get("UnboundPortableBuild") in (None, False)
             and properties.get("UnboundStorageNamespace") == "$(UNBOUND_APP_BUNDLE_ID)"
             and properties.get("UnboundMacToolsAgentPlist") == Path(DEFAULT_PUBLIC_AGENT).name
-            and properties.get("UnboundMacToolsStoragePath") == DEFAULT_TOOLS_STORAGE_PATH
+            and properties.get("UnboundMacToolsStoragePath") == SOURCE_TOOLS_STORAGE_PATH
             and isinstance(sources, list) and len(sources) == 1
             and isinstance(sources[0], dict) and sources[0].get("path") == DEFAULT_PUBLIC_AGENT,
             "Start from the checked-in public BuildAudience.json with its Mac tools LaunchAgent.")
@@ -588,7 +597,8 @@ def overlay_document(config, agent_filename, properties, app_settings, tools_set
     return {
         "include": ["project.yml"],
         "settings": {"base": {"UNBOUND_APP_BUNDLE_ID": config["bundleID"],
-                              "UNBOUND_PUBLIC_REPO_URL": config["repoURL"]}},
+                              "UNBOUND_PUBLIC_REPO_URL": config["repoURL"],
+                              "UNBOUND_PAIRING_URL_SCHEME": config["pairingScheme"]}},
         "targets": {
             "Unbound": {
                 "sources": sources,
@@ -655,6 +665,8 @@ def prepare(args):
         properties = {
             "LSApplicationCategoryType": "public.app-category.productivity",
             "UnboundStorageNamespace": config["bundleID"],
+            "UnboundIsolatedMacStorage": True,
+            "UnboundDisableMacChromeBridge": True,
             "UnboundPushTopic": config["bundleID"],
             "UnboundMacToolsAgentPlist": agent_filename,
             "UnboundMacToolsStoragePath": config["toolsStoragePath"],
@@ -667,8 +679,8 @@ def prepare(args):
             "SURequireFeedBundleIdentifier": True,
             "SUVerifyUpdateBeforeExtraction": True,
             "SUEnableAutomaticChecks": True,
-            "SUAllowsAutomaticUpdates": False,
-            "SUAutomaticallyUpdate": False,
+            "SUAllowsAutomaticUpdates": True,
+            "SUAutomaticallyUpdate": True,
             "SUSendProfileInfo": False,
         }
         style = "Manual" if config["signingStyle"] == "manual" else "Automatic"
@@ -794,8 +806,8 @@ def check_bundle_code(app, config, require_ticket=True):
             and re.fullmatch(VERSION, info["LSMinimumSystemVersion"]), "Invalid LSMinimumSystemVersion.")
     for key in ("SURequireSignedFeed", "SURequireFeedBundleIdentifier", "SUVerifyUpdateBeforeExtraction"):
         require(info.get(key) is True, f"{key} must be enabled.")
-    require(info.get("SUAllowsAutomaticUpdates") is False and info.get("SUAutomaticallyUpdate") is False,
-            "Automatic installations must be disabled.")
+    for key in ("SUEnableAutomaticChecks", "SUAllowsAutomaticUpdates", "SUAutomaticallyUpdate"):
+        require(info.get(key) is True, f"{key} must enable automatic updates by default.")
     repo_url, feed = validate_repo_url(config.get("repoURL"))
     require(feed == config.get("feed"),
             "The release configuration's update feed is not derived from UNBOUND_PUBLIC_REPO_URL.")
@@ -805,7 +817,14 @@ def check_bundle_code(app, config, require_ticket=True):
             "The app's UnboundPublicRepoURL must match UNBOUND_PUBLIC_REPO_URL in the release configuration.")
     require(not any(key in info for key in ("UnboundRecapMCPAddress", "UnboundRecapDocumentationURL")),
             "The public release must not carry a built-in Recap server address.")
-    require(info.get("UnboundStorageNamespace") == config["bundleID"], "Unexpected storage namespace.")
+    require(info.get("UnboundStorageNamespace") == config["bundleID"]
+            and info.get("UnboundIsolatedMacStorage") is True, "The app must isolate its Mac storage.")
+    require(info.get("UnboundDisableMacChromeBridge") is True,
+            "The app must not register the shared native Chrome host.")
+    schemes = info.get("CFBundleURLTypes")
+    require(isinstance(schemes, list) and len(schemes) == 1 and isinstance(schemes[0], dict)
+            and schemes[0].get("CFBundleURLSchemes") == [config["pairingScheme"]],
+            "The app must register only its own pairing URL scheme.")
     require(info.get("UnboundPushTopic") in (None, config["bundleID"]),
             "UnboundPushTopic must be omitted or equal the bundle identifier.")
     require(info.get("UnboundPortableBuild") in (None, False),
@@ -961,10 +980,15 @@ def read_release(stage):
     config = json.loads(path.read_text())
     require(isinstance(config, dict), "The release configuration is incomplete.")
     required = ("bundleID", "teamID", "version", "build", "signingStyle", "themeAlias",
-                "themeTitle", "toolsStoragePath", "sparkleAccount", "sparklePublicKey", "arch",
+                "themeTitle", "toolsStoragePath", "pairingScheme", "sparkleAccount", "sparklePublicKey", "arch",
                 "opencodeSHA256", "opencodeLicenseSHA256")
     require(all(isinstance(config.get(key), str) and config[key] for key in required),
             "The release configuration is incomplete.")
+    require(re.fullmatch(BUNDLE_ID, config["bundleID"])
+            and not config["bundleID"].lower().startswith("org.example."),
+            "Provide an explicit non-example bundle ID for a signed release.")
+    require((config["toolsStoragePath"], config["pairingScheme"]) == mac_identity(config["bundleID"]),
+            "The release configuration's Mac tools storage or pairing URL scheme is not isolated.")
     repo_url, feed = validate_repo_url(config.get("repoURL"))
     require(config.get("repoURL") == repo_url and config.get("feed") == feed,
             "The release configuration's update feed is not derived from UNBOUND_PUBLIC_REPO_URL.")
@@ -1003,12 +1027,16 @@ def export_release(args):
     run_tool(*command)
     apps = sorted(path for path in export.iterdir() if path.suffix == ".app")
     require(len(apps) == 1 and apps[0].name == "Unbound.app", "Expected the exported Unbound.app.")
-    print(export / "Unbound.app")
+    # Give Finder a different filename too: moving the downloaded app into
+    # Applications must not offer to replace an existing Unbound.app.
+    public_app = export / PUBLIC_APP_NAME
+    apps[0].rename(public_app)
+    print(public_app)
 
 
 def notarize_release(args):
     stage, config = read_release(args.stage)
-    app = stage / "Export/Unbound.app"
+    app = stage / "Export" / PUBLIC_APP_NAME
     require(app.is_dir() and not app.is_symlink(), "Export the Developer ID app first.")
     require(args.keychain_profile and args.keychain_profile == args.keychain_profile.strip()
             and not re.search(r"[\x00-\x1f\x7f]", args.keychain_profile),
@@ -1050,7 +1078,7 @@ def notarize_release(args):
 
 def package_release(args):
     stage, config = read_release(args.stage)
-    app = stage / "Export/Unbound.app"
+    app = stage / "Export" / PUBLIC_APP_NAME
     require(app.is_dir() and not app.is_symlink(), "Export the Developer ID app first.")
     output = (args.output or stage / "Release").resolve()
     require(output.name and not output.exists() and not output.is_symlink(), "Choose a fresh output directory.")

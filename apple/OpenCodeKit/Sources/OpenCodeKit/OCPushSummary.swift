@@ -1,33 +1,5 @@
 import Foundation
 
-struct OCPushRequest: Equatable, Sendable {
-    enum Kind: String, Hashable, Sendable { case permission, form }
-
-    struct Anchor: Hashable, Sendable {
-        let sessionID: String
-        let requestID: String
-        let kind: Kind
-    }
-
-    let conversationID: String
-    let sessionID: String
-    let requestID: String
-    let kind: Kind
-
-    var anchor: Anchor { Anchor(sessionID: sessionID, requestID: requestID, kind: kind) }
-
-    enum Status: Equatable, Sendable { case pending, absent, unavailable }
-
-    func status(from rows: [OCValue]?) -> Status {
-        guard let rows else { return .unavailable }
-        return isPending(in: rows) ? .pending : .absent
-    }
-
-    func isPending(in rows: [OCValue]) -> Bool {
-        rows.contains { $0["sessionID"].string == sessionID && $0["id"].string == requestID }
-    }
-}
-
 /// Coalesce each stage to one check per reconnect or explicit refresh. A stage
 /// can still recover on a future real signal, regardless of previous failures.
 struct OCPushRequestAttempts {
@@ -63,6 +35,17 @@ extension OCPushMessage {
               let id, !id.isEmpty, data[kind == .permission ? "requestID" : "formID"].string == id
         else { return nil }
         return OCPushRequest(conversationID: sessionID, sessionID: owner, requestID: id, kind: kind)
+    }
+
+    /// The exact request an alert is about, as carried to the Watch app and action handler.
+    var approvalTarget: OCApprovalTarget? {
+        guard let request = requestTarget else { return nil }
+        return OCApprovalTarget(
+            conversationID: request.conversationID,
+            sessionID: request.sessionID,
+            requestID: request.requestID,
+            kind: request.kind == .permission ? .permission : .form,
+            directory: directory)
     }
 
     var isTimeSensitive: Bool {

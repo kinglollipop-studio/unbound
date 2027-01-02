@@ -17,7 +17,7 @@ You need: Native scheduled runs, an **Everything** conversation, a chosen backgr
 - Review a suggestion and use **Start** only if you want a task; it does not authorize sending, buying, or deleting.
 
 ## Check that it worked
-The settings show active Proactive with the intended model/time, **Run now**/a test period produces an entry in **Everything**/the Proactive section, and quiet hours hold checks; otherwise inspect schedule and next run.
+The settings show active Proactive with the intended model/time, the next check produces an entry in **Everything**/the Proactive section, and quiet hours hold checks; otherwise inspect schedule and next run.
 
 ## If something goes wrong
 

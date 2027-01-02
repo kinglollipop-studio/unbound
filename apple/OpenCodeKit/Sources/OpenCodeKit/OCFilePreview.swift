@@ -112,7 +112,7 @@ struct OCFileDocument: FileDocument {
 
 /// The copy of a file that the system reads after a share. The downloaded one goes away with its owner before that.
 enum OCSharedCopy {
-    private static let prefix = "unbound-share-"
+    private static let prefix = OCBuildProfile.current.sharedCopyPrefix
 
     static func make(of file: URL, named name: String, in place: URL = FileManager.default.temporaryDirectory,
                      lasting: Duration = .seconds(600)) throws -> URL {
