@@ -26,7 +26,7 @@ public final class OpenCodeApplication {
     var visitorScope: OCVisitorScope?
     var visitorNotice: OCVisitorNotice?
     /// A visitor alert that cannot open a comment still gives the compact reader back to the chat.
-    @ObservationIgnored var artifactCoversPhone = false
+    var artifactCoversPhone = false
 
     func showVisitorNotice(_ notice: OCVisitorNotice) {
         if artifactCoversPhone { closeArtifact() }
@@ -1169,8 +1169,12 @@ public struct UnboundRoot: View {
                 let snooze = phase == .active && workspace.isOnline ? workspace.suggestions.nextSnooze : nil
                 OCWorkbench(app: app, workspace: workspace)
                     .environment(\.ocDecisionApp, app)
-                    .safeAreaInset(edge: .top, spacing: 0) { learnCoach(workspace) }
-                    .overlay { learnOverlay(workspace) }
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        if !app.artifactCoversPhone { learnCoach(workspace) }
+                    }
+                    .overlay {
+                        if !app.artifactCoversPhone { learnOverlay(workspace) }
+                    }
                     .modifier(OCWorkspaceTaskReader(workspace: workspace))
                     .task(id: snooze) {
                         guard let snooze else { return }
@@ -1734,7 +1738,14 @@ struct OCWorkbench: View {
                             .accessibilityElement(children: .contain)
                             .accessibilityIdentifier("artifact.panel")
                             .accessibilityAddTraits(artifactFills ? .isModal : [])
-                            .accessibilityAction(.escape) { app.leaveArtifact() }
+                            .accessibilityAction(.escape) { if artifactFills { app.leaveArtifact() } }
+                            #if os(iOS)
+                            .onAppear {
+                                if compactArtifact, UIAccessibility.isVoiceOverRunning {
+                                    UIAccessibility.post(notification: .screenChanged, argument: nil)
+                                }
+                            }
+                            #endif
                             .transition(.move(edge: .trailing))
                     }
                 }
@@ -1841,7 +1852,7 @@ struct OCWorkbench: View {
                 if value != nil { editorFocused = false; drawer = false }
             }
             .overlayPreferenceValue(OCInlineRequestIDs.self, alignment: .top) { requests in
-                if requests.isEmpty, let notice = workspace.proposals.notice {
+                if !compactArtifact, requests.isEmpty, let notice = workspace.proposals.notice {
                     Label(notice, systemImage: "checkmark.circle")
                         .foregroundStyle(palette.ink)
                         .font(.subheadline.weight(.medium))

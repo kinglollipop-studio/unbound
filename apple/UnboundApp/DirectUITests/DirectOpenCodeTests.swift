@@ -321,7 +321,8 @@ final class DirectOpenCodeTests: XCTestCase {
             let changed = beside ? divider.waitForExistence(timeout: 8) : divider.waitForNonExistence(timeout: 8)
             XCTAssertTrue(changed, "The hinge must move the reader across the side-pane threshold.")
             XCTAssertTrue(live.waitForExistence(timeout: 8), "Moving the hinge must not reload the page.")
-            XCTAssertTrue(draft.waitForExistence(timeout: 8), "The comment editor must stay open.")
+            try waitForVisibleFrame(draft, named: "unsent comment after moving the hinge", timeout: 8)
+            XCTAssertTrue(draft.isHittable, "The comment editor must stay usable.")
             XCTAssertEqual(draft.value as? String, words, "Moving the hinge must not change the unsent comment.")
         }
 
