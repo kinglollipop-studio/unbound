@@ -365,6 +365,40 @@ extension OCDriveInlineTests {
             return try #require(rep.representation(using: .png, properties: [:]))
         }
 
+        func renderLayer<V: View>(_ view: V, width: CGFloat, height: CGFloat, settle: TimeInterval) async throws -> Data {
+            let size = CGSize(width: width, height: height)
+            let host = NSHostingView(rootView: view.frame(width: width, height: height))
+            host.wantsLayer = true
+            let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: -6_000, y: 0), size: size),
+                                  styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            window.orderFrontRegardless()
+            defer { window.contentView = nil; window.close() }
+            let deadline = ContinuousClock.now + .seconds(settle)
+            while ContinuousClock.now < deadline {
+                host.layoutSubtreeIfNeeded()
+                window.displayIfNeeded()
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            let scale = window.backingScaleFactor
+            let rep = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(width * scale),
+                                                    pixelsHigh: Int(height * scale), bitsPerSample: 8, samplesPerPixel: 4,
+                                                    hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                                    bytesPerRow: 0, bitsPerPixel: 0))
+            rep.size = size
+            let graphics = try #require(NSGraphicsContext(bitmapImageRep: rep))
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = graphics
+            let context = graphics.cgContext
+            context.scaleBy(x: scale, y: scale)
+            context.translateBy(x: 0, y: height)
+            context.scaleBy(x: 1, y: -1)
+            host.layer?.render(in: context)
+            NSGraphicsContext.restoreGraphicsState()
+            return try #require(rep.representation(using: .png, properties: [:]))
+        }
+
         for dark in [false, true] {
             let name = dark ? "dark" : "light"
             let palette: DuetPalette = dark ? .dark : .light
@@ -410,6 +444,8 @@ extension OCDriveInlineTests {
                 .environment(\.scenePhase, .active)
             let documentImage = try await render(document, width: 760, height: 560, settle: 3)
             try documentImage.write(to: output.appending(path: "mac-\(name)-document.png"))
+            let documentLayer = try await renderLayer(document, width: 760, height: 560, settle: 3)
+            try documentLayer.write(to: output.appending(path: "mac-\(name)-document-layer.png"))
         }
     }
 }
