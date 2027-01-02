@@ -159,6 +159,8 @@ public final class OpenCodeApplication {
         windowRooms.removeValue(forKey: id)
         windowPresentations.removeValue(forKey: id)?.finish()
         workspace?.keepReaderChat(nil, in: id)
+        if widgetChatRequest?.sceneID == id { widgetChatRequest = nil }
+        if queuedHelpOpen?.sceneID == id { queuedHelpOpen = nil }
         showTaskOrigin(false, in: id)
         let previous = sharedScenePhase
         guard foregroundScenes.removeValue(forKey: id) != nil else { return }
@@ -902,10 +904,11 @@ public final class OpenCodeApplication {
         } else if sheet == nil {
             incomingLink = nil
         }
-        if let destination = queuedHelpOpen {
+        if let help = queuedHelpOpen {
             queuedHelpOpen = nil
-            if !preempted, sheet == nil, queuedLink == nil, queuedPanel == nil {
-                OCLearnHelpRouter.open(destination, app: self, workspace: workspace, visit: server.learn)
+            let room = help.sceneID.flatMap { windowRoom(in: $0) }
+            if !preempted, sheet == nil, queuedLink == nil, queuedPanel == nil, help.sceneID == nil || room != nil {
+                OCLearnHelpRouter.open(help.destination, app: self, workspace: workspace, visit: server.learn, room: room)
             }
         }
     }
@@ -973,7 +976,7 @@ public final class OpenCodeApplication {
     private(set) var initialSettingsLink: OCSettingsLink?
 
     /// A Help row waiting for the Settings sheet to finish closing before it opens.
-    var queuedHelpOpen: OCLearnHelpDestination?
+    var queuedHelpOpen: (destination: OCLearnHelpDestination, sceneID: UUID?)?
     public func settings() { if canOpenSettings { present(.settings) } }
     func openDictationSettings() { present(.settings, settingsPage: .dictation) }
 

@@ -398,6 +398,7 @@ enum OCLearnHelpRouter {
             }
             app.cancelArtifactReturn()
             app.closeArtifact(in: room)
+            if destination == .make { app.keepReaderChat(nil, in: room) }
             app.uncoverChat(in: room)
             app.tab = destination == .chat ? .chat : .make
         }

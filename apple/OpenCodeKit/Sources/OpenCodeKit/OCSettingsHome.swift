@@ -348,6 +348,7 @@ final class OCSettingsFacts {
 }
 
 struct OCSettingsHome: View {
+    @Environment(\.ocWindowRoom) private var room
     let app: OpenCodeApplication
     let workspace: OCWorkspace
     let firstDay: Bool
@@ -539,7 +540,7 @@ struct OCSettingsHome: View {
         case .out:
             if let destination = pendingHelpOpen {
                 pendingHelpOpen = nil
-                app.queuedHelpOpen = destination
+                app.queuedHelpOpen = (destination, room?.sceneID)
             }
             if firstDay { app.dismissPanel() } else { dismiss() }
         case .to(let page, let anchor):
