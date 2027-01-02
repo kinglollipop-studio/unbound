@@ -92,6 +92,22 @@ enum OCWatchReads {
         return sessions
     }
 
+    /// Orders folders for one bounded sweep: the open chat first, then least recently
+    /// read so quiet or unknown folders rotate in; folders already waiting for an answer
+    /// win ties on a fresh visit.
+    static func sweepOrder(_ folders: [String], open: String?, pending: Set<String>,
+                           readAt: [String: ContinuousClock.Instant],
+                           now: ContinuousClock.Instant) -> [String] {
+        let never = now - .seconds(86_400)
+        return folders.sorted { lhs, rhs in
+            let left = (lhs == open ? 0 : 1, readAt[lhs] ?? never,
+                        pending.contains(lhs) ? 0 : 1, lhs)
+            let right = (rhs == open ? 0 : 1, readAt[rhs] ?? never,
+                         pending.contains(rhs) ? 0 : 1, rhs)
+            return left < right
+        }
+    }
+
     /// Reads start in the order given. `each` gets a result as soon as it is back.
     static func bounded<Input: Sendable, Output: Sendable>(
         _ values: [Input], limit: Int, _ read: @escaping @Sendable (Input) async -> Output,
@@ -135,7 +151,14 @@ struct OCWatchDecisionBook {
 
     private(set) var rows: [String: OCWatchDecisionRows] = [:]
     private var duringSnapshot: [Change]?
+    private var sequence: UInt64 = 0
+    private var itemChangedAt: [String: UInt64] = [:]
+    private var ownerChangedAt: [String: UInt64] = [:]
+    private var folderChangedAt: [String: UInt64] = [:]
     var readingSnapshot: Bool { duringSnapshot != nil }
+    /// A point in the decision stream before a lookup starts; it lets a fetched
+    /// row yield to any newer event for that request while the lookup was in flight.
+    var revision: UInt64 { sequence }
 
     mutating func beginSnapshot() { duringSnapshot = [] }
     mutating func endSnapshot() { duringSnapshot = nil }
@@ -179,13 +202,52 @@ struct OCWatchDecisionBook {
 
     mutating func close(_ kind: Kind, id: String, owner: String) { record(.close(kind, id, owner)) }
 
+    /// An interrupted tool can drop its request without a reply event, so a row read before this
+    /// has to be read again.
+    mutating func interrupt(owner: String) {
+        sequence &+= 1
+        ownerChangedAt[owner] = sequence
+    }
+
     func permissionIDs(for owner: String) -> Set<String> {
         Set(rows.values.flatMap { row in
             (row.permissions ?? []).filter { $0["sessionID"].string == owner }.compactMap { $0["id"].string }
         })
     }
 
+    /// Recorded like a stream event, so a folder read that started earlier can't drop it.
+    /// Shows a fetched row only when no decision event for that request, its owner
+    /// or its folder arrived after `revision`. A newer close or open wins over the fetch.
+    @discardableResult
+    mutating func open(_ kind: Kind, in folder: String, item: OCValue,
+                       since revision: UInt64) -> Bool {
+        guard let id = item["id"].string, let owner = item["sessionID"].string else { return false }
+        let key = Self.itemKey(kind, id, owner)
+        if let changed = itemChangedAt[key], changed > revision { return false }
+        if let changed = ownerChangedAt[owner], changed > revision { return false }
+        if let changed = folderChangedAt[folder], changed > revision { return false }
+        record(.open(kind, folder, item))
+        return true
+    }
+
+    private static func itemKey(_ kind: Kind, _ id: String, _ owner: String) -> String {
+        (kind == .permission ? "p" : "f") + "\n" + owner + "\n" + id
+    }
+
     private mutating func record(_ change: Change) {
+        sequence &+= 1
+        switch change {
+        case .open(let kind, _, let item):
+            if let id = item["id"].string, let owner = item["sessionID"].string {
+                itemChangedAt[Self.itemKey(kind, id, owner)] = sequence
+            }
+        case .close(let kind, let id, let owner):
+            itemChangedAt[Self.itemKey(kind, id, owner)] = sequence
+        case .removeFolder(let folder):
+            folderChangedAt[folder] = sequence
+        case .removeOwner(let owner):
+            ownerChangedAt[owner] = sequence
+        }
         duringSnapshot?.append(change)
         apply(change)
     }
@@ -197,6 +259,9 @@ struct OCWatchDecisionBook {
     private mutating func apply(_ change: Change) {
         switch change {
         case .open(let kind, let folder, let item):
+            for other in Array(rows.keys) where other != folder {
+                rows[other]?[kind]?.removeAll { $0["id"] == item["id"] && $0["sessionID"] == item["sessionID"] }
+            }
             var pending = rows[folder, default: .init()][kind] ?? []
             pending.removeAll { $0["id"] == item["id"] && $0["sessionID"] == item["sessionID"] }
             pending.append(item)

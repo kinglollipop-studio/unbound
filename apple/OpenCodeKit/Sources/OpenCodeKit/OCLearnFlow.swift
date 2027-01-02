@@ -195,7 +195,6 @@ struct OCLearnFlow: View {
                 }
                 .environment(\.duetPalette, palette)
             }
-            .modifier(OCLearnNotificationLifecycle(app: app, workspace: workspace))
     }
 
     private var localSheetOpen: Bool {
@@ -698,36 +697,6 @@ struct OCLearnFlow: View {
         }
     }
 
-}
-
-/// Keeps notification taps and approval actions alive while the tutorial flow
-/// (fresh setup or Replay) is on screen, using the same handlers as the app.
-/// When #1357's root OCNotificationHost lands, drop this modifier and let that
-/// one host cover OCLearnFlow; keep approvalSwitchFailed in the shared server
-/// opener and pauseLearnForChat in the shared session opener.
-private struct OCLearnNotificationLifecycle: ViewModifier {
-    let app: OpenCodeApplication
-    let workspace: OCWorkspace?
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        #if os(iOS)
-        if let workspace {
-            content.ocNotificationLifecycle(
-                api: workspace.api, isOnline: workspace.isOnline, conversationID: nil,
-                canOpen: app.sheet == nil && !app.learnSheetOpen,
-                makeRoom: { if app.sheet?.yieldsToNotification == true { app.dismissPanel() } },
-                openServer: { app.openNotificationServer($0, from: workspace) },
-                openSession: { sessionID, alert, _ in
-                    await app.openNotificationSession(sessionID, alert: alert, in: workspace)
-                })
-        } else {
-            content
-        }
-        #else
-        content
-        #endif
-    }
 }
 
 private struct OCLearnAllProvidersSheet: View {

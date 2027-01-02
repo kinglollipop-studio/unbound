@@ -199,6 +199,10 @@ final class OCServerSelection {
     @ObservationIgnored private var startingMac = false
     @ObservationIgnored private var redeeming = false
     private(set) var servers: [URL]
+    /// The servers this device is paired with, readable without opening one.
+    static func savedServers(_ defaults: UserDefaults? = .standard) -> [URL] {
+        (defaults?.stringArray(forKey: recentKey) ?? []).compactMap { URL(string:$0) }.filter(OCAPI.valid)
+    }
     let setupChecklist: OCSetupChecklistVisit
     /// The first-open tutorial's own progress on this device.
     let learn: OCLearnVisit
@@ -248,8 +252,7 @@ final class OCServerSelection {
         self.loadToken = loadToken
         self.transport = transport
         self.defaults = defaults
-        let values = defaults?.stringArray(forKey: Self.recentKey) ?? []
-        let savedServers = values.compactMap { URL(string:$0) }.filter(OCAPI.valid)
+        let savedServers = Self.savedServers(defaults)
         let savedKnown = defaults?.data(forKey: Self.knownKey)
             .flatMap { try? JSONDecoder().decode([String: Known].self, from: $0) } ?? [:]
         let last = defaults?.string(forKey: Self.lastKey)
