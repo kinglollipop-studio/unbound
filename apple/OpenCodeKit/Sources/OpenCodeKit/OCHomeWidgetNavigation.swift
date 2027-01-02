@@ -119,7 +119,7 @@ struct OCHomeWidgetNavigation: ViewModifier {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         if let room {
             app.hidePane(in: room)
-            app.closeArtifact()
+            app.closeArtifact(in: room)
         }
     }
 }

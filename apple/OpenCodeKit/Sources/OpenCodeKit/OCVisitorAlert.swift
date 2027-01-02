@@ -226,32 +226,38 @@ extension OpenCodeApplication {
         // A chat the owner chose while this loaded is newer than the tap.
         if shown != nil, let navigation, workspace.navigationGeneration != navigation { return true }
         guard let found else {
-            showVisitorNotice(.unverified)
+            showVisitorNotice(.unverified, room: sceneID.flatMap { windowRoom(in: $0) })
             return true
         }
         workspace.openVerified(found.chat)
         guard !Task.isCancelled, self.workspace === workspace, workspace.activeID == found.chat.id else { return false }
         let room = sceneID.flatMap { windowRoom(in: $0) }
-        if room != nil, case .notice = found.content { closeArtifact() }
+        if let room, case .notice = found.content { closeArtifact(in: room) }
         uncoverChat(in: room)
         widgetChatRequest = .init(focus: nil)
         tab = .chat
         switch found.content {
         case .notice(let notice):
-            showVisitorNotice(notice)
+            showVisitorNotice(notice, room: room)
         case .artifact(let artifact):
-            open(.artifact(keptVisitorArtifact(artifact, in: workspace)), publication: found.publication, room: room)
+            let kept = keptVisitorArtifact(artifact, in: workspace, room: room)
+            open(.artifact(kept), publication: found.publication, room: room)
         case .comment(let artifact, let focus):
-            open(.artifact(keptVisitorArtifact(artifact, in: workspace)), publication: found.publication, room: room)
-            visitorFocus = focus
-            visitorScope = focus.scope
+            let kept = keptVisitorArtifact(artifact, in: workspace, room: room)
+            open(.artifact(kept), publication: found.publication, room: room)
+            guard let presentation = windowPresentation(in: room),
+                  let current = presentation.artifact, current.item == .artifact(kept) else { return true }
+            presentation.artifact?.visitorFocus = focus
+            presentation.artifact?.visitorScope = focus.scope
         }
         return true
     }
 
-    private func keptVisitorArtifact(_ incoming: OCArtifactItem, in workspace: OCWorkspace) -> OCArtifactItem {
-        guard case .artifact(let existing)? = artifact, existing.id == incoming.id,
-              artifactBelongs(to: workspace.activeID),
+    private func keptVisitorArtifact(_ incoming: OCArtifactItem, in workspace: OCWorkspace,
+                                     room: OCWindowRoom?) -> OCArtifactItem {
+        guard let current = windowPresentation(in: room)?.artifact,
+              case .artifact(let existing) = current.item, existing.id == incoming.id,
+              current.originID == workspace.activeID,
               existing.changingReview == nil, existing.reviewFromQuestion == nil, existing.openingQuestion == nil,
               existing.presentingChat == nil || existing.presentingChat == workspace.activeID,
               workspace.showsArtifactDelivery(existing.delivery) else { return incoming }

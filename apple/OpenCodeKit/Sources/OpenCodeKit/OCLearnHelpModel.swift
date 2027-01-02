@@ -374,7 +374,7 @@ enum OCLearnHelpRouter {
 
     @MainActor
     static func open(_ destination: OCLearnHelpDestination, app: OpenCodeApplication,
-                     workspace: OCWorkspace?, visit: OCLearnVisit) {
+                     workspace: OCWorkspace?, visit: OCLearnVisit, room: OCWindowRoom? = nil) {
         switch destination {
         case .guide(let guide):
             launchGuide(guide, visit: visit)
@@ -397,8 +397,8 @@ enum OCLearnHelpRouter {
                 visit.pause(label: destination == .chat ? String(localized: "Your chat") : String(localized: "Make"))
             }
             app.cancelArtifactReturn()
-            app.closeArtifact()
-            app.uncoverChat()
+            app.closeArtifact(in: room)
+            app.uncoverChat(in: room)
             app.tab = destination == .chat ? .chat : .make
         }
     }

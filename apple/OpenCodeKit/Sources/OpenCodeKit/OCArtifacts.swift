@@ -348,7 +348,10 @@ struct OCArtifacts: View {
             workspace.artifactsChanged(deleting: item)
             pins.remove(item.pinID)
             result.items.removeAll { $0.id == item.id }
-            if app?.artifact?.id == OCOpened.artifact(item).id { app?.closeArtifact() }
+            if let app, let current = app.windowPresentation(in: room)?.artifact?.item,
+               current.id == OCOpened.artifact(item).id {
+                app.closeArtifact(in: room)
+            }
         }
         refreshArtifacts()
     }
@@ -359,7 +362,7 @@ struct OCArtifacts: View {
 
     private func open(_ item: OCArtifactItem) {
         focus = nil
-        app?.open(.artifact(item), room: room)
+        app?.open(.artifact(item), room: room, from: workspace.thread)
     }
 
     private func libraryView(compact: Bool) -> some View {

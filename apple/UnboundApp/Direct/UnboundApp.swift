@@ -82,7 +82,7 @@ struct UnboundCommands: Commands {
         #else
         CommandGroup(before: .sidebar) {
             viewCommands
-            Button("Search This Chat") { app.search() }.keyboardShortcut("f").disabled(!app.canSearchChat)
+            Button("Search This Chat") { app.search() }.keyboardShortcut("f").disabled(!app.canSearchChat(in: scene))
             Divider()
         }
         #endif

@@ -13,6 +13,7 @@ struct OCLearnFlow: View {
     let visit: OCLearnVisit
 
     @Environment(\.duetPalette) private var palette
+    @Environment(\.ocWindowRoom) private var room
     @State private var step: Step
     @State private var link = ""
     @State private var review: OCPairingReview?
@@ -566,7 +567,7 @@ struct OCLearnFlow: View {
             OCLearnHelpRouter.launchGuide(guide, visit: visit)
         default:
             guard !visit.showsSetup else { return }
-            OCLearnHelpRouter.open(destination, app: app, workspace: workspace, visit: visit)
+            OCLearnHelpRouter.open(destination, app: app, workspace: workspace, visit: visit, room: room)
         }
     }
 
