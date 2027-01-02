@@ -458,7 +458,7 @@
       "success": "**Server** says **Connected**, the provider row shows the provider name and **Connected** with **2 of 2 ready**, and a real message gets a reply.",
       "fixes": [
         "Offline/“Checking…” → fix **Server** first; provider check may still say **Checking…** until online.",
-        "“Not connected”/“Couldn’t check the AI provider” → open **Connections** → **Models**, choose the provider and retry; `Retry checking providers` refreshes the list.",
+        "“Not connected”/“Couldn’t check the AI provider” → open **Settings** → **Connections** → **Sign in to a model provider**, choose the provider and retry; `Retry checking providers` refreshes the list.",
         "On a server from the current test version, the optional **Notifications** row may be skipped because push alerts are not sent yet.",
         "A checklist “Connected” may count a saved untested key, and an accountless local model may not be recognized as an account — trust a real reply over the badge.",
         "Dictation says choose a model/Apple download → open Dictation settings; notifications unavailable → check secure `https` server, OS permission, and the server's relay."
@@ -499,7 +499,7 @@
           "heading": "",
           "items": [
             "In the tutorial: **Choose your AI** → **OpenAI**, sign in with ChatGPT in the browser, and choose **OpenAI** again when it says **Ready**. On a Mac where you left the tutorial with **Later**: **ChatGPT** → **Sign in**, then **Continue**.",
-            "Later or from a paired server: **Settings** → **Connections** → **Models** (or **Settings** → **Setup checklist** → **AI provider** → **Connect an AI provider**), find **OpenAI** under **Model providers**, and follow the browser or device-code prompt.",
+            "Later or from a paired server: **Settings** → **Connections** → **Sign in to a model provider** (or **Settings** → **Setup checklist** → **AI provider** → **Connect an AI provider**), find **OpenAI** under **Model providers**, and follow the browser or device-code prompt.",
             "If offered for a headless server, choose **Sign in with a device code** → **Copy** → **Open sign-in**, finish in the browser, then return to the app; some flows use **Finish sign-in**. Return to **Setup checklist** and check the **AI provider** row."
           ]
         }
@@ -553,7 +553,7 @@
             "In the tutorial: **Choose your AI** → **Claude Agent** → **Use Claude Code sign-in**, and choose **Claude Agent** again when it says **Ready**. Claude Code must already be on the computer that does the work.",
             "On a Mac where you left the tutorial with **Later**: **Claude** → **Sign in**. If Claude Code is missing, that row offers **Install and sign in**; if it is old, **Update and sign in**.",
             "Follow the browser and wait for **Signed in** / **Ready to use** → **Continue**.",
-            "Later, from **Settings** → **Connections** → **Models** → **Claude Agent** (also reachable from **Setup checklist** → **Connect an AI provider**), choose **Use Claude Code sign-in** (or **Replace Claude Code sign-in** when offered; this replaces the host login, not just this device's choice).",
+            "Later, from **Settings** → **Connections** → **Sign in to a model provider** → **Claude Agent** (also reachable from **Setup checklist** → **Connect an AI provider**), choose **Use Claude Code sign-in** (or **Replace Claude Code sign-in** when offered; this replaces the host login, not just this device's choice).",
             "In the **Sign in to Claude Code** terminal sheet, choose **Open sign-in in browser** (or click the terminal link), approve in Claude, copy the code, close the browser sheet to return to the terminal sheet, paste the code at the prompt, and press Return.",
             "Unbound closes the terminal sheet and returns to the **Claude Agent** screen; wait for **Connected**. If **Claude Code signed in** appears without **Connected**, or **Check sign-in again** appears, choose **Check sign-in again**.",
             "Return to **Setup checklist** and check the **AI provider** row. Send a test with a Claude Agent model."
@@ -657,7 +657,7 @@
           "heading": "",
           "items": [
             "Install and start Ollama, LM Studio or oMLX, and load a chat-capable model on or for the **OpenCode host**.",
-            "In Unbound choose **Use a local model** (from **Choose your AI** on first open or Mac Welcome, or **Settings** → **Connections** → **Models**). Pick a found model, or enter the runtime address and click **Check and save address**.",
+            "In Unbound choose **Use a local model** (on **Choose your AI** in the tutorial, or under **Settings** → **Connections**). Pick a found model, or enter the runtime address and click **Check and save address**.",
             "Send a short prompt and confirm the reply comes from that model."
           ]
         }
@@ -1222,7 +1222,7 @@
         {
           "heading": "",
           "items": [
-            "Open the project/channel name or icon → **Schedules** (Settings search also matches “Scheduled tasks”) → **New schedule** → **Name**, **Prompt** (“What should Unbound do?”), then choose **Once**, **Every day**, **Weekdays**, **Weekly**, **At intervals**, or **Custom** (cron expression).",
+            "Open the project/channel name or icon → **Schedules** (Settings search also matches “Scheduled tasks”) → **New schedule** → **Name**, **Prompt** (“What should Unbound do?”), then choose **Once**, **Every day**, **Weekdays**, **Weekly** or **At intervals**. For any other timing, open **Advanced** and enter a **Cron expression**.",
             "Set **Time zone** where shown and **Save**.",
             "Open an existing item for **Run now**, **Pause**/**Resume**, or **Delete schedule**.",
             "Test with a benign near-future run and confirm one message appears in the originating conversation."
@@ -1231,7 +1231,7 @@
       ],
       "success": "The schedule row shows the intended time/zone, **Run now** or a near-future run adds one message to the target chat, and pause stops further runs.",
       "fixes": [
-        "Invalid timing/time zone → fix **When** / **Custom** and save again.",
+        "Invalid timing/time zone → fix **When**, or the **Cron expression** under **Advanced**, and save again.",
         "No capability/403 → enable native automation on the server.",
         "Save unconfirmed → inspect the schedule list instead of creating a duplicate.",
         "Not every existing Code Mode/shell/event schedule type can be created in this editor; MCP events need provider event support.",
@@ -1286,7 +1286,7 @@
           ]
         }
       ],
-      "success": "The settings show active Proactive with the intended model/time, **Run now**/a test period produces an entry in **Everything**/the Proactive section, and quiet hours hold checks; otherwise inspect schedule and next run.",
+      "success": "The settings show active Proactive with the intended model/time, the next check produces an entry in **Everything**/the Proactive section, and quiet hours hold checks; otherwise inspect schedule and next run.",
       "fixes": [
         "No results → confirm **Everything** exists, the package is active (not merely saved), and native automation is enabled.",
         "Model unavailable/allowance exhausted → choose an eligible model/backup; don't assume an unapproved billed fallback.",
@@ -1937,7 +1937,7 @@
         {
           "heading": "",
           "items": [
-            "Connect OpenAI: **Settings** → **Connections** → **Models** (or **Sign in to a model provider**) → **OpenAI** → **Use an API key** → **Save API key**.",
+            "Connect OpenAI: **Settings** → **Connections** → **Sign in to a model provider** → **OpenAI** → **Use an API key** → **Save API key**.",
             "Open the chat, leave the composer empty, and tap the waveform **Live voice**.",
             "If not configured, the app says: “Live voice needs a GPT Live model. Connect OpenAI with an API key that can use it, then try again.” During the call use **Mute** / **Unmute** and **End live voice**.",
             "In another chat, **Move here** explicitly changes where later requests go; browsing alone does not.",
@@ -2298,7 +2298,7 @@
         "A few taps"
       ],
       "statusDetail": "Works right after install on a fresh Mac workspace (plugin seeded); a paired older server may need Unbound Artifacts installed. Creating/commenting is A few taps; creation time varies.",
-      "needs": "Native OpenCode artifact API and the owning project/server; optional **Settings** → **Connections** → **Plugins** → **Unbound Artifacts** → **Install** for the Make skills and verified revision capture. Chat model provider bills ordinary use; the local artifact feature has no separate fee. About 1–3 minutes to start; generation/render time varies.",
+      "needs": "Native OpenCode artifact API and the owning project/server; optional **Settings** → **Connections** → **Add a connection or skill** → **Plugins** → **Unbound Artifacts** → **Install** for the Make skills and verified revision capture. Chat model provider bills ordinary use; the local artifact feature has no separate fee. About 1–3 minutes to start; generation/render time varies.",
       "steps": [
         {
           "heading": "create",
@@ -2654,7 +2654,7 @@
         "Advanced"
       ],
       "statusDetail": "Needs a server; Advanced to set up for rendering; install is A few taps after the plugin is available.",
-      "needs": "In **Settings** → **Connections** → **Plugins**, install **OpenFilm** and/or **Bloodshot** (wait for **Installed**), or use the **Nanolize** skills. OpenFilm pins OpenFilm 0.6.1, needs Node.js 22.2+, npm, ffmpeg/ffprobe; first film downloads about 600 MB (a few minutes). Bloodshot pins 0.1.1 + Blood compiler, needs Node/ffmpeg/toolchain; first film downloads about 1.1 GB; uses graphics hardware when available, otherwise CPU (3D can be slow on a server; full renders belong on an Apple Silicon Mac). Nanolize registers `nano-code2video` and `nano-coding` skills; rendering uses tools already present (Blender/FFmpeg/browser). OpenFilm/Bloodshot say no account or per-render fee; machine/storage/model costs separate; paid voices/footage/models stay off unless enabled. Estimate 5–20 minutes first provisioning plus render time.",
+      "needs": "In **Settings** → **Connections** → **Add a connection or skill** → **Plugins**, install **OpenFilm** and/or **Bloodshot** (wait for **Installed**), or use the **Nanolize** skills. OpenFilm pins OpenFilm 0.6.1, needs Node.js 22.2+, npm, ffmpeg/ffprobe; first film downloads about 600 MB (a few minutes). Bloodshot pins 0.1.1 + Blood compiler, needs Node/ffmpeg/toolchain; first film downloads about 1.1 GB; uses graphics hardware when available, otherwise CPU (3D can be slow on a server; full renders belong on an Apple Silicon Mac). Nanolize registers `nano-code2video` and `nano-coding` skills; rendering uses tools already present (Blender/FFmpeg/browser). OpenFilm/Bloodshot say no account or per-render fee; machine/storage/model costs separate; paid voices/footage/models stay off unless enabled. Estimate 5–20 minutes first provisioning plus render time.",
       "steps": [
         {
           "heading": "",

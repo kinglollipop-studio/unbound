@@ -391,7 +391,7 @@ class SetupTests(unittest.TestCase):
                 install_claude
             ''', directory)
         self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertIn("on your iPhone or Mac, open Settings → Connections → Models → Claude Agent", run.stdout)
+        self.assertIn("on your iPhone or Mac, open Settings → Connections → Sign in to a model provider → Claude Agent", run.stdout)
         self.assertNotIn("download was called", run.stderr)
 
 

@@ -854,7 +854,7 @@ install_claude() {
             fail 'Claude Code couldn’t be installed; check the Claude Code Linux setup guide and try again.'
         claude_ready || fail "Claude Code needs to be at least $claude_minimum; update it for the OpenCode account and try again."
     fi
-    say 'Claude Code is ready; on your iPhone or Mac, open Settings → Connections → Models → Claude Agent to sign in.'
+    say 'Claude Code is ready; on your iPhone or Mac, open Settings → Connections → Sign in to a model provider → Claude Agent to sign in.'
 }
 
 reset_sign_ins() {
