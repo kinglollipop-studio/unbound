@@ -156,6 +156,29 @@ def update_bundle_catalog(root, plugin_id, filename, data, against=SHIPPED_BASE)
     return catalogue_bytes(update_catalog(rows, read_shipped_catalog(root, against), plugin_id, fields))
 
 
+def install_bundle(root, plugin_id, filename, data, *, against=SHIPPED_BASE):
+    """Replace the single app resource and preserve the old installed identity."""
+    path = root / CATALOG
+    previous = index_catalog(json.loads(path.read_bytes()))[plugin_id]
+    updated = update_bundle_catalog(root, plugin_id, filename, data, against)
+    old = path.with_name(archive_filename(plugin_id, previous["version"]))
+    target = path.with_name(filename)
+    old_bytes = old.read_bytes() if old.is_file() else None
+    if old_bytes is not None and hashlib.sha256(old_bytes).hexdigest() != previous["bundleSHA256"]:
+        if old != target or old_bytes != data:
+            raise ValueError(f"{old.name}: old archive differs from its catalogue checksum")
+    if target.exists() and target != old and target.read_bytes() != data:
+        raise ValueError(f"{target.name}: a different archive already exists")
+    if not target.exists() or target.read_bytes() != data:
+        target.write_bytes(data)
+    if updated != path.read_bytes():
+        path.write_bytes(updated)
+    # Only retire the checked-in app resource identified by the previous
+    # catalogue. This never removes archived packages on an OpenCode server.
+    if old != target and old_bytes is not None:
+        old.unlink()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT, help="source checkout (defaults to this script's root)")
@@ -166,7 +189,7 @@ def main():
     pin.add_argument("plugin_id")
     for field in (*FIELDS, "source"):
         pin.add_argument(f"--{field}", required=True)
-    bundle = modes.add_parser("bundle", help="update the catalogue from a built .tgz; does not copy the archive")
+    bundle = modes.add_parser("bundle", help="replace an app resource from a built .tgz and retain its shipped history")
     bundle.add_argument("plugin_id")
     bundle.add_argument("archive", type=Path)
     modes.add_parser("check", help="fail if any retained plugin is missing identities from the shipped catalogue")
@@ -175,8 +198,8 @@ def main():
     try:
         path = args.root / CATALOG
         if args.mode == "bundle":
-            output = update_bundle_catalog(args.root, args.plugin_id, args.archive.name, args.archive.read_bytes(),
-                                           args.against)
+            install_bundle(args.root, args.plugin_id, args.archive.name, args.archive.read_bytes(), against=args.against)
+            return 0
         else:
             rows = json.loads(path.read_bytes())
             shipped = read_shipped_catalog(args.root, args.against)

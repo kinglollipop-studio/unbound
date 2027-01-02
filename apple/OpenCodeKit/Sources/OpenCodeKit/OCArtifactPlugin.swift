@@ -11,18 +11,7 @@ struct OCPluginBundle: Sendable {
         }
 
         var id: String { "unbound." + rawValue }
-        var version: String {
-            switch self {
-            case .artifacts: "0.3.11"
-            case .limits: "0.2.4"
-            case .onscreen: "0.2.30"
-            case .proactive: "0.7.10"
-            case .fallback: "0.2.16"
-            case .coordinator: "0.1.3"
-            case .chrome, .nanolize, .bloodshot, .openfilm: "0.1.0"
-            case .help: "0.1.16"
-            }
-        }
+        var version: String { OCPlugin.catalog.first { $0.id == id }?.version ?? "" }
         var catalogTarget: String { "@unbound/opencode-" + rawValue + "@" + version }
         private var archivePrefix: String { "unbound-opencode-" + rawValue + "-" }
         var archiveName: String { archivePrefix + version }
@@ -36,19 +25,16 @@ struct OCPluginBundle: Sendable {
     let package: Package
     let digest: String
 
-    static let artifacts = Self(.artifacts, digest: "f5b88b0f07b4f17f82c651a35c51185934ccf45aaf9960541c31097d670f97ce")
-
-    private init(_ package: Package, digest: String) {
-        self.package = package
-        self.digest = digest
-    }
+    static let artifacts = OCPlugin.catalog.first { $0.id == Package.artifacts.id }.flatMap(Self.init(plugin:))
 
     init?(plugin: OCPlugin) {
-        guard let package = Package(id: plugin.id), plugin.version == package.version,
+        guard let package = Package(id: plugin.id), !package.version.isEmpty, plugin.version == package.version,
               plugin.pin == package.version, plugin.target == package.catalogTarget, let digest = plugin.bundleSHA256,
               digest.utf8.count == 64, digest.utf8.allSatisfy("0123456789abcdef".utf8.contains),
-              package != .artifacts || digest == Self.artifacts.digest else { return nil }
-        self.init(package, digest: digest)
+              package != .artifacts || digest == OCPlugin.catalog.first(where: { $0.id == plugin.id })?.bundleSHA256
+        else { return nil }
+        self.package = package
+        self.digest = digest
     }
 
     var relativePath: String {
@@ -84,12 +70,12 @@ actor OCArtifactPlugin {
     static let shared = OCArtifactPlugin()
     static let id = OCPluginBundle.Package.artifacts.id
     static let version = OCPluginBundle.Package.artifacts.version
-    static let digest = OCPluginBundle.artifacts.digest
-    static let relativePath = OCPluginBundle.artifacts.relativePath
-    static let bundledArchive = OCPluginBundle.artifacts.archive
+    static let digest = OCPluginBundle.artifacts?.digest ?? ""
+    static let relativePath = OCPluginBundle.artifacts?.relativePath ?? ""
+    static let bundledArchive = OCPluginBundle.artifacts?.archive
 
     static func verifies(_ data: Data) -> Bool { OCPluginBundle.sha256(data) == digest }
-    static func target(in directory: String) -> String? { OCPluginBundle.artifacts.target(in: directory) }
+    static func target(in directory: String) -> String? { OCPluginBundle.artifacts?.target(in: directory) }
     static func namesArchive(_ target: String) -> Bool {
         OCPluginBundle.Package.artifacts.namesArchive(target)
     }
@@ -97,7 +83,8 @@ actor OCArtifactPlugin {
     private var staging: Set<String> = []
 
     func stage(api: OCAPI, directory: String) async throws {
-        try await stage(api: api, directory: directory, bundle: .artifacts)
+        guard let bundle = OCPluginBundle.artifacts else { throw OCError("Unbound couldn’t verify the bundled plugin.") }
+        try await stage(api: api, directory: directory, bundle: bundle)
     }
 
     func stage(api: OCAPI, directory: String, bundle: OCPluginBundle) async throws {

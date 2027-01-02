@@ -114,8 +114,14 @@ if __name__ == "__main__":
                  if not (APP / name).is_file() or (APP / name).read_bytes() != data]
         if args.check and names:
             raise SystemExit(f"Run pack.py --app. Out of date: {', '.join(names)}")
-        for name in names:
-            (APP / name).write_bytes(candidates[name])
+        if args.app and names:
+            catalogue = runpy.run_path(str(ROOT / "scripts/update_stock_plugins.py"))
+            filename = archive_name()
+            options = {"against": args.against} if args.against is not None else {}
+            try:
+                catalogue["install_bundle"](ROOT, "unbound.coordinator", filename, candidates[filename], **options)
+            except (KeyError, OSError, TypeError, ValueError, tarfile.TarError) as error:
+                raise SystemExit(f"Stock plugin catalogue: {error}") from error
         print("Updated: " + ", ".join(names) if names else "Up to date")
         raise SystemExit
     data = pack()

@@ -95,6 +95,22 @@ class StockPluginUpdates(unittest.TestCase):
         self.assertEqual(self.catalog.read_bytes(), before_retry)
         self.run_update("check")
 
+    def test_bundle_installs_the_new_archive_with_its_catalogue_and_retires_the_old_copy(self):
+        old = self.archive("unbound-opencode-example-2.0.0.tgz")
+        new = self.archive("unbound-opencode-example-2.1.0.tgz", version="2.1.0")
+        resources = self.catalog.parent
+        (resources / old.name).write_bytes(old.read_bytes())
+        rows = self.rows()
+        rows[1]["bundleSHA256"] = hashlib.sha256(old.read_bytes()).hexdigest()
+        self.save(rows)
+        self.git("add", str(CATALOG), str(resources / old.name))
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.org",
+                 "-c", "commit.gpgsign=false", "commit", "-qm", "Shipped bundle")
+        self.run_update("bundle", "unbound.example", str(new))
+        self.assertEqual((resources / new.name).read_bytes(), new.read_bytes())
+        self.assertFalse((resources / old.name).exists())
+        self.assertTrue(self.rows()[1]["previousVersions"][0]["target"].endswith(old.name))
+
     def test_bundle_records_a_same_version_rebuild_by_exact_staged_path(self):
         archive = self.archive("unbound-opencode-example-2.0.0.tgz")
         self.run_update("bundle", "unbound.example", str(archive))

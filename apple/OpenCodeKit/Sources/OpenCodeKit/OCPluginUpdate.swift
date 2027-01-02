@@ -72,7 +72,9 @@ struct OCPluginUpdate: Sendable {
         guard let current = try? await readFile(), let config = try? current.document else { throw Self.notConfirmed }
         let claims = config.value["plugins"].array.filter(item.related)
         if claims == [oldEntry], initialWriteUnconfirmed {
-            throw OCError("Unbound couldn’t confirm the update. The previous version is still configured.")
+            // A timed-out upload may still be handled by OpenCode. An old
+            // read doesn't prove it was rejected or that it is safe to retry.
+            throw Self.notConfirmed
         }
         // Never overwrite newer edits to this declaration, a second claim, or
         // a removed plugin. If only unrelated settings changed, preserve them.

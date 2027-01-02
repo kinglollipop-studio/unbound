@@ -20,4 +20,4 @@ python3 packages/opencode-coordinator-plugin/test_new_workspace.py --opencode /p
 
 `--app` updates the app's archive and checksum. In checkouts with a workspace-instructions template it also updates the seed. `--check` fails while a managed copy is out of date. The archive is the same bytes on every build. The test starts an empty workspace with the app's first settings and a loopback scripted model. It checks the role instructions, saving and recalling notes in new conversations, project scoping and persistence across restarts.
 
-After releasing a change, also raise the version here, in `stock-plugins.json` and in `OCPluginBundle.Package` in the Apple app.
+Raise the package version before releasing a change. `pack.py --app` updates the app archive and catalogue together and retains the shipped version for Connections.
