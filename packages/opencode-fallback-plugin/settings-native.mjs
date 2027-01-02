@@ -1,4 +1,4 @@
-import { constants } from "node:fs"
+import { constants, createReadStream, fstatSync } from "node:fs"
 import { open, stat } from "node:fs/promises"
 import http from "node:http"
 import { homedir } from "node:os"
@@ -24,10 +24,43 @@ function registrationFile(channel) {
   return join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "opencode", name)
 }
 
+const APP_ENDPOINT = Symbol.for("unbound.fallback.local-app-endpoint")
+
+// The Mac app verifies the leased Stock listener, then passes its ready URL
+// and existing token down a one-shot inherited pipe. Only the descriptor
+// number is in the environment. No settings, credential file or extra listener.
+async function readAppEndpoint(fd) {
+  try {
+    const pipe = fstatSync(fd)
+    if (!pipe.isFIFO() && !pipe.isSocket()) return null
+    const input = createReadStream("", { fd, encoding: "utf8", signal: AbortSignal.timeout(45_000) })
+    let data = ""
+    for await (const chunk of input) {
+      data += chunk
+      if (data.length > 4096) return null
+    }
+    const record = JSON.parse(data)
+    return new URL(record.url).hostname === "127.0.0.1" ? nativeEndpoint(record, process.pid) : null
+  } catch {
+    return null
+  }
+}
+
+function appEndpoint(argv) {
+  if (argv[0] !== "serve" || !argv.includes("--stdio")) return null
+  const fd = process.env.UNBOUND_FALLBACK_ENDPOINT_FD
+  if (!/^(?:4[4-9]|5[0-9]|6[0-3])$/.test(fd ?? "")) return null
+  // Locations and plugin reloads share one process and one read of the pipe.
+  return globalThis[APP_ENDPOINT] ??= readAppEndpoint(Number(fd))
+}
+
 // Use the stock service's own private registration, never a password from plugin
 // options, a project, a remote URL or a different process. Foreground servers
 // with an explicit port can use their own existing environment credential.
 async function stockEndpoint(channel) {
+  const argv = process.argv.slice(2)
+  const app = await appEndpoint(argv)
+  if (app) return app
   try {
     const file = await open(registrationFile(channel), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
@@ -40,7 +73,6 @@ async function stockEndpoint(channel) {
       await file.close()
     }
   } catch {}
-  const argv = process.argv.slice(2)
   if (argv[0] !== "serve" || argv.includes("--service")) return null
   const port = argv.find((item) => item.startsWith("--port="))?.slice(7) ?? argv[argv.indexOf("--port") + 1]
   if (!/^\d{1,5}$/.test(port ?? "") || Number(port) < 1 || Number(port) > 65535) return null
@@ -99,6 +131,9 @@ export function settingsNative(ctx) {
       ?.data?.some((item) => item.type === "user" || isAutomationPrompt(item)) === true,
     selection: async (sessionID) => (await request(`/api/session/${encodeURIComponent(sessionID)}/message`, {
       type: "model-switched", order: "desc", limit: 1,
+    }))?.data?.[0],
+    lastAssistant: async (sessionID) => (await request(`/api/session/${encodeURIComponent(sessionID)}/message`, {
+      type: "assistant", order: "desc", limit: 1,
     }))?.data?.[0],
   }
 }

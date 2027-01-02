@@ -6,7 +6,8 @@ import { homedir } from "node:os"
 import { isAbsolute, join, resolve } from "node:path"
 import { blocksRequest, isNotOnPlan, isPlanLimit, MODES, NOWHERE, serialize, sessionRoot, setupPause } from "./pause.mjs"
 
-import { setupSettingsRouting } from "./settings-routing.mjs"
+import { isNoticeProject, setupSettingsRouting } from "./settings-routing.mjs"
+import { createModelSettingsNotices } from "./model-settings-notices.mjs"
 
 const ID = "unbound.fallback"
 const SETTINGS = `${ID}.settings`
@@ -113,6 +114,22 @@ async function providerKey(ctx, providerID) {
   return null
 }
 
+// Require the actual service endpoint, not a name that a custom provider can
+// borrow. Do not infer that an unknown provider, free model or plan is metered.
+export function meteredModelHost(provider, model, ref, providerCredential) {
+  const variant = model?.variants?.find(({ id }) => id === ref.variant)
+  const baseURL = variant?.settings?.baseURL ?? model?.settings?.baseURL ?? provider?.settings?.baseURL
+  if (typeof baseURL !== "string") return false
+  try {
+    const url = new URL(baseURL)
+    if (url.protocol !== "https:" || url.username || url.password || url.port) return false
+    if (url.hostname === "api.openuncensored.com") return true
+    if (url.hostname !== "api.openscale.so" || isOpenScalePlan(ref.providerID, providerCredential)) return false
+    const key = variant?.settings?.apiKey ?? model?.settings?.apiKey ?? providerCredential
+    return typeof key === "string" && key.startsWith("sk-openscale-payg-")
+  } catch { return false }
+}
+
 export async function isOpenScaleCapacity(ctx, { model, error }) {
   if (!model?.id?.startsWith("deepseek/") ||
       error?.type !== "provider.rate-limit" || error?.status !== 200) return false
@@ -194,11 +211,15 @@ export default {
   id: ID,
   async setup(ctx) {
     const rows = (value) => Array.isArray(value) ? value : value?.data ?? []
-    async function getSession(sessionID) {
+    async function readForRestore(sessionID) {
       if (typeof sessionID !== "string" || !sessionID) return null
-      const session = await ctx.session.get({ sessionID }).catch(() => null)
+      const session = await ctx.session.get({ sessionID }).catch((error) => {
+        if (error?.status === 404 || error?.name === "SessionNotFoundError" || error?._tag === "SessionNotFoundError") return null
+        throw error
+      })
       return session?.id === sessionID ? session : null
     }
+    const getSession = (sessionID) => readForRestore(sessionID).catch(() => null)
 
     async function readSettings() {
       const raw = await ctx.storage.get(SETTINGS)
@@ -293,8 +314,45 @@ export default {
     const labelOf = async (ref) => rows(await ctx.model.list()).find((model) => same(model, ref))?.name ?? ref.id
     const pause = await setupPause(ctx, { readSettings, usableFallback, agentOf, move, nameOf, labelOf })
 
-    const stopRouting = ctx.options?.followModelSettings !== false && await setupSettingsRouting(ctx, {
+    let noticeChanged = async () => {}
+    let routing
+    const notices = createModelSettingsNotices({
+      storage: ctx.storage,
+      restore: (...args) => {
+        if (!routing) throw new Error("routing_unavailable")
+        return routing.restore(...args)
+      },
+      changed: (change) => noticeChanged(change),
+    })
+    async function noticeProject(projectSessionID) {
+      const root = await getSession(projectSessionID)
+      if (!isNoticeProject(root) || root.location?.directory !== ctx.location?.directory ||
+        root.location?.workspaceID !== ctx.location?.workspaceID) throw new Error("invalid_project")
+      return root
+    }
+    async function recordNotice(root, entry) {
+      let toName = entry.to.id, billsPerUse = false
+      try {
+        const location = { directory: root.location.directory,
+          ...(root.location.workspaceID ? { workspace: root.location.workspaceID } : {}) }
+        const models = rows(await ctx.model.list({ location }))
+        toName = models.find((model) => same(model, entry.to))?.name ?? toName
+        const { data: provider } = await ctx.provider.get({ providerID: entry.from.providerID, location })
+        const before = models.find((model) => same(model, entry.from))
+        const key = provider?.settings?.baseURL?.startsWith("https://api.openscale.so/")
+          ? await providerKey(ctx, entry.from.providerID, location) : undefined
+        billsPerUse = meteredModelHost(provider, before, entry.from, key)
+      } catch { /* Catalog activation or billing data can be unavailable. The receipt still applies. */ }
+      await notices.record(root.id, { ...entry, toName, billsPerUse })
+    }
+
+    routing = ctx.options?.followModelSettings !== false && await setupSettingsRouting(ctx, {
       getSession, rootOf: (session) => sessionRoot(session, getSession, true),
+      readForRestore, noticeRootOf: (session, read = getSession) => sessionRoot(session, read),
+      onNotice: recordNotice, onProjectDeleted: (projectSessionID) => notices.remove(projectSessionID),
+      restoreModel: async (session, model) => {
+        await ctx.session.switchModel({ sessionID: session.id, model })
+      },
       isAutomatic: async (session, selection) => {
         const { changes } = await ctx.storage.get(SESSION + session.id) ?? {}
         return changes?.some(({ at, from, to }) => Math.abs(at - selection.time.created) <= 250 &&
@@ -306,7 +364,8 @@ export default {
           ["openscale-plan", "openscale-plan-2"].includes(desired.providerID)) {
           target = { ...desired, providerID: session.model.providerID }
         }
-        if (!sameSelection(session.model, target)) {
+        const changed = !sameSelection(session.model, target)
+        if (changed) {
           if (target.providerID !== desired.providerID) {
             const scope = { directory: session.location.directory,
               ...(session.location.workspaceID ? { workspace: session.location.workspaceID } : {}) }
@@ -319,6 +378,7 @@ export default {
         const key = SESSION + session.id
         const record = await ctx.storage.get(key)
         if (record?.active) await ctx.storage.set(key, { ...record, active: null })
+        return changed ? target : null
       },
     }).catch(() => { console.warn("unbound.fallback: model settings hook not available") })
 
@@ -429,11 +489,43 @@ export default {
     const registered = await ctx.rpc.register({
       id: ID,
       methods: { getFallbacks: objects, updateFallbacks: objects, getProjectFallbacks: objects, updateProjectFallbacks: objects,
-        getChanges: objects, getPauses: objects },
-      events: { pause: { schema: { type: "object" } } },
+        getChanges: objects, getPauses: objects,
+        getModelSettingsNotice: objects, keepModelSettingsNotice: objects, applyProjectModelSettings: objects },
+      events: { pause: { schema: { type: "object" } }, modelSettingsNotice: { schema: { type: "object" } } },
     }, {
       getFallbacks: readSettings,
       getPauses: async () => ({ pauses: await pause.list() }),
+      getModelSettingsNotice: async (input) => {
+        try {
+          const root = await noticeProject(input?.projectSessionID)
+          return routing ? await notices.read(root.id) : { notice: null }
+        } catch { return { ok: false, error: "notice_unavailable" } }
+      },
+      keepModelSettingsNotice: async (input) => {
+        try {
+          await noticeProject(input?.projectSessionID)
+          if (!routing) return { ok: false, error: "notice_unavailable" }
+          return await notices.keep(input)
+        } catch { return { ok: false, error: "notice_unavailable" } }
+      },
+      applyProjectModelSettings: async (input) => {
+        try {
+          const root = await noticeProject(input?.projectSessionID)
+          if (!routing) return { ok: false, error: "unmanaged_model" }
+          const model = (value) => {
+            if (typeof value?.providerID !== "string" || typeof value?.id !== "string" ||
+              (value.variant != null && typeof value.variant !== "string")) return null
+            const ref = refOf(`${value.providerID}/${value.id}${value.variant ? "#" + value.variant : ""}`)
+            return sameSelection(ref, value) ? ref : null
+          }
+          const desired = model(input.model)
+          const expected = input.expectedModel === null ? null : model(input.expectedModel)
+          if (!desired || (input.expectedModel !== null && !expected)) return { ok: false, error: "invalid_model" }
+          const expectedAgent = input.expectedAgent
+          if (expectedAgent !== null && typeof expectedAgent !== "string") return { ok: false, error: "invalid_agent" }
+          return await routing.applyToMain(root.id, desired, expected, expectedAgent)
+        } catch { return { ok: false, error: "routing_unavailable" } }
+      },
       // RPC errors reach the app without their text, so return the reason instead.
       updateFallbacks: (input) => serialize(SETTINGS, async () => {
         const current = await readSettings()
@@ -479,8 +571,9 @@ export default {
       },
     })
     pause.onChange((change) => registered.events.emit("pause", change))
+    noticeChanged = (change) => registered.events.emit("modelSettingsNotice", change)
     return () => {
-      if (typeof stopRouting === "function") stopRouting()
+      routing?.stop?.()
       stop.abort()
       pause.stop()
     }

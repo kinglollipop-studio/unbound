@@ -19,7 +19,7 @@ CATALOG = RESOURCES / "stock-plugins.json"
 
 # (package, bundled version, checkout version): the reviewed release, not a moving ref.
 HISTORICAL_RELEASES = {
-    ("fallback", "0.2.16", "0.2.22"): "b6f3c0f710cac7cb2c730b1b7269dc82aa22bf8d",
+    ("fallback", "0.2.16", "0.2.23"): "b6f3c0f710cac7cb2c730b1b7269dc82aa22bf8d",
     ("proactive", "0.7.9", "0.7.10"): "4c262b56575bb1561b11524fa1a077c07ba3f110",
 }
 

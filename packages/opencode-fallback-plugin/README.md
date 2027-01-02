@@ -1,4 +1,4 @@
-# `@unbound/opencode-fallback` 0.2.22
+# `@unbound/opencode-fallback` 0.2.23
 
 An opt-in plugin for stock OpenCode. When an agent's model fails, the conversation moves to that agent's fallback model and answers the same message. When a plan runs out, the conversation pauses and asks first.
 
@@ -114,9 +114,12 @@ can start its first step on the previous model.
 
 The plugin uses the native configuration, active-session and session-model
 APIs. A managed OpenCode service uses its own private local registration. A
-foreground `serve --port` with `OPENCODE_PASSWORD` also works. The connection
-stays on literal loopback and the plugin never copies the service password to
-its settings or logs. Without a compatible local API, existing fallback
+foreground `serve --port` with `OPENCODE_PASSWORD` also works. The Mac app's
+leased `serve --stdio` can use the same native API once the app supplies its
+verified ephemeral endpoint over a one-time inherited pipe. Only the
+descriptor number is in the environment. The connection stays on literal
+loopback and the plugin never copies the service password to its settings or
+logs. Without a compatible local API, existing fallback
 behavior continues. The first read establishes a baseline rather than changing
 unrelated existing selections. Route changes are taken from native decoded
 settings documents, not inferred from the runtime agent catalog during reload.
@@ -125,6 +128,25 @@ Model choices supplied only by a custom agent file or plugin are not settings
 changes. To turn off only this behavior, set `"followModelSettings": false`
 in this plugin’s options.
 
-`node --test settings-routing.test.mjs` checks scope, precedence and the
-active/queued inventory. The notification and restore control are not part of
-this server version.
+When an actual settings change moves work that was running or queued, a
+compatible app can show one quiet notice in the project's main chat. An
+expiration that restores a configured model through the same settings file
+takes the same route. No native question or prompt is sent. Finished work
+that is picked up later does not add a notice to the main chat. The notice
+survives restart, and **Keep the old model for these** applies only to the
+recorded selections that still match their settings round and native model
+change. OpenCode 2.7.0 does not expose an atomic conditional model switch:
+the plugin rechecks the current selection immediately before switching, but
+cannot make that call atomic with simultaneous native picks. A notice names
+only changes for which the old model can be proved. An unknown billing
+arrangement is not labeled as pay per use.
+
+The location-scoped `unbound.fallback` RPCs `getModelSettingsNotice` and
+`keepModelSettingsNotice` read and restore the record. The `modelSettingsNotice`
+event is only an invalidation; fetch the latest record on reconnect. The
+`applyProjectModelSettings` RPC lets the app's settings-save flow apply a
+verified Coordinator model change through the same route. Ordinary model
+picks still use OpenCode directly.
+
+`node --test settings-routing.test.mjs model-settings-notices.test.mjs` checks
+scope, precedence, the active/queued inventory, and the stored restore record.
