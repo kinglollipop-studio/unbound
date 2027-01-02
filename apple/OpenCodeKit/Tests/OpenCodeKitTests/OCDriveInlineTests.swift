@@ -232,9 +232,9 @@ struct OCDriveInlineTests {
                                             filename: "other.txt", scope: "server-a|account-1")
         let other = try #require(otherStored)
         await cache.clear()
+        #expect(active.url == serverA)
         #expect(FileManager.default.fileExists(atPath: serverA.path))
         #expect(!FileManager.default.fileExists(atPath: other.path))
-        withExtendedLifetime(active) {}
     }
 
     @Test func anActiveCachedCopyIsNotEvicted() async throws {
@@ -254,9 +254,9 @@ struct OCDriveInlineTests {
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -1800)], ofItemAtPath: bStored.path)
         let cValue = await cache.store(try temporary(4), for: c, filename: c.filename)
         _ = try #require(cValue)
+        #expect(active.url == aStored)
         #expect(FileManager.default.fileExists(atPath: aStored.path))
         #expect(!FileManager.default.fileExists(atPath: bStored.path))
-        withExtendedLifetime(active) {}
     }
 
     @Test func concurrentLoadsShareOneServerDownload() async throws {
