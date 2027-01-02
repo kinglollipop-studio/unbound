@@ -200,6 +200,7 @@ struct OCServerUpdateSheet: View {
     @Environment(\.duetPalette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var waitingTasks: [OCServerUpdateTaskRow] = []
+    @State private var showsHelp = false
 
     init(phase: OCServerUpdatePhase, serverName: String, installedVersion: String? = nil,
          release: OCServerUpdateRelease? = nil, activity: [String: Int] = [:],
@@ -235,7 +236,7 @@ struct OCServerUpdateSheet: View {
             }
             .background(palette.background)
             .foregroundStyle(palette.ink)
-            .navigationTitle("Server update")
+            .navigationTitle(showsHelp ? String(localized: "Get help") : String(localized: "Server update"))
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
@@ -274,20 +275,25 @@ struct OCServerUpdateSheet: View {
 
     /// Back leaves the pre-queue work check for What's new; elsewhere it closes the sheet.
     private var backAction: () -> Void {
-        phase == .busy ? cancel : done
+        if showsHelp { return { showsHelp = false } }
+        return phase == .busy ? cancel : done
     }
 
     @ViewBuilder private var content: some View {
-        switch phase {
-        case .available: availableContent
-        case .requesting, .staging, .restarting, .reconnecting: progressContent
-        case .busy: busyContent
-        case .waiting: waitingContent
-        case .installed: installedContent
-        case .rolledBack: rolledBackContent
-        case .failed: failedContent
-        case .current: currentContent
-        case .unsupported, .unmanaged: unavailableContent
+        if showsHelp && (phase == .rolledBack || phase == .failed) {
+            helpContent
+        } else {
+            switch phase {
+            case .available: availableContent
+            case .requesting, .staging, .restarting, .reconnecting: progressContent
+            case .busy: busyContent
+            case .waiting: waitingContent
+            case .installed: installedContent
+            case .rolledBack: rolledBackContent
+            case .failed: failedContent
+            case .current: currentContent
+            case .unsupported, .unmanaged: unavailableContent
+            }
         }
     }
 
@@ -478,18 +484,24 @@ struct OCServerUpdateSheet: View {
     private var rolledBackContent: some View {
         let version = nonempty(installedVersion)
         let subtitle = version.map { "\(serverName) · \(String(localized: "Version \($0)"))" } ?? serverName
+        // The boot recovery reports this message after a crash. In that
+        // case the usual reassurance isn't safe for the last few seconds.
+        let afterCrash = message == "The update was interrupted. OpenCode is starting on the previous version."
+        let summary = afterCrash
+            ? String(localized: "Your server is back on the previous version. Messages sent just before the crash might not have been kept.")
+            : String(localized: "Your server is back on the previous version. Nothing was lost.")
 
         return VStack(spacing: 0) {
             intro(title: String(localized: "Update didn’t finish"), subtitle: subtitle,
                   symbol: "arrow.counterclockwise")
-            Text("Your server is back on the previous version. Nothing was lost.")
+            Text(verbatim: summary)
                 .font(.callout)
                 .foregroundStyle(palette.ink)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 8)
                 .padding(.bottom, 10)
-            if let reason = nonempty(message) {
+            if !afterCrash, let reason = nonempty(message) {
                 Text(verbatim: reason)
                     .font(.footnote)
                     .foregroundStyle(palette.muted)
@@ -504,7 +516,7 @@ struct OCServerUpdateSheet: View {
                     .padding(.bottom, 20)
             }
             primaryButton("Try again", id: "serverUpdate.retry", action: update)
-            secondaryButton("Done", id: "serverUpdate.close", action: done)
+            secondaryButton("Get help", id: "serverUpdate.help") { showsHelp = true }
                 .padding(.top, 6)
         }
     }
@@ -529,7 +541,31 @@ struct OCServerUpdateSheet: View {
                     .padding(.bottom, 20)
             }
             primaryButton("Try again", id: "serverUpdate.retry", action: update)
-            secondaryButton("Done", id: "serverUpdate.close", action: done)
+            secondaryButton("Get help", id: "serverUpdate.help") { showsHelp = true }
+                .padding(.top, 6)
+        }
+    }
+
+    private var helpContent: some View {
+        let versions = installedVersion.flatMap { old in release.map { "\(old) → \($0.opencode)" } }
+        let subtitle = versions.map { "\(serverName) · \($0)" } ?? serverName
+        return VStack(spacing: 0) {
+            intro(title: String(localized: "Update help"), subtitle: subtitle, symbol: "questionmark.circle")
+            VStack(alignment: .leading, spacing: 12) {
+                if phase == .rolledBack {
+                    Text("The new version didn’t start, so \(serverName) restored the previous version.")
+                } else {
+                    Text("Unbound couldn’t confirm that OpenCode is running again.")
+                }
+                Text("Check that the server has enough free space, then try again. If it still won’t start, ask for help with the update.")
+            }
+            .font(.callout)
+            .foregroundStyle(palette.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, 20)
+            primaryButton("Try again", id: "serverUpdate.retry") { showsHelp = false; update() }
+            secondaryButton("Back to update", id: "serverUpdate.helpBack") { showsHelp = false }
                 .padding(.top, 6)
         }
     }
@@ -729,7 +765,7 @@ private extension OCServerUpdateSheet {
 
     func activityGroup(_ items: [OCServerUpdateActivityItem], tasks: [OCServerUpdateTaskRow]) -> some View {
         let activeIDs = Set(runningTasks.map(\.id))
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             ForEach(Array(tasks.enumerated()), id: \.element.id) { index, task in
                 if index > 0 {
                     Divider().overlay(palette.border).padding(.leading, 16)

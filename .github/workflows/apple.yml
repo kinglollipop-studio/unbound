@@ -2,7 +2,7 @@ name: Apple CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, feat/managed-server-updates]
   push:
     branches: [main]
 
