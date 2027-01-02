@@ -127,7 +127,8 @@ final class DemoWalkthroughTests: XCTestCase {
         tap("opencode.permission.once")
         waitForReport()
         look("15 Tests ran again", 2)
-        if phone { tap("dock.tasks") }
+        // On iPad the page takes the place of the tasks until it closes.
+        if phone { tap("dock.tasks") } else { touch(any("artifacts.detail.close"), "artifacts.detail.close") }
         look("16 Tasks", 2)
         touch(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tasks.row.'")).firstMatch, "task row")
         look("17 Task", 2)
