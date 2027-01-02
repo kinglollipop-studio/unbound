@@ -80,6 +80,9 @@ function get(endpoint, path, query) {
   })
 }
 
+export const isAutomationPrompt = (item) =>
+  item?.type === "synthetic" && item.payload?.metadata?.source === "automation"
+
 export function settingsNative(ctx) {
   let endpoint
   const request = async (path, query) => {
@@ -93,7 +96,7 @@ export function settingsNative(ctx) {
     }),
     active: async () => Object.keys((await request("/api/session/active"))?.data ?? {}),
     queued: async (sessionID) => (await request(`/api/session/${encodeURIComponent(sessionID)}/inbox`))
-      ?.data?.some((item) => item.type === "user") === true,
+      ?.data?.some((item) => item.type === "user" || isAutomationPrompt(item)) === true,
     selection: async (sessionID) => (await request(`/api/session/${encodeURIComponent(sessionID)}/message`, {
       type: "model-switched", order: "desc", limit: 1,
     }))?.data?.[0],

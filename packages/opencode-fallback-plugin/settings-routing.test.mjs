@@ -42,7 +42,7 @@ test("a save changes only active and queued workers, and a resumed idle worker c
   const location = { directory }
   const sessions = new Map([
     ["main", { id: "main", location, time: { created: 1 } }],
-    ...["running", "queued", "idle", "other-role", "manual", "explicit"].map((id) => [
+    ...["running", "queued", "idle", "other-role", "manual", "explicit", "automation", "quiet"].map((id) => [
       id, { id, parentID: "main", agent: id === "other-role" ? "explore" : "general", location,
         time: { created: 1 }, model: model("old") },
     ]),
@@ -51,7 +51,7 @@ test("a save changes only active and queued workers, and a resumed idle worker c
   const seen = new Map()
   const hooks = {}
   const changes = []
-  let publish
+  let publish, automated
   const pending = []
   let eventReader
   const emit = (event) => {
@@ -91,6 +91,7 @@ test("a save changes only active and queued workers, and a resumed idle worker c
     queued: async (id) => id === "queued",
   }
   const waitForActive = new Promise((resolve) => { publish = resolve })
+  const waitForAutomation = new Promise((resolve) => { automated = resolve })
   const stop = await setupSettingsRouting(ctx, {
     native,
     getSession: async (id) => sessions.get(id),
@@ -99,6 +100,7 @@ test("a save changes only active and queued workers, and a resumed idle worker c
       changes.push(session.id)
       sessions.set(session.id, { ...session, model: target })
       if (changes.length === 2) publish()
+      if (session.id === "automation") automated()
     },
   })
   try {
@@ -129,6 +131,15 @@ test("a save changes only active and queued workers, and a resumed idle worker c
     assert.equal(sessions.get("explicit").model.id, "old")
     assert.deepEqual([...changes].sort(), ["idle", "queued", "running"])
     emit({ type: "session.inbox.delivered", data: { sessionID: "queued", inboxID: "next" } })
+    for (const [sessionID, source] of [["quiet", "notice"], ["automation", "automation"]]) {
+      emit({ type: "session.inbox.enqueued", location,
+        data: { sessionID, inboxID: "synthetic", item: { type: "synthetic", payload: { metadata: { source } } } } })
+    }
+    await Promise.race([waitForAutomation, new Promise((_, reject) => {
+      setTimeout(() => reject(new Error("automation reconciliation did not run")), 1500).unref()
+    })])
+    assert.equal(sessions.get("automation").model.id, "new")
+    assert.equal(sessions.get("quiet").model.id, "old")
   } finally {
     stop()
   }

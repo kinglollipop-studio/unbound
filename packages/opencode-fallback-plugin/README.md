@@ -107,7 +107,10 @@ checked without scanning finished conversations. An idle conversation is
 checked when it next receives a prompt. A model explicitly supplied in a
 native subagent continuation or separately selected in the conversation after
 the settings change takes precedence, until the next settings change. A
-settings update does not interrupt a running step.
+settings update does not interrupt a running step. Stock scheduled automation
+uses the synthetic inbox rather than prompt admission. The plugin checks that
+inbox event and the step boundary, but a timer fired immediately after a save
+can start its first step on the previous model.
 
 The plugin uses the native configuration, active-session and session-model
 APIs. A managed OpenCode service uses its own private local registration. A

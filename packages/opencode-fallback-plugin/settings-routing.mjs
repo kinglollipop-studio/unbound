@@ -1,7 +1,7 @@
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
-import { fileStamps, settingsNative } from "./settings-native.mjs"
+import { fileStamps, isAutomationPrompt, settingsNative } from "./settings-native.mjs"
 
 const PREFIX = "unbound.fallback.model-settings:"
 const shared = globalThis[Symbol.for(PREFIX)] ??= { locks: new Map(), queued: new Map(), explicit: new Map(), config: new Map(), ready: new Map(), waiters: new Map() }
@@ -250,7 +250,7 @@ export async function setupSettingsRouting(ctx, { getSession, rootOf, switchMode
     if (tool === "subagent" && shared.explicit.get(input?.sessionID)?.id === id) shared.explicit.delete(input.sessionID)
   }))
   // Stock admits a native subagent's prompt after permission and any explicit
-  // model switch. This also covers app, automation and direct session prompts.
+  // model switch. This also covers app and direct session prompts.
   await ctx.session.hook("prompt", guarded(async ({ sessionID, prompt }) => reconcile(sessionID, { promptText: prompt?.text })))
   await ctx.session.hook("experimental.step", guarded(async ({ sessionID }) => reconcile(sessionID, { running: true })))
 
@@ -272,9 +272,13 @@ export async function setupSettingsRouting(ctx, { getSession, rootOf, switchMode
       shared.queued.delete(id)
       shared.explicit.delete(id)
       await ctx.storage.remove(sessionKey(id))
-    } else if (type === "session.inbox.enqueued" && data.item?.type === "user") {
+    } else if (type === "session.inbox.enqueued" && (data.item?.type === "user" || isAutomationPrompt(data.item))) {
       if (!shared.queued.has(id)) shared.queued.set(id, new Set())
       shared.queued.get(id).add(data.inboxID)
+      // Stock scheduled automations use synthetic admission and do not call
+      // the prompt hook. Observe their earliest inbox event, then let the
+      // ordinary step boundary catch a native dispatch that already began.
+      if (isAutomationPrompt(data.item) && location && locationKey(location) === ownKey) void guarded(reconcile)(id)
     } else if (type === "session.inbox.delivered" || type === "session.inbox.cancelled") {
       const messages = shared.queued.get(id)
       messages?.delete(data.inboxID)
