@@ -979,7 +979,7 @@ final class OCDictationControl {
             requests.addTask {
                 try await Task.sleep(for: budget / 4)
                 guard try await Self.answer(within: budget * 3 / 4, { try await probe(); return true }) != nil else {
-                    connectionWaitTimedOut = true
+                    await MainActor.run { self.connectionWaitTimedOut = true }
                     throw OCTranscriptionError.connection
                 }
                 return nil
