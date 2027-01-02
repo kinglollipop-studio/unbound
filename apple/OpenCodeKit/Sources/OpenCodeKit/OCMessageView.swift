@@ -857,13 +857,21 @@ private struct OCEarlierText: ViewModifier {
 }
 
 extension OCMessageView {
-    /// The disclosure and selection keys that belong to this bubble alone.
-    private var ownKeys: [String] {
-        var keys = [message.id, "switch-" + message.id, "handoff-" + message.id, "earlier-" + message.id]
-        for part in message.parts {
-            keys.append(part.id)
-            keys.append("earlier-" + part.id)
+    /// The disclosure and selection keys that belong to this bubble alone, derived from the rows it shows.
+    private var ownKeys: Set<String> {
+        var bases = [message.id]
+        bases += message.parts.map(\.id)
+        for note in handoffNotes {
+            bases.append(note.id)
+            bases.append(note.sourceMessage)
+            if let handoff = note.handoff { bases.append(handoff) }
         }
+        var keys = Set(bases)
+        for base in bases {
+            keys.insert("earlier-" + base)
+            keys.insert("handoff-" + base)
+        }
+        keys.insert("switch-" + message.id)
         return keys
     }
 }

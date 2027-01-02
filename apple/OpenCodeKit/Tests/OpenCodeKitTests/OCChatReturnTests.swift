@@ -527,6 +527,50 @@ struct OCChatReturnTests {
         #expect(plain != bubble([], partID))
     }
 
+    @Test func everyBubbleDisclosureBelongsToItsOwnBubble() async throws {
+        let session = try session("disclosures")
+        let user = try row("user", "user", at: 1, ["text": .string("Hello.")])
+        let reply = try row("reply", "assistant", at: 2, ["finish": "stop", "content": [["type": "text", "text": .string("Reading marker.")]]])
+        let folded = try row("folded", "assistant", at: 3, ["finish": "stop", "content": [["type": "text",
+            "text": .string(String(repeating: "Old words on the page. ", count: 12))]]])
+        let switched = try row("switched", "model-switched", at: 4, ["model": ["providerID": "p", "id": "spare"]])
+        let handoff = try row("handoff", "assistant", at: 5, ["finish": "stop", "content": [["type": "text", "text": "The worker finished."]]])
+        let handoffAnchor = "tool-anchor-7"
+        let handoffPart = try #require(handoff.parts.first)
+        let notes = [OCInternalMessages.Note(id: handoffPart.id, sourceMessage: handoff.id,
+                                            text: "Handoff text", position: 0, offset: 0, handoff: handoffAnchor)]
+        let updates = [OCMessageUpdate(words: "", now: "Now replaced.", all: true)]
+        let fallback = try #require(OCFallbackChange(["at": .number(Decimal(10)), "from": ["providerID": "p", "id": "old"],
+            "fromName": "Old", "to": ["providerID": "p", "id": "spare"], "toName": "Spare", "reason": "limit"]))
+        let stage = try Stage(session, rows: [user, reply, folded, switched, handoff])
+        defer { stage.close() }
+        let reads = OCTranscriptDecisionReads()
+        func bubble(_ message: OCMessage, _ expanded: Set<String> = [], _ selected: String? = nil,
+                    updates: [OCMessageUpdate] = [], fallback: OCFallbackChange? = nil,
+                    notes: [OCInternalMessages.Note] = []) -> OCMessageView {
+            let child = OCTranscriptChildIndex(messages: [message], children: [], parentID: session.id)
+            return OCMessageView(inspect: { _ in }, message: message, expanded: .constant(expanded), selecting: .constant(selected),
+                                 expandedKeys: expanded, selectedKey: selected, reading: {}, taskIndex: child,
+                                 workspace: stage.workspace, thread: stage.thread, reads: reads, activeChildren: [],
+                                 connected: true, archived: false, isVisible: true, writing: false, updates: updates,
+                                 fallback: fallback, followUps: [], onFollowUp: { _ in }, openChild: { _ in },
+                                 handoffNotes: notes)
+        }
+        #expect(bubble(user) != bubble(user, [user.id]), "A user row's own disclosure was missed.")
+        let replyPart = try #require(reply.parts.first).id
+        #expect(bubble(reply) != bubble(reply, [replyPart]))
+        #expect(bubble(reply) != bubble(reply, [], replyPart))
+        let foldedPart = try #require(folded.parts.first).id
+        #expect(bubble(folded, updates: updates) != bubble(folded, ["earlier-" + foldedPart], updates: updates),
+                "A folded update's disclosure was missed.")
+        #expect(bubble(switched, fallback: fallback) != bubble(switched, ["switch-" + switched.id], fallback: fallback),
+                "A model switch disclosure was missed.")
+        #expect(bubble(handoff, notes: notes) != bubble(handoff, ["handoff-" + handoffAnchor], notes: notes),
+                "A handoff disclosure anchored to its tool part was missed.")
+        #expect(bubble(handoff, notes: notes) == bubble(handoff, ["handoff-somewhere-else", "another-message"], notes: notes))
+        #expect(bubble(folded, updates: updates) == bubble(folded, ["earlier-other"], updates: updates))
+    }
+
     @Test func aQuoteLeadsToItsMessageWhenThatIsNotLaidOut() async throws {
         let session = try session("quote")
         var rows = try replies(1...500)

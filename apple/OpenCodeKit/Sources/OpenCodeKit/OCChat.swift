@@ -300,9 +300,6 @@ final class OCTranscriptLayout {
     var scrollPhase = ScrollPhase.idle
     /// A delayed look for earlier rows after a non-touch scroll comes to rest.
     var earlierLook: Task<Void, Never>?
-    /// The reader's finger or a coasting swipe is moving the transcript. It lives here, not in view state,
-    /// so each scroll phase does not put the whole conversation together again.
-    var reading = false
     /// Where the reader's finger or scroll wheel began, to tell a deliberate move toward the end.
     var swipeStart: CGFloat?
     /// Until then a jump goes to a message whose place only the scroll view knows. The line is wherever that ends.
@@ -604,6 +601,7 @@ struct OCChat: View {
     /// Runs once the panel is gone, because two things can't open at the same time.
     @State private var afterPanel: OCComposerPanel.Action?
     @State private var follow = true
+    @State private var reading = false
     @State private var foldMotion: OCTranscriptFoldMotion?
     @State private var foldPadding: CGFloat = 0
     /// A deck changes below the tapped line, even when it is the last thing in the chat.
@@ -657,11 +655,6 @@ struct OCChat: View {
     /// Waiting cards on screen now. While one is, nothing needs to point at it.
     @State private var cardsInView: Set<String> = []
     @State private var reconnecting = false
-
-    private var reading: Bool {
-        get { layout.reading }
-        nonmutating set { layout.reading = newValue }
-    }
 
     private struct OCDecision: Identifiable {
         let id: String
@@ -1536,6 +1529,8 @@ struct OCChat: View {
         let swipe = layout.followingSwipe
         let reply = layout.leadingReply
         let partway = layout.readPastLead
+        let start = swipe?.offset ?? layout.swipeStart ?? offset
+        let further = offset - start > OCTranscriptPosition.tailTouchSlop
         if atTail || scrolledUp == false {
             leaveLine()
             follow = true
@@ -1543,11 +1538,11 @@ struct OCChat: View {
             stay(at: offset)
             follow = false
         }
-        // At the real end, follow the end again without the old reply's first-line limit.
-        // This swipe can start with no recorded lead (for example after reading earlier messages).
-        if follow, atTail || !clipped { clearReplyLead() }
+        // Drop the reply's first-line limit only when the person really came to rest at the real end,
+        // never on a bounce at the end and never while a new answer is still streaming its first lines.
+        let streaming = layout.visibleEnd?.unfinished == true
+        if follow, !clipped, further, !streaming { clearReplyLead() }
         guard let swipe, let target = swipe.reply, target == reply else { return }
-        let further = offset - swipe.offset > OCTranscriptPosition.tailTouchSlop
         // Before the end, do not pull a reader back to the first line.
         if clipped, follow, further || partway {
             layout.readPastLead = true
@@ -2459,9 +2454,8 @@ struct OCChat: View {
                 #endif
             }
         }
-        .onScrollGeometryChange(for: OCTranscriptOrigin.self) { [returnAnchor] geometry in
-            let reading = layout.reading
-            return OCTranscriptOrigin(top: (geometry.contentOffset.y + geometry.contentInsets.top).rounded(),
+        .onScrollGeometryChange(for: OCTranscriptOrigin.self) { [reading, returnAnchor] geometry in
+            OCTranscriptOrigin(top: (geometry.contentOffset.y + geometry.contentInsets.top).rounded(),
                                inBounds: reading ? OCTranscriptPosition.inBoundsOffset(geometry).rounded() : nil,
                                returningEnd: returnAnchor == .bottom,
                                content: geometry.contentSize.height.rounded(), size: geometry.containerSize,
@@ -2862,8 +2856,8 @@ struct OCChat: View {
                 }
             }
         }
-        .onScrollGeometryChange(for:OCTranscriptPosition.self) { [more] geometry in
-            OCTranscriptPosition(geometry, following: follow && !layout.reading, more: more)
+        .onScrollGeometryChange(for:OCTranscriptPosition.self) { [following = follow && !reading, more] geometry in
+            OCTranscriptPosition(geometry, following: following, more: more)
         } action: { old, next in
             layout.current = next
             let resized = old.viewport != next.viewport || old.bottomInset != next.bottomInset

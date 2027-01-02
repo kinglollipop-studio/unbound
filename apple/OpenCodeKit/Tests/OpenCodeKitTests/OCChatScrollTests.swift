@@ -30,13 +30,13 @@ struct OCChatScrollTests {
         }
     }
 
-    private func longReply(_ id: String, at time: Int, paragraphs: Int) throws -> OCMessage {
+    private func longReply(_ id: String, at time: Int, paragraphs: Int, finish: String? = "stop") throws -> OCMessage {
         let text = (1...paragraphs).map {
             "Section \($0) of the long reply. A field recorder checked the quiet bay and wrote down the tide."
         }.joined(separator: "\n\n")
-        return try row(id, "assistant", at: time, ["finish": "stop", "content": [
-            ["type": "text", "text": .string(text)]
-        ]])
+        var data: OCValue = ["content": [["type": "text", "text": .string(text)]]]
+        if let finish { data["finish"] = .string(finish) }
+        return try row(id, "assistant", at: time, data)
     }
 
     private func unreadSession(viewed: Int, idle: Int) throws -> OCSession {
@@ -205,6 +205,53 @@ struct OCChatScrollTests {
         #expect(after > firstLine + 100, "It snapped to the reply's first line: \(after).")
         #expect(after > atEnd + 10, "New lines did not move the end: \(after).")
         #expect(!stage.exists("conversation.latest"))
+    }
+
+    /// A tiny bounce at the end while a new reply is still short must keep its first-line limit for later growth.
+    @Test func aBounceAtTheEndKeepsAStreamingRepliesFirstLineLimit() async throws {
+        let session = try OCSession(raw: ["id": "ses_bounce", "title": "Tide log", "location": ["directory": "/fixture"]])
+        let history = try replies(1...20)
+        let stage = try Stage(session, rows: history)
+        defer { stage.close() }
+        try await stage.settle()
+        stage.thread.active = [session.id]
+        let short = try longReply("growing", at: 21, paragraphs: 1, finish: nil)
+        stage.thread.rows = history + [short]
+        try await stage.settle()
+
+        try await stage.bounce(by: 4)
+        try await stage.settle()
+
+        stage.thread.active = []
+        stage.thread.rows = history + [try longReply("growing", at: 21, paragraphs: 42)]
+        try await stage.settle(60)
+        let origin = try stage.origin(), end = try stage.maxOrigin()
+        #expect(end - origin > 200, "A bounce at the end dropped the streaming reply's first-line limit: \(origin) of \(end).")
+    }
+
+    /// Swiping to the end while a long reply is still streaming keeps its first-line limit.
+    @Test func swipingToTheEndOfAStreamingReplyKeepsItsFirstLine() async throws {
+        let session = try OCSession(raw: ["id": "ses_streaming_back", "title": "Tide log", "location": ["directory": "/fixture"]])
+        let history = try replies(1...20)
+        let stage = try Stage(session, rows: history)
+        defer { stage.close() }
+        try await stage.settle()
+        stage.thread.active = [session.id]
+        stage.thread.rows = history + [try longReply("long", at: 21, paragraphs: 42, finish: nil)]
+        try await stage.settle()
+        let firstLine = try stage.origin()
+        #expect(try stage.maxOrigin() - firstLine > 400)
+
+        try await stage.swipe(by: -700)
+        try await stage.settle()
+        #expect(try stage.origin() < firstLine - 200)
+
+        try await stage.swipe(by: 100_000)
+        try await stage.settle()
+        stage.thread.rows = history + [try longReply("long", at: 21, paragraphs: 46, finish: nil)]
+        try await stage.settle()
+        let after = try stage.origin(), end = try stage.maxOrigin()
+        #expect(end - after > 200, "Swiping to the end while streaming dropped the first-line limit: \(after) of \(end).")
     }
 
     /// At accessibility sizes an archived chat has no message field. Its notices must still have height.
@@ -639,6 +686,25 @@ struct OCChatScrollTests {
             NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
             try await settle(2)
             try self.scroll(by: distance)
+            NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
+            try await settle(2)
+            NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+        }
+
+        /// A tiny touch nudge away and back to the same real end, as a bounce without a scrollbar clamp.
+        func bounce(by distance: CGFloat) async throws {
+            let scroll = try transcript()
+            func move(_ delta: CGFloat) {
+                let clip = scroll.contentView
+                clip.scroll(to: CGPoint(x: clip.bounds.minX, y: clip.bounds.minY + delta))
+                scroll.reflectScrolledClipView(clip)
+            }
+            NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+            try await settle(2)
+            move(-distance)
+            NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
+            try await settle(2)
+            move(distance)
             NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
             try await settle(2)
             NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
