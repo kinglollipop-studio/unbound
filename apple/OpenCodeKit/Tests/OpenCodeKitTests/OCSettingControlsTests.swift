@@ -429,6 +429,33 @@ func optionsNeedAFreshSnapshotAfterAReadFails(project: Bool) async throws {
 }
 
 @MainActor
+@Test func iPadSettingsKeepTheCurrentStackWhileASubpageIsOpen() {
+    let edit = OCOpenEdit()
+    // A page pushed inside either layout owns state that switching layouts would remove.
+    #expect(OCSettingsHome.showsIPadSplit(preferred: false, current: true, edit: edit, subpage: true))
+    #expect(!OCSettingsHome.showsIPadSplit(preferred: true, current: false, edit: edit, subpage: true))
+    #expect(!OCSettingsHome.showsIPadSplit(preferred: false, current: true, edit: edit, subpage: false))
+    #expect(OCSettingsHome.showsIPadSplit(preferred: true, current: false, edit: edit, subpage: false))
+}
+
+@MainActor
+@Test func pushedPageTrackerStopsFreezingAfterTheLastSubpageCloses() {
+    let stack = OCPageStack()
+    let first = UUID()
+    let second = UUID()
+    #expect(!stack.isPushed)
+    stack.opened(first)
+    stack.opened(second)
+    #expect(stack.isPushed)
+    stack.closed(first)
+    #expect(stack.isPushed)
+    stack.closed(second)
+    #expect(!stack.isPushed)
+    stack.closed(second)
+    #expect(!stack.isPushed)
+}
+
+@MainActor
 @Test func aScheduleDraftAndSaveRegisterSeparatelyInSettings() {
     let edit = OCOpenEdit()
     let schedule = OCOpenEdit.Scope()
