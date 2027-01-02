@@ -130,7 +130,7 @@ struct OCMacServerTests {
         let api = try await host.start()
         let bundled = OCPlugin.catalog.filter(\.isBundled)
         let starters = bundled.filter { OCNewWorkspace.plugins.contains($0.id) }
-        #expect(bundled.count == 9 && starters.count == 7)
+        #expect(Set(starters.map(\.id)) == Set(OCNewWorkspace.plugins))
         var snapshot = try await OCPluginSnapshot.read(api, directory: host.directory)
         let deadline = ContinuousClock.now + .seconds(15)
         while ContinuousClock.now < deadline && !starters.allSatisfy({ snapshot.status($0) == .installed }) {

@@ -108,8 +108,15 @@ final class OCMacServer {
         let password = UUID().uuidString + UUID().uuidString
         let lease = Pipe()
         let output = Pipe()
-        let pid = try spawn(profile: profile, password: password, lease: lease, output: output, lock: lock)
-        let run = Run(pid: pid, lease: lease, output: output, lock: lock)
+        let handoff = Pipe()
+        let pid: pid_t
+        do {
+            pid = try spawn(profile: profile, password: password, lease: lease, output: output, handoff: handoff, lock: lock)
+        } catch {
+            try? handoff.fileHandleForWriting.close()
+            throw error
+        }
+        let run = Run(pid: pid, lease: lease, output: output, handoff: handoff.fileHandleForWriting, lock: lock)
         handedOff = true
         self.run = run
         run.watch { [weak self, weak run] in
@@ -161,6 +168,13 @@ final class OCMacServer {
                                            localSettingsProfile: OCServerSelection.localID)
                     run.transport = transport
                     self.client = client
+                    // The leased server owns the listener and password. Once both are proved,
+                    // optionally give the bundled fallback plugin the same endpoint on a one-shot pipe.
+                    if info["pid"].int == Int(pid) {
+                        run.offerHandoff(url: address, password: password)
+                    } else {
+                        run.closeHandoff()
+                    }
                     return client
                 }
             }
@@ -234,10 +248,26 @@ final class OCMacServer {
         }
     }
 
-    private func spawn(profile: URL, password: String, lease: Pipe, output: Pipe, lock: Int32) throws -> pid_t {
+    private func spawn(profile: URL, password: String, lease: Pipe, output: Pipe, handoff: Pipe, lock: Int32) throws -> pid_t {
         let input = lease.fileHandleForReading.fileDescriptor
         let outputFD = output.fileHandleForWriting.fileDescriptor
+        let handoffInput = handoff.fileHandleForReading.fileDescriptor
+        let handoffWriter = handoff.fileHandleForWriting.fileDescriptor
         let lockFD: Int32 = lock == 42 ? 43 : 42
+        let endpointFD = Self.handoffDescriptor(avoiding: [input, outputFD, lock, lockFD, handoffInput, handoffWriter])
+        defer { try? handoff.fileHandleForReading.close() }
+        let targets: Set<Int32> = [STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO, lockFD, endpointFD]
+        var copies: [Int32] = []
+        defer { for descriptor in copies { close(descriptor) } }
+        func keepSource(_ descriptor: Int32) throws -> Int32 {
+            let source = try Self.sourceForSpawn(descriptor, avoiding: targets)
+            if source != descriptor { copies.append(source) }
+            return source
+        }
+        let stdinSource = try keepSource(input)
+        let stdoutSource = try keepSource(outputFD)
+        let lockSource = try keepSource(lock)
+        let endpointSource = try keepSource(handoffInput)
         var fileActions: posix_spawn_file_actions_t?
         var attributes: posix_spawnattr_t?
         let problem = OCError("Couldn’t start the bundled OpenCode server.")
@@ -246,10 +276,11 @@ final class OCMacServer {
         guard posix_spawnattr_init(&attributes) == 0 else { throw problem }
         defer { posix_spawnattr_destroy(&attributes) }
         guard posix_spawn_file_actions_addchdir(&fileActions, directory) == 0,
-              posix_spawn_file_actions_adddup2(&fileActions, input, STDIN_FILENO) == 0,
-              posix_spawn_file_actions_adddup2(&fileActions, outputFD, STDOUT_FILENO) == 0,
+              posix_spawn_file_actions_adddup2(&fileActions, stdinSource, STDIN_FILENO) == 0,
+              posix_spawn_file_actions_adddup2(&fileActions, stdoutSource, STDOUT_FILENO) == 0,
               posix_spawn_file_actions_addopen(&fileActions, STDERR_FILENO, "/dev/null", O_WRONLY, 0) == 0,
-              posix_spawn_file_actions_adddup2(&fileActions, lock, lockFD) == 0,
+              posix_spawn_file_actions_adddup2(&fileActions, lockSource, lockFD) == 0,
+              posix_spawn_file_actions_adddup2(&fileActions, endpointSource, endpointFD) == 0,
               posix_spawnattr_setpgroup(&attributes, 0) == 0,
               posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT)) == 0 else {
             throw problem
@@ -268,6 +299,7 @@ final class OCMacServer {
             "XDG_STATE_HOME": profile.appending(path: ".local/state").path,
             "XDG_CACHE_HOME": profile.appending(path: ".cache").path,
             "OPENCODE_PASSWORD": password,
+            Self.fallbackEndpointEnvironment: String(endpointFD),
             // The signed app updates the bundled executable as a unit.
             "OPENCODE_DISABLE_AUTOUPDATE": "1",
         ]
@@ -288,6 +320,68 @@ final class OCMacServer {
         try? lease.fileHandleForReading.close()
         try? output.fileHandleForWriting.close()
         return pid
+    }
+
+    // The receiver only accepts decimal descriptors 44...63; 42 and 43 belong to the profile lock.
+    nonisolated static let fallbackEndpointEnvironment = "UNBOUND_FALLBACK_ENDPOINT_FD"
+    nonisolated static let handoffDescriptors: ClosedRange<Int32> = 44...63
+    nonisolated static let handoffByteLimit = 4096
+
+    // A spawn target can be an input to a later action (for example, the
+    // handoff pipe can get fd 42, the lock target). Preserve just those sources
+    // above every target; the scratch copy is closed in both processes.
+    nonisolated static func sourceForSpawn(_ descriptor: Int32, avoiding targets: Set<Int32>) throws -> Int32 {
+        guard targets.contains(descriptor) else { return descriptor }
+        let firstSafe = (targets.max() ?? handoffDescriptors.upperBound) + 1
+        let copy = fcntl(descriptor, F_DUPFD_CLOEXEC, firstSafe)
+        guard copy >= 0 else { throw OCError("Couldn’t start the bundled OpenCode server.") }
+        return copy
+    }
+
+    // Prefer a descriptor not already open in this process.
+    nonisolated static func handoffDescriptor(avoiding used: Set<Int32>) -> Int32 {
+        for descriptor in handoffDescriptors where !used.contains(descriptor) {
+            if fcntl(descriptor, F_GETFD) == -1 && errno == EBADF { return descriptor }
+        }
+        return handoffDescriptors.first { !used.contains($0) } ?? handoffDescriptors.upperBound
+    }
+
+    nonisolated static func handoffPayload(pid: pid_t, url: URL, password: String) -> Data? {
+        guard url.scheme == "http", url.host == "127.0.0.1", url.port != nil,
+              url.user == nil, url.password == nil, url.path.isEmpty || url.path == "/",
+              url.query == nil, url.fragment == nil, !password.isEmpty else { return nil }
+        let record = Handoff(pid: pid, url: url.absoluteString, password: password)
+        guard let data = try? JSONEncoder().encode(record), data.count <= handoffByteLimit else { return nil }
+        return data
+    }
+
+    // Suppress SIGPIPE and stay non-blocking so an old plugin that never reads cannot stall or kill startup.
+    nonisolated static func writeHandoff(_ data: Data, to descriptor: Int32) -> Bool {
+        guard !data.isEmpty, data.count <= handoffByteLimit else { return false }
+        guard fcntl(descriptor, F_SETNOSIGPIPE, Int32(1)) == 0 else { return false }
+        let flags = fcntl(descriptor, F_GETFL)
+        guard flags >= 0, fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) == 0 else { return false }
+        var written = 0
+        while written < data.count {
+            let count = data.withUnsafeBytes { buffer -> Int in
+                guard let base = buffer.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return -1 }
+                return Darwin.write(descriptor, base.advanced(by: written), data.count - written)
+            }
+            if count > 0 {
+                written += count
+            } else if count < 0 && errno == EINTR {
+                continue
+            } else {
+                return false
+            }
+        }
+        return true
+    }
+
+    private struct Handoff: Encodable {
+        let pid: pid_t
+        let url: String
+        let password: String
     }
 
     private static func isExecutableHelper(_ file: URL) -> Bool {
@@ -446,16 +540,18 @@ final class OCMacServer {
         let pid: pid_t
         let output: FileHandle
         private let lease: FileHandle
+        private var handoff: FileHandle?
         private let lock: Int32
         private var watcher: (any DispatchSourceProcess)?
         private var escalation: Task<Void, Never>?
         private(set) var stopping = false
         var transport: URLSession?
 
-        init(pid: pid_t, lease: Pipe, output: Pipe, lock: Int32) {
+        init(pid: pid_t, lease: Pipe, output: Pipe, handoff: FileHandle, lock: Int32) {
             self.pid = pid
             self.lease = lease.fileHandleForWriting
             self.output = output.fileHandleForReading
+            self.handoff = handoff
             self.lock = lock
         }
 
@@ -471,6 +567,7 @@ final class OCMacServer {
                     self.escalation = nil
                     self.transport?.retire()
                     self.transport = nil
+                    self.closeHandoff()
                     try? self.lease.close()
                     // The exited child is still unreaped and owns this process group.
                     if OCMacServer.isChild(self.pid) { kill(-self.pid, SIGKILL) }
@@ -482,11 +579,26 @@ final class OCMacServer {
             source.resume()
         }
 
+        func offerHandoff(url: URL, password: String) {
+            guard let handoff else { return }
+            if !stopping, let data = OCMacServer.handoffPayload(pid: pid, url: url, password: password) {
+                _ = OCMacServer.writeHandoff(data, to: handoff.fileDescriptor)
+            }
+            closeHandoff()
+        }
+
+        func closeHandoff() {
+            guard let handoff else { return }
+            self.handoff = nil
+            try? handoff.close()
+        }
+
         func stop() {
             guard !stopping else { return }
             stopping = true
             transport?.retire()
             transport = nil
+            closeHandoff()
             try? lease.close()
             escalation = Task {
                 for signal in [SIGTERM, SIGKILL] {
