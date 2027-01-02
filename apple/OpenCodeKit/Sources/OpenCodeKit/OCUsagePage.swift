@@ -146,11 +146,11 @@ private struct OCUsageForm: View {
     }
 
     @ViewBuilder private func plans(_ limits: OCUsageLimits) -> some View {
-        let flatPlans = limits.flatPlans
-        let credits = limits.credits
+        let planGroups = limits.planGroups
+        let creditGroups = limits.creditOnlyGroups
         VStack(alignment: .leading, spacing: 19) {
-            if limits.plans.isEmpty && flatPlans.isEmpty {
-                if credits.isEmpty {
+            if limits.plans.isEmpty && planGroups.isEmpty {
+                if creditGroups.isEmpty {
                     ContentUnavailableView("No subscriptions", systemImage: "chart.bar",
                                            description: Text("Subscriptions you sign in to under Connections appear here. Paid API keys have no limit to show."))
                 }
@@ -160,8 +160,12 @@ private struct OCUsageForm: View {
                     ForEach(limits.plans) {
                         OCPlanUsageCard(plan: $0, accountNames: state?.values, namesKnown: state?.namesKnown ?? false, now: now)
                     }
-                    ForEach(flatPlans) { balance in
-                        OCFlatPlanUsageCard(balance: balance)
+                    ForEach(planGroups) { group in
+                        if group.plans.count == 1 && group.rows.count == 1, let plan = group.plans.first {
+                            OCFlatPlanUsageCard(balance: plan, fresh: limitsFresh)
+                        } else {
+                            OCProviderUsageGroupCard(group: group, fresh: limitsFresh)
+                        }
                     }
                     if !limits.plans.isEmpty, let checked = limits.checkedAt {
                         Text("\(checkedText(checked, now: now)) Unbound also reads usage as replies come in.")
@@ -174,10 +178,20 @@ private struct OCUsageForm: View {
                     }
                 }
             }
-            if !credits.isEmpty {
+            if !creditGroups.isEmpty {
                 OCSettingsGroup(String(localized: "API credits")) {
-                    ForEach(credits) { balance in
-                        OCProviderBalanceRow(balance: balance)
+                    ForEach(creditGroups) { group in
+                        if group.rows.count == 1, let row = group.rows.first {
+                            OCProviderBalanceRow(balance: row)
+                        } else {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(verbatim: group.name).font(.subheadline.weight(.semibold))
+                                    .padding(.horizontal, 16).padding(.top, 8)
+                                ForEach(group.rows) { row in
+                                    OCProviderBalanceRow(balance: row)
+                                }
+                            }
+                        }
                     }
                 }
                 .accessibilityIdentifier("usage.balances")
@@ -267,7 +281,11 @@ private struct OCUsageForm: View {
             if let ticket { await copies.save(OCUsageDisplayCopy(found), for: key, ticket: ticket) }
             return true
         } catch {
-            if reads.canPublish(id) { self.error = error.localizedDescription }
+            if reads.canPublish(id) {
+                self.error = error.localizedDescription
+                // Live agent counts are only shown with a current reading, never from a stale one.
+                limitsFresh = false
+            }
             return false
         }
     }
@@ -363,6 +381,7 @@ struct OCPlanUsageCard: View {
 /// One flat plan: its name, and what this server counted from OpenCode's steps.
 struct OCFlatPlanUsageCard: View {
     let balance: OCProviderBalance
+    var fresh = true
     @Environment(\.duetPalette) private var palette
 
     var body: some View {
@@ -378,8 +397,27 @@ struct OCFlatPlanUsageCard: View {
                     limit
                 }
             }
+            if let wallet = balance.planBalanceText() {
+                Divider().overlay(palette.border)
+                row(String(localized: "Pay-as-you-go balance"), wallet)
+            }
             if let usage = balance.usage {
                 Divider().overlay(palette.border)
+                if fresh, let live = usage.live {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: String(localized: "Agents"))
+                            .font(.footnote.weight(.semibold)).foregroundStyle(palette.muted)
+                        row(String(localized: "Answering now"), live.answeringText())
+                        row(String(localized: "Waiting"), live.waitingText())
+                        row(String(localized: "Peak today"), live.peakText())
+                        if let since = live.peakSinceText(timeZone: usage.timeZone) {
+                            Text("Counting since \(since).")
+                                .font(.footnote).foregroundStyle(palette.muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    Divider().overlay(palette.border)
+                }
                 VStack(alignment: .leading, spacing: 12) {
                     period(String(localized: "Today"), usage.today)
                     period(String(localized: "Last 7 days"), usage.last7Days)
@@ -408,7 +446,7 @@ struct OCFlatPlanUsageCard: View {
     private var title: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(verbatim: balance.name).font(.headline).accessibilityAddTraits(.isHeader)
-            if let plan = balance.planText {
+            if let plan = balance.planSubtitle {
                 Text(verbatim: plan).font(.footnote).foregroundStyle(palette.muted)
             }
         }
@@ -442,6 +480,173 @@ struct OCFlatPlanUsageCard: View {
                 Text(verbatim: value).font(.callout).monospacedDigit()
             }
         }
+    }
+}
+
+/// Several plans or keys of one provider, with each plan under its name like Claude's accounts.
+struct OCProviderUsageGroupCard: View {
+    let group: OCUsageLimits.ProviderGroup
+    var fresh = true
+    @Environment(\.duetPalette) private var palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(verbatim: group.name).font(.headline).accessibilityAddTraits(.isHeader)
+            ForEach(Array(group.plans.enumerated()), id: \.element.id) { index, plan in
+                if index > 0 { Divider().overlay(palette.border) }
+                OCGroupedPlanSection(balance: plan, fresh: fresh)
+            }
+            if !group.credits.isEmpty {
+                Divider().overlay(palette.border)
+                ForEach(group.credits) { credit in
+                    OCCreditSummaryRow(balance: credit)
+                }
+            }
+            if group.plans.contains(where: { $0.usage != nil }) {
+                Text("Counted on this server; use of the same key elsewhere isn’t included.")
+                    .font(.footnote).foregroundStyle(palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16).padding(.vertical, 14)
+        .duetCard(cornerRadius: 16)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("usage.group." + group.id)
+    }
+}
+
+struct OCGroupedPlanSection: View {
+    let balance: OCProviderBalance
+    var fresh = true
+    @Environment(\.duetPalette) private var palette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    title
+                    Spacer(minLength: 0)
+                    limit
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    title
+                    limit
+                }
+            }
+            if let wallet = balance.planBalanceText() {
+                row(String(localized: "Pay-as-you-go balance"), wallet)
+            }
+            if let usage = balance.usage {
+                if fresh, let live = usage.live {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .top, spacing: 18) {
+                            liveValue(String(localized: "Answering now"), live.answeringText())
+                            liveValue(String(localized: "Waiting"), live.waitingText())
+                            liveValue(String(localized: "Peak today"), live.peakText())
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            row(String(localized: "Answering now"), live.answeringText())
+                            row(String(localized: "Waiting"), live.waitingText())
+                            row(String(localized: "Peak today"), live.peakText())
+                        }
+                    }
+                    if let since = live.peakSinceText(timeZone: usage.timeZone) {
+                        Text("Counting since \(since).")
+                            .font(.footnote).foregroundStyle(palette.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 24) {
+                        period(String(localized: "Today"), usage.today)
+                        period(String(localized: "Last 7 days"), usage.last7Days)
+                    }
+                    VStack(alignment: .leading, spacing: 10) {
+                        period(String(localized: "Today"), usage.today)
+                        period(String(localized: "Last 7 days"), usage.last7Days)
+                    }
+                }
+                if let wait = usage.wait {
+                    VStack(alignment: .leading, spacing: 2) {
+                        row(String(localized: "Wait before an answer starts"), wait.waitText())
+                        Text("Average over the last \(wait.minutes) minutes.")
+                            .font(.footnote).foregroundStyle(palette.muted)
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("usage.plan." + balance.id)
+    }
+
+    private var title: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(verbatim: balance.name).font(.subheadline.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            if let plan = balance.planSubtitle {
+                Text(verbatim: plan).font(.footnote).foregroundStyle(palette.muted)
+            }
+        }
+    }
+
+    private var limit: some View {
+        Text(verbatim: balance.note ?? String(localized: "No usage limit"))
+            .font(.footnote).foregroundStyle(palette.muted)
+    }
+
+    private func liveValue(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(verbatim: label).font(.footnote).foregroundStyle(palette.muted)
+            Text(verbatim: value).font(.callout).monospacedDigit()
+        }
+    }
+
+    private func period(_ title: String, _ totals: OCProviderBalance.Usage.Totals) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(verbatim: title).font(.footnote.weight(.semibold)).foregroundStyle(palette.muted)
+            row(String(localized: "Answers"), totals.answersText())
+            row(String(localized: "Tokens"), totals.tokensText())
+            if let cost = totals.costText() {
+                row(String(localized: "Cost at API prices"), cost)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func row(_ label: String, _ value: String) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(verbatim: label).font(.callout)
+                Spacer(minLength: 0)
+                Text(verbatim: value).font(.callout).monospacedDigit()
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: label).font(.callout).foregroundStyle(palette.muted)
+                Text(verbatim: value).font(.callout).monospacedDigit()
+            }
+        }
+    }
+}
+
+struct OCCreditSummaryRow: View {
+    let balance: OCProviderBalance
+    @Environment(\.duetPalette) private var palette
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(verbatim: balance.name).font(.callout)
+            Spacer(minLength: 0)
+            if let amount = balance.balanceText() {
+                Text(verbatim: amount).font(.callout).monospacedDigit()
+            } else if let note = balance.displayNote {
+                Text(verbatim: note).font(.footnote).foregroundStyle(palette.muted)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("usage.balance." + balance.id)
     }
 }
 
