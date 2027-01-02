@@ -591,6 +591,7 @@ private extension OCPublishedSnapshot {
 
 /// Who can open an artifact, and ways to hand it to someone.
 struct OCSharePanel: View {
+    @Environment(\.ocDemo) private var demo
     @State var sharing: OCArtifactSharing
     @State private var named: OCNamedArtifactSharing
     let file: URL
@@ -642,7 +643,12 @@ struct OCSharePanel: View {
             if let stopping { confirmation(stopping) } else {
                 if let namedStop { namedStopConfirmation(namedStop) }
                 else {
-                    if !sharing.item.isWorkspaceFile { access }
+                    if demo != nil {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Public link").font(.subheadline.weight(.semibold))
+                            note(LocalizedStringKey(OCDemoServer.needsServer))
+                        }
+                    } else if !sharing.item.isWorkspaceFile { access }
                     sendCopy
                 }
             }
@@ -664,7 +670,7 @@ struct OCSharePanel: View {
         }
         .interactiveDismissDisabled(invite != nil)
         .task(id: visitorChanges?.shareRevision) {
-            guard !sharing.working, !sharing.savingComments, !named.mutationsBusy else { return }
+            guard demo == nil, !sharing.working, !sharing.savingComments, !named.mutationsBusy else { return }
             async let publicRead: Void = sharing.look()
             async let namedRead: Void = named.look()
             _ = await (publicRead, namedRead)

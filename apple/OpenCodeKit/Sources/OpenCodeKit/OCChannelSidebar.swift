@@ -186,7 +186,7 @@ struct OCChannelSidebar: View {
                 createAfterBrowsing = false
                 app.newProject()
             }
-        }) { projectBrowser }
+        }) { projectBrowser.modifier(OCDemoMarked()).environment(\.ocDemoMarked, false) }
         .sheet(item:$editing) { session in
             NavigationStack {
                 OCEditChannelDesign(workspace: workspace, session: session, isSheet: true)

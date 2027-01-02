@@ -304,6 +304,11 @@ final class OCTaskDraftState {
     func submit(fromDictation: Bool = false, _ send: (OCTaskLaunch) async throws -> Void) async -> Bool {
         dictation.discardQuietTake()
         guard canLaunch, !dictation.busy, fromDictation || dictation.delivery == nil else { return false }
+        if OCDemoStorage.owns(scope.profile) {
+            // Nothing was sent, so there is nothing to retry. The words stay.
+            issue = OCDemoServer.needsServer
+            return false
+        }
         let isRetry = draft.pending != nil
         let launch: OCTaskLaunch
         if let pending = draft.pending {

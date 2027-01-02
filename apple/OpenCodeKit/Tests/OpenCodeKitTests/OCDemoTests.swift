@@ -193,6 +193,32 @@ struct OCDemoTests {
         #expect(words(run).contains("Your comment is on the shop preview.") || run.story.rows.description.contains("Your comment is on the shop preview."))
     }
 
+    @Test func wordsInATaskGetAnHonestAnswerThere() async throws {
+        let run = try await open()
+        defer { run.demo.end() }
+        try await decide(run, try await toPermission(run), .once)
+        try await toReport(run)
+        let task = OCDemoStory.Work.dark.sessionID
+        for _ in 0..<2 {
+            try await run.workspace.client.api.send("POST", "/api/session/\(task)/prompt", body: ["id": "msg_note", "text": "Thanks"])
+        }
+        let history = try #require(run.story.history(task))
+        #expect(history.filter { $0["id"] == "msg_note" }.count == 1)
+        #expect(history.contains { $0["id"] == "msg_note_reply" && $0["content"].array.first?["text"].string?.hasPrefix(OCDemoContent.honest) == true })
+        #expect(run.story.active.isEmpty)
+    }
+
+    @Test func aNewTaskSaysWhatItNeedsAndKeepsItsWords() async throws {
+        let server = OCDemoServer()
+        defer { server.close() }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let state = OCTaskDraftState.open(.init(profile: server.baseURL.absoluteString, parentID: OCDemoStory.rootID), draftDirectory: folder)
+        state.text = "Add a gift card"
+        let sent = await state.submit { _ in Issue.record("The demo started a task") }
+        #expect(!sent && state.issue == OCDemoServer.needsServer && state.text == "Add a gift card" && state.canWriteDraft)
+    }
+
     // MARK: What stays apart
 
     @Test func leavingRemovesEverythingAndTouchesNothingOfThePersons() async throws {

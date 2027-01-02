@@ -141,6 +141,8 @@ struct OCDemoStory: Sendable {
     }
 
     private var linkedAt: Int?
+    /// What was written in a task, with its answers.
+    private var notes: [Work: [OCValue]] = [:]
 
     private func session(_ id: String, title: String, parent: String?, created: Int, updated: Int, idle: Int?, viewed: Int?,
                          outcome: String?, metadata: OCValue) -> OCValue {
@@ -184,7 +186,7 @@ struct OCDemoStory: Sendable {
                               finish: "stop", completed: ended))
         rows.append(["id": .string(reply + "_idle"), "type": "idle", "sessionID": .string(work.sessionID), "outcome": "succeeded",
                      "time": ["created": number(ended)]])
-        return rows
+        return rows + (notes[work] ?? [])
     }
 
     private func brief(_ work: Work) -> String {
@@ -252,6 +254,23 @@ struct OCDemoStory: Sendable {
         } else {
             begin(.honest)
         }
+        return take()
+    }
+
+    /// A task has nothing more prepared, and says so under the words.
+    mutating func send(id: String, text words: String, to work: Work) -> Outcome? {
+        guard tasks[work] != nil else { return nil }
+        if notes[work]?.contains(where: { $0["id"].string == id }) == true { return take() }
+        let sent = tick(), reply = id + "_reply", session = work.sessionID
+        let now = tick().int ?? clock
+        notes[work, default: []] += [
+            ["id": .string(id), "type": "user", "sessionID": .string(session), "text": .string(words), "metadata": [:], "time": ["created": sent]],
+            assistant(reply, in: session, at: now, content: [text(OCDemoContent.honest + "Go back to the chat to carry on with the example.")],
+                      finish: "stop", completed: now),
+            ["id": .string(reply + "_idle"), "type": "idle", "sessionID": .string(session), "outcome": "succeeded", "time": ["created": number(now)]]
+        ]
+        emit("session.message.updated", ["sessionID": .string(session)])
+        emit("session.execution.succeeded", ["sessionID": .string(session), "parentID": .string(Self.rootID)])
         return take()
     }
 

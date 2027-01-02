@@ -261,8 +261,8 @@ final class DemoWalkthroughTests: XCTestCase {
         press(hittable("Permissions") ?? button("Permissions"), "Permissions")
         tap("permissions.add")
         look("83 Add a rule", 2)
-        touch(any("permissions.rule.subject"), "rule subject")
-        look("84 Rule subject", 2)
+        press(button("Add"), "Add")
+        look("84 Rule added", 2)
     }
 
     /// The page reader's menus, and a reply to a task.
@@ -305,11 +305,25 @@ final class DemoWalkthroughTests: XCTestCase {
         waitForReport()
         tap("message.artifact.art_demo_driftwood_dark")
         _ = app.webViews.firstMatch.waitForExistence(timeout: 20)
-        touch(any("artifacts.detail.options"), "options")
-        look("89 Options", 2)
-        app.coordinate(withNormalizedOffset: .init(dx: 0.3, dy: 0.7)).tap()
         touch(any("artifacts.detail.share"), "share")
-        look("90 Share", 3)
+        look("89 Share", 3)
+        app.terminate()
+
+        openDemo()
+        tap("demo.example")
+        answerQuestion("Browse the shop")
+        tap("opencode.permission.once", timeout: 30)
+        waitForReport()
+        tap("message.artifact.art_demo_driftwood_dark")
+        _ = app.webViews.firstMatch.waitForExistence(timeout: 20)
+        touch(any("artifacts.detail.options"), "options")
+        press(app.buttons["Pin"].firstMatch, "Pin")
+        look("90 Pin", 2)
+        touch(any("artifacts.detail.options"), "options")
+        press(button("Delete"), "Delete")
+        look("91 Delete", 2)
+        if let yes = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Delete'")).allElementsBoundByIndex.last(where: { $0.isHittable }) { yes.tap() }
+        look("92 Deleted", 3)
     }
 
     /// For a control that is on screen but that the test runner can't name as tappable.

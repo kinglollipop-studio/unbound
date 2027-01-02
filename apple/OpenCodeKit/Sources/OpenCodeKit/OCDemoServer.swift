@@ -289,9 +289,11 @@ final class OCDemoServer: Sendable {
         guard let message = body["id"].string, let text = body["text"].string else {
             return Reply(["_tag": "InvalidRequestError"], status: 400)
         }
-        // A task has nothing prepared. Its page says so, and the conversation has the whole story.
-        guard id == OCDemoStory.rootID else { return .unavailable }
-        _ = tell { $0.send(id: message, text: text, metadata: body["metadata"], files: body["files"]) }
+        if let work = OCDemoStory.Work.of(id) {
+            guard tell({ $0.send(id: message, text: text, to: work) }) else { return .missing }
+        } else {
+            _ = tell { $0.send(id: message, text: text, metadata: body["metadata"], files: body["files"]) }
+        }
         return Reply(["data": ["id": .string(message), "sessionID": .string(id), "type": "user",
                                "payload": ["text": .string(text), "metadata": body["metadata"]]]])
     }
