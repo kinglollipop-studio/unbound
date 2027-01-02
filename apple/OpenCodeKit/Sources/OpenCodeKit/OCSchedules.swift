@@ -399,6 +399,16 @@ struct OCSchedules: View {
         detailOpen ? current : fits
     }
 
+    enum DetailPlacement: Equatable {
+        case beside, over
+    }
+
+    static func fitsWide(_ width: CGFloat) -> Bool { width >= 820 }
+
+    static func detailPlacement(fitsWide: Bool) -> DetailPlacement {
+        fitsWide ? .beside : .over
+    }
+
     private struct Scope: Hashable {
         let server: UUID
         let session: String
@@ -498,7 +508,7 @@ private struct OCScheduleList: View {
             .disabled(writing)
             .modifier(OCDiscardQuestion(asking: $discarding, discard: discard))
             .ocHoldsLayout(while: detailOpen)
-            .onGeometryChange(for: Bool.self) { $0.size.width >= 820 } action: { fits in
+            .onGeometryChange(for: Bool.self) { OCSchedules.fitsWide($0.size.width) } action: { fits in
                 fitsWide = fits
                 wide = OCSchedules.wideLayout(fits: fits, current: wide, detailOpen: detailOpen)
             }
@@ -524,20 +534,38 @@ private struct OCScheduleList: View {
     /// A wide page edits beside the list. Everywhere else the editor opens over it.
     @ViewBuilder private var layout: some View {
         if wide, let editing {
-            HStack(spacing: 0) {
-                list.frame(width: 390)
-                Divider()
+            widePresentation {
                 editor(editing).id(editing.id)
             }
         } else if wide, briefing {
-            HStack(spacing: 0) {
-                list.frame(width: 390)
-                Divider()
+            widePresentation {
                 NavigationStack {
                     OCProactiveSettings(api: api, session: session, done: { briefing = false })
                 }
             }
         } else { list }
+    }
+
+    /// Keep the same wide detail mounted, but place it over the list when the
+    /// window is too narrow to give both room. The covered list stops taking
+    /// hits and drops out of the accessibility tree until the window widens.
+    @ViewBuilder private func widePresentation<Detail: View>(@ViewBuilder detail: () -> Detail) -> some View {
+        let alongside = OCSchedules.detailPlacement(fitsWide: fitsWide) == .beside
+        let layout = alongside ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(ZStackLayout())
+        layout {
+            list
+                .frame(minWidth: alongside ? 390 : 0, maxWidth: alongside ? 390 : .infinity,
+                       maxHeight: .infinity, alignment: .topLeading)
+                .allowsHitTesting(alongside)
+                .accessibilityHidden(!alongside)
+                .disabled(!alongside)
+            detail()
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(palette.background)
+                .overlay(alignment: .leading) {
+                    if alongside { Rectangle().fill(palette.border).frame(width: 1).accessibilityHidden(true) }
+                }
+        }
     }
 
     private func edit(_ item: OCScheduleItem?) {
