@@ -890,6 +890,42 @@ struct OCMessageDeletionTests {
         #expect(state.removedIDs == ["msg_hidden"])
     }
 
+    @Test func anOlderStaleReadCannotConfirmANewerFailedRead() async throws {
+        let gate = AsyncStream.makeStream(of: DeletionWire.Release.self)
+        let wire = try makeWire { _, _ in .hold(gate.continuation) }
+        let state = OCMessageDeletions()
+        let session = try makeSession("ses_watch_order")
+        let older = Task { await state.refresh(api: wire.api, session: session) }
+        var waiting = gate.stream.makeAsyncIterator()
+        let olderRelease = try #require(await waiting.next())
+        let newer = Task { await state.refresh(api: wire.api, session: session) }
+        let newerRelease = try #require(await waiting.next())
+        olderRelease.succeed(Self.reply(1, []))
+        let olderResult = await older.value
+        #expect(olderResult == .confirmed)
+        newerRelease.drop()
+        let newerResult = await newer.value
+        #expect(newerResult == .unconfirmed)
+    }
+
+    @Test func aNewerUnavailableReadIsNotConfirmedByAnOlderRead() async throws {
+        let gate = AsyncStream.makeStream(of: DeletionWire.Release.self)
+        let wire = try makeWire { _, _ in .hold(gate.continuation) }
+        let state = OCMessageDeletions()
+        let session = try makeSession("ses_watch_unavailable")
+        let older = Task { await state.refresh(api: wire.api, session: session) }
+        var waiting = gate.stream.makeAsyncIterator()
+        let olderRelease = try #require(await waiting.next())
+        let newer = Task { await state.refresh(api: wire.api, session: session) }
+        let newerRelease = try #require(await waiting.next())
+        olderRelease.succeed(Self.reply(1, []))
+        let olderResult = await older.value
+        #expect(olderResult == .confirmed)
+        newerRelease.respond(400, ["_tag": "RpcError", "type": "rpc.unavailable"])
+        let newerResult = await newer.value
+        #expect(newerResult == .unavailable)
+    }
+
     @Test func nonProseMessagesUseTheirExistingActionSurfaces() throws {
         let file = try OCMessage(raw: ["id": "msg_file", "type": "user",
             "files": [["name": "test.txt", "mime": "text/plain", "uri": "data:text/plain,fixture"]]])
@@ -937,6 +973,10 @@ private final class DeletionWire: URLProtocol {
         func succeed(_ output: OCValue) {
             guard let url = wire.request.url else { return drop() }
             wire.send(["output": output], status: 200, url: url)
+        }
+        func respond(_ status: Int, _ value: OCValue) {
+            guard let url = wire.request.url else { return drop() }
+            wire.send(value, status: status, url: url)
         }
     }
     enum Reply: Sendable {

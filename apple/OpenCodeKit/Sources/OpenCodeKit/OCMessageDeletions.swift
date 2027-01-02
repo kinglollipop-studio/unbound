@@ -99,7 +99,8 @@ final class OCMessageDeletions {
     @ObservationIgnored private var confirmedRevision: Int?
     @ObservationIgnored private var confirmedMask: Set<String> = []
     @ObservationIgnored private var roots: Set<String> = []
-    @ObservationIgnored private var confirmations = 0
+    @ObservationIgnored private var readSequence = 0
+    @ObservationIgnored private var latestConfirmedRead = 0
     @ObservationIgnored private var unavailableGeneration: UUID?
     @ObservationIgnored private(set) var visibilityKnown = false
     @ObservationIgnored private var expiry: Task<Void, Never>?
@@ -143,7 +144,7 @@ final class OCMessageDeletions {
     }
 
     @discardableResult
-    func update(_ output: OCValue?, generation: UUID) -> Bool {
+    func update(_ output: OCValue?, generation: UUID, sequence: Int? = nil) -> Bool {
         guard generation == self.generation, unavailableGeneration != generation else { return false }
         guard let snapshot = Snapshot(output) else {
             if output?["available"] == false { visibilityKnown = true }
@@ -166,7 +167,7 @@ final class OCMessageDeletions {
         }
         setMask(snapshot.ids)
         keepRecovery()
-        confirmations += 1
+        latestConfirmedRead = max(latestConfirmedRead, sequence ?? readSequence)
         return true
     }
 
@@ -175,31 +176,33 @@ final class OCMessageDeletions {
         let generation = generation
         guard !Task.isCancelled else { return .unconfirmed }
         if unavailableGeneration == generation { return .unavailable }
+        readSequence += 1
+        let sequence = readSequence
         let before = revisionFloor
-        let confirmedBefore = confirmations
         do {
             let output = try await rpc("list", api: api, session: session)
             guard !Task.isCancelled, generation == self.generation else { return .unconfirmed }
-            if update(output, generation: generation) { return .confirmed }
-            // A concurrent reader may already have applied the same list or a newer one.
-            if Snapshot(output) != nil, confirmations != confirmedBefore, visibilityKnown { return .confirmed }
+            if update(output, generation: generation, sequence: sequence) { return .confirmed }
+            // A same-or-newer reader may already have applied the same list or a newer one.
+            if Snapshot(output) != nil, latestConfirmedRead >= sequence, visibilityKnown { return .confirmed }
             return .unconfirmed
         } catch {
             guard !Task.isCancelled, generation == self.generation else { return .unconfirmed }
-            // Another reader confirmed visibility while this request was in flight.
-            if confirmations != confirmedBefore { return .confirmed }
-            guard before == revisionFloor else { return .unconfirmed }
+            // Only a read that started at the same time or later can confirm this failed newer read.
+            // An older stale read finishing meanwhile must not hide this failure.
+            if latestConfirmedRead >= sequence { return .confirmed }
             if (error as? OCError)?.rpcUnavailable == true {
                 // No actions without the plugin, but a temporary absence isn't
                 // an authoritative restore of this scope's last known mask.
+                guard before == revisionFloor else { return .unavailable }
                 unavailableGeneration = generation
                 visibilityKnown = true
                 disableWrites()
                 return .unavailable
-            } else {
-                update(nil, generation: generation)
-                return .unconfirmed
             }
+            guard before == revisionFloor else { return .unconfirmed }
+            update(nil, generation: generation)
+            return .unconfirmed
         }
     }
 

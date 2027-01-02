@@ -154,9 +154,8 @@ struct OCServerChromeScreen: View {
         .background(palette.background.ignoresSafeArea())
         .task { await turn.run() }
         .onDisappear {
-            // Leaving the Computer page or dismissing the screen without Done must not keep the turn or Chrome held.
-            if turn.phase != .over, turn.phase != .ending { turn.abandon() }
-            close()
+            // Wait for Done if it is already closing; keep the turn when it still has a retry to show.
+            Task { if await turn.leave() { close() } }
         }
         .task(id: display.link) { await reconnect() }
         .onChange(of: scenePhase) { _, phase in
@@ -167,6 +166,7 @@ struct OCServerChromeScreen: View {
             if phase == .over, turn.issue == nil { close() }
         }
         .sheet(isPresented: $asking) { handBack }
+        .interactiveDismissDisabled()
         .accessibilityIdentifier("chrome.screen")
     }
 
@@ -374,8 +374,7 @@ struct OCServerChromeScreen: View {
         case .using where turn.paused != nil: asking = true
         case .using: end(carryOn: false)
         case .starting, .failed:
-            turn.abandon()
-            close()
+            Task { if await turn.leave() { close() } }
         case .over: close()
         case .ending: break
         }

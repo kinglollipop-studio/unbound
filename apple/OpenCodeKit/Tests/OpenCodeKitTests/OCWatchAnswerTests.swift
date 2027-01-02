@@ -52,11 +52,11 @@ struct OCWatchAnswerTests {
             }
             return .json(404, [:])
         }
-        let client = OCSessionClient(api: wire.api)
-        let visibility = WatchHistoryVisibility()
-        let outcome = try await client.watchAnswer(to: prompt.id, session: try session(), visibility: visibility,
-                                                   own: [prompt.id], limit: 2, pageBudget: 4)
-        #expect(outcome == .response(WatchTurn.Response("The order is ready.", requestID: prompt.id, replyID: reply.id)))
+        let poller = WatchCallPoller(client: OCSessionClient(api: wire.api), visibility: WatchHistoryVisibility(),
+                                     limit: 2, pageBudget: 4)
+        poller.add(prompt.id)
+        let outcomes = await poller.poll(session: try session(), own: [prompt.id])
+        #expect(outcomes[prompt.id] == WatchTurn.Response("The order is ready.", requestID: prompt.id, replyID: reply.id))
     }
 
     @Test func aReplayCheckLoadsTheOlderPageThatHoldsItsRequest() async throws {
@@ -80,7 +80,7 @@ struct OCWatchAnswerTests {
         #expect(answer.canReplay(in: transcript, own: [prompt.id]))
     }
 
-    @Test func aQueuedRequestWaitsWithoutWalkingBack() async throws {
+    @Test func aQueuedRequestWaitsWithoutReadingHistory() async throws {
         let earlier = try message("msg_earlier", "user", ["text": "Earlier question"])
         let wire = try makeWire { _, path, _ in
             if path.hasSuffix("/inbox") { return .json(200, ["data": [["id": .string("msg_queued")]]]) }
@@ -89,11 +89,12 @@ struct OCWatchAnswerTests {
             }
             return .json(404, [:])
         }
-        let outcome = try await OCSessionClient(api: wire.api).watchAnswer(
-            to: "msg_queued", session: try session(), visibility: WatchHistoryVisibility(),
-            own: ["msg_queued"], limit: 1, pageBudget: 4)
-        #expect(outcome == .waiting)
+        let poller = WatchCallPoller(client: OCSessionClient(api: wire.api), visibility: WatchHistoryVisibility())
+        poller.add("msg_queued")
+        let outcomes = await poller.poll(session: try session(), own: ["msg_queued"])
+        #expect(outcomes.isEmpty)
         #expect(wire.calls.records.filter { $0.path.hasSuffix("/message") }.isEmpty)
+        #expect(wire.calls.records.filter { $0.path.contains("/rpc/") }.isEmpty)
     }
 
     @Test func aRemovedRequestIsAnsweredEvenWhenItsRowIsOffThePage() async throws {
@@ -105,10 +106,10 @@ struct OCWatchAnswerTests {
             if path.hasSuffix("/rpc/unbound.message-delete/list") { return .json(200, removedMask) }
             return .json(404, [:])
         }
-        let outcome = try await OCSessionClient(api: wire.api).watchAnswer(
-            to: "msg_removed", session: try session(), visibility: WatchHistoryVisibility(),
-            own: ["msg_removed"], limit: 2, pageBudget: 4)
-        #expect(outcome == .response(WatchTurn.Response("That request was removed from the chat.")))
+        let poller = WatchCallPoller(client: OCSessionClient(api: wire.api), visibility: WatchHistoryVisibility(), limit: 2)
+        poller.add("msg_removed")
+        let outcomes = await poller.poll(session: try session(), own: ["msg_removed"])
+        #expect(outcomes["msg_removed"] == WatchTurn.Response("That request was removed from the chat."))
     }
 
     @Test func aRequestOlderThanTheScannedPagesStopsWaitingWithWords() async throws {
@@ -120,10 +121,11 @@ struct OCWatchAnswerTests {
             if path.hasSuffix("/rpc/unbound.message-delete/list") { return .json(200, visible) }
             return .json(404, [:])
         }
-        let outcome = try await OCSessionClient(api: wire.api).watchAnswer(
-            to: "msg_old", session: try session(), visibility: WatchHistoryVisibility(),
-            own: ["msg_old"], limit: 1, pageBudget: 1)
-        #expect(outcome == .response(WatchTurn.Response("I couldn’t find that result in the recent conversation. Check it there.")))
+        let poller = WatchCallPoller(client: OCSessionClient(api: wire.api), visibility: WatchHistoryVisibility(),
+                                     limit: 1, pageBudget: 1)
+        poller.add("msg_old")
+        let outcomes = await poller.poll(session: try session(), own: ["msg_old"])
+        #expect(outcomes["msg_old"] == WatchTurn.Response("I couldn’t find that result in the recent conversation. Check it there."))
         #expect(wire.calls.records.filter { $0.path.hasSuffix("/message") }.count == 1)
     }
 
@@ -132,10 +134,10 @@ struct OCWatchAnswerTests {
             if path.hasSuffix("/message") { return .json(404, ["data": []]) }
             return .json(404, [:])
         }
-        var poll = WatchAnswerPoll(client: OCSessionClient(api: wire.api), visibility: WatchHistoryVisibility(),
-                                   requestID: "msg_ask", limit: 2, pageBudget: 2, failureLimit: 3)
-        let response = await poll.check(session: try session(), own: ["msg_ask"])
-        #expect(response?.text.contains("no longer there") == true)
+        let poller = WatchCallPoller(client: OCSessionClient(api: wire.api), visibility: WatchHistoryVisibility())
+        poller.add("msg_ask")
+        let outcomes = await poller.poll(session: try session(), own: ["msg_ask"])
+        #expect(outcomes["msg_ask"]?.text.contains("no longer there") == true)
     }
 
     @Test func repeatedReadFailuresStopThinkingWithWords() async throws {
@@ -144,14 +146,130 @@ struct OCWatchAnswerTests {
             if path.hasSuffix("/message") { return .json(500, ["data": []]) }
             return .json(404, [:])
         }
-        var poll = WatchAnswerPoll(client: OCSessionClient(api: wire.api), visibility: WatchHistoryVisibility(),
-                                   requestID: "msg_ask", limit: 2, pageBudget: 2, failureLimit: 3)
+        let poller = WatchCallPoller(client: OCSessionClient(api: wire.api), visibility: WatchHistoryVisibility(),
+                                     failureLimit: 3)
+        poller.add("msg_ask")
         let session = try session()
-        let first = await poll.check(session: session, own: ["msg_ask"])
-        let second = await poll.check(session: session, own: ["msg_ask"])
-        #expect(first == nil && second == nil)
-        let response = await poll.check(session: session, own: ["msg_ask"])
-        #expect(response?.text.contains("couldn’t check the chat") == true)
+        let first = await poller.poll(session: session, own: ["msg_ask"])
+        let second = await poller.poll(session: session, own: ["msg_ask"])
+        #expect(first.isEmpty && second.isEmpty)
+        let third = await poller.poll(session: session, own: ["msg_ask"])
+        #expect(third["msg_ask"]?.text.contains("couldn’t check the chat") == true)
+    }
+
+    @Test func oneRoundServesEveryWaitingRequestAndOlderPagesAreWalkedOnce() async throws {
+        let prompt = try message("msg_ask", "user", ["text": "What is ready?"])
+        let streaming = try say("msg_working", "Still working.", finish: nil)
+        let visible = mask(1, [])
+        let wire = try makeWire { _, path, query in
+            if path.hasSuffix("/rpc/unbound.message-delete/list") { return .json(200, visible) }
+            if path.hasSuffix("/inbox") { return .json(200, ["data": []]) }
+            if path.hasSuffix("/message") {
+                if query["cursor"] == "older" { return .json(200, ["data": [prompt.raw]]) }
+                return .json(200, ["data": [streaming.raw], "cursor": ["next": "older"]])
+            }
+            return .json(404, [:])
+        }
+        let poller = WatchCallPoller(client: OCSessionClient(api: wire.api), visibility: WatchHistoryVisibility(),
+                                     limit: 1, pageBudget: 4, maskRefreshRounds: 15)
+        poller.add(prompt.id)
+        poller.add("msg_second")
+        poller.add("msg_third")
+        for _ in 0..<20 {
+            let outcomes = await poller.poll(session: try session(), own: [prompt.id, "msg_second", "msg_third"])
+            #expect(outcomes[prompt.id] == nil)
+        }
+        let records = wire.calls.records
+        #expect(records.filter { $0.path.hasSuffix("/message") && $0.query["cursor"] == nil }.count == 20)
+        #expect(records.filter { $0.path.hasSuffix("/message") && $0.query["cursor"] == "older" }.count == 1)
+    }
+
+    @Test func aFiveMinuteWaitUsesOneHistoryReadPerRound() async throws {
+        let prompt = try message("msg_ask", "user", ["text": "What is ready?"])
+        let earlier = try message("msg_earlier", "user", ["text": "Older question"])
+        let streaming = try say("msg_working", "Still working.", finish: nil)
+        let visible = mask(1, [])
+        let wire = try makeWire { _, path, _ in
+            if path.hasSuffix("/rpc/unbound.message-delete/list") { return .json(200, visible) }
+            if path.hasSuffix("/inbox") { return .json(200, ["data": []]) }
+            if path.hasSuffix("/message") {
+                return .json(200, ["data": [streaming.raw, prompt.raw, earlier.raw]])
+            }
+            return .json(404, [:])
+        }
+        let poller = WatchCallPoller(client: OCSessionClient(api: wire.api), visibility: WatchHistoryVisibility())
+        poller.add(prompt.id)
+        for _ in 0..<150 {
+            let outcomes = await poller.poll(session: try session(), own: [prompt.id])
+            if !outcomes.isEmpty { Issue.record("A waiting request should not finish.") }
+        }
+        let records = wire.calls.records
+        #expect(records.filter { $0.path.hasSuffix("/message") }.count == 150)
+        #expect(records.filter { $0.path.hasSuffix("/inbox") }.count == 1)
+        #expect(records.filter { $0.path.hasSuffix("/rpc/unbound.message-delete/list") }.count == 10)
+        #expect(records.count == 161)
+    }
+
+    @Test func oneInboxReadServesEveryQueuedRequest() async throws {
+        let wire = try makeWire { _, path, _ in
+            if path.hasSuffix("/inbox") {
+                return .json(200, ["data": [["id": "msg_a"], ["id": "msg_b"], ["id": "msg_c"]]])
+            }
+            return .json(404, [:])
+        }
+        let poller = WatchCallPoller(client: OCSessionClient(api: wire.api), visibility: WatchHistoryVisibility())
+        for id in ["msg_a", "msg_b", "msg_c"] { poller.add(id) }
+        for _ in 0..<150 {
+            let outcomes = await poller.poll(session: try session(), own: ["msg_a", "msg_b", "msg_c"])
+            if !outcomes.isEmpty { Issue.record("Queued requests should keep waiting.") }
+        }
+        #expect(wire.calls.records.count == 150)
+        #expect(wire.calls.records.allSatisfy { $0.path.hasSuffix("/inbox") })
+    }
+
+    @Test func aNewReplyRefreshesVisibilityBeforeItsAnswerIsSpoken() async throws {
+        let prompt = try message("msg_ask", "user", ["text": "What is ready?"])
+        let reply = try say("msg_reply", "The order is ready.")
+        let idle = try message("msg_idle", "idle", ["outcome": "succeeded"])
+        let streaming = try say("msg_working", "Still working.", finish: nil)
+        let phase = Mutex(0)
+        let visible = mask(1, [])
+        let hidden = mask(2, [reply.id])
+        let wire = try makeWire { _, path, _ in
+            if path.hasSuffix("/rpc/unbound.message-delete/list") {
+                return .json(200, phase.withLock { $0 == 0 } ? visible : hidden)
+            }
+            if path.hasSuffix("/inbox") { return .json(200, ["data": []]) }
+            if path.hasSuffix("/message") {
+                return .json(200, ["data": phase.withLock { $0 == 0 } ? [streaming.raw, prompt.raw] : [idle.raw, reply.raw, prompt.raw]])
+            }
+            return .json(404, [:])
+        }
+        let poller = WatchCallPoller(client: OCSessionClient(api: wire.api), visibility: WatchHistoryVisibility())
+        poller.add(prompt.id)
+        let waiting = await poller.poll(session: try session(), own: [prompt.id])
+        #expect(waiting.isEmpty)
+        phase.withLock { $0 = 1 }
+        let outcomes = await poller.poll(session: try session(), own: [prompt.id])
+        #expect(outcomes[prompt.id]?.text == "It’s done.")
+    }
+
+    @Test func reconnectingForcesAFreshVisibilityRead() async throws {
+        let prompt = try message("msg_ask", "user", ["text": "What is ready?"])
+        let streaming = try say("msg_working", "Still working.", finish: nil)
+        let visible = mask(1, [])
+        let wire = try makeWire { _, path, _ in
+            if path.hasSuffix("/rpc/unbound.message-delete/list") { return .json(200, visible) }
+            if path.hasSuffix("/inbox") { return .json(200, ["data": []]) }
+            if path.hasSuffix("/message") { return .json(200, ["data": [streaming.raw, prompt.raw]]) }
+            return .json(404, [:])
+        }
+        let poller = WatchCallPoller(client: OCSessionClient(api: wire.api), visibility: WatchHistoryVisibility())
+        poller.add(prompt.id)
+        _ = await poller.poll(session: try session(), own: [prompt.id])
+        poller.reconnect()
+        _ = await poller.poll(session: try session(), own: [prompt.id])
+        #expect(wire.calls.records.filter { $0.path.hasSuffix("/rpc/unbound.message-delete/list") }.count == 2)
     }
 }
 
