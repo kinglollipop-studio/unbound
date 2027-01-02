@@ -18,6 +18,12 @@ struct OCGrowTests {
         #expect(OCGrowTransition.Place(row: .zero, page: page) == nil)
     }
 
+    @Test func leavesCardsThatArePartlyPastTheSideOfTheWindow() {
+        #expect(OCGrowTransition.Place(row: .init(x: -12, y: 160, width: 160, height: 110), page: page) == nil)
+        #expect(OCGrowTransition.Place(row: .init(x: 360, y: 160, width: 160, height: 110), page: page) == nil)
+        #expect(OCGrowTransition.Place(row: .init(x: 240, y: 160, width: 160, height: 110), page: page) != nil)
+    }
+
     @Test @MainActor func slidesWhenTheRowIsNotThere() {
         let place = OCRowFrames().place(of: "gone")
         #expect(place == .edge(of: .zero))
