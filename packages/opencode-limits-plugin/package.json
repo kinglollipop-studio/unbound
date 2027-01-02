@@ -15,6 +15,7 @@
     "readers.mjs",
     "provider-credits.mjs",
     "plan-usage.mjs",
+    "live.mjs",
     "routerplus.mjs",
     "README.md",
     "LICENSE"

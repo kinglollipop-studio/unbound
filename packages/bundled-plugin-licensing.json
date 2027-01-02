@@ -31,7 +31,7 @@
       "approval": "existing",
       "imports": "settled",
       "reviewedArchiveSHA256": "6c2f88f5125831ad36d33ebcf9ceb1a0def1769307748cc0cee1fed8ffa54eb2",
-      "bundleSHA256": "c11e1a65c25d4dd4fcd2f626c26f73f4c0c33a4276fd6a01c2c80a3886406045"
+      "bundleSHA256": "c68aafefcd11d05927bed9e53ed1218db37528fd7bf300eb5b3adcec58ee6899"
     },
     "limits": {
       "version": "0.2.6",
@@ -39,7 +39,7 @@
       "approval": "existing",
       "imports": "settled",
       "reviewedArchiveSHA256": "d3365fe38c25a2bbaf23aee82addf0342c75dd37e1b2dfbde56ae3b4a91e8171",
-      "bundleSHA256": "d2d822fbb93e1a62a4e36bcc1e8a54072a5d35709e019f8e2678c042b873e9fa"
+      "bundleSHA256": "04e9fe87faffa61453b9443efc06a69e959291ce65581eed6481b9e5552f9915"
     },
     "onscreen": {
       "version": "0.2.31",

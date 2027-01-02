@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Makes scripted models fail on stock OpenCode 2.6.7 and checks that the conversation carries on."""
-import argparse, base64, http.server, json, os, socket, socketserver, subprocess, sys, tempfile, threading, time
+import argparse, base64, http.server, json, os, re, socket, socketserver, subprocess, sys, tempfile, threading, time
 import urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -25,8 +25,8 @@ const checks = {
   slash: refOf("omlx/org/model").id === "org/model" && refOf("nope") === null,
   clear: !("explore" in mergeSettings(base, { agents: { explore: null } }).agents),
   invalid: bad({ fallback: "x" }) && bad({ agents: { build: 3 } }) && bad({ planLimit: "yes" }),
-  hosts: ["localhost", "127.0.0.1", "100.64.0.1", "192.168.0.1", "172.16.0.1", "fixture-box.local", "fixture-box.example.ts.net", "[::1]", "[fd00::1]"].every(isPrivateHost)
-    && !["api.openai.com", "100.63.0.1", "172.32.0.1", "192.0.2.1", "fixture-box.ts.net.example"].some(isPrivateHost),
+  hosts: ["localhost", "127.0.0.1", "100.104.1.2", "192.168.1.4", "172.20.0.1", "studio.local", "a.b.ts.net", "[::1]", "[fd7a::1]"].every(isPrivateHost)
+    && !["api.openai.com", "100.20.1.1", "172.40.0.1", "8.8.8.8", "fd.example.com"].some(isPrivateHost),
   wait: wait("provider.internal", 2) && !wait("provider.internal", 3) && !wait("provider.rate-limit", 2, 90000) && !wait("provider.quota", 2) && !wait("provider.internal", 2, 0, false),
   limits: ["provider.quota", "provider.chatgpt-limit", "provider.go-limit"].every((type) => isPlanLimit({ type })) && !["provider.rate-limit", "provider.internal", undefined].some((type) => isPlanLimit({ type })),
   google: ((used, other) => isPlanLimit(used, "google-ai-plan") && !isPlanLimit(other, "google-ai-plan") && isPlanLimit(other, "openai") && reasonFor(other, "google-ai-plan") === "failed" && reasonFor(used, "google-ai-plan") === "limit")(
@@ -86,6 +86,10 @@ class Models:
         self.capacity_attempts = []
         self.capacity_duration = 0
         self.capacity_after_tool_call = False
+        self.placement_attached = {}
+        self.placement_release = threading.Event()
+        self.placement_no_headers = threading.Event()
+        self.placement_busy_left = 0
 
     def serve(self, name):
         owner = self
@@ -103,12 +107,27 @@ class Models:
                     self.wfile.write(json.dumps(error).encode()); return
                 if mode == "gone" or (mode == "lost" and count == 1): self.connection.shutdown(socket.SHUT_RDWR); return
                 if mode == "silent": time.sleep(20); return
+                last = json.dumps(body["messages"][-1]) if body["messages"][-1]["role"] == "user" else ""
+                if name == "openscale-plan-2" and "PLACEMENT_STOP_BEFORE_HEADERS" in last:
+                    owner.placement_no_headers.set()
+                    owner.placement_release.wait(35)
+                    return
+                if name == "openscale-plan-2" and body.get("tools") and body["messages"][-1]["role"] == "tool" and owner.placement_busy_left:
+                    owner.placement_busy_left -= 1
+                    self.send_response(429); self.send_header("Content-Type", "application/json")
+                    self.send_header("Retry-After", "1"); self.end_headers()
+                    self.wfile.write(json.dumps({"error": {"type": "rate_limit_error", "code": "plan_slots_busy", "message": "All fixture slots are busy"}}).encode())
+                    return
                 self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
 
                 def send(delta, finish=None):
                     chunk = {"id": "x", "object": "chat.completion.chunk", "created": 1, "model": "m", "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
                     if finish and "FILL" in json.dumps(body["messages"][-1]): chunk["usage"] = {"prompt_tokens": 199500, "completion_tokens": 1, "total_tokens": 199501}
                     self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode()); self.wfile.flush()
+                if name in PLAN_MODELS and "HOLDPLACEMENT" in last and body.get("tools"):
+                    send({"role": "assistant"})
+                    owner.placement_attached[name] = owner.placement_attached.get(name, 0) + 1
+                    owner.placement_release.wait(25)
                 if name in PLAN_MODELS and body.get("tools") and body["messages"][-1]["role"] == "tool":
                     duration = owner.capacity_duration
                     now = int(self.headers.get("x-fixture-time", 0))
@@ -121,9 +140,21 @@ class Models:
                         return
                 if mode == "cut":
                     send({"role": "assistant", "content": "Half an ans"}); time.sleep(0.2); self.connection.shutdown(socket.SHUT_RDWR); return
-                last = json.dumps(body["messages"][-1]) if body["messages"][-1]["role"] == "user" else ""
-                call = ("subagent", {"agent": "explore", "description": "look", "prompt": "LOOK"}) if "DELEGATE" in last \
-                    else ("shell", {"command": ("sleep 1.5; " if "RUN sleep" in last else "") + "echo x >> ran.txt", "description": "run"}) if "RUN" in last else None
+                if "DELEGATEPLACEMENT" in last:
+                    input = {"agent": "general", "description": "Placement worker", "prompt": "RUN"}
+                    if "EXPLICIT" in last: input["model"] = f"openscale-plan/{DEEPSEEK}#low"
+                    if "PLAN_TWO" in last: input["model"] = f"openscale-plan-2/{DEEPSEEK}#low"
+                    if followup := re.search(r"REUSE:(ses_[\w]+)", last):
+                        input["sessionID"] = followup[1]
+                        input["prompt"] = "Follow up"
+                    if "CHANGE_PROVIDER" in last: input["model"] = "good/m"
+                    if "BADLAUNCH" in last: input["description"] = "Reject native fixture launch"
+                    if "STOPCASE" in last: input["prompt"] = "PLACEMENT_STOP_BEFORE_HEADERS"
+                    call = ("subagent", input)
+                elif "DELEGATE" in last:
+                    call = ("subagent", {"agent": "explore", "description": "look", "prompt": "LOOK"})
+                else:
+                    call = ("shell", {"command": ("sleep 1.5; " if "RUN sleep" in last else "") + "echo x >> ran.txt", "description": "run"}) if "RUN" in last else None
                 if call:
                     send({"role": "assistant", "tool_calls": [{"index": 0, "id": f"c{count}", "type": "function", "function": {"name": call[0], "arguments": json.dumps(call[1])}}]})
                     send({}, "tool_calls")
@@ -150,23 +181,26 @@ check.failed, check.start = 0, time.time()
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--opencode", required=True)
-    parser.add_argument("--only", choices=["capacity", "refill"])
+    parser.add_argument("--only", choices=["capacity", "refill", "placement"])
+    parser.add_argument("--placement-archive", type=Path, help="Run the placement fixture against a pristine private archive")
     args = parser.parse_args()
+    if args.placement_archive is not None and args.only != "placement":
+        parser.error("--placement-archive requires --only placement")
     if args.only:
-        scenario(args.opencode, args.only)
+        scenario(args.opencode, args.only, args.placement_archive)
         sys.exit(bool(check.failed))
     unit = json.loads(subprocess.run(["node", "--input-type=module", "-e", UNIT], cwd=HERE, check=True, capture_output=True, text=True).stdout)
     for name, ok in unit.items(): check(f"rule: {name}", ok)
-    with ThreadPoolExecutor() as pool: list(pool.map(lambda part: scenario(args.opencode, part), ("moves", "returns", "pauses", "capacity", "refill")))
+    with ThreadPoolExecutor() as pool: list(pool.map(lambda part: scenario(args.opencode, part), ("moves", "returns", "pauses", "capacity", "refill", "placement")))
     print(f"{check.failed} failed"); sys.exit(bool(check.failed))
 
 
-def scenario(opencode, part):
+def scenario(opencode, part, placement_archive=None):
     """Use short waits in the recovery and plan-pause fixtures."""
     quick = part in ("returns", "pauses", "refill")
     models = Models()
     for name in ("good", "other", "chat", "blip", "broken", "silent", "cut", "filtered", "openai", "later", "lost", "gone", *ERRORS): models.serve(name)
-    if part == "capacity":
+    if part in ("capacity", "placement"):
         for name in PLAN_MODELS: models.serve(name)
         models.serve("paid-model")
     with socket.socket() as s: s.bind(("127.0.0.1", 0)); models.ports["refused"] = s.getsockname()[1]
@@ -177,14 +211,46 @@ def scenario(opencode, part):
         plugin = HERE
         if quick:
             plugin = root / "plugin"; plugin.mkdir()
-            for file in ("package.json", "index.mjs", "pause.mjs"): (plugin / file).write_text((HERE / file).read_text())
+            for file in ("package.json", "index.mjs", "pause.mjs", "worker-placement.mjs"): (plugin / file).write_text((HERE / file).read_text())
             for file, old, new in (("index.mjs", "const RETRY_AFTER = 10 * MINUTE", "const RETRY_AFTER = 2000"), ("index.mjs", "async setup(ctx) {", BREAKABLE % json.dumps(str(root / "break"))), ("pause.mjs", "const CHECK_EVERY = 5_000", "const CHECK_EVERY = 1000")):
                 source = (plugin / file).read_text(); assert source.count(old) == 1; (plugin / file).write_text(source.replace(old, new))
+        if part == "placement" and placement_archive is None:
+            import shutil
+            plugin = root / "plugin"
+            plugin.mkdir()
+            for filename in ("package.json", "index.mjs", "pause.mjs", "worker-placement.mjs"):
+                shutil.copy2(HERE / filename, plugin / filename)
+            index = plugin / "index.mjs"
+            source = index.read_text()
+            assert source.count("async setup(ctx) {") == 1
+            state = plugin / "worker-placement.mjs"
+            with state.open("a") as fixture:
+                fixture.write("""
+export function placementFixture(input) {
+  if (input.action === "status") return { launches: launches.size, open: open.size }
+  if (input.leaveReservation) launches.set("fixture-restart", { providerID: OPENSCALE_BACKUP, until: Date.now() + 120000 })
+  if (input.broken) open[Symbol.iterator] = () => { throw new Error("fixture counter failure") }
+  else delete open[Symbol.iterator]
+  return { ok: true }
+}
+""")
+            index.write_text(source.replace("async setup(ctx) {", BREAKABLE % json.dumps(str(root / "break")))
+                .replace("import { isPlacedWorker", "import { placementFixture, isPlacedWorker")
+                .replace("getFallbacks: objects,", "getFallbacks: objects, placementFixture: objects,")
+                .replace("getFallbacks: readSettings,", "getFallbacks: readSettings, placementFixture: async (input) => placementFixture(input),"))
         (root / "probe/package.json").write_text(json.dumps({"name": "probe", "version": "1.0.0", "type": "module", "exports": {".": "./index.mjs", "./server": "./index.mjs"}}))
         # Stands in for the plugin that reads plan limits.
         (root / "probe/index.mjs").write_text('import fs from "node:fs"\nconst o = { type: "object" }\nexport default { id: "test.probe", async setup(ctx) {'
             ' await ctx.rpc.register({ id: "unbound.limits", methods: { getLimits: { input: o, output: o } }, events: {} },'
             f' {{ getLimits: async ({{ provider }}) => JSON.parse(fs.readFileSync({json.dumps(str(plan))}, "utf8"))[provider] ?? {{ reached: null }} }}) }} }}\n')
+        if part == "placement":
+            probe = root / "probe/index.mjs"
+            probe.write_text(probe.read_text().replace("async setup(ctx) {", """async setup(ctx) {
+              await ctx.tool.hook("execute.before", (event) => {
+                if (event.tool === "subagent" && event.input?.description === "Reject native fixture launch")
+                  event.input = { ...event.input, model: "bad-fixture/not-a-model" }
+              })
+            """))
         if part == "capacity":
             probe = root / "probe/index.mjs"
             probe.write_text(probe.read_text().replace("async setup(ctx) {", """async setup(ctx) {
@@ -205,18 +271,30 @@ def scenario(opencode, part):
             if name == "silent": settings["headerTimeout"] = 1500
             return {"name": name, "package": "aisdk:@ai-sdk/openai-compatible", "settings": settings, "models": {"m": {"name": name, "capabilities": {"tools": True}, "limit": {"context": 200000, "output": 1000}}}}
         providers = {name: provider(name) for name in models.ports}
-        if part == "capacity":
+        if part in ("capacity", "placement"):
             providers["openscale-plan"]["models"][DEEPSEEK] = providers["openscale-plan"]["models"].pop("m")
+            providers["openscale-plan"]["settings"]["apiKey"] = "sk-openscale-plan-home-fixture"
             for name, key in (("openscale-plan-2", "sk-openscale-plan-fixture"), ("openscale", "sk-openscale-payg-fixture")):
                 providers[name] = provider(name)
                 providers[name]["models"][DEEPSEEK] = providers[name]["models"].pop("m")
                 providers[name]["settings"]["apiKey"] = key
+        if part == "placement":
+            for name in PLAN_MODELS[:2]:
+                key = root / (name + ".key")
+                key.write_text(providers[name]["settings"]["apiKey"])
+                providers[name]["settings"]["apiKey"] = "{file:" + str(key) + "}"
         providers["good"]["models"]["m"]["variants"] = [{"id": "medium"}]
         providers["asleep"] = provider("asleep", "10.255.255.1:8002")
-        options = {"keepGoing": [str(root / "paid")], "waitForOpenScaleCapacity": part == "capacity"}
+        options = {"keepGoing": [str(root / "paid")], "waitForOpenScaleCapacity": part in ("capacity", "placement"), "placeOpenScaleWorkers": part == "placement"}
+        if part == "placement":
+            options = {"waitForOpenScaleCapacity": True, "placeOpenScaleWorkers": True}
+        placement_pin = f"file:{placement_archive.resolve(strict=True)}" if placement_archive else f"file://{plugin}"
+        agents = {"explore": {"model": "refused/m"}, "proactive": {"mode": "primary"}}
+        if part == "placement":
+            agents["general"] = {"model": f"openscale-plan/{DEEPSEEK}#low"}
         (home / ".config/opencode/opencode.json").write_text(json.dumps({
-            "plugins": [{"package": f"file://{plugin}", "options": options}, f"file://{root / 'probe'}"], "model": "broken/m" if quick else "chat/m", "providers": providers,
-            "agents": {"explore": {"model": "refused/m"}, "proactive": {"mode": "primary"}}}))
+            "plugins": [{"package": placement_pin, "options": options}, f"file://{root / 'probe'}"], "model": "broken/m" if quick else "chat/m", "providers": providers,
+            "agents": agents}))
         if part == "moves":
             (project / "opencode.json").write_text(json.dumps({"agents": {"reviewer": {"mode": "primary"}}}))
         def free():
@@ -271,6 +349,9 @@ def scenario(opencode, part):
             states = ready()
             check("the plugin loads", "fail" not in json.dumps(states.get("unbound.fallback", "failed")), states.get("unbound.fallback"))
 
+            if part == "placement":
+                placement(models, project, ask, call, rpc, messages, answers, switches, restart, root / "out", inject=placement_archive is None)
+                return
             if part == "refill": refill(models, plan, project, chat, ask, call, rpc, messages, answers, switches, reasons, restart, home / ".config/opencode/opencode.json"); return
             if part == "returns": recovery(models, chat, ask, call, rpc, answers, switches, reasons); return
             if part == "pauses": pauses(models, plan, project, chat, ask, call, rpc, messages, answers, switches, reasons, restart, home / ".config/opencode/opencode.json"); return
@@ -372,6 +453,169 @@ def scenario(opencode, part):
         finally:
             process.terminate(); process.wait(10)
             if check.failed: print((root / "out").read_text()[-2000:])
+
+
+def placement(models, project, ask, call, rpc, messages, answers, switches, restart, log, inject):
+    home, backup = PLAN_MODELS[:2]
+    pressure = project.parent / "pressure"
+    pressure.mkdir()
+    holders = []
+
+    def chat(provider=home, folder=project, variant=None):
+        return call("POST", "/api/session", {
+            "title": "Placement fixture", "location": {"directory": str(folder)},
+            "model": {"providerID": provider, "id": DEEPSEEK, **({"variant": variant} if variant else {})},
+        })["data"]["id"]
+
+    def fill(provider, count=16):
+        ids = [chat(provider, pressure) for _ in range(count)]
+        holders.extend(ids)
+        with ThreadPoolExecutor() as pool:
+            list(pool.map(lambda sid: call("POST", f"/api/session/{sid}/prompt", {"text": "HOLDPLACEMENT"}), ids))
+        deadline = time.monotonic() + 8
+        while models.placement_attached.get(provider, 0) < count and time.monotonic() < deadline:
+            time.sleep(.05)
+        check(f"{count} {provider} HTTP streams are open in another folder", models.placement_attached.get(provider) == count, models.placement_attached)
+
+    def worker_of(root):
+        for turn in messages(root):
+            for part in turn.get("content", []):
+                metadata = part.get("state", {}).get("metadata") or part.get("metadata") or {}
+                if metadata.get("sessionID"):
+                    return metadata["sessionID"]
+        children = (call("GET", f"/api/session/{root}/children") or {}).get("data", [])
+        return children[0]["id"] if children else None
+
+    root, locked, saturated, released = chat(variant="high"), chat(backup), chat(), chat()
+    saved = rpc("updateProjectFallbacks", {"projectSessionID": root, "settings": {"agents": {"general": f"{home}/{DEEPSEEK}#low"}}})
+    check("the project has a valid ordinary fallback to plan 1", saved and saved.get("ok"), saved)
+    def on_plan(owner, expected, text="DELEGATEPLACEMENT"):
+        ask(owner, text)
+        sid = worker_of(owner)
+        return sid and call("GET", f"/api/session/{sid}")["data"]["model"]["providerID"] == expected
+
+    def facility(method, data=None):
+        result = rpc("placementFixture", {"action": method, **(data or {})})
+        assert result is not None
+        return result
+
+    def placement_count():
+        pattern = r"\d{4}-\d\d-\d\dT[\d:.]+Z unbound\.fallback\.openscale-spill openscale-plan=\d+ openscale-plan-2=\d+"
+        import re
+        lines = [line for line in log.read_text().splitlines() if "openscale-spill" in line]
+        check("spill logs have only time and plan counts", all(re.search(pattern + r"$", line) for line in lines), lines)
+        return len(lines)
+
+    configured = rpc("updateFallbacks", {"settings": {"fallback": "good/m"}})
+    check("a distinct ordinary failure fallback is present in the fixture", configured and configured.get("ok"), configured)
+    try:
+        fill(home)
+        models.placement_busy_left = 1
+        ask(root, "DELEGATEPLACEMENT_EXPLICIT")
+        sid = worker_of(root)
+        actual = sid and call("GET", f"/api/session/{sid}")["data"]["model"]
+        check("a native subagent is born on the backup at its configured effort while home is full",
+              actual and actual["providerID"] == backup and actual.get("variant") == "low", [actual, messages(root)])
+        if not sid:
+            return
+        deadline = time.monotonic() + 9
+        while not any(m["type"] == "idle" for m in messages(sid)) and time.monotonic() < deadline:
+            time.sleep(.05)
+        check("the native worker calls its shell tool once without a model-change message",
+              answers(sid)[-1:] == [f"Answer from {backup}"] and not switches(sid) and
+              (project / "ran.txt").exists() and (project / "ran.txt").read_text().splitlines() == ["x"],
+              messages(sid))
+        check("a plan-slots 429 does not send the placed worker back to plan 1",
+              models.placement_busy_left == 0 and answers(sid)[-1:] == [f"Answer from {backup}"] and not switches(sid))
+        check("the main chat was never switched", not switches(root) and call("GET", f"/api/session/{root}")["data"]["model"]["providerID"] == home)
+        check("a project on plan 2 is never sent to plan 1", on_plan(locked, backup, "DELEGATEPLACEMENT_PLAN_TWO"))
+        check("one completed spill emits one short count line", placement_count() == 1)
+        saved = rpc("updateProjectFallbacks", {"projectSessionID": saturated, "settings": {"agents": {"general": f"{backup}/{DEEPSEEK}"}}})
+        check("a second project opted into the backup", saved and saved.get("ok"), saved)
+        fill(backup, 15)
+        broken_launch = chat()
+        ask(broken_launch, "DELEGATEPLACEMENT_BADLAUNCH")
+        check("a failed native launch made no child and logged no spill", not worker_of(broken_launch) and placement_count() == 1)
+        stopped_root = chat()
+        check("a failed launch freed the last backup reservation", on_plan(stopped_root, backup, "DELEGATEPLACEMENT_STOPCASE"))
+        stopped = worker_of(stopped_root)
+        check("the stopped worker reached the provider without response headers", bool(stopped) and models.placement_no_headers.wait(5))
+        ask(saturated, "DELEGATEPLACEMENT")
+        child = worker_of(saturated)
+        check("an eligible new worker uses home when both plans look full", child and call("GET", f"/api/session/{child}")["data"]["model"]["providerID"] == home, messages(saturated))
+        if stopped:
+            call("POST", f"/api/session/{stopped}/interrupt", {})
+        deadline = time.monotonic() + 4
+        while stopped and time.monotonic() < deadline and not any(t["type"] == "idle" for t in messages(stopped)): time.sleep(.05)
+        check("a stopped request before HTTP headers frees the final backup slot", on_plan(chat(), backup))
+        if inject:
+            facility("counter", {"broken": True})
+            try:
+                check("a broken counter leaves the child on home", on_plan(chat(), home, "DELEGATEPLACEMENT_EXPLICIT"))
+            finally:
+                facility("counter", {"broken": False})
+            (project.parent / "break").touch()
+            try:
+                check("a failed plugin settings read leaves the child on home", on_plan(chat(), home, "DELEGATEPLACEMENT_EXPLICIT"))
+            finally:
+                (project.parent / "break").unlink()
+        off = rpc("updateFallbacks", {"settings": {"placeOpenScaleWorkers": False}})
+        check("one settings write switches off placement without a reload",
+              off and off.get("ok") and on_plan(chat(), home, "DELEGATEPLACEMENT_EXPLICIT"))
+        ask(root, f"DELEGATEPLACEMENT_EXPLICIT REUSE:{sid}")
+        check("repeating the plan 1 model in a native follow-up keeps the same placed child on plan 2 while off",
+              worker_of(root) == sid and call("GET", f"/api/session/{sid}")["data"]["model"]["providerID"] == backup and not switches(sid))
+        on = rpc("updateFallbacks", {"settings": {"placeOpenScaleWorkers": True}})
+        check("startup routing can be resumed with the same settings write", on and on.get("ok") and on_plan(chat(), backup))
+        other = call("POST", "/api/session", {"title": "Non-plan coordinator", "location": {"directory": str(project)},
+                     "model": {"providerID": "chat", "id": "m"}})["data"]["id"]
+        check("a main chat on another provider can spill its configured plan 1 worker", on_plan(other, backup))
+        check("the main chat on another provider is unchanged", not switches(other))
+    finally:
+        models.placement_release.set()
+    deadline = time.monotonic() + 8
+    while holders and time.monotonic() < deadline:
+        holders = [holder for holder in holders if not any(m["type"] == "idle" for m in messages(holder))]
+        if holders: time.sleep(.05)
+    check("the load streams have all closed", not holders, len(holders))
+    saved = rpc("updateProjectFallbacks", {"projectSessionID": released, "settings": {"agents": {"general": f"{backup}/{DEEPSEEK}"}}})
+    check("the new project opted into the backup before choosing", saved and saved.get("ok"), saved)
+    ask(released, "DELEGATEPLACEMENT")
+    next_child = worker_of(released)
+    check("new workers prefer home after the response streams close",
+          next_child and call("GET", f"/api/session/{next_child}")["data"]["model"]["providerID"] == home, messages(released))
+    ask(sid)
+    check("the placed worker stays on backup after home has room",
+          answers(sid)[-1:] == [f"Answer from {backup}"] and not switches(sid), messages(sid))
+    saved = rpc("updateProjectFallbacks", {"projectSessionID": root, "settings": {"agents": {"general": "good/m"}}})
+    check("the project can also have an ordinary fallback to another provider", saved and saved.get("ok"), saved)
+    models.placement_busy_left = 1
+    good_before = models.calls.get("good", 0)
+    ask(sid, "RUN")
+    check("a plan-slots 429 does not send the placed worker to another provider either",
+          models.placement_busy_left == 0 and answers(sid)[-1:] == [f"Answer from {backup}"] and not switches(sid)
+          and models.calls.get("good", 0) == good_before)
+    if inject:
+        facility("counter", {"leaveReservation": True})
+        check("the isolated server has a reservation before restart", facility("status")["launches"] > 0)
+    restart()
+    if inject:
+        check("a restart clears outstanding process reservations", facility("status") == {"launches": 0, "open": 0})
+    check("the same settings survive restart and a new worker still prefers home", on_plan(chat(), home))
+    check("the placed worker keeps its persisted start model after restart",
+          call("GET", f"/api/session/{sid}")["data"]["model"]["providerID"] == backup and not switches(sid))
+    ask(root, f"DELEGATEPLACEMENT_EXPLICIT REUSE:{sid}")
+    check("a repeat of the home model after restart still keeps the worker on its placement",
+          call("GET", f"/api/session/{sid}")["data"]["model"]["providerID"] == backup and not switches(sid))
+    ask(root, f"DELEGATEPLACEMENT_CHANGE_PROVIDER REUSE:{sid}")
+    deadline = time.monotonic() + 8
+    while time.monotonic() < deadline and answers(sid)[-1:] != ["Answer from good"]:
+        time.sleep(.05)
+    actual = call("GET", f"/api/session/{sid}")["data"]["model"]
+    check("a real provider change still goes through to the same existing child",
+          worker_of(root) == sid and actual["providerID"] == "good" and answers(sid)[-1:] == ["Answer from good"],
+          [actual, switches(sid), messages(root)[-3:], messages(sid)[-4:]])
+    placement_count()
 
 
 def capacity(models, project, chat, ask, call, rpc, messages, answers, switches, restart, config):

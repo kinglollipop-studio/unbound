@@ -11,6 +11,7 @@
   "files": [
     "index.mjs",
     "pause.mjs",
+    "worker-placement.mjs",
     "README.md",
     "LICENSE"
   ],

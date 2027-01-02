@@ -1,4 +1,4 @@
-# `@unbound/opencode-fallback` 0.2.16
+# `@unbound/opencode-fallback` 0.2.17
 
 An opt-in plugin for stock OpenCode. When an agent's model fails, the conversation moves to that agent's fallback model and answers the same message. When a plan runs out, the conversation pauses and asks first.
 
@@ -18,6 +18,20 @@ It never moves when the model declined the content, when the conversation is too
 Set `"waitForOpenScaleCapacity": true` in this plugin's options to keep any OpenScale Unlimited plan's `deepseek/…` model (provider `openscale-plan`, or any provider whose key starts `sk-openscale-plan-`) on the plan when its stream reports `model_at_capacity`. OpenCode keeps the turn open and retries the failed step; the plugin only lengthens the native retry delays. Ten retries span about 15 minutes of waiting, plus time spent on the requests. This error never switches models or marks the model unavailable to other conversations. If the retries run out, OpenCode shows the failure; the plugin does not send a new prompt or reopen a stopped turn. Other errors keep their existing behavior. Remove the option to restore the previous policy.
 
 Matching context-compaction requests use the same retry policy. OpenCode 2.6.7 and 2.7.0 do not pass the `Retry-After` response header through to this HTTP 200 stream error; if OpenCode supplies a longer delay, the plugin keeps it.
+
+### OpenScale worker placement (off by default)
+
+Set `"placeOpenScaleWorkers": true` in the plugin options alongside `"waitForOpenScaleCapacity": true`. This lets a new native `subagent` tool worker on `openscale-plan` start on the same model on `openscale-plan-2`, including when its coordinator uses another provider. It never places work in the reverse direction. A project on plan 2, a worker starting on another provider, and a project worker whose fallback is explicitly off keep their existing behavior.
+
+An explicit `openscale-plan/model#effort` tool model is eligible and keeps the same model and effort. For a launch without an explicit model, an applicable project backup may set the effort; otherwise the new worker also keeps its original effort. The alternate must offer the model and effort and use a distinct plan key. The main chat's selection does not change.
+
+The hook chooses before OpenCode creates the worker, with one 250 ms budget for all placement lookups. It keeps the original selection unless this server sees 16 outstanding requests or reservations on plan 1 and fewer than 16 on plan 2. Choosing and reserving happen together, so launches in a batch see each other's reservations across folders. A new request replaces any older attempt of the same kind for that session that never reached response headers; responding streams still count. Completions, stops, and restarts clear the relevant estimates. Two full plans, a broken counter, a timeout, or an unavailable backup leave the worker on home with normal waiting. The placement hook never forces a compaction or sends the fail-fast header.
+
+If a native follow-up repeats the same model on `openscale-plan`, a previously placed worker that still uses that model on `openscale-plan-2` stays there. The record survives restart, the settings off switch, and Fallback's own failover and recovery. An explicit change to another model or provider clears it and goes through normally. The `plan_slots_busy` wait applies only to placed workers and, while placement is enabled, workers whose configured fallback is the other plan and whose project isn't pinned to plan 2. The original DeepSeek `model_at_capacity` wait is unchanged.
+
+Each completed spill logs its time and both local counts, with no conversation data. Requests from other clients are invisible to these estimates. A direct child-session create or a separate worker mechanism that bypasses the native `subagent` tool is not changed by this option.
+
+To stop new placements without a reload, write `{ "settings": { "placeOpenScaleWorkers": false } }` with the `unbound.fallback` `updateFallbacks` RPC. `true` resumes placement while the plugin option is enabled. This override does not change a worker's selected model or any plan wait setting.
 
 ## When a plan runs out
 
@@ -94,6 +108,7 @@ node --test pause.test.mjs
 python3 -B test_fallback.py --opencode /path/to/opencode-2.6.7
 python3 -B test_fallback.py --only refill --opencode /path/to/opencode-2.7.0
 python3 -B test_fallback.py --only capacity --opencode /path/to/opencode-2.7.0
+python3 -B test_fallback.py --only placement --opencode /path/to/opencode-2.7.0
 python3 -B test_claude.py --opencode /path/to/opencode-2.6.7 --claude /path/to/claude
 ```
 
