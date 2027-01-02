@@ -52,6 +52,7 @@ struct OCFileOriginal: Sendable {
     enum Preview: Sendable {
         case image(CGImage, CGSize)
         case pdf
+        case video
         case audio
         case text(String, lines: Int, truncated: Bool)
         case binary
@@ -66,6 +67,10 @@ struct OCFileOriginal: Sendable {
 
     func preview() throws -> Preview {
         if kind.conforms(to: .pdf) { return .pdf }
+        if kind.conforms(to: .movie) || kind.conforms(to: .video) {
+            guard byteCount > 0 else { throw OCError(String(localized: "This video file is empty or couldn’t be read.")) }
+            return .video
+        }
         if kind.conforms(to: .audio) {
             // Some stock hosts return an empty 200 when opening an unreadable file fails.
             guard byteCount > 0 else { throw OCError(String(localized: "This audio file is empty or OpenCode couldn’t read it.")) }
@@ -156,43 +161,84 @@ struct OCFileShare: Transferable {
 }
 
 struct OCFilePreview: View {
-    let api: OCAPI
-    let directory: String
-    let filePath: String
+    enum Source: Sendable {
+        case project(api: OCAPI, directory: String, filePath: String)
+        case drive(drive: OCGoogleDrive, info: OCDriveInfo, url: URL?)
+    }
+
+    let source: Source
 
     @Environment(\.duetPalette) private var palette
+    @Environment(\.openURL) private var openURL
     @AppStorage("duet.code.fontSize") private var fontSize: Double = 12.5
     @AppStorage("duet.code.fontFamily") private var fontFamily = "SF Mono"
     @AppStorage("duet.code.wrapLines") private var wrapLines = false
     @State private var state: LoadState = .loading
     @State private var reloadToken = 0
+    @State private var requestedPreview = false
     @State private var showSource = false
     @State private var finder = OCFileTextFinder()
     @State private var exporting = false
     @State private var exportOriginal: OCFileOriginal?
     @State private var exportError: String?
 
+    init(api: OCAPI, directory: String, filePath: String) {
+        source = .project(api: api, directory: directory, filePath: filePath)
+    }
+
+    init(drive: OCGoogleDrive, info: OCDriveInfo, url: URL?) {
+        source = .drive(drive: drive, info: info, url: url)
+    }
+
     private enum LoadState {
         case loading
-        case failed(String)
+        case waiting(OCDriveInfo)
+        case failed(String, retry: Bool)
         case ready(OCFileOriginal, OCFileOriginal.Preview, markdown: OCMarkdownLayout?)
     }
 
     private struct PreviewKey: Equatable {
-        let scopeID: UUID
-        let directory: String
-        let filePath: String
+        let sourceID: String
         let revision: Int
     }
 
-    private var fileName: String { OCPath.name(of: filePath) }
-    private var folder: String? {
-        let parent = (filePath as NSString).deletingLastPathComponent
-        return parent.isEmpty ? nil : parent
+    private var isDrive: Bool {
+        if case .drive = source { return true }
+        return false
     }
+
+    private var fileName: String {
+        switch source {
+        case .project(_, _, let filePath): OCPath.name(of: filePath)
+        case .drive(_, let info, _): info.name
+        }
+    }
+
+    private var folder: String? {
+        switch source {
+        case .project(_, _, let filePath):
+            let parent = (filePath as NSString).deletingLastPathComponent
+            return parent.isEmpty ? nil : parent
+        case .drive:
+            return String(localized: "Google Drive")
+        }
+    }
+
+    private var driveURL: URL? {
+        guard case .drive(_, let info, let url) = source else { return nil }
+        return url ?? info.url
+    }
+
     private var formatted: Bool { OCMarkdownPage.covers(fileName) && !showSource }
+
     private var key: PreviewKey {
-        .init(scopeID: api.scopeID, directory: directory, filePath: filePath, revision: reloadToken)
+        switch source {
+        case .project(let api, let directory, let filePath):
+            return .init(sourceID: "\(api.scopeID) \(directory) \(filePath)", revision: reloadToken)
+        case .drive(let drive, let info, let url):
+            return .init(sourceID: "\(drive.api.scopeID) drive \(info.id) \(info.modifiedTime ?? "") \(info.size ?? -1) \(url?.absoluteString ?? "")",
+                         revision: reloadToken)
+        }
     }
 
     var body: some View {
@@ -200,14 +246,41 @@ struct OCFilePreview: View {
             switch state {
             case .loading:
                 ProgressView("Loading file")
-            case .failed(let message):
+            case .waiting(let info):
                 ContentUnavailableView {
-                    Label("Couldn’t load file", systemImage: "exclamationmark.triangle")
+                    Label(info.name, systemImage: info.isVideoPreview ? "film" : info.isImagePreview ? "photo" : "doc")
                 } description: {
-                    Text(message)
+                    Text(waitingDescription(info))
                 } actions: {
-                    Button("Try again") { reloadToken += 1 }
-                        .buttonStyle(.bordered)
+                    Button("Load preview") {
+                        requestedPreview = true
+                        reloadToken += 1
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("files.preview.load")
+                    if let url = driveURL {
+                        Button("Open in Drive", systemImage: "arrow.up.right.square") { openURL(url) }
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("files.preview.open-drive")
+                    }
+                }
+                .accessibilityIdentifier("files.preview.waiting")
+            case .failed(let message, let retry):
+                ContentUnavailableView {
+                    Label(isDrive ? "Couldn’t show this file here" : "Couldn’t load file",
+                          systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(verbatim: message)
+                } actions: {
+                    if retry {
+                        Button("Try again") { reloadToken += 1 }
+                            .buttonStyle(.bordered)
+                    }
+                    if let url = driveURL {
+                        Button("Open in Drive", systemImage: "arrow.up.right.square") { openURL(url) }
+                            .buttonStyle(.borderedProminent)
+                            .accessibilityIdentifier("files.preview.open-drive")
+                    }
                 }
             case .ready(let original, let preview, let markdown):
                 VStack(spacing: 0) {
@@ -231,6 +304,11 @@ struct OCFilePreview: View {
                         Button(title, systemImage: "magnifyingglass") { finder.show() }
                             .accessibilityIdentifier("files.preview.find")
                             .help(title)
+                    }
+                    if let url = driveURL {
+                        Button("Open in Drive", systemImage: "arrow.up.right.square") { openURL(url) }
+                            .accessibilityIdentifier("files.preview.open-drive")
+                            .help("Open in Drive")
                     }
                     Menu {
                         Button("Save original…", systemImage: "square.and.arrow.down") {
@@ -256,7 +334,7 @@ struct OCFilePreview: View {
                 }
             }
         }
-        .task(id: key) { await load() }
+        .task(id: key) { await load(force: requestedPreview || reloadToken > 0) }
         .fileExporter(isPresented: $exporting, document: exportOriginal.map { OCFileDocument($0.file) },
                       contentTypes: [exportOriginal?.exportKind ?? .data],
                       defaultFilename: exportOriginal?.filename) { result in
@@ -275,12 +353,18 @@ struct OCFilePreview: View {
         .accessibilityIdentifier("files.preview")
     }
 
+    private func waitingDescription(_ info: OCDriveInfo) -> String {
+        let size = info.size?.formatted(.byteCount(style: .file)) ?? String(localized: "Unknown size")
+        let type = info.contentType.localizedDescription ?? String(localized: "File")
+        return "\(size) · \(type). " + String(localized: "This file is large, so it hasn’t been loaded yet.")
+    }
+
     private func details(_ original: OCFileOriginal, _ preview: OCFileOriginal.Preview) -> some View {
         let summary = switch preview {
         case .image(_, let size): "\(Int(size.width)) × \(Int(size.height))"
         case .text(_, _, true): "Showing first 512 KiB"
         case .text(_, let lines, false): lines == 1 ? "1 line" : "\(lines) lines"
-        case .pdf, .audio, .binary: original.kind.localizedDescription ?? "File"
+        case .pdf, .video, .audio, .binary: original.kind.localizedDescription ?? "File"
         }
         let readable = if case .text(let text, _, _) = preview { !text.isEmpty } else { false }
         return HStack(spacing: 12) {
@@ -342,6 +426,9 @@ struct OCFilePreview: View {
             }
         case .pdf:
             OCPDFPages(url: original.file.url)
+        case .video:
+            OCFileVideoPreview(file: original.file)
+                .id(original.file.url)
         case .audio:
             OCFileAudioPreview(file: original.file)
                 .id(original.file.url)
@@ -352,22 +439,50 @@ struct OCFilePreview: View {
         }
     }
 
-    private func load() async {
+    private func load(force: Bool = false) async {
         state = .loading
         do {
-            let original = try await OCFileOriginal.download(api: api, directory: directory, path: filePath)
-            let formatted = OCMarkdownPage.covers(fileName)
-            let loaded = try await Task.detached(priority: .userInitiated) { () -> (OCFileOriginal.Preview, OCMarkdownLayout?) in
-                let preview = try original.preview()
-                if formatted, case .text(let text, _, _) = preview {
-                    return (preview, OCMarkdownLayout(text))
+            switch source {
+            case .project(let api, let directory, let filePath):
+                let original = try await OCFileOriginal.download(api: api, directory: directory, path: filePath)
+                let formatted = OCMarkdownPage.covers(fileName)
+                let loaded = try await Task.detached(priority: .userInitiated) { () -> (OCFileOriginal.Preview, OCMarkdownLayout?) in
+                    let preview = try original.preview()
+                    if formatted, case .text(let text, _, _) = preview {
+                        return (preview, OCMarkdownLayout(text))
+                    }
+                    return (preview, nil)
+                }.value
+                try Task.checkCancellation()
+                state = .ready(original, loaded.0, markdown: loaded.1)
+            case .drive(let drive, let info, _):
+                if !force, !requestedPreview, let size = info.size, size > OCDrivePreviewLimits.automaticBytes {
+                    state = .waiting(info)
+                    return
                 }
-                return (preview, nil)
-            }.value
-            try Task.checkCancellation()
-            state = .ready(original, loaded.0, markdown: loaded.1)
+                let media = try await OCDriveFiles.load(info, from: drive)
+                try Task.checkCancellation()
+                let actual = (try? media.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int(info.size ?? 0)
+                let original = OCFileOriginal(file: media, byteCount: actual, kind: info.contentType)
+                let formatted = OCMarkdownPage.covers(info.filename)
+                let loaded = try await Task.detached(priority: .userInitiated) { () -> (OCFileOriginal.Preview, OCMarkdownLayout?) in
+                    let preview = try original.preview()
+                    if formatted, case .text(let text, _, _) = preview {
+                        return (preview, OCMarkdownLayout(text))
+                    }
+                    return (preview, nil)
+                }.value
+                try Task.checkCancellation()
+                state = .ready(original, loaded.0, markdown: loaded.1)
+            }
         } catch {
-            if !Task.isCancelled { state = .failed(OCServerSelection.explain(error)) }
+            guard !Task.isCancelled else { return }
+            if let error = error as? OCError, error.rpcMethodMissing {
+                state = .failed(String(localized: "This Google Drive add-on on the server is older and can’t show files here. Update it, or open the file in Google Drive."),
+                                retry: false)
+            } else {
+                state = .failed(OCServerSelection.explain(error), retry: true)
+            }
         }
     }
 }

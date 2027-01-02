@@ -44,6 +44,7 @@ struct OCTranscriptLinks: ViewModifier {
                 open(path)
                 return .handled
             }
+            if let open = parts?.openDrive, open(url) { return .handled }
             guard url.scheme == OCTranscriptReplyLink.scheme else {
                 openURL(url)
                 return .handled

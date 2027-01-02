@@ -89,7 +89,6 @@ struct OCFileAudioPreview: View {
 
 @MainActor @Observable
 final class OCFileAudioPlayback {
-    private static weak var active: OCFileAudioPlayback?
     private(set) var player: AVPlayer?
     private(set) var position = 0.0
     private(set) var duration = 0.0
@@ -101,13 +100,13 @@ final class OCFileAudioPlayback {
     @ObservationIgnored private var statusCancellables: [AnyCancellable] = []
     @ObservationIgnored private var playbackID: UUID?
     @ObservationIgnored private var hasStarted = false
-    #if os(iOS)
-    private var restoreSession: (() -> Void)?
-    #endif
+    @ObservationIgnored private let session: OCMediaPlaybackSession
+
+    init(session: OCMediaPlaybackSession = .shared) { self.session = session }
 
     isolated deinit { close() }
 
-    static func yieldToMicrophone() { active?.pause() }
+    static func yieldToMicrophone() { OCMediaPlaybackSession.shared.pauseActive() }
 
     func load(_ file: OCMediaFile) async {
         failed = false
@@ -125,13 +124,14 @@ final class OCFileAudioPlayback {
 
     func play() {
         guard let player, !playing else { return }
-        Self.active?.pause()
-        #if os(iOS)
-        do { try activateSession() } catch { startFailed = true; return }
-        #endif
+        do {
+            try session.begin(self) { [weak self] in self?.pause() }
+        } catch {
+            startFailed = true
+            return
+        }
         startFailed = false
         if position >= duration { seek(0) }
-        Self.active = self
         playing = true
         hasStarted = false
         let id = UUID()
@@ -168,16 +168,12 @@ final class OCFileAudioPlayback {
         playbackID = nil
         statusCancellables.forEach { $0.cancel() }
         statusCancellables = []
-        if Self.active === self { Self.active = nil }
         player.pause()
         if let tick { player.removeTimeObserver(tick); self.tick = nil }
         if pendingSeek == nil, player.currentTime().seconds.isFinite {
             position = min(max(player.currentTime().seconds, 0), duration)
         }
-        #if os(iOS)
-        restoreSession?()
-        restoreSession = nil
-        #endif
+        session.end(self)
     }
 
     private func updatePlaybackStatus(playbackID id: UUID, reported: AVPlayer.TimeControlStatus?) {
@@ -218,31 +214,10 @@ final class OCFileAudioPlayback {
 
     func close() {
         pause()
+        session.end(self)
         player?.currentItem?.cancelPendingSeeks()
         pendingSeek = nil
         player = nil
         position = 0
     }
-
-    #if os(iOS)
-    private func activateSession() throws {
-        let session = AVAudioSession.sharedInstance()
-        let category = session.category, mode = session.mode, options = session.categoryOptions
-        func restore() {
-            // Never take an audio session back from a call or recording that has started.
-            guard session.category == .playback, session.mode == .default, session.categoryOptions.isEmpty else { return }
-            try? session.setCategory(category, mode: mode, options: options)
-        }
-        try session.setCategory(.playback, mode: .default)
-        do { try session.setActive(true) } catch {
-            restore()
-            throw error
-        }
-        restoreSession = {
-            guard session.category == .playback, session.mode == .default, session.categoryOptions.isEmpty else { return }
-            try? session.setActive(false, options: .notifyOthersOnDeactivation)
-            restore()
-        }
-    }
-    #endif
 }

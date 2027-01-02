@@ -22,9 +22,50 @@ export function downloadSeconds(bytes, sample, now = Date.now()) {
   if (seconds > 60) return seconds
 }
 
+export function previewExport(mimeType) {
+  if (!mimeType?.startsWith(google)) return { kind: "file" }
+  const kind = mimeType.slice(google.length)
+  if (kind === "folder") return { kind: "folder" }
+  if (!["document", "spreadsheet", "presentation"].includes(kind)) return { kind: "unsupported" }
+  return { kind: "export", ...exportAs(mimeType, "pdf") }
+}
+
+/** A name the cache and the system viewer can use, with an extension for what Google calls the type. */
+export function previewName(title, mimeType, extension) {
+  const name = safeName(title)
+  if (extension) return `${name}.${extension}`
+  if (path.extname(name)) return name
+  const known = Object.entries(types).find(([, type]) => type === mimeType)?.[0]
+  return known ? `${name}.${known}` : name
+}
+
 const downloads = {
   open: path.join(dataFolder, "drive-open"),
   check: path.join(dataFolder, "drive-check"),
+  inline: path.join(dataFolder, "drive-inline"),
+}
+
+/** An abandoned preview copy is removed even while the same server keeps running. */
+export const inlineStaleMs = 30 * 60_000
+
+export async function pruneInlineFolder(folder, now = Date.now()) {
+  for (const entry of await fs.readdir(folder, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    const file = path.join(folder, entry.name)
+    const pid = /^inline-(\d+)-[a-zA-Z0-9]{6}$/.exec(entry.name)?.[1]
+    let alive = false
+    if (pid) {
+      try { process.kill(Number(pid), 0); alive = true } catch (error) { alive = error.code !== "ESRCH" }
+    }
+    const info = await fs.lstat(file, { bigint: true }).catch(() => undefined)
+    if (!info) continue
+    if (alive && now - Number(info.mtimeMs) < inlineStaleMs) continue
+    try { await fs.rm(file, { recursive: true, force: true }) } catch {}
+  }
+}
+
+export async function pruneInlineDownloads(now = Date.now()) {
+  try { await pruneInlineFolder(downloads.inline, now) } catch {}
 }
 
 /** These private directories hold only downloaded copies, never the owner's originals. */
@@ -32,6 +73,7 @@ export function prepareDownloads() {
   return shared.preparingDownloads ??= Promise.all(Object.entries(downloads).map(async ([kind, folder]) => {
     await fs.mkdir(folder, { recursive: true, mode: 0o700 })
     if (!(await fs.lstat(folder)).isDirectory()) throw new Error("Google Drive's temporary folder isn't a directory.")
+    if (kind === "inline") { await pruneInlineFolder(folder); return }
     for (const entry of await fs.readdir(folder, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue
       const pid = new RegExp(`^${kind}-(\\d+)-[a-zA-Z0-9]{6}$`).exec(entry.name)?.[1]
@@ -52,6 +94,14 @@ export function prepareDownloads() {
 export async function downloadHome(kind) {
   await prepareDownloads()
   return downloads[kind]
+}
+
+export async function stageInline() {
+  const home = await downloadHome("inline")
+  await pruneInlineFolder(home)
+  const folder = await fs.mkdtemp(path.join(home, `inline-${process.pid}-`))
+  return { token: path.basename(folder), folder, file: path.join(folder, "file"),
+    close: async () => { await fs.rm(folder, { recursive: true, force: true }).catch(() => {}) } }
 }
 
 async function clearOpen(record) {
