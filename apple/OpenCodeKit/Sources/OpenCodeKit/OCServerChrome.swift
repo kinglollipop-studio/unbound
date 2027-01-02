@@ -353,35 +353,29 @@ final class OCServerChromeTurn: Identifiable {
 
     private enum CloseReason {
         case done(carryOn: Bool)
-        case leave(fromStart: Bool)
+        case leave
     }
 
-    /// The owner left the screen without pressing Done. Keeps the wrappers that only start the shared close.
-    func abandon() {
-        Task { _ = await leave() }
-    }
-
-    /// Waits for Done if it came first, otherwise releases Chrome and ends the turn.
-    /// Returns true only when the screen may close: finished cleanly, or abandoned.
-    @discardableResult
-    func leave() async -> Bool {
+    /// Leaving always ends the takeover, whether Done came first, Chrome was still
+    /// opening, or the release could not reach the server.
+    func leave() async {
+        issue = nil
         if let closingTask {
             await closingTask.value
-            return phase == .over && issue == nil && unansweredAsk == nil
+            phase = .over
+            issue = nil
+            return
         }
         switch phase {
         case .over:
-            return issue == nil && unansweredAsk == nil
-        case .ending:
-            return false
-        case .starting, .failed, .using:
-            let fromStart = phase != .using
+            return
+        case .starting, .failed, .using, .ending:
             phase = .ending
-            let task = Task { @MainActor [self] in await performClose(.leave(fromStart: fromStart)) }
+            let task = Task { @MainActor [self] in await performClose(.leave) }
             closingTask = task
             await task.value
-            if fromStart { return phase == .over }
-            return phase == .over && issue == nil && unansweredAsk == nil
+            phase = .over
+            issue = nil
         }
     }
 
@@ -421,22 +415,12 @@ final class OCServerChromeTurn: Identifiable {
     private func performClose(_ reason: CloseReason) async {
         defer { if phase == .using { closingTask = nil } }
         switch reason {
-        case .leave(let fromStart):
+        case .leave:
             // Leaving while Chrome is opening waits for the take to finish before releasing it.
             let opening = startTask
             await opening?.value
-            let released = await sharedRelease()
-            if fromStart {
-                phase = .over
-                if !released { issue = "Couldn’t give Chrome back." }
-                return
-            }
-            if released {
-                phase = .over
-            } else {
-                phase = .using
-                issue = "Couldn’t hand Chrome back. Try again."
-            }
+            _ = await sharedRelease()
+            phase = .over
         case .done(let carryOn):
             guard await sharedRelease() else {
                 phase = .using

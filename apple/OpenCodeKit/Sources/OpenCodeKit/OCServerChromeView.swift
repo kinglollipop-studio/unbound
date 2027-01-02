@@ -154,8 +154,11 @@ struct OCServerChromeScreen: View {
         .background(palette.background.ignoresSafeArea())
         .task { await turn.run() }
         .onDisappear {
-            // Wait for Done if it is already closing; keep the turn when it still has a retry to show.
-            Task { if await turn.leave() { close() } }
+            // Leaving always ends the takeover and closes the screen.
+            Task {
+                await turn.leave()
+                close()
+            }
         }
         .task(id: display.link) { await reconnect() }
         .onChange(of: scenePhase) { _, phase in
@@ -196,6 +199,7 @@ struct OCServerChromeScreen: View {
     #endif
 
     private var title: String {
+        if turn.phase == .ending, turn.page == nil { return "Closing \(turn.screen.name)" }
         if turn.phase == .using || turn.phase == .ending { return "You have \(turn.screen.name)" }
         return turn.screen == .chrome ? "Chrome" : "Desktop"
     }
@@ -282,6 +286,9 @@ struct OCServerChromeScreen: View {
             }
         case .starting:
             ProgressView("Opening \(turn.screen.name)…").tint(palette.muted).foregroundStyle(palette.muted)
+        case .ending where turn.page == nil:
+            ProgressView("Closing…").tint(palette.muted).foregroundStyle(palette.muted)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .using, .ending:
             if let page = turn.page {
                 OCServerChromeSurface(display: display, page: page)
@@ -374,7 +381,10 @@ struct OCServerChromeScreen: View {
         case .using where turn.paused != nil: asking = true
         case .using: end(carryOn: false)
         case .starting, .failed:
-            Task { if await turn.leave() { close() } }
+            Task {
+                await turn.leave()
+                close()
+            }
         case .over: close()
         case .ending: break
         }

@@ -251,10 +251,9 @@ private final class Server: Sendable {
         defer { screen.cancel() }
         try await wait { if case .failed = turn.phase { true } else { false } }
         #expect(server.held.withLock { $0 })
-        let closed = await turn.leave()
-        #expect(closed)
+        await turn.leave()
         try await wait { !server.held.withLock { $0 } }
-        #expect(turn.phase == .over && server.paths.last == "/api/rpc/unbound.server-chrome/release")
+        #expect(turn.phase == .over && turn.issue == nil && server.paths.last == "/api/rpc/unbound.server-chrome/release")
     }
 
     @Test func aConversationThatDidNotStopIsNotCalledPaused() async throws {
@@ -400,11 +399,10 @@ private final class Server: Sendable {
     @Test func leavingBeforeChromeOpensGivesItBack() async throws {
         let server = Server()
         let turn = try turn(server, paused: expenses)
-        let closed = await turn.leave()
-        #expect(closed)
+        await turn.leave()
         try await wait { server.paths == ["/api/rpc/unbound.server-chrome/release"] }
         await turn.run()
-        #expect(turn.phase == .over && server.paths.count == 1)
+        #expect(turn.phase == .over && turn.issue == nil && server.paths.count == 1)
     }
 
     @Test func leavingWhileUsingGivesChromeBackAndEndsTheTurn() async throws {
@@ -415,8 +413,8 @@ private final class Server: Sendable {
         try await wait { turn.phase == .using }
         #expect(server.held.withLock { $0 })
         screen.cancel()
-        let closed = await turn.leave()
-        #expect(closed && turn.phase == .over)
+        await turn.leave()
+        #expect(turn.phase == .over && turn.issue == nil)
         try await wait { !server.held.withLock { $0 } }
         #expect(server.paths.last == "/api/rpc/unbound.server-chrome/release")
     }
@@ -431,9 +429,9 @@ private final class Server: Sendable {
         let finishing = Task { await turn.finish(carryOn: false) }
         try await wait { turn.phase == .ending }
         let leaving = Task { await turn.leave() }
-        let closed = await leaving.value
+        await leaving.value
         await finishing.value
-        #expect(closed && turn.phase == .over && turn.issue == nil)
+        #expect(turn.phase == .over && turn.issue == nil)
         #expect(server.paths.filter { $0.hasSuffix("/release") }.count == 1)
     }
 
@@ -447,9 +445,9 @@ private final class Server: Sendable {
         let leaving = Task { await turn.leave() }
         try await wait { turn.phase == .ending }
         let finishing = Task { await turn.finish(carryOn: false) }
-        let closed = await leaving.value
+        await leaving.value
         await finishing.value
-        #expect(closed && turn.phase == .over && turn.issue == nil)
+        #expect(turn.phase == .over && turn.issue == nil)
         #expect(server.paths.filter { $0.hasSuffix("/release") }.count == 1)
     }
 
@@ -461,13 +459,51 @@ private final class Server: Sendable {
         defer { screen.cancel() }
         try await wait { server.paths.contains("/api/rpc/unbound.server-chrome/take") }
         #expect(turn.phase == .starting)
-        let leaving = Task { await turn.leave() }
-        let closed = await leaving.value
-        #expect(closed && turn.phase == .over)
+        await turn.leave()
+        #expect(turn.phase == .over && turn.issue == nil)
         #expect(server.paths == ["/api/rpc/unbound.server-chrome/take", "/api/rpc/unbound.server-chrome/release"])
     }
 
-    @Test func leavingDuringAFailedDoneKeepsTheRetryTurn() async throws {
+    @Test func leavingWhileStartingAndReleaseFailsStillEndsTheTakeover() async throws {
+        let server = Server()
+        server.slow.withLock { $0 = true }
+        server.failing.withLock { $0 = ["release"] }
+        let turn = try turn(server, paused: expenses)
+        let screen = Task { await turn.run() }
+        defer { screen.cancel() }
+        try await wait { server.paths.contains("/api/rpc/unbound.server-chrome/take") }
+        await turn.leave()
+        #expect(turn.phase == .over && turn.issue == nil)
+        #expect(server.paths == ["/api/rpc/unbound.server-chrome/take", "/api/rpc/unbound.server-chrome/release"])
+    }
+
+    @Test func leavingWithAnOldRenewFailureEndsTheTurnCleanly() async throws {
+        let server = Server()
+        let turn = try turn(server, paused: expenses)
+        let screen = Task { await turn.run() }
+        defer { screen.cancel() }
+        try await wait { turn.phase == .using }
+        server.failing.withLock { $0 = ["take"] }
+        await turn.renew()
+        #expect(turn.issue != nil)
+        server.failing.withLock { $0 = [] }
+        await turn.leave()
+        #expect(turn.phase == .over && turn.issue == nil)
+        #expect(server.paths.filter { $0.hasSuffix("/release") }.count == 1)
+    }
+
+    @Test func leavingWhileUsingEndsTheTakeoverEvenWhenReleaseFails() async throws {
+        let server = Server()
+        let turn = try turn(server, paused: expenses)
+        let screen = Task { await turn.run() }
+        defer { screen.cancel() }
+        try await wait { turn.phase == .using }
+        server.failing.withLock { $0 = ["release"] }
+        await turn.leave()
+        #expect(turn.phase == .over && turn.issue == nil)
+    }
+
+    @Test func leavingDuringAFailedDoneStillEndsTheTakeover() async throws {
         let server = Server()
         let turn = try turn(server, paused: expenses)
         let screen = Task { await turn.run() }
@@ -479,17 +515,12 @@ private final class Server: Sendable {
         try await wait { turn.phase == .ending }
         let leaving = Task { await turn.leave() }
         await finishing.value
-        let closed = await leaving.value
-        #expect(!closed && turn.phase == .using && turn.issue != nil)
-        #expect(server.paths.filter { $0.hasSuffix("/release") }.count == 1)
-
-        server.failing.withLock { $0 = [] }
-        server.slowRelease.withLock { $0 = false }
-        await turn.finish(carryOn: false)
+        await leaving.value
         #expect(turn.phase == .over && turn.issue == nil)
+        #expect(server.paths.filter { $0.hasSuffix("/release") }.count == 1)
     }
 
-    @Test func leavingDuringDoneKeepsTheRetryScreenWhenTheConversationDidNotHearDone() async throws {
+    @Test func leavingDuringDoneWithAnUnheardConversationStillEndsTheTakeover() async throws {
         let server = Server()
         let api = try ChromeWire.api(server.answer)
         let ask = try #require(OCTakeoverAsk(["id": "ask_1", "sessionID": "ses_1", "screen": "chrome", "title": "Enter the code"]))
@@ -503,14 +534,22 @@ private final class Server: Sendable {
         try await wait { turn.phase == .ending }
         let leaving = Task { await turn.leave() }
         await finishing.value
-        let closed = await leaving.value
-        #expect(!closed && turn.phase == .over && turn.unansweredAsk == ask && turn.issue != nil)
+        await leaving.value
+        #expect(turn.phase == .over && turn.issue == nil && turn.unansweredAsk == ask)
+    }
 
-        server.failing.withLock { $0 = [] }
-        await turn.retryAnswer()
-        #expect(turn.unansweredAsk == nil && turn.issue == nil)
-        let nowClosed = await turn.leave()
-        #expect(nowClosed)
+    @Test func endingATurnLeavesANewerTurnAlone() throws {
+        let server = Server()
+        let watch = OCWatch(client: .init(api: try ChromeWire.api(server.answer)))
+        watch.takeOver(in: "/w")
+        let first = try #require(watch.turn)
+        watch.bringToFront()
+        watch.takeOver(in: "/w")
+        let second = try #require(watch.turn)
+        watch.endTurn(first)
+        #expect(watch.turn === second)
+        watch.endTurn(second)
+        #expect(watch.turn == nil)
     }
 
     private func wait(_ done: () -> Bool) async throws {

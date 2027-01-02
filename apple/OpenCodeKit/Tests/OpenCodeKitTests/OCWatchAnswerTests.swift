@@ -271,6 +271,102 @@ struct OCWatchAnswerTests {
         _ = await poller.poll(session: try session(), own: [prompt.id])
         #expect(wire.calls.records.filter { $0.path.hasSuffix("/rpc/unbound.message-delete/list") }.count == 2)
     }
+
+    @Test func aRequestAddedDuringAPollWaitsForTheNextRound() async throws {
+        let promptA = try message("msg_a", "user", ["text": "First question"])
+        let promptB = try message("msg_b", "user", ["text": "Second question"])
+        let streaming = try say("msg_working", "Still working.", finish: nil)
+        let visible = mask(1, [])
+        let gate = AsyncStream.makeStream(of: WatchAnswerWire.Release.self)
+        let holdHistory = Mutex(false)
+        let wire = try makeWire { _, path, _ in
+            if path.hasSuffix("/rpc/unbound.message-delete/list") { return .json(200, visible) }
+            if path.hasSuffix("/inbox") { return .json(200, ["data": []]) }
+            if path.hasSuffix("/message") {
+                if holdHistory.withLock({ $0 }) { return .hold(gate.continuation) }
+                return .json(200, ["data": [streaming.raw, promptA.raw]])
+            }
+            return .json(404, [:])
+        }
+        let poller = WatchCallPoller(client: OCSessionClient(api: wire.api), visibility: WatchHistoryVisibility())
+        poller.add(promptA.id)
+        let first = await poller.poll(session: try session(), own: [promptA.id])
+        #expect(first.isEmpty)
+        holdHistory.withLock { $0 = true }
+        let polling = Task { await poller.poll(session: try session(), own: [promptA.id, promptB.id]) }
+        var waiting = gate.stream.makeAsyncIterator()
+        let held = try #require(await waiting.next())
+        poller.add(promptB.id)
+        held.respond(200, ["data": [streaming.raw, promptA.raw]])
+        let second = await polling.value
+        #expect(second.isEmpty)
+    }
+
+    @Test func reconnectingDuringAnOlderPageKeepsTheFreshMask() async throws {
+        let prompt = try message("msg_ask", "user", ["text": "What is ready?"])
+        let reply = try say("msg_reply", "The order is ready.")
+        let idle = try message("msg_idle", "idle", ["outcome": "succeeded"])
+        let visible = mask(1, [])
+        let hidden = mask(2, [reply.id])
+        let maskCalls = Mutex(0)
+        let olderCalls = Mutex(0)
+        let gate = AsyncStream.makeStream(of: WatchAnswerWire.Release.self)
+        let wire = try makeWire { _, path, query in
+            if path.hasSuffix("/rpc/unbound.message-delete/list") {
+                let count = maskCalls.withLock { value in value += 1; return value }
+                return .json(200, count == 1 ? visible : hidden)
+            }
+            if path.hasSuffix("/inbox") { return .json(200, ["data": []]) }
+            if path.hasSuffix("/message") {
+                if query["cursor"] == "older" {
+                    let count = olderCalls.withLock { value in value += 1; return value }
+                    if count == 1 { return .hold(gate.continuation) }
+                    return .json(200, ["data": [prompt.raw]])
+                }
+                return .json(200, ["data": [idle.raw, reply.raw], "cursor": ["next": "older"]])
+            }
+            return .json(404, [:])
+        }
+        let poller = WatchCallPoller(client: OCSessionClient(api: wire.api), visibility: WatchHistoryVisibility(),
+                                     limit: 2, pageBudget: 4)
+        poller.add(prompt.id)
+        let polling = Task { await poller.poll(session: try session(), own: [prompt.id]) }
+        var waiting = gate.stream.makeAsyncIterator()
+        let held = try #require(await waiting.next())
+        poller.reconnect()
+        held.respond(200, ["data": [prompt.raw]])
+        let outcomes = await polling.value
+        #expect(outcomes[prompt.id]?.text == "It’s done.")
+    }
+
+    @Test func aReconnectDuringVisibilityReadRetriesWithoutFailure() async throws {
+        let prompt = try message("msg_ask", "user", ["text": "What is ready?"])
+        let streaming = try say("msg_working", "Still working.", finish: nil)
+        let visible = mask(1, [])
+        let gate = AsyncStream.makeStream(of: WatchAnswerWire.Release.self)
+        let maskCalls = Mutex(0)
+        let wire = try makeWire { _, path, _ in
+            if path.hasSuffix("/rpc/unbound.message-delete/list") {
+                let count = maskCalls.withLock { value in value += 1; return value }
+                if count == 1 { return .hold(gate.continuation) }
+                return .json(200, visible)
+            }
+            if path.hasSuffix("/inbox") { return .json(200, ["data": []]) }
+            if path.hasSuffix("/message") { return .json(200, ["data": [streaming.raw, prompt.raw]]) }
+            return .json(404, [:])
+        }
+        let visibility = WatchHistoryVisibility()
+        let poller = WatchCallPoller(client: OCSessionClient(api: wire.api), visibility: visibility, failureLimit: 1)
+        poller.add(prompt.id)
+        let polling = Task { await poller.poll(session: try session(), own: [prompt.id]) }
+        var waiting = gate.stream.makeAsyncIterator()
+        let held = try #require(await waiting.next())
+        visibility.reconnect()
+        poller.reconnect()
+        held.respond(200, visible)
+        let outcomes = await polling.value
+        #expect(outcomes.isEmpty)
+    }
 }
 
 private final class WatchAnswerWire: URLProtocol {
@@ -280,8 +376,16 @@ private final class WatchAnswerWire: URLProtocol {
         var records: [Call] { log.withLock { $0 } }
         func record(_ call: Call) { log.withLock { $0.append(call) } }
     }
+    struct Release: @unchecked Sendable {
+        let wire: WatchAnswerWire
+        func respond(_ status: Int, _ value: OCValue) {
+            guard let url = wire.request.url else { return }
+            wire.send(value, status: status, url: url)
+        }
+    }
     enum Reply: Sendable {
         case json(Int, OCValue)
+        case hold(AsyncStream<Release>.Continuation)
     }
     static let fixtures = Mutex<[String: (Calls, @Sendable (String, String, [String: String]) -> Reply)]>([:])
 
@@ -301,14 +405,20 @@ private final class WatchAnswerWire: URLProtocol {
         fixture.0.record(.init(method: method, path: url.path, query: query))
         switch fixture.1(method, url.path, query) {
         case let .json(status, value):
-            guard let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil),
-                  let bytes = try? JSONEncoder().encode(value) else {
-                client?.urlProtocol(self, didFailWithError: URLError(.cannotParseResponse))
-                return
-            }
-            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocol(self, didLoad: bytes)
-            client?.urlProtocolDidFinishLoading(self)
+            send(value, status: status, url: url)
+        case let .hold(gate):
+            gate.yield(Release(wire: self))
         }
+    }
+
+    private func send(_ value: OCValue, status: Int, url: URL) {
+        guard let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil),
+              let bytes = try? JSONEncoder().encode(value) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.cannotParseResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: bytes)
+        client?.urlProtocolDidFinishLoading(self)
     }
 }

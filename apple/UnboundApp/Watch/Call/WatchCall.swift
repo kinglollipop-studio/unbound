@@ -68,6 +68,7 @@ final class WatchCall: Identifiable {
     @ObservationIgnored private var admittedWork = 0
     @ObservationIgnored private var poller: WatchCallPoller?
     @ObservationIgnored private var waitingForAnswer: [String: CheckedContinuation<WatchTurn.Response, Never>] = [:]
+    @ObservationIgnored private var replayTask: Task<Void, Never>?
 
     init(model: WatchModel, chat: OCSession) {
         self.model = model
@@ -189,7 +190,12 @@ final class WatchCall: Identifiable {
             audio.setFeedbackCallerSpeaking(false)
             greeting.disconnected()
             playingGreeting = false
-            if self.socket === socket { self.socket = nil }
+            if self.socket === socket {
+                self.socket = nil
+                replayTask?.cancel()
+                replayTask = nil
+                checkingReplay = false
+            }
         }
         let opening = Task {
             try await Task.sleep(for: .seconds(12))
@@ -206,9 +212,12 @@ final class WatchCall: Identifiable {
                 if let command = greeting.open(event, captureReady: !muted && audio.canGreet, chatTitle: chat.sidebarTitle, settings: settings) {
                     socket.send(command)
                 }
-                let ready = await confirmReplay(on: socket)
-                guard phase != .ended, !Task.isCancelled, self.socket === socket else { return }
-                if ready, !answers.isEmpty {
+                replayTask?.cancel()
+                replayTask = nil
+                if answers.contains(where: { $0.payload.isChatBacked }) {
+                    checkingReplay = true
+                    replayTask = Task { @MainActor [self] in await replayAnswers(on: socket) }
+                } else if !answers.isEmpty {
                     answers.forEach(send)
                     reply()
                 }
@@ -218,24 +227,33 @@ final class WatchCall: Identifiable {
     }
 
     /// Confirms every chat-backed answer present when the check finishes, including
-    /// one that arrived during an earlier read. A failed check keeps the answers
-    /// waiting instead of sending them unverified.
-    private func confirmReplay(on socket: WatchVoiceSocket) async -> Bool {
-        guard answers.contains(where: { $0.payload.isChatBacked }) else { return true }
+    /// one that arrived during an earlier read. A failed check keeps every answer
+    /// waiting and retries on this connection instead of sending it unverified.
+    private func replayAnswers(on socket: WatchVoiceSocket) async {
         var verified = Set<String>()
-        checkingReplay = true
-        defer { checkingReplay = false }
         var failures = 0
+        defer {
+            if self.socket === socket {
+                checkingReplay = false
+                replayTask = nil
+            }
+        }
         while phase != .ended, !Task.isCancelled, self.socket === socket {
             let pending = answers.filter { $0.payload.isChatBacked && !verified.contains($0.id) }
-            if pending.isEmpty { return true }
+            if pending.isEmpty {
+                if !answers.isEmpty {
+                    answers.forEach(send)
+                    reply()
+                }
+                return
+            }
             let ids = Set(pending.compactMap(\.payload.requestID))
             let confirmed = await voiceHistory(limit: 60, containing: ids)
-            guard phase != .ended, !Task.isCancelled, self.socket === socket else { return false }
+            guard phase != .ended, !Task.isCancelled, self.socket === socket else { return }
             guard let confirmed else {
                 failures += 1
-                if failures >= 2 { return false }
-                do { try await Task.sleep(for: .seconds(1)) } catch { return false }
+                let delay = min(8, 1 << min(failures - 1, 3))
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
                 continue
             }
             failures = 0
@@ -244,7 +262,6 @@ final class WatchCall: Identifiable {
             for answer in kept where checked.contains(answer.id) { verified.insert(answer.id) }
             answers = kept
         }
-        return false
     }
 
     private func answerPoller() -> WatchCallPoller? {
@@ -461,6 +478,9 @@ final class WatchCall: Identifiable {
         }
         waitingForAnswer.removeAll()
         poller = nil
+        replayTask?.cancel()
+        replayTask = nil
+        checkingReplay = false
         socket?.close()
         socket = nil
         audio.stop()
