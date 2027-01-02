@@ -534,6 +534,7 @@ struct OCProjectWork: View {
     }
 
     private func show(_ task: OCTaskRecord, direction: Int = 0) {
+        workspace.noteUserNavigation()
         if progressScrollTarget != task.id { progressScrollTarget = nil }
         if page == nil { grown = place(of: task.id) }
         withAnimation(slide) {
@@ -555,7 +556,9 @@ struct OCProjectWork: View {
                             navigation: navigation,
                             projects: channelChoices, projectID: channelID,
                             // An action can finish after the owner went on to another task.
-                            onClose: { if page == task.id { closeProgress() } },
+                            onClose: {
+                                if page == task.id { workspace.noteUserNavigation(); closeProgress() }
+                            },
                             onSelect: { entry in
                                 let here = order.firstIndex(of: task.id) ?? 0
                                 let there = order.firstIndex(of: entry.task.id) ?? 0

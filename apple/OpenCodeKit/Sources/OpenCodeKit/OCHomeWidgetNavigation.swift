@@ -103,7 +103,7 @@ struct OCHomeWidgetNavigation: ViewModifier {
                   app.prepareExternalNavigation(in: workspace) else { return }
             let room = app.windowRoom(in: sceneID)
             makeRoom(in: workspace, room: room)
-            workspace.select(destination, clearingUnread: false)
+            workspace.select(destination, clearingUnread: false, choosing: false)
             app.widgetChatRequest = .init(focus: nil)
             if route.action == .needs {
                 app.showLatest()

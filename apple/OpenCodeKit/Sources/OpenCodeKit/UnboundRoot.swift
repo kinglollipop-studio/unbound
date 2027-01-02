@@ -27,7 +27,10 @@ public extension FocusedValues {
 @Observable @MainActor
 public final class OpenCodeApplication {
     let server: OCServerSelection
-    var workspace: OCWorkspace?
+    let voiceShortcutLaunch: OCVoiceShortcutLaunch
+    var workspace: OCWorkspace? {
+        didSet { workspace?.voiceShortcutLaunch = voiceShortcutLaunch }
+    }
     var tab: DuetTab = .chat {
         didSet {
             if tab != .tasks {
@@ -36,6 +39,11 @@ public final class OpenCodeApplication {
             }
         }
     }
+    func chooseTab(_ destination: DuetTab) {
+        voiceShortcutLaunch.userNavigated()
+        tab = destination
+    }
+
     struct WidgetChatRequest: Equatable {
         let id = UUID()
         let focus: String?
@@ -212,7 +220,9 @@ public final class OpenCodeApplication {
     var learnSheetOpen: Bool { !learnSheetOwners.isEmpty }
 
     func setLearnSheetOpen(_ open: Bool, by owner: UUID) {
-        if open { learnSheetOwners.insert(owner) } else { learnSheetOwners.remove(owner) }
+        if open {
+            if learnSheetOwners.insert(owner).inserted { voiceShortcutLaunch.userNavigated() }
+        } else { learnSheetOwners.remove(owner) }
     }
 
     var canOpenExternalDestination: Bool {
@@ -329,6 +339,11 @@ public final class OpenCodeApplication {
     /// Shows a task among the others of the chat it belongs to.
     func showTask(_ id: String, room: OCWindowRoom? = nil) {
         openTasks(room: room)
+        chooseTaskPage(id)
+    }
+
+    func chooseTaskPage(_ id: String) {
+        voiceShortcutLaunch.userNavigated()
         taskPage = id
     }
 
@@ -341,6 +356,7 @@ public final class OpenCodeApplication {
     }
 
     func openTasks(fromActivityWidget: Bool = false, room: OCWindowRoom? = nil) {
+        if !fromActivityWidget { voiceShortcutLaunch.userNavigated() }
         if let room {
             hidePane(in: room)
             closeArtifact()
@@ -361,6 +377,7 @@ public final class OpenCodeApplication {
     }
 
     func toggleTasks(in room: OCWindowRoom? = nil) {
+        voiceShortcutLaunch.userNavigated()
         if returnFromTask(in: room) { return }
         if showsTasks(in: room) { tab = .chat } else { openTasks(room: room) }
     }
@@ -439,6 +456,7 @@ public final class OpenCodeApplication {
     /// What a button of the dock does. Chat always means the main conversation, also from a task of it.
     func choose(_ next: DuetTab, room: OCWindowRoom? = nil) {
         guard let workspace else { return }
+        voiceShortcutLaunch.userNavigated()
         cancelArtifactReturn()
         if next == .tasks, returnFromTask(in: room) { return }
         if next == .chat, returnToConversation(in: room) {
@@ -483,6 +501,7 @@ public final class OpenCodeApplication {
     func chooseChannelPill(in thread: OCThread, split: Bool, room: OCWindowRoom? = nil) {
         guard let room else { return }
         if conversationIsCovered(split: split, room: room) {
+            voiceShortcutLaunch.userNavigated()
             returnToConversation(in: room)
             return
         }
@@ -563,6 +582,7 @@ public final class OpenCodeApplication {
 
     /// Every artifact opens here: from a chat, a link, a task or the Artifacts page.
     func open(_ item: OCOpened, publication: OCValue? = nil, room: OCWindowRoom? = nil) {
+        voiceShortcutLaunch.userNavigated()
         cancelArtifactReturn()
         visitorFocus = nil
         visitorScope = nil
@@ -589,6 +609,7 @@ public final class OpenCodeApplication {
     /// Escape first gives the conversation its place back.
     func leaveArtifact(in room: OCWindowRoom? = nil) {
         guard let room else { return }
+        voiceShortcutLaunch.userNavigated()
         if artifactExpanded, room.hasSideRoom { artifactExpanded = false } else { closeArtifact() }
     }
 
@@ -662,6 +683,7 @@ public final class OpenCodeApplication {
         #if os(iOS)
         if OCNotificationDelegate.hasPendingNavigation { cancelArtifactReturn(); return }
         #endif
+        guard voiceShortcutLaunch.deferredArtifactRequest(for: workspace.profile) == nil else { return }
         guard let selected = workspace.activeID,
               selected == saved.originID || selected == saved.task?.id
                   || (saved.task?.direct == true && selected == saved.lastRootID),
@@ -672,6 +694,7 @@ public final class OpenCodeApplication {
             #endif
             return !Task.isCancelled && self.workspace === workspace && workspace.hasDirectorySnapshot
                 && workspace.activeID == selected && pendingArtifact == saved
+                && voiceShortcutLaunch.deferredArtifactRequest(for: workspace.profile) == nil
         }
         func unavailable() {
             guard isCurrent() else { return }
@@ -714,10 +737,10 @@ public final class OpenCodeApplication {
                 guard session.archivedAt == nil, session.parentID != nil || live.contains(where: { $0.id == session.id }),
                       let channel = live.first(where: { $0.id == visit.channelID }) else { unavailable(); return }
                 let task = OCTaskRecord(session: session, channel: channel, status: .idle, decision: nil)
-                if visit.direct { workspace.select(task.session, clearingUnread: false) }
+                if visit.direct { workspace.select(task.session, clearingUnread: false, choosing: false) }
                 else {
-                    if workspace.activeID != origin.id { workspace.select(origin, clearingUnread: false) }
-                    workspace.openTask(task, fromBoard: visit.fromBoard, clearingUnread: false)
+                    if workspace.activeID != origin.id { workspace.select(origin, clearingUnread: false, choosing: false) }
+                    workspace.openTask(task, fromBoard: visit.fromBoard, clearingUnread: false, choosing: false)
                 }
             }
             pendingArtifact = nil
@@ -790,11 +813,12 @@ public final class OpenCodeApplication {
 
     // A full-screen cover must finish closing before a sheet can be presented.
     func present(_ destination: OCPanel, in thread: OCThread? = nil,
-                 settingsPage: OCSettingsPage? = nil, settingsLink: OCSettingsLink? = nil, room: OCWindowRoom? = nil) {
+                 settingsPage: OCSettingsPage? = nil, settingsLink: OCSettingsLink? = nil, room: OCWindowRoom? = nil, choosing: Bool = true) {
         queuedHelpOpen = nil
         guard canPresentPanel else { return }
         // The rest works in a conversation, and there is none before the setup is finished.
         guard !server.isSettingUp || [.settings, .server].contains(destination) else { return }
+        if choosing { voiceShortcutLaunch.userNavigated() }
         if destination == .settings {
             initialSettingsPage = settingsPage
             initialSettingsLink = settingsLink ?? settingsPage.map { .page($0) }
@@ -816,6 +840,7 @@ public final class OpenCodeApplication {
         guard let pairing = OCPairing.invitationLink(from: url, scheme: OCBuildProfile.current.pairingURLScheme) else {
             return false
         }
+        voiceShortcutLaunch.userNavigated()
         closeArtifact()
         reviewPairing(OCPairingReview(pairing))
         return true
@@ -870,7 +895,7 @@ public final class OpenCodeApplication {
         if let destination = queuedHelpOpen {
             queuedHelpOpen = nil
             if !preempted, sheet == nil, queuedLink == nil, queuedPanel == nil {
-                OCLearnHelpRouter.open(destination, app: self, workspace: workspace, visit: server.learn)
+                OCLearnHelpRouter.open(destination, app: self, workspace: workspace, visit: server.learn, choosing: false)
             }
         }
     }
@@ -925,8 +950,9 @@ public final class OpenCodeApplication {
     }
 
     init(server: OCServerSelection, makeVoicePeer: (@MainActor () -> any OCLiveAudioPeer)? = nil,
-         microphoneSign: (any OCMicrophoneSign)? = nil) {
+         microphoneSign: (any OCMicrophoneSign)? = nil, voiceShortcutLaunch: OCVoiceShortcutLaunch = .shared) {
         self.server = server
+        self.voiceShortcutLaunch = voiceShortcutLaunch
         self.makeVoicePeer = makeVoicePeer
         self.microphoneSign = microphoneSign
     }
@@ -937,7 +963,9 @@ public final class OpenCodeApplication {
     private(set) var initialSettingsLink: OCSettingsLink?
 
     /// A Help row waiting for the Settings sheet to finish closing before it opens.
-    var queuedHelpOpen: OCLearnHelpDestination?
+    var queuedHelpOpen: OCLearnHelpDestination? {
+        didSet { if queuedHelpOpen != nil { voiceShortcutLaunch.userNavigated() } }
+    }
     public func settings() { if canOpenSettings { present(.settings) } }
     func openDictationSettings() { present(.settings, settingsPage: .dictation) }
 
@@ -986,8 +1014,8 @@ public final class OpenCodeApplication {
         switch place {
         case .chat: choose(.chat, room: room)
         case .tasks: openTasks(room: room)
-        case .make: tab = .make
-        case .computer: tab = .sessions
+        case .make: chooseTab(.make)
+        case .computer: chooseTab(.sessions)
         }
     }
 
@@ -1126,9 +1154,9 @@ private struct OCNotificationHost: ViewModifier {
                         }
                         app.cancelArtifactReturn()
                         if decision != nil {
-                            await OCAPI.$readTimeout.withValue(workspace.reconnectTimeout) { await workspace.open(sessionID) }
+                            await OCAPI.$readTimeout.withValue(workspace.reconnectTimeout) { await workspace.open(sessionID, choosing: false) }
                         } else {
-                            await workspace.open(sessionID)
+                            await workspace.open(sessionID, choosing: false)
                         }
                         guard !Task.isCancelled, app.workspace === workspace,
                               app.canOpenExternalDestination,
@@ -1276,7 +1304,7 @@ public struct UnboundRoot: View {
         case .sample:
             learnHelpSample = true
         default:
-            OCLearnHelpRouter.open(destination, app: app, workspace: app.workspace, visit: learn)
+            OCLearnHelpRouter.open(destination, app: app, workspace: app.workspace, visit: learn, choosing: false)
         }
     }
 
@@ -1359,6 +1387,8 @@ public struct UnboundRoot: View {
                 #endif
             } else if let workspace = app.workspace, workspace.api.scopeID == app.server.api?.scopeID {
                 let snooze = phase == .active && workspace.isOnline ? workspace.suggestions.nextSnooze : nil
+                let restoreReader = phase == .active && workspace.hasDirectorySnapshot
+                    && app.voiceShortcutLaunch.deferredArtifactRequest(for: workspace.profile) == nil
                 OCWorkbench(app: app, workspace: workspace, sceneID: sceneID)
                     .environment(\.ocDecisionApp, app)
                     .safeAreaInset(edge: .top, spacing: 0) { learnCoach(workspace) }
@@ -1368,8 +1398,8 @@ public struct UnboundRoot: View {
                         guard let snooze else { return }
                         await workspace.suggestions.finishSnoozes(at: snooze, in: workspace)
                     }
-                    .task(id: phase == .active && workspace.hasDirectorySnapshot) {
-                        if phase == .active { await app.restoreArtifact(in: workspace) }
+                    .task(id: restoreReader) {
+                        if restoreReader { await app.restoreArtifact(in: workspace) }
                     }
                     .sheet(item:displayedSheet, onDismiss:{ app.panelClosed(in:workspace.api.scopeID) }) { panel in
                         OCPanelView(app:app, workspace:workspace, panel:panel)
@@ -1434,6 +1464,7 @@ public struct UnboundRoot: View {
         .preferredColorScheme(forcedScheme)
         .sheet(isPresented: $learnHelpOpen, onDismiss: { runPendingLearnHelp() }) {
             OCLearnHelpSheet(app: app, workspace: app.workspace, visit: app.server.learn, onOpen: { destination in
+                app.voiceShortcutLaunch.userNavigated()
                 pendingLearnHelp = destination
                 learnHelpOpen = false
             }, onClose: {
@@ -1478,12 +1509,12 @@ public struct UnboundRoot: View {
             #if os(iOS)
             if showNotificationsAfterRestore, let workspace = app.workspace {
                 showNotificationsAfterRestore = false
-                if app.prepareExternalNavigation(in: workspace) { app.present(.notifications) }
+                if app.prepareExternalNavigation(in: workspace) { app.present(.notifications, choosing: false) }
             }
             #endif
         }
         .onChange(of: phase == .active && app.canOfferSetupChecklist, initial: true) { _, offer in
-            if offer && !learnActive && app.server.learn.progress.finished { app.present(.setupChecklist) }
+            if offer && !learnActive && app.server.learn.progress.finished { app.present(.setupChecklist, choosing: false) }
         }
         .task { await app.restoreServer() }
         .task(id: app.learnSetupScreen) {
@@ -1502,7 +1533,9 @@ public struct UnboundRoot: View {
             #if os(iOS)
             if url.scheme == "unbound", url.host == "home-widget" {
                 guard OCCompanionFeatures.included else { return }
-                homeWidgetLaunch = OCHomeWidgetRoute(url: url).map { OCHomeWidgetLaunch(route: $0) }
+                guard let route = OCHomeWidgetRoute(url: url) else { return }
+                app.voiceShortcutLaunch.userNavigated()
+                homeWidgetLaunch = OCHomeWidgetLaunch(route: route)
                 return
             }
             if url.scheme == "unbound", url.host == "microphone" {
@@ -1517,10 +1550,11 @@ public struct UnboundRoot: View {
             // Navigation only. Enrollment always requires the button in Settings.
             if url.absoluteString == "unbound://settings/notifications" {
                 guard app.canOpenExternalDestination else { return }
+                app.voiceShortcutLaunch.userNavigated()
                 if let workspace = app.workspace {
                     guard app.prepareExternalNavigation(in: workspace) else { return }
                     app.closeArtifact()
-                    app.present(.notifications)
+                    app.present(.notifications, choosing: false)
                 } else { showNotificationsAfterRestore = true }
                 return
             }
@@ -1821,8 +1855,8 @@ struct OCWorkbench: View {
                         if app.tab == .make || app.tab == .sessions || cover != nil ||
                             ((workspace.voice != nil || workspace.spokenDraft != nil) && (workspace.thread == nil || (onTaskPage && !insideTask && !split))) {
                             OCMicrophoneBar(workspace: workspace,
-                                            openDraft: { app.openSpokenDraft(split: split, room: windowRoom) },
-                                            openVoice: { app.openVoice(split: split, room: windowRoom) },
+                                            openDraft: { app.openSpokenDraft(split: split, room: room) },
+                                            openVoice: { app.openVoice(split: split, room: room) },
                                             openConnections: { app.openConnections(in: windowRoom) })
                                 .padding(.horizontal, 14).padding(.vertical, 8).frame(maxWidth: 760)
                         }
@@ -2076,7 +2110,9 @@ struct OCWorkbench: View {
                 // Restoring a task selects its conversation and opens the artifact together.
                 if app.artifactBelongs(to: workspace.activeID) { return }
                 if app.artifact != nil { app.closeArtifact() }
-                else if previous != nil { app.cancelArtifactReturn() }
+                else if previous != nil, app.voiceShortcutLaunch.deferredArtifactRequest(for: workspace.profile) == nil {
+                    app.cancelArtifactReturn()
+                }
                 workspace.proposals.close()
                 drawer = false
                 editorFocused = false
@@ -2106,7 +2142,7 @@ struct OCWorkbench: View {
     private func closeTasks(split: Bool) {
         if tablet && split && app.widgetActivityVisit == nil { showsTasks = false }
         // Beside the chat, a task's own chat stays. The list in its place takes the task with it.
-        withAnimation(animation) { if split { app.tab = .chat } else { app.choose(.chat, room: windowRoom) } }
+        withAnimation(animation) { if split { app.chooseTab(.chat) } else { app.choose(.chat, room: windowRoom) } }
     }
 
     /// `expanded` is left out where the pane already has the whole place of the chat.
@@ -2277,7 +2313,7 @@ struct OCWorkbench: View {
                         OCProjectWork(workspace:workspace, thread:origin, progressSplit:progressSplit,
                                       besideChat:beside, typesBeside:beside && typesBeside, page:Bindable(app).taskPage, requests:app.taskRequests,
                                       listReturns:app.taskListReturns, widgetActivityVisit:app.widgetActivityVisit, onSettings:{ app.presentBoardSettings() },
-                                      onClose:{ closeTasks(split:split) }, onOpenThread:{ app.tab = .chat },
+                                      onClose:{ closeTasks(split:split) }, onOpenThread:{ app.chooseTab(.chat) },
                                       onOpenConnections:{ app.openConnections(in: windowRoom) },
                                       onOpenArtifact:{ app.open(.artifact($0), room: windowRoom) }, editorFocused:$editorFocused,
                                       taskPageApplication: hasTasksDock ? nil : app)
@@ -2387,7 +2423,7 @@ struct OCWorkbench: View {
         guard let thread else { return nil }
         return {
             guard workspace.thread === thread, thread.submitArtifactIdea(action) else { return false }
-            app.tab = .chat
+            app.chooseTab(.chat)
             return true
         }
     }

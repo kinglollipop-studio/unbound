@@ -166,6 +166,10 @@ public final class OCNotificationDelegate: NSObject, UIApplicationDelegate, UNUs
         }
     }
 
+    static func forgetAlerts(deviceID: String, through time: Date) {
+        OCNotificationState.shared.forgetAlerts(deviceID: deviceID, through: time)
+    }
+
     static func clear(api: OCAPI, sessionID: String) async {
         await OCNotificationState.shared.clearSeenTurn(api: api, sessionID: sessionID)
     }
@@ -521,6 +525,7 @@ private final class OCNotificationState {
     }
 
     func receiveTap(_ envelope: OCPushEnvelope, requestID: String) {
+        OCVoiceShortcutLaunch.shared.userNavigated()
         decisionHint = nil
         newestApproval = nil
         let origin = try? OCPushKeychain().enrolledOrigin(deviceID: envelope.deviceID)
@@ -720,10 +725,33 @@ private final class OCNotificationState {
         return subject.needsAnswer ? [.list] : []
     }
 
+    func forgetAlerts(deviceID: String, through time: Date) {
+        if let tap, tap.envelope.deviceID == deviceID { clearTap(if: tap.id) }
+        queuedClears.removeAll { $0.deviceID == deviceID }
+        Task { await removeRetiredAlerts(.init(deviceID: deviceID, through: time)) }
+    }
+
+    private func removeRetiredAlerts(_ retirement: OCPushAlertRemoval) async -> Bool {
+        let ids = await center.deliveredNotifications().compactMap { notification -> String? in
+            let request = notification.request
+            guard request.trigger is UNPushNotificationTrigger,
+                  let envelope = OCPushEnvelope(userInfo: request.content.userInfo),
+                  retirement.includes(envelope, deliveredAt: notification.date) else { return nil }
+            return request.identifier
+        }
+        remove(ids)
+        return !ids.isEmpty
+    }
+
     func receiveClear(_ envelope: OCPushEnvelope) async -> Bool {
         do {
-            guard let identity = try OCPushKeychain().loadEnrolled(deviceID: envelope.deviceID),
-                  let message = envelope.open(identity: identity) else { return false }
+            guard let identity = try OCPushKeychain().loadLocalIdentity(deviceID: envelope.deviceID) else { return false }
+            if identity.serverPublicKey == nil {
+                // This local registration no longer wants alerts. Only its own
+                // delivered alerts may be removed without a verified clear.
+                return await removeRetiredAlerts(.init(deviceID: identity.id, through: .now))
+            }
+            guard let message = envelope.open(identity: identity) else { return false }
             return await applyClear(message, deviceID: envelope.deviceID) { $0.open(identity: identity) }
         } catch {
             // Data Protection can temporarily lock Keychain after a reboot.

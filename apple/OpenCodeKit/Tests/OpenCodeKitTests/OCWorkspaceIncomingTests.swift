@@ -2330,6 +2330,30 @@ struct OCWorkspaceIncomingTests {
         #expect(workspace.artifactCheckpoint == nil)
     }
 
+    @Test func aWaitingVoiceTapDoesNotOpenOrDiscardTheSavedArtifact() async throws {
+        let (fixture, thread, profile) = try await readyWorkspace()
+        defer { fixture.deactivate(); cleanUp(profile) }
+        let item = try #require(OCArtifactItem(link: "Artifacts/Plan.md", directory: "/fixture/home/Projects/alpha", title: "Alpha"))
+        var snapshot = OCLaunchSnapshot(home: fixture.home, sessions: fixture.sessions, conversationID: thread.id,
+                                        messages: thread.rows, children: [])
+        snapshot.artifact = OCArtifactReturn(item: .init(item), originID: thread.id, tab: "chat", task: nil, taskPage: nil)
+        let launch = OCVoiceShortcutLaunch()
+        let app = OpenCodeApplication(server: OCServerSelection(), voiceShortcutLaunch: launch)
+        app.synchronizeWorkspace(api: fixture.api, profile: profile, restoredScope: fixture.api.scopeID, snapshot: snapshot)
+        let workspace = try #require(app.workspace)
+        defer { workspace.deactivate() }
+        await workspace.synchronize()
+
+        launch.submit(profile: profile)
+        await app.restoreArtifact(in: workspace)
+        #expect(app.artifact == nil)
+        #expect(workspace.artifactCheckpoint == snapshot.artifact)
+
+        launch.cancel()
+        await app.restoreArtifact(in: workspace)
+        #expect(app.artifact == .artifact(item))
+    }
+
     @Test func artifactReturnKeepsTheBoardBehindATaskFromAnotherChannel() async throws {
         let foreign: OCValue = ["id": "ses_other", "title": "Other channel", "location": ["directory": "/fixture/other"]]
         let (fixture, thread, profile) = try await readyWorkspace(.init(additionalRoots: [foreign]))

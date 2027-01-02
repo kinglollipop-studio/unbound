@@ -155,6 +155,7 @@ struct OCLearnFlow: View {
             #endif
             .sheet(isPresented: $showsHelp, onDismiss: { runPendingHelp() }) {
                 OCLearnHelpSheet(app: app, workspace: workspace, visit: visit, onOpen: { destination in
+                    app.voiceShortcutLaunch.userNavigated()
                     pendingHelpDestination = destination
                     showsHelp = false
                 }, onClose: {
@@ -566,7 +567,7 @@ struct OCLearnFlow: View {
             OCLearnHelpRouter.launchGuide(guide, visit: visit)
         default:
             guard !visit.showsSetup else { return }
-            OCLearnHelpRouter.open(destination, app: app, workspace: workspace, visit: visit)
+            OCLearnHelpRouter.open(destination, app: app, workspace: workspace, visit: visit, choosing: false)
         }
     }
 

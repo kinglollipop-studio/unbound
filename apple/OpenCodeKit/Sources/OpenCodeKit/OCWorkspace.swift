@@ -665,7 +665,8 @@ final class OCWorkspace {
     private static let recentLimit = 8
     @ObservationIgnored private var shells: [String: OCTerminalShells] = [:]
     @ObservationIgnored private var openGeneration = UUID()
-    @ObservationIgnored private var pendingOpen: UUID?
+    private var pendingOpen: UUID?
+    @ObservationIgnored weak var voiceShortcutLaunch: OCVoiceShortcutLaunch?
     /// A shortcut must not replace a newer navigation, even before its chat has opened.
     var navigationGeneration: UUID? { pendingOpen == nil ? openGeneration : nil }
     @ObservationIgnored private var eventReader: (id: UUID, task: Task<Void, Never>)?
@@ -936,7 +937,12 @@ final class OCWorkspace {
     }
     #endif
 
-    func select(_ row: OCSession, clearingUnread: Bool = true) {
+    func noteUserNavigation() {
+        if !deactivated { voiceShortcutLaunch?.userNavigated() }
+    }
+
+    func select(_ row: OCSession, clearingUnread: Bool = true, choosing: Bool = true) {
+        if choosing { noteUserNavigation() }
         select(row, readMetadata: true)
         if clearingUnread { reopened(row) }
     }
@@ -955,16 +961,18 @@ final class OCWorkspace {
         reopened(current)
     }
 
-    func openTask(_ item: OCTaskRecord, fromBoard: Bool, clearingUnread: Bool = true) {
+    func openTask(_ item: OCTaskRecord, fromBoard: Bool, clearingUnread: Bool = true, choosing: Bool = true) {
         guard !deactivated, let current = thread, item.session.archivedAt == nil else { return }
+        if choosing { noteUserNavigation() }
         let origin = taskVisit?.origin ?? current
         taskVisit = TaskVisit(origin: origin, item: item, fromBoard: taskVisit?.fromBoard == true || fromBoard)
         select(item.session, readMetadata: true, keepingVisit: true)
         if clearingUnread { reopened(item.session) }
     }
 
-    func closeTask() {
+    func closeTask(choosing: Bool = true) {
         guard !deactivated, let origin = taskVisit?.origin else { return }
+        if choosing { noteUserNavigation() }
         taskVisit = nil
         let latest = sessions.first { $0.id == origin.id } ?? origin.session
         select(latest, readMetadata: true)
@@ -1074,8 +1082,9 @@ final class OCWorkspace {
     }
 
     /// Goes to the conversation live voice talks with, or to the one that needs an answer first.
-    func openVoice() {
+    func openVoice(choosing: Bool = true) {
         guard let voice, !deactivated else { return }
+        if choosing { noteUserNavigation() }
         let place = voice.asking.flatMap { $0.thread.id == activeID ? nil : $0 } ?? voice.place
         reopen(place.visit?.item.session ?? place.thread.session, visit: place.visit)
     }
@@ -1211,6 +1220,7 @@ final class OCWorkspace {
     /// Goes back to the chat the owner dictated into.
     func openSpokenDraft() {
         guard let draft = spokenDraft, !deactivated else { return }
+        noteUserNavigation()
         if draft.isNewTask {
             if boardThread?.id != draft.session.id { select(draft.session) } else { closeTask() }
         } else {
@@ -1220,16 +1230,16 @@ final class OCWorkspace {
 
     private func reopen(_ session: OCSession, visit: OCSpokenDraft.Visit?) {
         if taskVisit?.origin.id == session.id {
-            closeTask()
+            closeTask(choosing: false)
         } else if activeID != session.id {
             if let visit {
                 if boardThread?.id != visit.origin.id {
                     // Only passing through, so the channel stays marked unread.
                     select(sessions.first { $0.id == visit.origin.id } ?? visit.origin, readMetadata: true)
                 }
-                openTask(visit.item, fromBoard: visit.fromBoard)
+                openTask(visit.item, fromBoard: visit.fromBoard, choosing: false)
             } else {
-                select(sessions.first { $0.id == session.id } ?? session)
+                select(sessions.first { $0.id == session.id } ?? session, choosing: false)
             }
         }
     }
@@ -1380,7 +1390,8 @@ final class OCWorkspace {
         reopened(row)
     }
 
-    func open(_ id: String) async {
+    func open(_ id: String, choosing: Bool = true) async {
+        if choosing { noteUserNavigation() }
         _ = await open(id, containingChannel: false, while: { true })
     }
 
@@ -1392,7 +1403,7 @@ final class OCWorkspace {
     private func open(_ id: String, containingChannel: Bool, while stillOpening: () -> Bool) async -> String? {
         guard !deactivated, !Task.isCancelled, stillOpening() else { return nil }
         if let found = sessions.first(where: { $0.id == id }), !containingChannel || found.parentID == nil {
-            select(found, clearingUnread: !containingChannel)
+            select(found, clearingUnread: !containingChannel, choosing: false)
             return found.id
         }
         let key = UUID()
@@ -1782,6 +1793,7 @@ final class OCWorkspace {
         guard !deactivated, !name.isEmpty, isOnline else { throw OCError("Reconnect to OpenCode and enter a project name.") }
         try Task.checkCancellation()
         let attempt = try attempt ?? creationAttempt(folder: folder)
+        noteUserNavigation()
         let generation = UUID()
         openGeneration = generation
         pendingOpen = generation
@@ -1837,6 +1849,7 @@ final class OCWorkspace {
     func update(_ session: OCSession, fields: OCValue, confirmed: ((OCSession) -> Void)? = nil) async throws {
         try Task.checkCancellation()
         guard !deactivated else { throw CancellationError() }
+        if fields["archived"] == .bool(true), activeID == session.id { noteUserNavigation() }
         try await api.send("PATCH", "/api/session/" + OCAPI.segment(session.id), body: fields)
         taskInventory.changed([session.id])
         try Task.checkCancellation()
@@ -1847,7 +1860,7 @@ final class OCWorkspace {
         acceptSession(current)
         confirmed?(current)
         if fields["archived"] == .bool(true), current.archivedAt != nil, activeID == current.id {
-            if taskVisit?.origin.id != current.id, taskVisit != nil { closeTask(); await refresh(); return }
+            if taskVisit?.origin.id != current.id, taskVisit != nil { closeTask(choosing: false); await refresh(); return }
             taskVisit = nil
             thread?.flushDraft()
             selected = nil
@@ -1864,6 +1877,7 @@ final class OCWorkspace {
         defer { reloadTasks() }
         try Task.checkCancellation()
         guard !deactivated else { throw CancellationError() }
+        if isOpen(session.id) { noteUserNavigation() }
         try await api.send("DELETE", "/api/session/" + OCAPI.segment(session.id))
         taskInventory.expire()
         guard !deactivated else { throw CancellationError() }
@@ -1876,7 +1890,7 @@ final class OCWorkspace {
         if let visit = taskVisit {
             // An open task goes with its own channel, which isn't always the one it was opened from.
             let gone = visit.item.id == id || visit.item.channel.id == id
-            if visit.origin.id == id { taskVisit = nil } else if gone { closeTask() }
+            if visit.origin.id == id { taskVisit = nil } else if gone { closeTask(choosing: false) }
             if gone { drop(visit.item.id) }
         }
         drop(id)
@@ -2472,7 +2486,7 @@ final class OCWorkspace {
                     taskVisit = nil
                     pruneThread(id)
                 } else if taskVisit?.item.id == id {
-                    closeTask()
+                    closeTask(choosing: false)
                 }
                 endVoice(in: id, "Live voice ended because its conversation was archived.")
             }

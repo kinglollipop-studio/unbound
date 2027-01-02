@@ -509,7 +509,7 @@ struct OCChannelSidebar: View {
         let current = app.tab == tab
         return Button {
             workspace.saveDrafts()
-            app.tab = tab
+            app.chooseTab(tab)
         } label: {
             HStack(spacing: 9) {
                 // The same symbols as the bar under the conversation.
