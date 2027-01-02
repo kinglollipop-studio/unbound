@@ -1,16 +1,23 @@
 name: Apple CI
 
 on:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main]
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Exact 40-hex commit SHA to verify (the candidate, not this wrapper branch)
+        required: true
+        type: string
+      focused_filter:
+        description: Optional Swift test --filter expression; when set, run only the focused Mac regression instead of full Macs
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: apple-${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: apple-verify-${{ inputs.revision }}-${{ inputs.focused_filter != '' && 'focused' || 'full' }}
   cancel-in-progress: true
 
 defaults:
@@ -27,18 +34,37 @@ jobs:
     outputs:
       needed: ${{ steps.changes.outputs.needed }}
     steps:
+      - name: Validate selected revision
+        env:
+          REVISION: ${{ inputs.revision }}
+        run: |
+          set -euo pipefail
+          [[ "$REVISION" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "::error::revision must be a 40-character lowercase hexadecimal commit SHA."
+            exit 1
+          }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.revision }}
           persist-credentials: false
           fetch-depth: 0
+      - name: Confirm checked out candidate revision
+        env:
+          REVISION: ${{ inputs.revision }}
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          echo "Selected revision: $REVISION"
+          echo "git rev-parse HEAD: $actual"
+          test "$actual" = "$REVISION"
       - name: Detect Apple-relevant changes
         id: changes
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          PUSH_BEFORE: ${{ github.event.before }}
-          PUSH_HEAD: ${{ github.sha }}
+          EVENT_NAME: workflow_dispatch
+          PR_BASE: ""
+          PR_HEAD: ""
+          PUSH_BEFORE: 0000000000000000000000000000000000000000
+          PUSH_HEAD: ${{ inputs.revision }}
         run: |
           set -euo pipefail
           needed=true
@@ -72,7 +98,7 @@ jobs:
   mac-tests:
     name: Mac suite (${{ matrix.shard }}/16)
     needs: changes
-    if: needs.changes.outputs.needed == 'true'
+    if: needs.changes.outputs.needed == 'true' && inputs.focused_filter == ''
     runs-on: xcode-27
     timeout-minutes: 35
     strategy:
@@ -82,7 +108,17 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.revision }}
           persist-credentials: false
+      - name: Confirm checked out candidate revision
+        env:
+          REVISION: ${{ inputs.revision }}
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          echo "Selected revision: $REVISION"
+          echo "git rev-parse HEAD: $actual"
+          test "$actual" = "$REVISION"
       - name: Check the Xcode toolchain and host
         run: |
           sw_vers
@@ -171,7 +207,7 @@ jobs:
     name: Mac suite
     runs-on: ubuntu-24.04
     needs: [changes, mac-tests]
-    if: always()
+    if: always() && inputs.focused_filter == ''
     timeout-minutes: 2
     steps:
       - name: Check the Mac suite result
@@ -189,9 +225,47 @@ jobs:
               ;;
           esac
 
+  focused-mac:
+    name: Focused Mac regression
+    needs: changes
+    if: inputs.focused_filter != ''
+    runs-on: xcode-27
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - name: Confirm checked out candidate revision
+        env:
+          REVISION: ${{ inputs.revision }}
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          echo "Selected revision: $REVISION"
+          echo "git rev-parse HEAD: $actual"
+          test "$actual" = "$REVISION"
+      - name: Check the Xcode toolchain and host
+        run: |
+          sw_vers
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          swift --version
+      - name: Run focused Swift tests
+        env:
+          FILTER: ${{ inputs.focused_filter }}
+        run: |
+          set -euo pipefail
+          test -n "$FILTER"
+          swift test --package-path apple/OpenCodeKit \
+            --scratch-path "$RUNNER_TEMP/OpenCodeKit" --jobs 3 \
+            --no-parallel -Xswiftc -warnings-as-errors \
+            --filter "$FILTER"
+
   apple-build:
     name: Compile (${{ matrix.platform }})
     needs: changes
+    if: needs.changes.outputs.needed == 'true' && inputs.focused_filter == ''
     runs-on: ${{ needs.changes.outputs.needed == 'true' && 'xcode-27' || 'ubuntu-24.04' }}
     timeout-minutes: 40
     strategy:
@@ -208,7 +282,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.changes.outputs.needed == 'true'
         with:
+          ref: ${{ inputs.revision }}
           persist-credentials: false
+      - name: Confirm checked out candidate revision
+        if: needs.changes.outputs.needed == 'true'
+        env:
+          REVISION: ${{ inputs.revision }}
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          echo "Selected revision: $REVISION"
+          echo "git rev-parse HEAD: $actual"
+          test "$actual" = "$REVISION"
       - name: Install pinned XcodeGen
         if: needs.changes.outputs.needed == 'true'
         env:
