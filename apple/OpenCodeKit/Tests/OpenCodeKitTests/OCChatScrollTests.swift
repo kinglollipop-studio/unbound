@@ -30,6 +30,15 @@ struct OCChatScrollTests {
         }
     }
 
+    private func longReply(_ id: String, at time: Int, paragraphs: Int) throws -> OCMessage {
+        let text = (1...paragraphs).map {
+            "Section \($0) of the long reply. A field recorder checked the quiet bay and wrote down the tide."
+        }.joined(separator: "\n\n")
+        return try row(id, "assistant", at: time, ["finish": "stop", "content": [
+            ["type": "text", "text": .string(text)]
+        ]])
+    }
+
     private func unreadSession(viewed: Int, idle: Int) throws -> OCSession {
         try OCSession(raw: ["id": "ses_unread", "title": "Tide log", "location": ["directory": "/fixture"],
                             "time": ["created": 1, "updated": .number(Decimal(idle)), "idle": .number(Decimal(idle)),
@@ -135,6 +144,67 @@ struct OCChatScrollTests {
         stage.thread.rows = rows
         try await stage.settle()
         #expect(try stage.origin() > end + 40, "The conversation stayed at an old offset after returning to its end with a scroll bar.")
+    }
+
+    /// Swiping all the way back to the end of a long newest reply lets new lines follow the end.
+    @Test func swipingBackToTheEndOfALongReplyDropsItsFirstLineLimit() async throws {
+        let session = try OCSession(raw: ["id": "ses_long_back", "title": "Tide log", "location": ["directory": "/fixture"]])
+        let history = try replies(1...20)
+        let stage = try Stage(session, rows: history)
+        defer { stage.close() }
+        try await stage.settle()
+        stage.thread.rows = history + [try longReply("long", at: 21, paragraphs: 42)]
+        try await stage.settle()
+        let firstLine = try stage.origin()
+        let tall = try stage.maxOrigin() - firstLine > 400
+        try #require(tall, "The reply must be taller than the screen.")
+
+        try await stage.swipe(by: -700)
+        try await stage.settle()
+        #expect(try stage.origin() < firstLine - 200)
+        #expect(stage.exists("conversation.latest"))
+
+        try await stage.swipe(by: 100_000)
+        try await stage.settle()
+        let atEnd = try stage.origin()
+        #expect(atEnd > firstLine + 300, "It did not come back down to the end: \(atEnd).")
+        #expect(!stage.exists("conversation.latest"))
+
+        stage.thread.rows = history + [try longReply("long", at: 21, paragraphs: 44)]
+        try await stage.settle()
+        let after = try stage.origin()
+        #expect(after > firstLine + 100, "Returning to the end snapped to the reply's first line: \(after).")
+        #expect(after > atEnd + 10, "New lines did not move the end: \(after).")
+        #expect(!stage.exists("conversation.latest"))
+    }
+
+    /// A slight upward move while partway through a long reply must not disable following after swiping back down.
+    @Test func swipingBackDownFromPartwayThroughALongReplyFollowsTheEnd() async throws {
+        let session = try OCSession(raw: ["id": "ses_partway_back", "title": "Tide log", "location": ["directory": "/fixture"]])
+        let history = try replies(1...20)
+        let stage = try Stage(session, rows: history)
+        defer { stage.close() }
+        try await stage.settle()
+        stage.thread.rows = history + [try longReply("long", at: 21, paragraphs: 42)]
+        try await stage.settle()
+        let firstLine = try stage.origin()
+
+        try await stage.swipe(by: 300)
+        try await stage.settle()
+        try await stage.swipe(by: -40)
+        try await stage.settle()
+        try await stage.swipe(by: 100_000)
+        try await stage.settle()
+        let atEnd = try stage.origin()
+        #expect(atEnd > firstLine + 300, "It did not come back down to the end: \(atEnd).")
+        #expect(!stage.exists("conversation.latest"))
+
+        stage.thread.rows = history + [try longReply("long", at: 21, paragraphs: 44)]
+        try await stage.settle()
+        let after = try stage.origin()
+        #expect(after > firstLine + 100, "It snapped to the reply's first line: \(after).")
+        #expect(after > atEnd + 10, "New lines did not move the end: \(after).")
+        #expect(!stage.exists("conversation.latest"))
     }
 
     /// At accessibility sizes an archived chat has no message field. Its notices must still have height.

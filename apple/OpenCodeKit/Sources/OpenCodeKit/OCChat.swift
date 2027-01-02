@@ -1526,6 +1526,9 @@ struct OCChat: View {
     /// A swipe by the reader came to rest.
     private func swiped(to offset: CGFloat, atTail: Bool, clipped: Bool) {
         let scrolledUp = layout.followingSwipe.map { $0.offset - offset > OCTranscriptPosition.tailTouchSlop }
+        let swipe = layout.followingSwipe
+        let reply = layout.leadingReply
+        let partway = layout.readPastLead
         if atTail || scrolledUp == false {
             leaveLine()
             follow = true
@@ -1533,12 +1536,13 @@ struct OCChat: View {
             stay(at: offset)
             follow = false
         }
-        guard let swipe = layout.followingSwipe, let reply = swipe.reply, reply == layout.leadingReply else { return }
+        // At the real end, follow the end again without the old reply's first-line limit.
+        // This swipe can start with no recorded lead (for example after reading earlier messages).
+        if follow, atTail || !clipped { clearReplyLead() }
+        guard let swipe, let target = swipe.reply, target == reply else { return }
         let further = offset - swipe.offset > OCTranscriptPosition.tailTouchSlop
-        // At the real end, follow the end again. Before it, do not pull a reader back to the first line.
-        if !clipped {
-            if further { clearReplyLead() }
-        } else if follow, further || layout.readPastLead {
+        // Before the end, do not pull a reader back to the first line.
+        if clipped, follow, further || partway {
             layout.readPastLead = true
             stay(at: offset)
         }
