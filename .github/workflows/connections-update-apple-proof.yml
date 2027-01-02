@@ -1,0 +1,269 @@
+name: Connections update full Apple proof
+
+on:
+  push:
+    branches: [tmp/connections-update-final-proof]
+    paths: [.github/workflows/connections-update-apple-proof.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+
+jobs:
+  changes:
+    name: Check Apple changes
+    runs-on: ubuntu-24.04
+    outputs:
+      needed: ${{ steps.changes.outputs.needed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 61d018fa24f8590472a6ca4e954813fe96dea0fe # exact #59 integrated head
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Detect Apple-relevant changes
+        id: changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_HEAD: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          needed=true
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            range="$PR_BASE...$PR_HEAD"
+          else
+            if [[ "$PUSH_BEFORE" =~ ^0+$ ]]; then
+              range=""
+            else
+              range="$PUSH_BEFORE..$PUSH_HEAD"
+            fi
+          fi
+          changed=""
+          if [[ -n "$range" ]]; then
+            if ! changed=$(git diff --name-only "$range"); then
+              echo "Could not compare revisions; running Apple checks." >&2
+              changed=""
+              needed=true
+            fi
+          fi
+          # Only pull requests may skip unrelated Apple work. A push to main
+          # verifies the integrated tree after every merge.
+          if [[ "$EVENT_NAME" == "pull_request" && -n "$changed" ]] &&
+            ! grep -Eq '^(apple/|\.github/workflows/apple\.yml$|packages/opencode-artifacts-plugin/)' <<< "$changed"; then
+            needed=false
+          fi
+          echo "Changed files:"
+          printf '%s\n' "${changed:-(none)}"
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+
+  mac-tests:
+    name: Mac suite (${{ matrix.shard }}/16)
+    needs: changes
+    if: needs.changes.outputs.needed == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 61d018fa24f8590472a6ca4e954813fe96dea0fe # exact #59 integrated head
+          persist-credentials: false
+      - name: Check the Xcode toolchain and host
+        run: |
+          sw_vers
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          swift --version
+      - name: Build the Mac test bundle
+        run: |
+          swift build --build-tests --package-path apple/OpenCodeKit \
+            --scratch-path "$RUNNER_TEMP/OpenCodeKit" --jobs 3 \
+            --disable-index-store \
+            -Xswiftc -warnings-as-errors
+      - name: Verify test bundles can load on macOS 27.0.1
+        run: |
+          found=0
+          while IFS= read -r -d '' bundle; do
+            found=1
+            executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$bundle/Contents/Info.plist")
+            minimums=$(xcrun vtool -show-build "$bundle/Contents/MacOS/$executable" | awk '$1 == "minos" {print $2}')
+            python3 -I -c '
+          import sys
+          versions = sys.argv[1].split()
+          def parts(value):
+              return tuple(map(int, value.split(".")))
+          if not versions or any(parts(version) > (27, 0, 1) for version in versions):
+              sys.exit("Mac test bundle does not support macOS 27.0.1.")
+          print("Mac test bundle minimum OS:", ", ".join(versions))
+          ' "$minimums"
+          done < <(find "$RUNNER_TEMP/OpenCodeKit" -type d -name '*.xctest' -print0)
+          if [[ "$found" != 1 ]]; then
+            echo "::error::No Mac test bundle found after SwiftPM build."
+            exit 1
+          fi
+      - name: Run OpenCodeKit tests
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARD_COUNT: 16
+        run: |
+          swift test list --skip-build --package-path apple/OpenCodeKit \
+            --scratch-path "$RUNNER_TEMP/OpenCodeKit" > "$RUNNER_TEMP/all-tests.txt"
+          python3 -I - "$RUNNER_TEMP/all-tests.txt" "$RUNNER_TEMP/shard.filter" <<'PY'
+          import hashlib
+          import os
+          import re
+          import sys
+
+          tests = [line.strip() for line in open(sys.argv[1]) if line.strip()]
+          # These tests depend on a quiet Mac's frame and layout timing. They
+          # stay on a quiet local Mac instead of a shared hosted runner.
+          quiet_mac = {
+              "OpenCodeKitTests.OCChatReturnTests/aLongConversationLaysOutOnlyWhatIsNearTheLine()",
+              "OpenCodeKitTests.OCChatReturnTests/aQuoteLeadsToItsMessageWhenThatIsNotLaidOut()",
+          }
+          quiet_mac_suites = (
+              "OpenCodeKitTests.OCWatchOverlayHostedTests/",
+              "OpenCodeKitTests.OCWatchTabHostedTests/",
+              "OpenCodeKitTests.OCWatchTakeoverHostedTests/",
+          )
+          missing = quiet_mac - set(tests)
+          if missing:
+              sys.exit("Quiet-Mac exclusions no longer match tests: " + ", ".join(sorted(missing)))
+          for suite in quiet_mac_suites:
+              if not any(test.startswith(suite) for test in tests):
+                  sys.exit("Quiet-Mac suite exclusion no longer matches tests: " + suite)
+          quiet = [test for test in tests if test in quiet_mac or test.startswith(quiet_mac_suites)]
+          tests = [test for test in tests if test not in quiet]
+          if not tests:
+              sys.exit("No Mac tests were listed.")
+          count = int(os.environ["SHARD_COUNT"])
+          shard = int(os.environ["SHARD"])
+          if not 1 <= shard <= count:
+              sys.exit("Invalid Mac test shard.")
+          def bucket(test):
+              return int.from_bytes(hashlib.sha256(test.encode()).digest()[:4], "big") % count + 1
+          selected = [test for test in tests if bucket(test) == shard]
+          if not selected:
+              sys.exit("No Mac tests were assigned to this shard.")
+          open(sys.argv[2], "w").write("|".join(re.escape(test) for test in selected))
+          print("Shard %d/%d: %d of %d hosted tests (%d quiet-Mac tests skipped)."
+                % (shard, count, len(selected), len(tests), len(quiet)))
+          PY
+          swift test --package-path apple/OpenCodeKit --scratch-path "$RUNNER_TEMP/OpenCodeKit" \
+            --skip-build --no-parallel --filter "$(cat "$RUNNER_TEMP/shard.filter")"
+
+  mac-suite:
+    name: Mac suite
+    runs-on: ubuntu-24.04
+    needs: [changes, mac-tests]
+    if: always()
+    timeout-minutes: 2
+    steps:
+      - name: Check the Mac suite result
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          MAC_NEEDED: ${{ needs.changes.outputs.needed }}
+          MAC_TESTS_RESULT: ${{ needs.mac-tests.result }}
+        run: |
+          case "$CHANGES_RESULT:$MAC_NEEDED:$MAC_TESTS_RESULT" in
+            success:true:success) echo 'All Mac test shards passed.' ;;
+            success:false:skipped) echo 'No Apple-relevant changes; Mac tests were not needed.' ;;
+            *)
+              echo "::error::Mac suite did not pass (changes=$CHANGES_RESULT, needed=$MAC_NEEDED, tests=$MAC_TESTS_RESULT)."
+              exit 1
+              ;;
+          esac
+
+  apple-build:
+    name: Compile (${{ matrix.platform }})
+    needs: changes
+    runs-on: ${{ needs.changes.outputs.needed == 'true' && 'xcode-27' || 'ubuntu-24.04' }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Mac
+            destination: platform=macOS
+          # The same iOS app binary supports iPhone and iPad. Building the
+          # app with companions also compiles the embedded watchOS app/widget.
+          - platform: iPhone, iPad and Watch
+            destination: generic/platform=iOS
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.outputs.needed == 'true'
+        with:
+          ref: 61d018fa24f8590472a6ca4e954813fe96dea0fe # exact #59 integrated head
+          persist-credentials: false
+      - name: Install pinned XcodeGen
+        if: needs.changes.outputs.needed == 'true'
+        env:
+          XCODEGEN_VERSION: 2.49.1
+          XCODEGEN_SHA256: ff0f326038509375ba0406181d6c3c395250c0a451e0a4cf4e7f918a6ee27529
+        run: |
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          archive="$RUNNER_TEMP/xcodegen.zip"
+          curl --fail --silent --show-error --location --retry 2 \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.artifactbundle.zip" \
+            --output "$archive"
+          printf '%s  %s\n' "$XCODEGEN_SHA256" "$archive" | shasum -a 256 --check
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen.artifactbundle/xcodegen-$XCODEGEN_VERSION-macosx/bin" >> "$GITHUB_PATH"
+      - name: Generate the neutral unsigned project
+        if: needs.changes.outputs.needed == 'true'
+        working-directory: apple/UnboundApp
+        run: ./generate.sh --with-companions
+      - name: Resolve the pinned Swift packages before building
+        if: needs.changes.outputs.needed == 'true'
+        working-directory: apple/UnboundApp
+        run: |
+          xcodebuild -resolvePackageDependencies -project Unbound.xcodeproj -scheme Unbound \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -packageCachePath "$RUNNER_TEMP/PackageCache" \
+            -onlyUsePackageVersionsFromResolvedFile
+          python3 -I -c '
+          import json
+          import sys
+          expected, resolved = (json.load(open(path))["pins"] for path in sys.argv[1:])
+          if resolved != expected:
+              sys.exit("Resolved packages do not match the committed pins.")
+          ' Package.resolved Unbound.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+      - name: Build
+        if: needs.changes.outputs.needed == 'true'
+        working-directory: apple/UnboundApp
+        env:
+          DESTINATION: ${{ matrix.destination }}
+        run: |
+          xcodebuild -project Unbound.xcodeproj -scheme Unbound -configuration Release \
+            -destination "$DESTINATION" -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -packageCachePath "$RUNNER_TEMP/PackageCache" \
+            -disableAutomaticPackageResolution -jobs 2 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO GCC_GENERATE_DEBUGGING_SYMBOLS=NO build
+      - name: Verify iPhone and iPad support and Watch embedding
+        if: needs.changes.outputs.needed == 'true' && matrix.destination == 'generic/platform=iOS'
+        run: |
+          app="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/Unbound.app"
+          info=$(/usr/libexec/PlistBuddy -c 'Print :UIDeviceFamily' "$app/Info.plist")
+          grep -Fxq '    1' <<< "$info"
+          grep -Fxq '    2' <<< "$info"
+          test -d "$app/Watch/Unbound.app"
+          test -d "$app/Watch/Unbound.app/PlugIns/UnboundWatchWidget.appex"
