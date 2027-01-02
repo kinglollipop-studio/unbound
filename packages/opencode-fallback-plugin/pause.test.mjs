@@ -299,6 +299,28 @@ test("a moved worker uses its root's visible-agent policy even if the worker's c
   assert.deepEqual(await plugin.retry("ses_worker"), ref("good"))
 })
 
+test("a worker in its own worktree starts helpers on the project's model for their kind, and a named model is noted", async () => {
+  const env = harness()
+  const before = [], after = []
+  env.ctx.tool = { hook: async (name, call) => { (name === "execute.before" ? before : after).push(call) } }
+  env.addSession("ses_a", { location: { directory: "/project-a" } })
+  env.addSession("ses_worker", { parentID: "ses_a", agent: "general", location: { directory: "/worktree" } })
+  await projectPlugin(env, [])
+  env.ctx.agent.list = async (input) => [{ id: "general",
+    model: input?.location?.directory === "/project-a" ? { ...ref("local"), variant: "low" } : ref("main") }]
+  const startOf = async (sessionID, id, input) => {
+    const event = { tool: "subagent", sessionID, id, input }
+    for (const call of before) await call(event)
+    for (const call of after) await call({ ...event, status: "completed", result: { metadata: { sessionID: `ses_${id}` } } })
+    return event.input.model
+  }
+  assert.equal(await startOf("ses_worker", "helper", { agent: "general" }), "local/m#low")
+  assert.equal(await startOf("ses_a", "plain", { agent: "general" }), undefined)
+  assert.equal(await startOf("ses_worker", "resumed", { agent: "general", sessionID: "ses_helper" }), undefined)
+  assert.equal(await startOf("ses_worker", "chosen", { agent: "general", model: "good/m" }), "good/m")
+  const noted = [...env.ctx.storage.data.keys()].filter((key) => key.includes("named:"))
+  assert.deepEqual(noted.map((key) => key.split("named:")[1]), ["ses_chosen"])
+})
 test("a manual variant selection is not restored away, but explicit and implicit Default are equivalent", async () => {
   const env = harness({ reading: () => ({ reached: false }) })
   const primary = ref("original"), backup = ref("backup")
