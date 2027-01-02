@@ -293,7 +293,8 @@ struct OCWatchAnswerTests {
         let first = await poller.poll(session: try session(), own: [promptA.id])
         #expect(first.isEmpty)
         holdHistory.withLock { $0 = true }
-        let polling = Task { await poller.poll(session: try session(), own: [promptA.id, promptB.id]) }
+        let session = try session()
+        let polling = Task { await poller.poll(session: session, own: [promptA.id, promptB.id]) }
         var waiting = gate.stream.makeAsyncIterator()
         let held = try #require(await waiting.next())
         poller.add(promptB.id)
@@ -330,7 +331,8 @@ struct OCWatchAnswerTests {
         let poller = WatchCallPoller(client: OCSessionClient(api: wire.api), visibility: WatchHistoryVisibility(),
                                      limit: 2, pageBudget: 4)
         poller.add(prompt.id)
-        let polling = Task { await poller.poll(session: try session(), own: [prompt.id]) }
+        let session = try session()
+        let polling = Task { await poller.poll(session: session, own: [prompt.id]) }
         var waiting = gate.stream.makeAsyncIterator()
         let held = try #require(await waiting.next())
         poller.reconnect()
@@ -358,7 +360,8 @@ struct OCWatchAnswerTests {
         let visibility = WatchHistoryVisibility()
         let poller = WatchCallPoller(client: OCSessionClient(api: wire.api), visibility: visibility, failureLimit: 1)
         poller.add(prompt.id)
-        let polling = Task { await poller.poll(session: try session(), own: [prompt.id]) }
+        let session = try session()
+        let polling = Task { await poller.poll(session: session, own: [prompt.id]) }
         var waiting = gate.stream.makeAsyncIterator()
         let held = try #require(await waiting.next())
         visibility.reconnect()
