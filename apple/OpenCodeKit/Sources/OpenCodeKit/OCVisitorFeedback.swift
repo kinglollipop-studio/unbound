@@ -489,13 +489,13 @@ struct OCVisitorFeedback: ViewModifier {
             problem = String(localized: "Refresh the selected comments before sending.")
             return
         }
-        let ids = Set(rows.map(\.id))
+        let ids = rows.map(\.id)
         if group {
             let ready = Set(displayedRows.lazy.filter { row in
                 row.done == review.showsDone && !row.unavailable && review.selected.contains(row.id)
             }.map(\.id))
             // Do not silently turn a stale tap into a smaller batch after a refresh.
-            guard ids.isSubset(of: ready) else {
+            guard Set(ids).isSubset(of: ready) else {
                 problem = String(localized: "The selection changed. Review the selected comments and try again.")
                 return
             }
