@@ -2,13 +2,13 @@
 
 <h1 align="center">Unbound</h1>
 
-<p align="center">Run coding agents on your own computer,<br>and talk to them from your Mac, iPhone or iPad.</p>
+<p align="center">Run coding agents on your own computer,<br>and talk to them from your Mac, iPhone&nbsp;or&nbsp;iPad.</p>
 
 <p align="center">
   <a href="https://github.com/kinglollipop-studio/unbound/releases/latest"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/download-for-mac-dark.png"><img src="docs/images/download-for-mac.png" width="236" height="52" alt="Download for Mac"></picture></a>
 </p>
 
-<p align="center"><sub>For Macs with Apple silicon and macOS 27 or later. Free and open source.</sub></p>
+<p align="center"><sub>For Macs with Apple silicon and macOS 27 or later. Free&nbsp;and&nbsp;open&nbsp;source.</sub></p>
 
 <!-- Pictures: the real app with an invented project. Replace the files in docs/images to change them. -->
 ![Unbound on a Mac: a conversation in the middle, and on the right four tasks, one of them ready for review](docs/images/unbound-mac.png)
