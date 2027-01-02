@@ -431,9 +431,20 @@ final class DirectOpenCodeTests: XCTestCase {
         }
         let reduce = settings.switches["Reduce Motion"].firstMatch
         XCTAssertTrue(reduce.waitForExistence(timeout: 8))
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard reduce.exists, reduce.isEnabled, reduce.isHittable else { return false }
+            return !reduce.frame.isEmpty
+        }, object: reduce)
+        let isReady = await XCTWaiter.fulfillment(of: [ready], timeout: 8)
+        XCTAssertEqual(isReady, .completed, "The Reduce Motion switch must be visible, enabled, and hittable.")
         XCTAssertEqual(reduce.value as? String, "0", "The normal-motion recording must start with Reduce Motion off.")
         reduce.tap()
-        XCTAssertEqual(reduce.value as? String, "1", "The system switch must turn Reduce Motion on.")
+        let turnedOn = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard let value = reduce.value as? String else { return false }
+            return value == "1"
+        }, object: reduce)
+        let toggled = await XCTWaiter.fulfillment(of: [turnedOn], timeout: 8)
+        XCTAssertEqual(toggled, .completed, "The system switch must turn Reduce Motion on.")
         app.activate()
 
         try await requireFoldedDuo()
