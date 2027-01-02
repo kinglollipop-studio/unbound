@@ -89,6 +89,14 @@ struct OCGitHub: Sendable {
         """, metadata: ["unbound": Self.signInKind], timeout: Self.codeLifetime)
     }
 
+    /// A brief server or network failure while waiting for GitHub, not a definitive answer.
+    static func isTemporary(_ error: Error) -> Bool {
+        if error is CancellationError { return false }
+        if let error = error as? URLError { return error.code != .cancelled }
+        guard let error = error as? OCError, let status = error.status else { return false }
+        return status == 408 || status == 425 || status == 429 || (500...599).contains(status)
+    }
+
     func stopSignIn(_ id: String, until deadline: ContinuousClock.Instant, retryDelay: Duration = .seconds(5)) async {
         let clock = ContinuousClock()
         while !Task.isCancelled, clock.now < deadline {

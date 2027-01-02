@@ -510,6 +510,87 @@ struct OCChatReturnTests {
         #expect(messages.contains("reply_50"), "It went to \(messages).")
     }
 
+    @Test func quotingABackgroundReplyDoesNotHideItsArtifactCard() async throws {
+        let received = try quoteHandoff()
+        let text = "I’ll make a sample."
+        let receipt = try row("delivery", "assistant", at: 2, ["finish": "tool-calls", "content": [
+            ["type": "text", "text": .string(text)],
+            ["type": "tool", "name": "opencode_artifact_create", "id": "publish", "state": [
+                "status": "completed", "metadata": ["unboundArtifact": ["id": "art_sample", "title": "Sample"]],
+            ]],
+        ]])
+        let reply = try row("answer", "assistant", at: 3, ["finish": "stop", "content": [
+            ["type": "text", "text": "The sample is ready."],
+        ]])
+        let rows = [received, receipt, reply]
+        let stage = try Stage(session("quote_delivery"), rows: rows, canBePressed: true)
+        defer { stage.close() }
+        try await stage.settle()
+        try #require(stage.count("message.artifact.art_sample") == 1)
+
+        stage.thread.rows = rows + [try quoteAnswer(to: receipt, partID: receipt.parts[0].id, text: text)]
+        try await stage.settle()
+        #expect(stage.count("message.quote.ask") == 1)
+        #expect(stage.count("message.artifact.art_sample") == 1)
+    }
+
+    @Test func quotingAFoldedQuietNoteDoesNotTurnItIntoAReplyBubble() async throws {
+        let received = try quoteHandoff()
+        let text = "I checked the sample."
+        let quiet = try row("quiet", "assistant", at: 2, ["finish": "stop", "content": [
+            ["type": "text", "text": .string(text + "\n\n<quiet>No update.</quiet>")],
+        ]])
+        let idle = try row("idle", "idle", at: 3, ["outcome": "succeeded"])
+        let rows = [received, quiet, idle]
+        let stage = try Stage(session("quote_quiet"), rows: rows, canBePressed: true)
+        defer { stage.close() }
+        try await stage.settle()
+        let bubble = "message.bubble." + quiet.parts[0].id
+        try #require(stage.count("message.agent.received") == 1)
+        try #require(stage.count(bubble) == 0)
+
+        stage.thread.rows = rows + [try quoteAnswer(to: quiet, partID: quiet.parts[0].id, text: text)]
+        try await stage.settle()
+        #expect(stage.count("message.quote.ask") == 1)
+        #expect(stage.count(bubble) == 0)
+    }
+
+    @Test func quotingAFoldedHandoffDoesNotShowASecondCopy() async throws {
+        let received = try quoteHandoff()
+        let step = try row("step", "assistant", at: 2, ["finish": "tool-calls", "content": [
+            ["type": "text", "text": "I’ll read the receipt."],
+            ["type": "tool", "name": "read", "id": "read", "state": ["status": "completed"]],
+        ]])
+        let reply = try row("answer", "assistant", at: 3, ["finish": "stop", "content": [
+            ["type": "text", "text": "The sample passed."],
+        ]])
+        let rows = [received, step, reply]
+        let stage = try Stage(session("quote_handoff"), rows: rows, canBePressed: true)
+        defer { stage.close() }
+        try await stage.settle()
+        try #require(stage.count("message.agent.received") == 1)
+
+        stage.thread.rows = rows + [try quoteAnswer(to: received, partID: received.id, text: "The sample is ready.")]
+        try await stage.settle()
+        #expect(stage.count("message.quote.ask") == 1)
+        #expect(stage.count("message.agent.received") == 1)
+
+        try stage.press("message.quote.ask")
+        try await stage.settle()
+        #expect(stage.count("message.agent.received") == 1)
+    }
+
+    private func quoteHandoff() throws -> OCMessage {
+        try row("received", "user", at: 1, ["text": "The sample is ready.",
+                                           "metadata": ["sessionOrigin": ["sessionID": "ses_worker"]]])
+    }
+
+    private func quoteAnswer(to message: OCMessage, partID: String, text: String) throws -> OCMessage {
+        let quote = OCReplyTo(messageID: message.id, partID: partID, mine: false, text: text, date: nil)
+        return try row("ask", "user", at: 20, ["text": .string(quote.prompt("Thanks.")),
+                                               "metadata": [OCSessionClient.ownerKey: true, OCReplyTo.key: quote.metadata]])
+    }
+
     @Test func aPlaceFarBackInAHeavyConversationIsThereAfterARestart() async throws {
         let session = try session("heavy"), rows = try replies(1...300, weight: 12_000)
         let stage = try Stage(session, rows: rows) { $0.readingPlace = place(60) }
@@ -834,22 +915,27 @@ struct OCChatReturnTests {
 
         /// Presses a button by its accessibility identifier.
         func press(_ id: String) throws {
+            try withElements(id) { elements in
+                let button = try #require(elements.first, "\(id) isn't on screen.")
+                #expect(button.accessibilityPerformPress?() == true)
+            }
+        }
+
+        func count(_ id: String) -> Int { withElements(id) { $0.count } }
+
+        private func withElements<T>(_ id: String, _ use: ([AnyObject]) throws -> T) rethrows -> T {
             // Without this, the Mac leaves the buttons in a scrolling page out.
             let assistive = NSSelectorFromString("accessibilitySetValue:forAttribute:"), app = NSApplication.shared
             _ = app.perform(assistive, with: true as NSNumber, with: "AXEnhancedUserInterface")
             defer { _ = app.perform(assistive, with: false as NSNumber, with: "AXEnhancedUserInterface") }
             var seen = Set<ObjectIdentifier>()
-            func find(_ node: Any) -> AnyObject? {
+            func find(_ node: Any) -> [AnyObject] {
                 let element = node as AnyObject
-                guard seen.insert(ObjectIdentifier(element)).inserted else { return nil }
-                if element.accessibilityIdentifier?() == id { return element }
-                for child in (element.accessibilityChildren?() ?? nil) ?? [] {
-                    if let found = find(child) { return found }
-                }
-                return nil
+                guard seen.insert(ObjectIdentifier(element)).inserted else { return [] }
+                if element.accessibilityIdentifier?() == id { return [element] }
+                return ((element.accessibilityChildren?() ?? nil) ?? []).flatMap(find)
             }
-            let button = try #require(window.contentView.flatMap(find), "\(id) isn't on screen.")
-            #expect(button.accessibilityPerformPress?() == true)
+            return try use(window.contentView.map(find) ?? [])
         }
 
         private func transcript() throws -> NSScrollView {

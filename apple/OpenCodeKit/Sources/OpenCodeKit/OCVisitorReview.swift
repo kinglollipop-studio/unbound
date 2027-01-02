@@ -145,7 +145,12 @@ import SwiftUI
         }
     }
 
-    func retainSelection(_ keys: Set<String>) { selected.formIntersection(keys) }
+    func retainSelection(_ keys: Set<String>) {
+        let kept = selected.intersection(keys)
+        guard kept != selected else { return }
+        if !kept.isEmpty, !selectionNote.isEmpty { selectionDrafts[kept] = selectionNote }
+        selected = kept
+    }
 
     func sent(_ keys: [String], isSelection: Bool) {
         if isSelection {

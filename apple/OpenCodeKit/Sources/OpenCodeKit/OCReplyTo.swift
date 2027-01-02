@@ -10,13 +10,16 @@ struct OCReplyTo: Codable, Equatable, Sendable {
     /// The text within a reply that has several.
     let partID: String
     let mine: Bool
+    /// Another agent's message names its sender, so a reply does not claim the chat wrote it.
+    let sender: String?
     let quote: String
     let date: Date?
 
-    init(messageID: String, partID: String, mine: Bool, text: String, date: Date?) {
+    init(messageID: String, partID: String, mine: Bool, sender: String? = nil, text: String, date: Date?) {
         self.messageID = messageID
         self.partID = partID
         self.mine = mine
+        self.sender = sender?.isEmpty == false ? sender : nil
         quote = Self.shortened(text)
         self.date = date
     }
@@ -41,14 +44,29 @@ struct OCReplyTo: Codable, Equatable, Sendable {
         return "\(text.prefix(start))\n…\n\(text.suffix(end))"
     }
 
-    var name: String { ledger != nil ? String(localized: "Plan") : mine ? String(localized: "You") : "Unbound" }
+    private var senderName: String? {
+        sender.map { $0.hasPrefix("From ") ? String($0.dropFirst(5)) : $0 }
+    }
 
-    var announcement: String { ledger != nil ? String(localized: "About this plan") : mine ? String(localized: "Replying to your message") : String(localized: "Replying to Unbound") }
+    var name: String {
+        if ledger != nil { return String(localized: "Plan") }
+        if let sender { return sender }
+        return mine ? String(localized: "You") : "Unbound"
+    }
+
+    var announcement: String {
+        if ledger != nil { return String(localized: "About this plan") }
+        if let senderName { return String(localized: "Replying to a message from \(senderName)") }
+        return mine ? String(localized: "Replying to your message") : String(localized: "Replying to Unbound")
+    }
 
     /// What the model reads: whose message this answers, its words, then the owner's.
     func prompt(_ words: String) -> String {
-        let whose = ledger.map { "the plan in ledger \($0)" } ?? (mine ? "my" : "your") + " message" + Self.when(date)
-        return Self.quoting(quote, after: Self.opening + whose + ":", words)
+        let whose: String
+        if let ledger { whose = "the plan in ledger \(ledger)" }
+        else if let senderName { whose = "a message from " + senderName }
+        else { whose = (mine ? "my" : "your") + " message" }
+        return Self.quoting(quote, after: Self.opening + whose + Self.when(date) + ":", words)
     }
 
     static func when(_ date: Date?) -> String {
@@ -70,7 +88,10 @@ struct OCReplyTo: Codable, Equatable, Sendable {
     }
 
     var metadata: OCValue {
-        ["messageID": .string(messageID), "partID": .string(partID), "from": .string(ledger != nil ? "plan" : mine ? "user" : "assistant")]
+        var fields: OCValue = ["messageID": .string(messageID), "partID": .string(partID),
+                               "from": .string(ledger != nil ? "plan" : mine ? "user" : "assistant")]
+        if let sender { fields["sender"] = .string(sender) }
+        return fields
     }
 
     /// The quote and the owner's own words in a message that carries both.
@@ -79,7 +100,7 @@ struct OCReplyTo: Codable, Equatable, Sendable {
         guard let messageID = details["messageID"].string, let text, text.hasPrefix(opening),
               let (quote, words) = quoted(text) else { return nil }
         return (.init(messageID: messageID, partID: details["partID"].string ?? messageID,
-                      mine: details["from"].string == "user", text: quote, date: nil),
+                      mine: details["from"].string == "user", sender: details["sender"].string, text: quote, date: nil),
                 words.trimmingCharacters(in: .newlines))
     }
 }

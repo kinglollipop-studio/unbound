@@ -140,6 +140,17 @@ struct OCLiveAPI: Sendable {
                 .dnsLookupFailed, .cannotConnectToHost, .resourceUnavailable].contains(code)
     }
 
+    /// A brief server outage during a call reconnect uses the same wait as a lost connection.
+    /// Sign-in refusal and usage limits still end the call.
+    static func isRetryableDuringReconnect(_ error: any Error) -> Bool {
+        if isConnectionLoss(error) { return true }
+        guard let http = error as? OCError, let status = http.status else { return false }
+        switch http.providerRequest?.status {
+        case 401, 403, 429: return false
+        default: return [408, 500, 502, 503, 504].contains(status)
+        }
+    }
+
     private static func isModelName(_ name: String) -> Bool {
         !name.isEmpty && name.unicodeScalars.allSatisfy { scalar in
             !CharacterSet.whitespacesAndNewlines.contains(scalar) && !CharacterSet.controlCharacters.contains(scalar)

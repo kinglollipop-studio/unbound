@@ -4,6 +4,31 @@ import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// The page on screen and the visitor pin evidence its own reader reported.
+struct OCVisitorPageEvidence: Equatable {
+    private(set) var path: String?
+    private(set) var locations: [String: Bool] = [:]
+    private(set) var paper: UInt32?
+
+    mutating func show(_ path: String?) {
+        guard self.path != path else { return }
+        locations = [:]
+        paper = nil
+        self.path = path
+    }
+
+    mutating func received(path: String, locations: [String: Bool], paper: UInt32?) {
+        guard self.path == path else { return }
+        self.locations = locations
+        self.paper = paper
+    }
+
+    mutating func navigated(failed: Bool) {
+        // A navigation that fails leaves the previous page on screen. A successful
+        // one reports its page through show when it is ready.
+    }
+}
+
 extension OCArtifactLibrary {
     enum PageAssets: Sendable {
         case inlineSnapshot, listedAssets, providerFiles
@@ -1643,9 +1668,7 @@ private struct OCArtifactFileBody: View {
     @State private var link: URL?
     @State private var verifiedVisitorDigest: (read: VisitorRead, digest: String?)?
     @State private var visitorReader = UUID()
-    @State private var visitorPath: String?
-    @State private var visitorPlacements: [String: Bool] = [:]
-    @State private var visitorPaper: UInt32?
+    @State private var visitorReading = OCVisitorPageEvidence()
     /// The page has begun to show. Its view is empty before that, for seconds when the device is busy.
     @State private var started = false
     @Environment(\.openURL) private var openURL
@@ -1710,7 +1733,7 @@ private struct OCArtifactFileBody: View {
     }
 
     private var visitorEvidence: VisitorEvidence? {
-        guard let visitorPage, !showSource, let visitorPath else { return nil }
+        guard let visitorPage, !showSource, let visitorPath = visitorReading.path else { return nil }
         let waiting = visitorRead != nil && verifiedVisitorDigest?.read != visitorRead
         let verified = Set(verifiedVisitorPins.map(\.key))
         var locations: [String: Bool] = [:]
@@ -1718,13 +1741,13 @@ private struct OCArtifactFileBody: View {
             if pin.mark.path != visitorPath {
                 locations[pin.mark.key] = false
             } else if verified.contains(pin.mark.key) {
-                locations[pin.mark.key] = visitorPlacements[pin.mark.key]
+                locations[pin.mark.key] = visitorReading.locations[pin.mark.key]
             } else if !waiting {
                 // A different file or unpublished version is not a witness for the visitor's tap.
                 locations[pin.mark.key] = false
             }
         }
-        return .init(locations: locations, paper: visitorPaper)
+        return .init(locations: locations, paper: visitorReading.paper)
     }
 
     private func openVisitorPin(_ key: String, on path: String) {
@@ -1732,16 +1755,13 @@ private struct OCArtifactFileBody: View {
     }
 
     private func noteVisitorPlacements(_ mark: OCPageMark, on path: String) {
-        guard case .visitorPlacements(let locations, let paper) = mark, !showSource, path == visitorPath else { return }
-        visitorPlacements = locations
-        visitorPaper = paper.flatMap { UInt32($0.dropFirst(), radix: 16) }
+        guard case .visitorPlacements(let locations, let paper) = mark, !showSource else { return }
+        visitorReading.received(path: path, locations: locations,
+                                paper: paper.flatMap { UInt32($0.dropFirst(), radix: 16) })
     }
 
     private func setVisitorPath(_ path: String?) {
-        guard visitorPath != path else { return }
-        visitorPlacements = [:]
-        visitorPaper = nil
-        visitorPath = path
+        visitorReading.show(path)
     }
 
     private func resume(_ page: Data) -> OCPageResume? {
@@ -1793,7 +1813,7 @@ private struct OCArtifactFileBody: View {
                                    onFailure: { setVisitorPath(nil); self.page = nil; onPage?(nil, true) },
                                    onStart: { started = true },
                                    onNavigating: { failed in
-                                       if !failed { setVisitorPath(nil) }
+                                       visitorReading.navigated(failed: failed)
                                        onPage?(nil, failed)
                                    },
                                    marks: renderedMarks,
@@ -1803,7 +1823,7 @@ private struct OCArtifactFileBody: View {
                                            openVisitorPin(key, on: file)
                                        } else if case .visitorPlacements = mark {
                                            noteVisitorPlacements(mark, on: file)
-                                       }
+                                       } else if case .showSlide = mark {}
                                        else { comments?.take(mark, path: file) }
                                    },
                                    resume: resume(page), answers: answers, pageState: pageState, bottomInset: bottomInset)

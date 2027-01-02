@@ -203,8 +203,13 @@ final class OCDictation {
     /// Finishes the dictation, then sends the draft. A pending editor action
     /// can clear itself before the editor sees the final state.
     func send(whenSettled: (@MainActor () -> Void)? = nil) {
-        guard let destination, destination.send != nil || destination.capture != nil, busy, !sending, !control.stopAfterCapture else {
+        guard let destination, destination.send != nil || destination.capture != nil, busy, !control.stopAfterCapture else {
             whenSettled?()
+            return
+        }
+        if sending {
+            let prior = sendSettled
+            sendSettled = { prior?(); whenSettled?() }
             return
         }
         sendSettled = whenSettled

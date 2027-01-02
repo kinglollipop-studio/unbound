@@ -263,6 +263,14 @@ struct OCAgentMessageRow: View {
     }
 }
 
+extension OCAgentMessageRow.Entry {
+    /// The quote an answer to this entry carries. Another agent's message names its sender.
+    func replyQuote(date: Date?) -> OCReplyTo? {
+        guard let target else { return nil }
+        return OCReplyTo(messageID: target.messageID, partID: target.partID, mine: false, sender: sender, text: text, date: date)
+    }
+}
+
 /// The chat that owns the opened message, not the chat the message came from.
 struct OCAgentMessageActions {
     let thread: OCThread
@@ -381,7 +389,8 @@ private struct OCAgentMessageText: View {
     private func reply() {
         guard let target = entry.target else { return }
         let date = entry.date ?? actions.thread.timelineRows.first { $0.id == target.messageID }?.createdAt
-        actions.thread.reply(to: .init(messageID: target.messageID, partID: target.partID, mine: false, text: entry.text, date: date))
+        guard let quote = entry.replyQuote(date: date) else { return }
+        actions.thread.reply(to: quote)
     }
 
     private func react(_ emoji: String) {
