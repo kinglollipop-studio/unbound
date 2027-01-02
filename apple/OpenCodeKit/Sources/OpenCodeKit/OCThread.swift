@@ -587,7 +587,7 @@ final class OCThread: Identifiable {
     @ObservationIgnored private var stopping: Set<Bool> = []
     @ObservationIgnored private var resumingWaiting = false
     /// `connected` can become visible before the native receipt checks finish.
-    @ObservationIgnored private var checkedReconnectDelivery = false
+    @ObservationIgnored private var deliverySnapshotEpoch: UInt64?
     @ObservationIgnored private let readActivity: (@MainActor () async throws -> Set<String>)?
     @ObservationIgnored var onDeliverySettled: (@MainActor (String) -> Void)?
     var hasPendingDelivery: Bool { sending || awaitsDelivery }
@@ -637,6 +637,7 @@ final class OCThread: Identifiable {
     }
     /// Work on the draft can finish after its message box goes away.
     var awaitsQuestionClosure: Bool { composer.admittedQuestionIDs?.isEmpty == false }
+    var needsOffscreenDeliveryReads: Bool { pendingDelivery != nil || awaitsQuestionClosure }
 
     var isNeeded: Bool {
         hasPendingDelivery || awaitsQuestionClosure || takingBack || sendingHeldNow || modelChanges.desired != nil || !modelPreferences.isEmpty ||
@@ -1042,6 +1043,22 @@ final class OCThread: Identifiable {
         if next != composer { commitDraft(next, .editComposer) }
     }
 
+    func removeVisitorFeedback() {
+        guard composer.visitorFeedback != nil else { return }
+        var next = composer
+        next.visitorFeedback = nil
+        commitDraft(next, .replaceComposer)
+    }
+
+    func appendMovedDictation(_ words: String) -> Bool {
+        guard canAcceptSpokenDraft else { return false }
+        var next = composer
+        var live = OCLiveDraft()
+        guard let text = live.apply(words, to: next.text) else { return false }
+        next.text = text
+        return commitDraft(next, .replaceComposer)
+    }
+
     /// Opens a sent message in the message box, always as the owner last corrected it.
     func edit(_ message: OCMessage) {
         guard !deactivated, !messageDeletions.removedIDs.contains(message.id) else { return }
@@ -1324,7 +1341,6 @@ final class OCThread: Identifiable {
         let admitted = replyTaskPrompts.filter { $0.value == .admitted }
         if replyTaskPrompts != admitted { replyTaskPrompts = admitted }
         if connected { connected = false }
-        checkedReconnectDelivery = false
         if !active.isEmpty { active = [] }
         // Losing the connection doesn't make an admitted owner message unsent.
         let confirmed = inbox.filter { $0["type"] == "user" && OCMessage.sentByOwner($0) }
@@ -1818,8 +1834,8 @@ final class OCThread: Identifiable {
                 confirmUnconfirmedHolds(in: queuedInputs, history: freshHistory)
                 await confirmTakeBack(in: queuedInputs, epoch: epoch)
                 guard !Task.isCancelled, epoch == connectionEpoch else { continue }
-                if !checkedReconnectDelivery {
-                    checkedReconnectDelivery = true
+                if deliverySnapshotEpoch != epoch {
+                    deliverySnapshotEpoch = epoch
                     resumeWaitingDelivery()
                 }
                 await readReplyTaskPrompts(in: rows, epoch: epoch)

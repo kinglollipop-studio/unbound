@@ -77,9 +77,10 @@ struct OCFormPagerPosition: Hashable { let target: OCDecisionTarget }
 /// One answer on its way, shared by every view of the same form and kept after the view leaves.
 @MainActor @Observable
 final class OCFormSend {
-    let submission = OCDecisionSubmission<OCFormAction>()
+    let submission: OCDecisionSubmission<OCFormAction>
     private(set) var completed = false
     private let seal: @MainActor () -> Void
+    private let rememberFailure: @MainActor (String?) -> Void
 
     /// Owned by one pairing's API. Keep only IDs after acknowledgement, never
     /// the form, its draft, or its callbacks. An old pending row can't unseal it.
@@ -91,6 +92,7 @@ final class OCFormSend {
         }
         @MainActor private var opened: [Key: Reference] = [:]
         @MainActor private var acknowledged: Set<Key> = []
+        @MainActor private var failures: [Key: String] = [:]
 
         @MainActor func send(for target: OCDecisionTarget) -> OCFormSend {
             guard target.isValid else { return OCFormSend(completed: false, seal: {}) }
@@ -98,23 +100,29 @@ final class OCFormSend {
             if let existing = opened[key]?.value { return existing }
             if acknowledged.contains(key) { return OCFormSend(completed: true, seal: {}) }
             opened = opened.filter { $0.value.value != nil }
-            let send = OCFormSend(completed: false) { [weak self] in
+            let send = OCFormSend(completed: false, error: failures[key], rememberFailure: { [weak self] in
+                self?.failures[key] = $0
+            }) { [weak self] in
                 self?.acknowledged.insert(key)
                 self?.opened[key] = nil
+                self?.failures[key] = nil
             }
             opened[key] = Reference(send)
             return send
         }
     }
 
-    private init(completed: Bool, seal: @escaping @MainActor () -> Void) {
+    private init(completed: Bool, error: String? = nil, rememberFailure: @escaping @MainActor (String?) -> Void = { _ in },
+                 seal: @escaping @MainActor () -> Void) {
         self.completed = completed
+        self.submission = OCDecisionSubmission(error: error)
+        self.rememberFailure = rememberFailure
         self.seal = seal
     }
 
     static func shared(for target: OCDecisionTarget) -> OCFormSend { target.formSends.send(for: target) }
 
-    func complete() {
+    private func complete() {
         completed = true
         seal()
     }
@@ -122,9 +130,10 @@ final class OCFormSend {
     @discardableResult
     func start(_ action: OCFormAction, operation: @escaping @MainActor () async throws -> Void,
                onSuccess: @escaping @MainActor () -> Void) -> Task<Void, Never>? {
-        guard !completed else { return nil }
+        guard !completed, !submission.isBusy else { return nil }
+        rememberFailure(nil)
         // Keep this slot alive until the receipt, even if every card closes.
-        return submission.start(action, operation: operation) {
+        return submission.start(action, operation: operation, onFailure: { self.rememberFailure($0) }) {
             self.complete()
             onSuccess()
         }

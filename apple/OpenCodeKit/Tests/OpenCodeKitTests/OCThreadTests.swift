@@ -5129,18 +5129,17 @@ struct OCThreadTests {
         thread.dictation = OCDictation(control: OCDictationControl(recorder: recorder, liveInterval: .milliseconds(150)))
         let gate = AsyncStream<Void>.makeStream()
         defer { gate.continuation.finish() }
-        var finishing = false, finalRead = false
+        var finalRead = false
         thread.dictation.start(scope: .init(server: fixture.client.api.scopeID, directory: thread.directory, context: thread.id),
                                to: workspace.dictationDestination(in: thread),
                                resolve: { OCModelReference(providerID: "fixture", modelID: "speech") },
                                transcribe: { _, _ in
-                                   if !finishing { return "send to bob" }
+                                   if recorder.stops == 0 { return "send to bob" }
                                    finalRead = true
                                    for await _ in gate.stream {}
                                    return "Send to Bob."
                                })
         try await waitForDeliveryFixture { thread.composer.text == "send to bob" }
-        finishing = true
         thread.dictation.send()
         let complete = try #require(recorder.completion)
         complete(.success(.init(pcm: recorder.audio)))

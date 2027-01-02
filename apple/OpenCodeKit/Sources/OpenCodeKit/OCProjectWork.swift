@@ -1366,7 +1366,7 @@ private struct OCTaskComposer: View {
     private var dictating: Bool { state.dictation.busy }
 
     private var canSubmit: Bool {
-        state.canLaunch && online && !state.dictation.sending && !state.dictation.control.stopAfterCapture
+        state.canLaunch && online && !state.dictation.sending && state.dictation.delivery == nil && !state.dictation.control.stopAfterCapture
             && ((dictating && state.dictation.canSend) || state.draft.pending != nil
                 || !state.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }

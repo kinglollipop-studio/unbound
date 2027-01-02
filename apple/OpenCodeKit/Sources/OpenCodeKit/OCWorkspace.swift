@@ -1177,18 +1177,14 @@ final class OCWorkspace {
             if !draft.isNewTask, let current = retainedThreads[draft.session.id], current.dictation !== draft.dictation {
                 source = dictationDestination(in: current)
             }
+            guard source.acceptsWords() else { return }
             let words = source.text.wrappedValue
             let movedWords: String
             if case let .cleanupFailed(savedWords) = draft.move {
                 movedWords = savedWords
             } else {
                 guard words.contains(where: { !$0.isWhitespace }) else { return }
-                let previous = chat.composer
-                var added = OCLiveDraft()
-                guard let text = added.apply(words, to: previous.text) else { return }
-                chat.composer.text = text
-                guard chat.saveDraft() else {
-                    chat.composer = previous
+                guard chat.appendMovedDictation(words) else {
                     spokenDraft?.move = .saveFailed
                     return
                 }
@@ -1196,9 +1192,8 @@ final class OCWorkspace {
             }
             // A retry clears only the source text that made it into the other draft.
             let remaining = words == movedWords ? "" : words
-            if words != remaining { source.text.wrappedValue = remaining }
-            guard source.text.wrappedValue == remaining, source.save() else {
-                if words != remaining { source.text.wrappedValue = words }
+            guard (words == remaining || source.write(remaining)), source.save() else {
+                if words != remaining { _ = source.write(words) }
                 spokenDraft?.move = .cleanupFailed(movedWords)
                 return
             }
@@ -2206,9 +2201,7 @@ final class OCWorkspace {
     /// What still needs reads offscreen: a task's origin, live voice, or an unsettled send.
     private var otherThreads: [OCThread] {
         var seen = Set([thread?.id].compactMap { $0 })
-        let sending = retainedThreads.values.filter {
-            $0.awaitsQuestionClosure || $0.waitsForConnection || ($0.composer.pending != nil && $0.composer.queued != nil)
-        }
+        let sending = retainedThreads.values.filter(\.needsOffscreenDeliveryReads)
         return ([shownOrigin].compactMap { $0 } + (voice?.threads ?? []) + sending).filter { seen.insert($0.id).inserted }
     }
 
@@ -2570,7 +2563,7 @@ final class OCWorkspace {
         }
         if relevant, targets.contains(where: {
             guard $0 != thread?.id, let chat = retainedThreads[$0] else { return false }
-            return chat.waitsForConnection || !chat.waitingDeliveries.isEmpty
+            return chat.needsOffscreenDeliveryReads
         }) { kinds.insert(.others) }
         changed(kinds)
     }

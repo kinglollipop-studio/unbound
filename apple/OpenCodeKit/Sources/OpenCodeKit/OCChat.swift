@@ -3575,8 +3575,7 @@ struct OCChat: View {
                     }
                     .accessibilityIdentifier("conversation.visitor-feedback.preview")
                     Button {
-                        thread.composer.visitorFeedback = nil
-                        thread.saveDraft()
+                        thread.removeVisitorFeedback()
                     } label: {
                         Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(palette.muted)
                             .frame(width: 44, height: 44).contentShape(Rectangle())

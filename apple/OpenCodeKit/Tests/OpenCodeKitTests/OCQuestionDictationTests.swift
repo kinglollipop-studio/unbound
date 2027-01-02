@@ -269,6 +269,26 @@ struct OCQuestionDictationTests {
         #expect(OCFormSend.shared(for: target).completed)
     }
 
+    @Test func aFormRefusalStaysVisibleOnReopeningWithoutRetainingTheOldCard() async throws {
+        let api = try makeAPI()
+        let target = OCDecisionTarget(api: api, sessionID: "fixture-chat", item: question(id: "form-refusal"))
+        weak var old: OCFormSend?
+        do {
+            let first = OCFormSend.shared(for: target)
+            old = first
+            let attempt = try #require(first.start(.answer, operation: {
+                throw OCError("The fixture refused this answer.")
+            }, onSuccess: { Issue.record("A refusal must not seal the request") }))
+            await attempt.value
+        }
+        #expect(old == nil)
+        let reopened = OCFormSend.shared(for: target)
+        #expect(!reopened.completed && reopened.submission.error == "The fixture refused this answer.")
+        let retry = try #require(reopened.start(.answer, operation: {}, onSuccess: {}))
+        await retry.value
+        #expect(OCFormSend.shared(for: target).completed)
+    }
+
     @Test func duplicateCardsShareTheSendLock() async throws {
         let api = try makeAPI()
         let raw = question(id: "duplicate")

@@ -9,7 +9,8 @@ struct OCTaskLaunch: Codable, Equatable, Sendable {
     var messageID = OCSessionClient.newMessageID()
 
     var title: String {
-        let line = text.split(whereSeparator: \.isNewline).first ?? Substring(text)
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let line = words.split(whereSeparator: \.isNewline).first ?? Substring(words)
         return line.count > 80 ? String(line.prefix(79)) + "…" : String(line)
     }
 
@@ -307,8 +308,8 @@ final class OCTaskDraftState {
         if let pending = draft.pending {
             launch = pending
         } else {
-            let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { return false }
+            let text = draft.text
+            guard text.contains(where: { !$0.isWhitespace }) else { return false }
             let createdSessionID = draft.createdSessionID
             launch = OCTaskLaunch(parentID: scope.parentID, text: text,
                                   sessionID: createdSessionID ?? OCSessionClient.newSessionID())

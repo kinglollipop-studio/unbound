@@ -524,10 +524,13 @@ final class OCDecisionSubmission<Action> {
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var generation: UUID?
 
+    init(error: String? = nil) { self.error = error }
+
     var isBusy: Bool { action != nil }
 
     @discardableResult
     func start(_ action: Action, operation: @escaping @MainActor () async throws -> Void,
+               onFailure: @escaping @MainActor (String) -> Void = { _ in },
                onSuccess: @escaping @MainActor () -> Void) -> Task<Void, Never>? {
         guard !isBusy else { return nil }
         let ticket = UUID()
@@ -546,6 +549,7 @@ final class OCDecisionSubmission<Action> {
                 guard let self, self.generation == ticket, !Task.isCancelled else { return }
                 self.finish()
                 self.error = error.localizedDescription
+                onFailure(error.localizedDescription)
             }
         }
         self.task = task
