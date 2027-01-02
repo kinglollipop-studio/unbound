@@ -97,6 +97,8 @@ struct OCMCPGuideTests {
         #expect(graphban.documentation?.absoluteString == "https://github.com/asc-me/graphban/blob/main/docs/mcp.md")
         #expect(graphban.localAddressHint == "localhost means the computer running OpenCode.")
         #expect(graphban.skillPath == "docs/graphban-skill")
+        #expect(graphban.skillRevision == OpenCodeMCPPreset.graphbanSkillRevision)
+        #expect(graphban.skillRevision?.count == 40)
         #expect(!graphban.access.localizedCaseInsensitiveContains("localhost"))
         #expect(graphban.access.contains("Sign-in") && graphban.access.contains("API key"))
         #expect(OCConnectionCategory.preset(graphban) == .productivity)
@@ -106,19 +108,35 @@ struct OCMCPGuideTests {
         #expect(OpenCodeMCPPreset.verified(address: graphban.address, among: presets) == nil)
     }
 
-    @Test func graphbanGetsItsSkillSourceFromThePublicRepository() throws {
+    @Test func graphbanPinsItsSkillSourceToACommit() throws {
         let profile = OCBuildProfile(info: ["UnboundPublicRepoURL": "https://github.com/example/unbound"],
                                      bundleIdentifier: "org.example.unbound")
         let graphban = try #require(OpenCodeMCPPreset.catalog(profile: profile).first { $0.id == "graphban" })
         let path = try #require(graphban.skillPath)
-        #expect(profile.publicRepoRawURL(path)?.absoluteString
-            == "https://raw.githubusercontent.com/example/unbound/main/docs/graphban-skill")
+        let revision = try #require(graphban.skillRevision)
+        #expect(revision == OpenCodeMCPPreset.graphbanSkillRevision)
+        #expect(profile.publicRepoRawURL(path, revision: revision)?.absoluteString
+            == "https://raw.githubusercontent.com/example/unbound/\(revision)/docs/graphban-skill")
+        #expect(profile.publicRepoRawURL(path, revision: "main") == nil)
+
+        let source = try #require(graphban.skillSource(connection: "graphban", profile: profile))
+        #expect(source.absoluteString.hasSuffix("/\(revision)/docs/graphban-skill/?unbound=graphban-graphban"))
+        #expect(graphban.skillConnection(in: source, profile: profile) == "graphban")
+        let older = try #require(URL(string: "https://raw.githubusercontent.com/example/unbound/abcdef0123456789/docs/graphban-skill/?unbound=graphban-work"))
+        #expect(graphban.skillConnection(in: older, profile: profile) == "work")
+        let plain = try #require(URL(string: "https://raw.githubusercontent.com/example/unbound/\(revision)/docs/graphban-skill"))
+        let handAdded = try #require(URL(string: "https://raw.githubusercontent.com/example/unbound/main/docs/graphban-skill/?unbound=graphban-graphban"))
+        let otherQuery = try #require(URL(string: "https://raw.githubusercontent.com/example/unbound/\(revision)/docs/graphban-skill/?ref=main"))
+        #expect(graphban.skillConnection(in: plain, profile: profile) == nil)
+        #expect(graphban.skillConnection(in: handAdded, profile: profile) == nil)
+        #expect(graphban.skillConnection(in: otherQuery, profile: profile) == nil)
+
         let other = OCBuildProfile(info: ["UnboundPublicRepoURL": "https://example.net/unbound"],
                                    bundleIdentifier: "org.example.unbound")
-        #expect(other.publicRepoRawURL(path) == nil)
+        #expect(other.publicRepoRawURL(path, revision: revision) == nil)
         let none = OCBuildProfile(info: [:], bundleIdentifier: "org.example.unbound")
-        #expect(none.publicRepoRawURL(path) == nil)
-        #expect(profile.publicRepoRawURL("docs/a b") == nil)
+        #expect(none.publicRepoRawURL(path, revision: revision) == nil)
+        #expect(profile.publicRepoRawURL("docs/a b", revision: revision) == nil)
     }
 
     @Test func elevenLabsUsesItsOfficialHostedConnection() throws {

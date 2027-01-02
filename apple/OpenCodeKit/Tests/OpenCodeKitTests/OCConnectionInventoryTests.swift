@@ -456,6 +456,20 @@ struct OCConnectionInventoryTests {
         #expect(OCMCPRemote.isLocalHost("::1") && OCMCPRemote.isLocalHost("[::1]"))
         #expect(!OCMCPRemote.isLocalHost("graphban.example.com") && !OCMCPRemote.isLocalHost("192.168.1.5"))
         #expect(!OCMCPRemote.isLocalHost(nil))
+        for host in ["localhost", "127.0.0.1", "127.8.9.10", "10.1.2.3", "172.16.0.1", "172.31.255.1",
+                     "192.168.1.5", "169.254.1.2", "100.64.0.1", "100.127.255.1", "fd7a:115c:a1e0::1",
+                     "::1", "fe80::1", "box.local", "board.tail1.ts.net", "machine.tailscale.net"] {
+            #expect(OCMCPRemote.allowsPlainHTTP(host))
+        }
+        for host in ["example.org", "8.8.8.8", "172.32.0.1", "100.128.0.1", "192.169.1.1", "2001:db8::1", nil] {
+            #expect(!OCMCPRemote.allowsPlainHTTP(host))
+        }
+        // Plain http is limited to this computer, private network and Tailscale addresses.
+        #expect(OCMCPRemote(name: "graphban", address: "http://192.168.1.5:8000", preset: graphban)?.url
+            == "http://192.168.1.5:8000/api/mcp")
+        #expect(OCMCPRemote(name: "graphban", address: "http://box.tail1.ts.net:8000", preset: graphban) != nil)
+        #expect(OCMCPRemote(name: "graphban", address: "http://graphban.example.com", preset: graphban) == nil)
+        #expect(OCMCPRemote(name: "graphban", address: "http://8.8.8.8:8000", preset: graphban) == nil)
         // Other presets keep their HTTPS requirement and never put a key in a header.
         #expect(OCMCPRemote(name: "recap", address: "http://recap.example.org", preset: recap) == nil)
         #expect(OCMCPRemote(name: "sample", address: "http://fixture.invalid", preset: nil) == nil)

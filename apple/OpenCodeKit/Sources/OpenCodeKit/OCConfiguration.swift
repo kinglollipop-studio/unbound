@@ -45,12 +45,13 @@ extension OCGlobalConfig {
         return OCMCPConfiguration(definitions: definitions, canSaveGlobally: source != nil, configDirectory: root)
     }
 
+    @discardableResult
     func addServer(name: String, url: String, headers: [String: String] = [:], allowsHTTP: Bool = false,
-                   skillSource: URL? = nil, directory: String) async throws {
-        let schemes = allowsHTTP ? ["https", "http"] : ["https"]
+                   skillSource: URL? = nil, directory: String) async throws -> Bool {
         guard OCMCPRemote.validName(name), let parts = URLComponents(string: url),
-              let scheme = parts.scheme?.lowercased(), schemes.contains(scheme),
-              let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil,
+              let scheme = parts.scheme?.lowercased(), let host = parts.host, !host.isEmpty,
+              scheme == "https" || (scheme == "http" && allowsHTTP && OCMCPRemote.allowsPlainHTTP(host)),
+              parts.user == nil, parts.password == nil,
               parts.fragment == nil, parts.url?.absoluteString == url else {
             throw OCError("Enter a name and a valid HTTPS address for this server.")
         }
@@ -74,27 +75,36 @@ extension OCGlobalConfig {
         if !headers.isEmpty { value["headers"] = .object(headers.mapValues { .string($0) }) }
         let document = try source.document
         var updated = try document.editing(["mcp", "servers", name], value: value)
+        var insertedSkill = false
         if let skillSource, let skills = try Self.skillsAfterAdding(skillSource.absoluteString, to: document.value) {
             updated = try OCJSONDocument(updated).editing(["skills"], value: skills)
+            insertedSkill = true
         }
         try await source.write(updated, api: api)
-        try await confirm(source, name: name, url: url, headers: headers, directory: directory)
+        do {
+            try await confirm(source, name: name, url: url, headers: headers, directory: directory)
+        } catch let pending as OCConfigurationPending {
+            var pending = pending
+            pending.insertedSkillSource = insertedSkill
+            throw pending
+        }
+        return insertedSkill
     }
 
-    /// Removes a skill source this connection added once no remaining connection uses the same preset.
-    func removeSkillSource(_ source: URL, keepingFor preset: OpenCodeMCPPreset, directory: String) async throws {
-        let configuration = try await mcpConfiguration(directory: directory)
-        if configuration.definitions.values.contains(where: { $0.displayPreset?.skillPath == preset.skillPath }) {
-            return
-        }
+    /// Removes every marked skill source of this preset, including older pinned commits; hand-added links stay.
+    @discardableResult
+    func removeOwnedSkillSources(for preset: OpenCodeMCPPreset, profile: OCBuildProfile) async throws -> Bool {
         let file = try await file()
         let document = try file.document
         let skills = document.value["skills"].array
-        let entry: OCValue = .string(source.absoluteString)
-        guard skills.contains(entry) else { return }
-        let remaining = skills.filter { $0 != entry }
+        let remaining = skills.filter { entry in
+            guard let raw = entry.string, let url = URL(string: raw) else { return true }
+            return preset.skillConnection(in: url, profile: profile) == nil
+        }
+        guard remaining.count != skills.count else { return false }
         let updated = try document.editing(["skills"], value: remaining.isEmpty ? nil : OCValue.array(remaining))
         try await file.write(updated, api: api)
+        return true
     }
 
     private static func skillsAfterAdding(_ source: String, to document: OCValue) throws -> OCValue? {

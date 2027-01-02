@@ -5,10 +5,26 @@ import Testing
 
 @Suite(.serialized)
 struct OCConnectionRemovalTests {
-    private func graphbanPreset() throws -> OpenCodeMCPPreset {
-        let profile = OCBuildProfile(info: ["UnboundPublicRepoURL": "https://github.com/example/unbound"],
-                                     bundleIdentifier: "org.example.unbound")
-        return try #require(OpenCodeMCPPreset.catalog(profile: profile).first { $0.id == "graphban" })
+    private func makeProfile() -> OCBuildProfile {
+        OCBuildProfile(info: ["UnboundPublicRepoURL": "https://github.com/example/unbound"],
+                       bundleIdentifier: "org.example.unbound")
+    }
+
+    private func makePreset(_ profile: OCBuildProfile) throws -> OpenCodeMCPPreset {
+        try #require(OpenCodeMCPPreset.catalog(profile: profile).first { $0.id == "graphban" })
+    }
+
+    private func skillMarker(_ connection: String, _ preset: OpenCodeMCPPreset, _ profile: OCBuildProfile) throws -> String {
+        let source = try #require(preset.skillSource(connection: connection, profile: profile))
+        return source.absoluteString
+    }
+
+    private func ownCredentials() -> [OCValue] {
+        [
+            ["id": "cred_mcp", "integrationID": "mcp_fixture", "value": ["type": "oauth", "methodID": "mcp_fixture"]],
+            ["id": "cred_identity", "integrationID": "mcp_fixture", "value": ["type": "oauth", "methodID": "identity"]],
+            ["id": "cred_provider", "integrationID": "openscale-plan", "value": ["type": "key"]],
+        ]
     }
 
     private func makeInventory() throws -> OCConnectionInventory {
@@ -19,73 +35,293 @@ struct OCConnectionRemovalTests {
         return OCConnectionInventory(api: api, directory: RemovalWire.project)
     }
 
-    @Test func ownServerRemovalDeletesConfigurationBeforeItsOwnStoredSignIn() async throws {
+    @Test func ownServerRemovalDeletesConfigurationBeforeItsOwnSignIn() async throws {
         let fixture = RemovalWire.self
+        let profile = makeProfile()
+        let preset = try makePreset(profile)
+        let marker = try skillMarker("graphban", preset, profile)
         try fixture.state.withLock {
-            $0 = try .init()
+            $0 = try .init(credentials: ownCredentials(), skills: [marker])
         }
-        let preset = try graphbanPreset()
         let inventory = try makeInventory()
         let entry = OCGlobalMCPEntry(name: "graphban", url: fixture.endpoint, path: fixture.file)
-        let removal = OCConnectionRemoval(global: entry, preset: preset,
-                                          profile: OCBuildProfile(info: ["UnboundPublicRepoURL": "https://github.com/example/unbound"],
-                                                                  bundleIdentifier: "org.example.unbound"))
-        #expect(removal.removesSignIn)
-        #expect(removal.skillSource?.absoluteString == RemovalWire.skill)
-        try await inventory.remove(removal)
-
+        let removal = OCConnectionRemoval(global: entry, preset: preset, profile: profile)
+        let note = try await inventory.remove(removal)
+        #expect(note == nil)
         let state = fixture.state.withLock { $0 }
         let writeIndex = try #require(state.requests.firstIndex(of: "POST /api/experimental/fs/write"))
         let deleteIndex = try #require(state.requests.firstIndex(of: "DELETE /api/credential/cred_mcp"))
         #expect(writeIndex < deleteIndex)
+        #expect(!state.requests.contains("DELETE /api/credential/cred_identity"))
         #expect(!state.requests.contains("DELETE /api/credential/cred_provider"))
-        #expect(!state.requests.contains("DELETE /api/credential/cred_shared"))
         let after = try OCJSONDocument(state.contents).value
         #expect(after["mcp"]["servers"]["graphban"] == .null)
         #expect(after["skills"] == .null)
-        #expect(state.credentials.compactMap { $0["id"].string } == ["cred_provider", "cred_shared"])
+        #expect(state.credentials.compactMap { $0["id"].string } == ["cred_identity", "cred_provider"])
     }
 
-    @Test func failedConfigurationRemovalKeepsTheStoredSignIn() async throws {
+    @Test func runtimeRemovalKeepsConfigSkillAndSignIn() async throws {
         let fixture = RemovalWire.self
+        let profile = makeProfile()
+        let preset = try makePreset(profile)
+        let marker = try skillMarker("graphban", preset, profile)
         try fixture.state.withLock {
-            $0 = try .init(failWrites: true)
+            $0 = try .init(credentials: ownCredentials(), skills: [marker])
         }
-        let preset = try graphbanPreset()
+        let inventory = try makeInventory()
+        let server = try OCMCPServer(["name": "graphban", "status": ["status": "connected"], "integrationID": "mcp_fixture"])
+        let removal = OCConnectionRemoval(runtime: server, preset: preset, profile: profile)
+        let note = try await inventory.remove(removal)
+        #expect(note == OCConnectionInventory.keptSignInNote)
+        let state = fixture.state.withLock { $0 }
+        #expect(!state.requests.contains { $0.hasPrefix("DELETE /api/credential/") })
+        #expect(state.credentials.contains { $0["id"].string == "cred_mcp" })
+        let after = try OCJSONDocument(state.contents).value
+        #expect(after["mcp"]["servers"]["graphban"]["url"].string == fixture.endpoint)
+        #expect(after["skills"].array.contains(.string(marker)))
+    }
+
+    @Test func renamedGraphbanIsFoundByItsMarkedSkillSource() async throws {
+        let fixture = RemovalWire.self
+        let profile = makeProfile()
+        let preset = try makePreset(profile)
+        let marker = try skillMarker("board", preset, profile)
+        try fixture.state.withLock {
+            $0 = try .init(servers: ["board": RemovalWire.endpoint], credentials: ownCredentials(), skills: [marker])
+        }
+        let inventory = try makeInventory()
+        let entry = OCGlobalMCPEntry(name: "board", url: fixture.endpoint, path: fixture.file)
+        let removal = OCConnectionRemoval(global: entry, preset: nil, profile: profile)
+        let note = try await inventory.remove(removal)
+        #expect(note == nil)
+        let state = fixture.state.withLock { $0 }
+        #expect(state.requests.contains("DELETE /api/credential/cred_mcp"))
+        let after = try OCJSONDocument(state.contents).value
+        #expect(after["mcp"]["servers"]["board"] == .null)
+        #expect(after["skills"] == .null)
+    }
+
+    @Test func failedConfigurationWriteLeavesEverythingUntouched() async throws {
+        let fixture = RemovalWire.self
+        let profile = makeProfile()
+        let preset = try makePreset(profile)
+        let marker = try skillMarker("graphban", preset, profile)
+        try fixture.state.withLock {
+            $0 = try .init(credentials: ownCredentials(), skills: [marker], failWrites: true)
+        }
         let inventory = try makeInventory()
         let entry = OCGlobalMCPEntry(name: "graphban", url: fixture.endpoint, path: fixture.file)
-        let removal = OCConnectionRemoval(global: entry, preset: preset,
-                                          profile: OCBuildProfile(info: ["UnboundPublicRepoURL": "https://github.com/example/unbound"],
-                                                                  bundleIdentifier: "org.example.unbound"))
+        let removal = OCConnectionRemoval(global: entry, preset: preset, profile: profile)
         do {
-            try await inventory.remove(removal)
+            _ = try await inventory.remove(removal)
             Issue.record("A failed configuration write must not remove the connection.")
         } catch {}
         let state = fixture.state.withLock { $0 }
         #expect(!state.requests.contains { $0.hasPrefix("DELETE /api/credential/") })
+        #expect(!state.requests.contains { $0.hasPrefix("DELETE /api/experimental/mcp/") })
         #expect(state.credentials.contains { $0["id"].string == "cred_mcp" })
         let after = try OCJSONDocument(state.contents).value
-        #expect(after["skills"] != .null)
+        #expect(after["mcp"]["servers"]["graphban"]["url"].string == fixture.endpoint)
+        #expect(after["skills"].array.contains(.string(marker)))
     }
 
-    @Test func storedSignInStaysWhenAnotherServerStillUsesThatIntegration() async throws {
+    @Test func unconfirmedRemovalKeepsSignInAndSaysSo() async throws {
         let fixture = RemovalWire.self
+        let profile = makeProfile()
+        let preset = try makePreset(profile)
+        let marker = try skillMarker("graphban", preset, profile)
         try fixture.state.withLock {
-            $0 = try .init(extraServers: [
-                ["name": "graphban-work", "status": ["status": "connected"], "integrationID": .string("mcp_fixture")],
-            ])
+            $0 = try .init(credentials: ownCredentials(), skills: [marker], failMCPAfterWrite: true)
         }
-        let preset = try graphbanPreset()
         let inventory = try makeInventory()
         let entry = OCGlobalMCPEntry(name: "graphban", url: fixture.endpoint, path: fixture.file)
-        let removal = OCConnectionRemoval(global: entry, preset: preset,
-                                          profile: OCBuildProfile(info: ["UnboundPublicRepoURL": "https://github.com/example/unbound"],
-                                                                  bundleIdentifier: "org.example.unbound"))
-        try await inventory.remove(removal)
+        let removal = OCConnectionRemoval(global: entry, preset: preset, profile: profile)
+        let note = try await inventory.remove(removal)
+        #expect(note == OCConnectionInventory.keptSignInNote)
         let state = fixture.state.withLock { $0 }
         #expect(!state.requests.contains { $0.hasPrefix("DELETE /api/credential/") })
         #expect(state.credentials.contains { $0["id"].string == "cred_mcp" })
-        // The configuration and skill source are still removed.
+        let after = try OCJSONDocument(state.contents).value
+        #expect(after["mcp"]["servers"]["graphban"] == .null)
+        #expect(after["skills"] == .null)
+    }
+
+    @Test func anotherServerInThisProjectKeepsSignIn() async throws {
+        let fixture = RemovalWire.self
+        let profile = makeProfile()
+        let preset = try makePreset(profile)
+        let marker = try skillMarker("graphban", preset, profile)
+        try fixture.state.withLock {
+            $0 = try .init(credentials: ownCredentials(), skills: [marker],
+                           extraCurrentServers: [["name": "graphban-work", "status": ["status": "connected"], "integrationID": "mcp_fixture"]])
+        }
+        let inventory = try makeInventory()
+        let entry = OCGlobalMCPEntry(name: "graphban", url: fixture.endpoint, path: fixture.file)
+        let note = try await inventory.remove(OCConnectionRemoval(global: entry, preset: preset, profile: profile))
+        #expect(note == OCConnectionInventory.keptSignInNote)
+        let state = fixture.state.withLock { $0 }
+        #expect(!state.requests.contains { $0.hasPrefix("DELETE /api/credential/") })
+        #expect(state.credentials.contains { $0["id"].string == "cred_mcp" })
+    }
+
+    @Test func anotherProjectUsingIntegrationKeepsSignIn() async throws {
+        let fixture = RemovalWire.self
+        let profile = makeProfile()
+        let preset = try makePreset(profile)
+        let marker = try skillMarker("graphban", preset, profile)
+        let other = "/fixture/other"
+        try fixture.state.withLock {
+            $0 = try .init(credentials: ownCredentials(), skills: [marker],
+                           otherProject: other,
+                           otherServers: [["name": "graphban", "status": ["status": "connected"], "integrationID": "mcp_fixture"]],
+                           projects: [["id": "other", "canonical": .string(other)]])
+        }
+        let inventory = try makeInventory()
+        let entry = OCGlobalMCPEntry(name: "graphban", url: fixture.endpoint, path: fixture.file)
+        let note = try await inventory.remove(OCConnectionRemoval(global: entry, preset: preset, profile: profile))
+        #expect(note == OCConnectionInventory.keptSignInNote)
+        let state = fixture.state.withLock { $0 }
+        #expect(!state.requests.contains { $0.hasPrefix("DELETE /api/credential/") })
+        #expect(state.credentials.contains { $0["id"].string == "cred_mcp" })
+    }
+
+    @Test func anotherProjectGraphbanKeepsSkillSourceAndSignIn() async throws {
+        let fixture = RemovalWire.self
+        let profile = makeProfile()
+        let preset = try makePreset(profile)
+        let marker = try skillMarker("graphban", preset, profile)
+        let other = "/fixture/other"
+        try fixture.state.withLock {
+            $0 = try .init(credentials: ownCredentials(), skills: [marker],
+                           otherProject: other,
+                           otherConfigServers: ["graphban": RemovalWire.endpoint],
+                           projects: [["id": "other", "canonical": .string(other)]])
+        }
+        let inventory = try makeInventory()
+        let entry = OCGlobalMCPEntry(name: "graphban", url: fixture.endpoint, path: fixture.file)
+        let note = try await inventory.remove(OCConnectionRemoval(global: entry, preset: preset, profile: profile))
+        #expect(note == OCConnectionInventory.keptSignInNote)
+        let state = fixture.state.withLock { $0 }
+        #expect(!state.requests.contains { $0.hasPrefix("DELETE /api/credential/") })
+        #expect(state.credentials.contains { $0["id"].string == "cred_mcp" })
+        let after = try OCJSONDocument(state.contents).value
+        #expect(after["mcp"]["servers"]["graphban"] == .null)
+        #expect(after["skills"].array.contains(.string(marker)))
+    }
+
+    @Test func failedCredentialReadKeepsSignIn() async throws {
+        let fixture = RemovalWire.self
+        let profile = makeProfile()
+        let preset = try makePreset(profile)
+        let marker = try skillMarker("graphban", preset, profile)
+        try fixture.state.withLock {
+            $0 = try .init(credentials: ownCredentials(), skills: [marker], failCredentialRead: true)
+        }
+        let inventory = try makeInventory()
+        let entry = OCGlobalMCPEntry(name: "graphban", url: fixture.endpoint, path: fixture.file)
+        let note = try await inventory.remove(OCConnectionRemoval(global: entry, preset: preset, profile: profile))
+        #expect(note == OCConnectionInventory.keptSignInNote)
+        let state = fixture.state.withLock { $0 }
+        #expect(!state.requests.contains { $0.hasPrefix("DELETE /api/credential/") })
+        #expect(state.credentials.contains { $0["id"].string == "cred_mcp" })
+    }
+
+    @Test func failedServerOrProjectReadKeepsSignIn() async throws {
+        for failProject in [false, true] {
+            let fixture = RemovalWire.self
+            let profile = makeProfile()
+            let preset = try makePreset(profile)
+            let marker = try skillMarker("graphban", preset, profile)
+            try fixture.state.withLock {
+                $0 = try .init(credentials: ownCredentials(), skills: [marker],
+                               failMCPAfterWrite: !failProject, failProject: failProject)
+            }
+            let inventory = try makeInventory()
+            let entry = OCGlobalMCPEntry(name: "graphban", url: fixture.endpoint, path: fixture.file)
+            let note = try await inventory.remove(OCConnectionRemoval(global: entry, preset: preset, profile: profile))
+            #expect(note == OCConnectionInventory.keptSignInNote)
+            let state = fixture.state.withLock { $0 }
+            #expect(!state.requests.contains { $0.hasPrefix("DELETE /api/credential/") })
+            #expect(state.credentials.contains { $0["id"].string == "cred_mcp" })
+        }
+    }
+
+    @Test func skillSourceStaysForAnotherGraphbanAndHandAddedLinkStays() async throws {
+        let fixture = RemovalWire.self
+        let profile = makeProfile()
+        let preset = try makePreset(profile)
+        let marker = try skillMarker("graphban", preset, profile)
+        let otherMarker = try skillMarker("graphban-2", preset, profile)
+        let plain = "https://raw.githubusercontent.com/example/unbound/\(OpenCodeMCPPreset.graphbanSkillRevision)/docs/graphban-skill"
+        try fixture.state.withLock {
+            $0 = try .init(credentials: [credential("cred_mcp")], skills: [marker, otherMarker, plain])
+        }
+        let inventory = try makeInventory()
+        let entry = OCGlobalMCPEntry(name: "graphban", url: fixture.endpoint, path: fixture.file)
+        _ = try await inventory.remove(OCConnectionRemoval(global: entry, preset: preset, profile: profile))
+        let after = try OCJSONDocument(fixture.state.withLock { $0 }.contents).value
+        let skills = after["skills"].array.compactMap(\.string)
+        #expect(skills == [marker, otherMarker, plain])
+    }
+
+    @Test func handAddedSkillLinkStaysWhenLastConnectionGoes() async throws {
+        let fixture = RemovalWire.self
+        let profile = makeProfile()
+        let preset = try makePreset(profile)
+        let marker = try skillMarker("graphban", preset, profile)
+        let plain = "https://raw.githubusercontent.com/example/unbound/\(OpenCodeMCPPreset.graphbanSkillRevision)/docs/graphban-skill"
+        try fixture.state.withLock {
+            $0 = try .init(credentials: [credential("cred_mcp")], skills: [plain, marker])
+        }
+        let inventory = try makeInventory()
+        let entry = OCGlobalMCPEntry(name: "graphban", url: fixture.endpoint, path: fixture.file)
+        _ = try await inventory.remove(OCConnectionRemoval(global: entry, preset: preset, profile: profile))
+        let after = try OCJSONDocument(fixture.state.withLock { $0 }.contents).value
+        #expect(after["skills"].array.compactMap(\.string) == [plain])
+    }
+
+    @Test func skillCleanupFailureReportsAndKeepsSignIn() async throws {
+        let fixture = RemovalWire.self
+        let profile = makeProfile()
+        let preset = try makePreset(profile)
+        let marker = try skillMarker("graphban", preset, profile)
+        try fixture.state.withLock {
+            $0 = try .init(credentials: [credential("cred_mcp")], skills: [marker], failWritesAfterFirst: true)
+        }
+        let inventory = try makeInventory()
+        let entry = OCGlobalMCPEntry(name: "graphban", url: fixture.endpoint, path: fixture.file)
+        do {
+            _ = try await inventory.remove(OCConnectionRemoval(global: entry, preset: preset, profile: profile))
+            Issue.record("A failed skill cleanup must be reported.")
+        } catch let error as OCError {
+            #expect(error.errorDescription?.contains("skill source could not be removed") == true)
+        }
+        let state = fixture.state.withLock { $0 }
+        #expect(!state.requests.contains { $0.hasPrefix("DELETE /api/credential/") })
+        #expect(state.credentials.contains { $0["id"].string == "cred_mcp" })
+        let after = try OCJSONDocument(state.contents).value
+        #expect(after["mcp"]["servers"]["graphban"] == .null)
+        #expect(after["skills"].array.contains(.string(marker)))
+    }
+
+    @Test func signInDeleteFailureReportsAndLeavesIt() async throws {
+        let fixture = RemovalWire.self
+        let profile = makeProfile()
+        let preset = try makePreset(profile)
+        let marker = try skillMarker("graphban", preset, profile)
+        try fixture.state.withLock {
+            $0 = try .init(credentials: [credential("cred_mcp")], skills: [marker], failDeletes: true)
+        }
+        let inventory = try makeInventory()
+        let entry = OCGlobalMCPEntry(name: "graphban", url: fixture.endpoint, path: fixture.file)
+        do {
+            _ = try await inventory.remove(OCConnectionRemoval(global: entry, preset: preset, profile: profile))
+            Issue.record("A failed sign-in delete must be reported.")
+        } catch let error as OCError {
+            #expect(error.errorDescription?.contains("saved sign-in could not be removed") == true)
+        }
+        let state = fixture.state.withLock { $0 }
+        #expect(state.credentials.contains { $0["id"].string == "cred_mcp" })
         let after = try OCJSONDocument(state.contents).value
         #expect(after["mcp"]["servers"]["graphban"] == .null)
         #expect(after["skills"] == .null)
@@ -94,23 +330,23 @@ struct OCConnectionRemovalTests {
     @Test func hostedConnectionRemovalLeavesItsStoredSignInAlone() async throws {
         let fixture = RemovalWire.self
         try fixture.state.withLock {
-            $0 = try .init(server: "figma", url: "https://mcp.figma.com/mcp",
-                           skills: [],
-                           credentials: [
-                               ["id": "cred_figma", "integrationID": "mcp_figma", "value": ["type": "oauth"]],
-                           ])
+            $0 = try .init(servers: ["figma": "https://mcp.figma.com/mcp"],
+                           credentials: [credential("cred_figma", integration: "mcp_figma")], skills: [])
         }
         let figma = try #require(OpenCodeMCPPreset.all.first { $0.id == "figma" })
         let inventory = try makeInventory()
         let entry = OCGlobalMCPEntry(name: "figma", url: "https://mcp.figma.com/mcp", path: fixture.file)
-        let removal = OCConnectionRemoval(global: entry, preset: figma)
-        #expect(!removal.removesSignIn)
-        try await inventory.remove(removal)
+        _ = try await inventory.remove(OCConnectionRemoval(global: entry, preset: figma))
         let state = fixture.state.withLock { $0 }
         #expect(!state.requests.contains { $0.hasPrefix("DELETE /api/credential/") })
         #expect(state.credentials.contains { $0["id"].string == "cred_figma" })
         let after = try OCJSONDocument(state.contents).value
         #expect(after["mcp"]["servers"]["figma"] == .null)
+    }
+
+    private func credential(_ id: String, integration: String = "mcp_fixture") -> OCValue {
+        ["id": .string(id), "integrationID": .string(integration),
+         "value": ["type": "oauth", "methodID": .string(integration)]]
     }
 }
 
@@ -118,31 +354,55 @@ private final class RemovalWire: URLProtocol {
     struct State: Sendable {
         var contents: Data
         var credentials: [OCValue]
-        var extraServers: [OCValue]
+        var extraCurrentServers: [OCValue]
+        var otherProject: String?
+        var otherServers: [OCValue]
+        var otherConfigServers: [String: String]
+        var projects: [OCValue]
         var failWrites: Bool
+        var failWritesAfterFirst: Bool
+        var failDeletes: Bool
+        var failMCP: Bool
+        var failMCPAfterWrite: Bool
+        var failProject: Bool
+        var failCredentialRead: Bool
+        var runtimeRemoved: Set<String>
         var writes = 0
         var requests: [String] = []
 
-        init(server: String = "graphban", url: String = RemovalWire.endpoint, skills: [String] = [RemovalWire.skill],
-             credentials: [OCValue] = [
-                 ["id": "cred_mcp", "integrationID": "mcp_fixture", "value": ["type": "oauth"]],
-                 ["id": "cred_provider", "integrationID": "openscale-plan", "value": ["type": "key"]],
-                 ["id": "cred_shared", "integrationID": "company-sso", "value": ["type": "oauth"]],
-             ],
-             extraServers: [OCValue] = [], failWrites: Bool = false) throws {
-            self.extraServers = extraServers
-            self.failWrites = failWrites
-            self.credentials = credentials
+        init(servers: [String: String] = ["graphban": RemovalWire.endpoint],
+             credentials: [OCValue] = [], skills: [String] = [],
+             extraCurrentServers: [OCValue] = [], otherProject: String? = nil, otherServers: [OCValue] = [],
+             otherConfigServers: [String: String] = [:],
+             projects: [OCValue] = [], failWrites: Bool = false, failWritesAfterFirst: Bool = false,
+             failDeletes: Bool = false, failMCP: Bool = false, failMCPAfterWrite: Bool = false,
+             failProject: Bool = false, failCredentialRead: Bool = false) throws {
+            let entries: [String: OCValue] = servers.mapValues { url -> OCValue in
+                ["type": "remote", "url": .string(url)]
+            }
             let config: OCValue = [
-                "mcp": ["servers": [server: ["type": "remote", "url": .string(url)]]],
-                "skills": .array(skills.map { .string($0) }),
+                "mcp": ["servers": .object(entries)],
+                "skills": .array(skills.map { OCValue.string($0) }),
             ]
-            contents = try JSONEncoder().encode(config)
+            self.contents = try JSONEncoder().encode(config)
+            self.credentials = credentials
+            self.extraCurrentServers = extraCurrentServers
+            self.otherProject = otherProject
+            self.otherServers = otherServers
+            self.otherConfigServers = otherConfigServers
+            self.projects = projects
+            self.failWrites = failWrites
+            self.failWritesAfterFirst = failWritesAfterFirst
+            self.failDeletes = failDeletes
+            self.failMCP = failMCP
+            self.failMCPAfterWrite = failMCPAfterWrite
+            self.failProject = failProject
+            self.failCredentialRead = failCredentialRead
+            self.runtimeRemoved = []
         }
     }
 
     static let endpoint = "https://graphban.example.org/api/mcp"
-    static let skill = "https://raw.githubusercontent.com/example/unbound/main/docs/graphban-skill"
     static let root = "/fixture/.config/opencode"
     static let file = root + "/opencode.jsonc"
     static let project = "/fixture/project"
@@ -163,34 +423,66 @@ private final class RemovalWire: URLProtocol {
             let method = request.httpMethod ?? "GET"
             let (status, bytes) = try Self.state.withLock { state -> (Int, Data) in
                 state.requests.append("\(method) \(url.path)")
-                switch (method, url.path, directory) {
-                case ("GET", "/api/config", nil), ("GET", "/api/config", Self.project):
+                switch (method, url.path) {
+                case ("GET", "/api/project"):
+                    if state.failProject { return (500, Data()) }
+                    return (200, try JSONEncoder().encode(OCValue.array(state.projects)))
+                case ("GET", "/api/config"):
+                    var info = try OCJSONDocument(state.contents).value
+                    if directory == state.otherProject, !state.otherConfigServers.isEmpty {
+                        var mcp = info["mcp"].object
+                        var servers = mcp["servers"]?.object ?? [:]
+                        for (name, url) in state.otherConfigServers {
+                            let row: OCValue = ["type": "remote", "url": .string(url)]
+                            servers[name] = row
+                        }
+                        mcp["servers"] = .object(servers)
+                        info["mcp"] = .object(mcp)
+                    }
                     let docs: OCValue = [
                         ["type": "directory", "path": .string(Self.root)],
-                        ["type": "document", "path": .string(Self.file), "info": try OCJSONDocument(state.contents).value],
+                        ["type": "document", "path": .string(Self.file), "info": info],
                     ]
                     return (200, try JSONEncoder().encode(docs))
-                case ("GET", "/api/fs/read/opencode.jsonc", Self.root):
+                case ("GET", "/api/fs/read/opencode.jsonc"):
                     return (200, state.contents)
-                case ("POST", "/api/experimental/fs/write", Self.root):
-                    guard !state.failWrites,
-                          query.contains(URLQueryItem(name: "path", value: "opencode.jsonc")),
+                case ("POST", "/api/experimental/fs/write"):
+                    if state.failWrites || (state.failWritesAfterFirst && state.writes >= 1) { return (500, Data()) }
+                    guard query.contains(URLQueryItem(name: "path", value: "opencode.jsonc")),
                           let newContents = try requestBody() else { return (500, Data()) }
                     state.contents = newContents
                     state.writes += 1
                     return (204, Data())
-                case ("GET", "/api/mcp", Self.project):
-                    let servers = try OCJSONDocument(state.contents).value["mcp"]["servers"].object
-                    var rows: [OCValue] = servers.keys.sorted().map {
-                        ["name": .string($0), "status": ["status": "connected"], "integrationID": .string("mcp_fixture")]
+                case ("DELETE", let path) where path.hasPrefix("/api/experimental/mcp/"):
+                    let name = String(path.dropFirst("/api/experimental/mcp/".count))
+                    state.runtimeRemoved.insert(name)
+                    return (204, Data())
+                case ("GET", "/api/mcp"):
+                    let target = directory ?? Self.project
+                    if state.failMCP || (state.failMCPAfterWrite && state.writes > 0) { return (500, Data()) }
+                    var rows: [OCValue] = []
+                    if target == Self.project || target == state.otherProject {
+                        let servers = try OCJSONDocument(state.contents).value["mcp"]["servers"].object
+                        rows = servers.keys.sorted().filter { !state.runtimeRemoved.contains($0) }.map { name -> OCValue in
+                            ["name": .string(name), "status": ["status": "connected"],
+                             "integrationID": .string(name == "figma" ? "mcp_figma" : "mcp_fixture")]
+                        }
                     }
-                    rows.append(contentsOf: state.extraServers)
-                    let value: OCValue = ["data": .array(rows), "location": ["directory": .string(Self.project)]]
+                    if target == Self.project { rows += state.extraCurrentServers }
+                    if target == state.otherProject {
+                        rows += state.otherConfigServers.keys.map { name -> OCValue in
+                            ["name": .string(name), "status": ["status": "connected"], "integrationID": "mcp_fixture"]
+                        }
+                        rows += state.otherServers
+                    }
+                    let value: OCValue = ["data": .array(rows), "location": ["directory": .string(target)]]
                     return (200, try JSONEncoder().encode(value))
-                case ("GET", "/api/credential", nil):
+                case ("GET", "/api/credential"):
+                    if state.failCredentialRead { return (500, Data()) }
                     let value: OCValue = ["data": .array(state.credentials)]
                     return (200, try JSONEncoder().encode(value))
-                case ("DELETE", let path, nil) where path.hasPrefix("/api/credential/"):
+                case ("DELETE", let path) where path.hasPrefix("/api/credential/"):
+                    if state.failDeletes { return (500, Data()) }
                     let id = String(path.dropFirst("/api/credential/".count))
                     state.credentials.removeAll { $0["id"].string == id }
                     return (204, Data())

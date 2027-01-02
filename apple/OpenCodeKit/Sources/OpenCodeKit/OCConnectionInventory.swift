@@ -181,11 +181,11 @@ struct OCMCPRemote: Equatable, Sendable {
         } else {
             address = trimmed
         }
-        let schemes = preset?.allowsHTTP == true ? ["https", "http"] : ["https"]
         guard Self.validName(name),
               let url = URLComponents(string: address), let scheme = url.scheme?.lowercased(),
-              schemes.contains(scheme),
-              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
+              let host = url.host, !host.isEmpty,
+              scheme == "https" || (scheme == "http" && preset?.allowsHTTP == true && Self.allowsPlainHTTP(host)),
+              url.user == nil, url.password == nil,
               url.fragment == nil, let validated = url.url,
               !Self.usesExampleAddress(address, preset: preset) else { return nil }
         var headers: [String: String] = [:]
@@ -210,7 +210,30 @@ struct OCMCPRemote: Equatable, Sendable {
     static func isLocalHost(_ host: String?) -> Bool {
         guard let host else { return false }
         let value = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        return value == "localhost" || value == "127.0.0.1" || value == "::1"
+        return value == "localhost" || value == "::1" || value.hasPrefix("127.")
+    }
+
+    /// A host where plain http never leaves this computer, a private network or Tailscale.
+    static func allowsPlainHTTP(_ host: String?) -> Bool {
+        guard let raw = host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]")),
+              !raw.isEmpty else { return false }
+        if raw == "localhost" || raw.hasSuffix(".localhost") || raw.hasSuffix(".local") || raw.hasSuffix(".lan")
+            || raw.hasSuffix(".home.arpa") || raw.hasSuffix(".ts.net") || raw.hasSuffix(".tailscale.net") {
+            return true
+        }
+        if raw.contains(":") {
+            return raw == "::1" || raw.hasPrefix("fe80:") || raw.hasPrefix("fc") || raw.hasPrefix("fd")
+        }
+        let octets = raw.split(separator: ".", omittingEmptySubsequences: false)
+        if octets.count == 1 {
+            return octets[0].allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
+        }
+        guard octets.count == 4 else { return false }
+        let values = octets.compactMap { Int($0) }
+        guard values.count == 4, values.allSatisfy({ (0...255).contains($0) }) else { return false }
+        let a = values[0], b = values[1]
+        return a == 127 || a == 10 || (a == 192 && b == 168) || (a == 172 && (16...31).contains(b))
+            || (a == 169 && b == 254) || (a == 100 && (64...127).contains(b))
     }
 
     static func usesExampleAddress(_ address: String, preset: OpenCodeMCPPreset?) -> Bool {
@@ -251,8 +274,12 @@ struct OCConnectionInventory: Sendable {
     let directory: String
 
     func mcpServers() async throws -> [OCMCPServer] {
-        let payload = try await api.get("/api/mcp", query: OCAPI.location(directory))
-        let servers = try Self.rows(payload, directory: directory).map(OCMCPServer.init)
+        try await mcpServers(directory: directory)
+    }
+
+    func mcpServers(directory target: String) async throws -> [OCMCPServer] {
+        let payload = try await api.get("/api/mcp", query: OCAPI.location(target))
+        let servers = try Self.rows(payload, directory: target).map(OCMCPServer.init)
         guard Set(servers.map(\.id)).count == servers.count else {
             throw OCError("OpenCode returned duplicate connection names.")
         }

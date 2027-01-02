@@ -165,6 +165,7 @@ private struct OCConnectionDirectory: View {
     }
     @State private var mutation: Task<Void, Never>?
     @State private var issue: String?
+    @State private var notice: String?
     @State private var formIssue: String?
     @State private var addDraft: OCConnectionDraft?
     @State private var removing: OCConnectionRemoval?
@@ -553,6 +554,10 @@ private struct OCConnectionDirectory: View {
                 Label(issue, systemImage: "exclamationmark.circle").font(.footnote)
                     .foregroundStyle(palette.warn)
             }
+            if let notice {
+                Label(notice, systemImage: "info.circle").font(.footnote)
+                    .foregroundStyle(palette.muted)
+            }
             if signInLookup != nil {
                 ProgressView("Checking if you need to sign in…").controlSize(.small)
             }
@@ -883,6 +888,7 @@ private struct OCConnectionDirectory: View {
 
     private func requestRefresh() {
         issue = nil
+        notice = nil
         pluginRefresh = UUID()
         refresh = UUID()
     }
@@ -942,15 +948,20 @@ private struct OCConnectionDirectory: View {
             OCUnsent.clear(addDraft.key, ifRevision: revision)
             if self.addDraft?.id == addDraft.id { self.addDraft = nil }
         }
-        let skillSource = addDraft.preset?.skillPath.flatMap { OCBuildProfile.current.publicRepoRawURL($0) }
+        let profile = OCBuildProfile.current
+        let skillSource = addDraft.preset?.skillSource(connection: remote.name, profile: profile)
         perform(onAddSaved: finish) {
+            var insertedSkill = false
             if addDraft.globallyEditable {
                 try await inventory.ensureNew(remote)
-                try await OCGlobalConfig(api: api).addServer(name: remote.name, url: remote.url,
-                                                             headers: remote.headers,
-                                                             allowsHTTP: addDraft.preset?.allowsHTTP == true,
-                                                             skillSource: skillSource,
-                                                             directory: directory)
+                do {
+                    insertedSkill = try await OCGlobalConfig(api: api).addServer(
+                        name: remote.name, url: remote.url, headers: remote.headers,
+                        allowsHTTP: addDraft.preset?.allowsHTTP == true,
+                        skillSource: skillSource, directory: directory)
+                } catch let pending as OCConfigurationPending {
+                    insertedSkill = pending.insertedSkillSource ?? false
+                }
             } else {
                 let config = try await OCGlobalConfig(api: api).mcpConfiguration(directory: directory)
                 guard !config.canSaveGlobally,
@@ -966,8 +977,14 @@ private struct OCConnectionDirectory: View {
                 }
                 try Task.checkCancellation()
                 if let message = check.message {
-                    await rollback(remote, editable: addDraft.globallyEditable,
-                                   preset: addDraft.preset, skillSource: skillSource)
+                    do {
+                        try await rollback(remote, editable: addDraft.globallyEditable,
+                                           preset: addDraft.preset, profile: profile,
+                                           skillInserted: insertedSkill)
+                    } catch {
+                        let reason = (error as? OCError)?.errorDescription ?? "The unfinished connection could not be removed."
+                        throw OCError(message + " " + reason)
+                    }
                     throw OCError(message)
                 }
                 if check.result == .needsSignIn {
@@ -989,18 +1006,45 @@ private struct OCConnectionDirectory: View {
     }
 
     /// Takes back a new offline or refused connection so the form can be corrected and nothing is left behind.
-    private func rollback(_ remote: OCMCPRemote, editable: Bool, preset: OpenCodeMCPPreset?, skillSource: URL?) async {
+    private func rollback(_ remote: OCMCPRemote, editable: Bool, preset: OpenCodeMCPPreset?,
+                          profile: OCBuildProfile, skillInserted: Bool) async throws {
         if editable {
-            if let definition = try? await OCGlobalConfig(api: api).mcpConfiguration(directory: directory).definitions[remote.name],
-               let removal = definition.removal {
-                try? await OCGlobalConfig(api: api).removeServer(removal, directory: directory)
-                if let preset, let skillSource {
-                    try? await OCGlobalConfig(api: api).removeSkillSource(skillSource, keepingFor: preset, directory: directory)
+            if let definition = try? await OCGlobalConfig(api: api).mcpConfiguration(directory: directory).definitions[remote.name] {
+                guard let removal = definition.removal else {
+                    throw OCError("The unfinished connection is still in OpenCode’s settings. Remove it in Connections before trying again.")
+                }
+                do {
+                    try await OCGlobalConfig(api: api).removeServer(removal, directory: directory)
+                } catch is OCConfigurationPending {
+                } catch {
+                    throw OCError("The unfinished connection could not be removed from OpenCode’s settings. Remove it in Connections before trying again.")
+                }
+            }
+            if let rows = try? await inventory.mcpServers(),
+               let server = rows.first(where: { $0.name == remote.name }) {
+                do {
+                    try await inventory.change(server, action: .remove)
+                    try await inventory.confirmRemoved(remote.name)
+                } catch {
+                    throw OCError("The unfinished connection could not be removed from OpenCode. Remove it in Connections before trying again.")
+                }
+            }
+            if skillInserted, let preset, preset.skillPath != nil {
+                do {
+                    try await inventory.removeOwnedSkillSourcesIfUnused(for: preset, profile: profile,
+                                                                       excluding: remote.name, directory: directory)
+                } catch {
+                    throw OCError("The connection was removed, but its skill source could not be removed.")
                 }
             }
         } else if let rows = try? await inventory.mcpServers(),
                   let server = rows.first(where: { $0.name == remote.name }) {
-            try? await inventory.change(server, action: .remove)
+            do {
+                try await inventory.change(server, action: .remove)
+                try await inventory.confirmRemoved(remote.name)
+            } catch {
+                throw OCError("The unfinished connection could not be removed from OpenCode. Remove it in Connections before trying again.")
+            }
         }
     }
 
@@ -1025,9 +1069,11 @@ private struct OCConnectionDirectory: View {
     }
 
     private func remove(_ selection: OCConnectionRemoval) {
+        notice = nil
         perform {
-            try await inventory.remove(selection)
+            let kept = try await inventory.remove(selection)
             requestRefresh()
+            notice = kept
         }
     }
 
@@ -1099,7 +1145,7 @@ struct OCConnectionSignIn: Identifiable, Equatable, Sendable {
     }
 }
 
-struct OCConnectionRemoval: Identifiable, Equatable, Sendable {
+struct OCConnectionRemoval: Identifiable, Sendable {
     enum Target: Equatable, Sendable {
         case global(OCGlobalMCPEntry)
         case runtime(OCMCPServer)
@@ -1107,30 +1153,25 @@ struct OCConnectionRemoval: Identifiable, Equatable, Sendable {
 
     let target: Target
     let preset: OpenCodeMCPPreset?
-    let skillSource: URL?
-    let removesSignIn: Bool
+    let profile: OCBuildProfile
 
     init(global entry: OCGlobalMCPEntry, preset: OpenCodeMCPPreset?, profile: OCBuildProfile = .current) {
         target = .global(entry)
         self.preset = preset
-        skillSource = preset?.skillPath.flatMap { profile.publicRepoRawURL($0) }
-        removesSignIn = preset?.requiresAddress == true
+        self.profile = profile
     }
 
     init(runtime server: OCMCPServer, preset: OpenCodeMCPPreset?, profile: OCBuildProfile = .current) {
         target = .runtime(server)
         self.preset = preset
-        skillSource = preset?.skillPath.flatMap { profile.publicRepoRawURL($0) }
-        removesSignIn = preset?.requiresAddress == true
+        self.profile = profile
     }
 
     var id: String { name }
 
     var message: String {
         switch target {
-        case .global:
-            if removesSignIn { "This removes the connection and any saved sign-in from OpenCode’s settings." }
-            else { "This removes the connection from OpenCode’s saved settings." }
+        case .global: "This removes the connection from OpenCode’s saved settings."
         case .runtime: "This removes the connection for now. It can come back when OpenCode restarts."
         }
     }
@@ -1144,13 +1185,17 @@ struct OCConnectionRemoval: Identifiable, Equatable, Sendable {
 }
 
 extension OCConnectionInventory {
+    static let keptSignInNote = "The saved sign-in was kept. Remove it in OpenCode’s Connections page if you no longer need it."
+
     func checkSignIn(_ server: OCMCPServer) async throws {
         let latest = try await mcpServers()
         guard latest.contains(server) else { throw OCError("The connection changed. Refresh and try again.") }
         try Task.checkCancellation()
     }
 
-    func remove(_ selection: OCConnectionRemoval) async throws {
+    @discardableResult
+    func remove(_ selection: OCConnectionRemoval) async throws -> String? {
+        let profile = selection.profile
         let live = try? await mcpServers().first(where: { $0.name == selection.name })
         let integrationID: String?
         switch selection.target {
@@ -1159,44 +1204,174 @@ extension OCConnectionInventory {
         case .global:
             integrationID = live?.integrationID
         }
-        // Keep this server's own credential IDs before its configuration disappears, but delete them only later.
-        var credentials: [String] = []
-        if selection.removesSignIn, let integrationID {
-            credentials = await storedCredentialIDs(for: integrationID)
+        // A renamed connection is still ours when its marked skill source names it.
+        let preset = await ownedPreset(for: selection.name, profile: profile) ?? selection.preset
+        let ownServer = preset?.requiresAddress == true
+        // Read this server's own credential IDs before its configuration disappears. nil means the read failed.
+        let credentialRead: [String]?
+        if ownServer, let integrationID {
+            credentialRead = await storedCredentialIDs(for: integrationID)
+        } else {
+            credentialRead = []
         }
-        // 1. Remove the configuration and confirm it is gone before touching its sign-in.
+        let credentials = credentialRead ?? []
+        let keptNote: String? = ownServer && (integrationID == nil || credentialRead == nil || !credentials.isEmpty)
+            ? Self.keptSignInNote : nil
+
         switch selection.target {
-        case .global(let entry):
-            try await OCGlobalConfig(api: api).removeServer(entry, directory: directory)
         case .runtime(let server):
+            // Removed for now: its configuration, skill source and sign-in stay.
             try await change(server, action: .remove)
             try await confirmRemoved(server.name)
-        }
-        // 2. Remove a skill source this connection added, unless another connection uses the same preset.
-        if let preset = selection.preset, let skillSource = selection.skillSource {
-            try await OCGlobalConfig(api: api).removeSkillSource(skillSource, keepingFor: preset, directory: directory)
-        }
-        // 3. Delete only this MCP integration's own credential, only for an own-server connection,
-        //    and only when no remaining server registers the same integration.
-        guard selection.removesSignIn, let integrationID, !credentials.isEmpty else { return }
-        if let remaining = try? await mcpServers(),
-           remaining.contains(where: { $0.integrationID == integrationID }) { return }
-        for id in credentials {
-            _ = try? await api.send("DELETE", "/api/credential/" + OCAPI.segment(id))
+            return keptNote
+
+        case .global(let entry):
+            var configurationConfirmed = false
+            do {
+                try await OCGlobalConfig(api: api).removeServer(entry, directory: directory)
+                configurationConfirmed = true
+            } catch is OCConfigurationPending {
+                if let rows = try? await mcpServers() {
+                    if let server = rows.first(where: { $0.name == selection.name }) {
+                        do {
+                            try await change(server, action: .remove)
+                            try await confirmRemoved(server.name)
+                            configurationConfirmed = true
+                        } catch {
+                            configurationConfirmed = false
+                        }
+                    } else {
+                        configurationConfirmed = true
+                    }
+                }
+            } catch {
+                throw error
+            }
+            if let preset, preset.skillPath != nil {
+                do {
+                    try await removeOwnedSkillSourcesIfUnused(for: preset, profile: profile,
+                                                             excluding: selection.name, directory: directory)
+                } catch {
+                    let note = keptNote.map { " " + $0 } ?? ""
+                    throw OCError("The connection was removed, but its skill source could not be removed." + note)
+                }
+            }
+            guard ownServer, configurationConfirmed, let integrationID else { return keptNote }
+            guard let credentialRead, !credentialRead.isEmpty else { return credentialRead == nil ? keptNote : nil }
+            guard let otherUses = await otherServerUses(integrationID), !otherUses else { return keptNote }
+            var failed = false
+            for id in credentialRead {
+                do {
+                    _ = try await api.send("DELETE", "/api/credential/" + OCAPI.segment(id))
+                } catch {
+                    failed = true
+                }
+            }
+            if failed {
+                throw OCError("The connection was removed, but its saved sign-in could not be removed. Remove it in OpenCode’s Connections page if you no longer need it.")
+            }
+            return nil
         }
     }
 
-    private func storedCredentialIDs(for integrationID: String) async -> [String] {
-        guard let response = try? await api.get("/api/credential") else { return [] }
-        return response["data"].array.compactMap { row in
+    /// Removes marked skill sources of a preset only when no connection of that preset can be seen.
+    func removeOwnedSkillSourcesIfUnused(for preset: OpenCodeMCPPreset, profile: OCBuildProfile,
+                                         excluding connection: String, directory: String) async throws {
+        switch await visibleConnection(of: preset, profile: profile, excluding: connection) {
+        case false:
+            try await OCGlobalConfig(api: api).removeOwnedSkillSources(for: preset, profile: profile)
+        case true, nil:
+            return
+        }
+    }
+
+    private func ownedPreset(for connection: String, profile: OCBuildProfile) async -> OpenCodeMCPPreset? {
+        guard let file = try? await OCGlobalConfig(api: api).file(),
+              let document = try? file.document else { return nil }
+        let skills = document.value["skills"].array
+        for preset in OpenCodeMCPPreset.catalog(profile: profile) where preset.skillPath != nil {
+            for entry in skills {
+                guard let raw = entry.string, let url = URL(string: raw),
+                      preset.skillConnection(in: url, profile: profile) == connection else { continue }
+                return preset
+            }
+        }
+        return nil
+    }
+
+    private func storedCredentialIDs(for integrationID: String) async -> [String]? {
+        guard let response = try? await api.get("/api/credential"),
+              case let .array(rows) = response["data"] else { return nil }
+        return rows.compactMap { row in
             guard row["integrationID"].string == integrationID,
                   let id = row["id"].string, id.hasPrefix("cred_"),
-                  let type = row["value"]["type"].string, ["oauth", "key"].contains(type) else { return nil }
-            return id
+                  let type = row["value"]["type"].string else { return nil }
+            switch type {
+            case "oauth":
+                // Only an MCP server's own OAuth credential, never one shared through a named identity.
+                guard row["value"]["methodID"].string == integrationID else { return nil }
+                return id
+            case "key":
+                return id
+            default:
+                return nil
+            }
         }
     }
 
-    private func confirmRemoved(_ name: String) async throws {
+    private func projectDirectories() async -> [String]? {
+        guard let response = try? await api.get("/api/project") else { return nil }
+        let projects: [OCValue]
+        switch response {
+        case .array(let rows): projects = rows
+        case .object(let object):
+            guard let data = object["data"], case .array(let rows) = data else { return nil }
+            projects = rows
+        default: return nil
+        }
+        var directories = [directory]
+        for project in projects {
+            guard let path = project["canonical"].string, path.hasPrefix("/"), !directories.contains(path) else { continue }
+            directories.append(path)
+        }
+        return directories
+    }
+
+    /// True when a read server still registers this integration; nil when some project could not be read.
+    private func otherServerUses(_ integrationID: String) async -> Bool? {
+        guard let directories = await projectDirectories() else { return nil }
+        for path in directories {
+            guard let rows = try? await mcpServers(directory: path) else { return nil }
+            if rows.contains(where: { $0.integrationID == integrationID }) { return true }
+        }
+        return false
+    }
+
+    /// True when another connection of the preset is seen; nil when some configuration could not be read.
+    private func visibleConnection(of preset: OpenCodeMCPPreset, profile: OCBuildProfile,
+                                   excluding connection: String) async -> Bool? {
+        guard let directories = await projectDirectories() else { return nil }
+        guard let file = try? await OCGlobalConfig(api: api).file(),
+              let document = try? file.document else { return nil }
+        for entry in document.value["skills"].array {
+            guard let raw = entry.string, let url = URL(string: raw),
+                  let name = preset.skillConnection(in: url, profile: profile), name != connection else { continue }
+            return true
+        }
+        for path in directories {
+            guard let configuration = try? await OCGlobalConfig(api: api).mcpConfiguration(directory: path) else {
+                return nil
+            }
+            if configuration.definitions.values.contains(where: {
+                $0.displayPreset?.id.caseInsensitiveCompare(preset.id) == .orderedSame
+            }) {
+                return true
+            }
+        }
+        return false
+    }
+
+    func confirmRemoved(_ name: String) async throws {
         for delay in [50, 100, 200, 400, 700, 1_000] {
             try await Task.sleep(for: .milliseconds(delay))
             if let rows = try? await mcpServers(), !rows.contains(where: { $0.name == name }) { return }
@@ -1377,6 +1552,9 @@ private struct OCConnectionAddPage: View {
                             Text("Enter a name that starts with a letter or number. Use up to 64 letters, numbers, hyphens or underscores.")
                         } else if keyIsInvalid {
                             Text("Enter the API key on one line, without control characters.")
+                        } else if original.allowsHTTP, trimmedAddress.lowercased().hasPrefix("http://"),
+                                  let host = addressHost, !OCMCPRemote.allowsPlainHTTP(host) {
+                            Text("Use https:// for a server outside this computer, a private network address or Tailscale. http:// is allowed only there.")
                         } else if signInNeedsHTTPS {
                             Text("Sign-in needs an https:// address. Enter an API key to connect over http://.")
                         } else if let host = remote?.endpointHost {

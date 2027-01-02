@@ -22,6 +22,8 @@ package struct OpenCodeMCPPreset: Identifiable, Hashable, Sendable {
     package let localAddressHint: String?
     /// Path in the public repository to an OpenCode skill source added with this connection.
     package let skillPath: String?
+    /// Commit of the public repository that holds the skill source.
+    package let skillRevision: String?
     let overview: String
     let example: String
     let access: String
@@ -31,7 +33,7 @@ package struct OpenCodeMCPPreset: Identifiable, Hashable, Sendable {
                  overview: String, example: String, access: String, searchAliases: [String] = [],
                  editableAddress: Bool = false, requiresAddress: Bool = false, addressPlaceholder: String? = nil,
                  allowsHTTP: Bool = false, apiKeyHeader: String? = nil, localAddressHint: String? = nil,
-                 skillPath: String? = nil) {
+                 skillPath: String? = nil, skillRevision: String? = nil) {
         self.id = id
         self.title = title
         self.summary = summary
@@ -45,6 +47,7 @@ package struct OpenCodeMCPPreset: Identifiable, Hashable, Sendable {
         self.apiKeyHeader = apiKeyHeader
         self.localAddressHint = localAddressHint
         self.skillPath = skillPath
+        self.skillRevision = skillRevision
         self.overview = overview
         self.example = example
         self.access = access
@@ -53,6 +56,26 @@ package struct OpenCodeMCPPreset: Identifiable, Hashable, Sendable {
 
     package static func matching(_ query: String) -> [Self] {
         all.filter { matches(query, preset: $0) }
+    }
+
+    /// The marked skill source this connection adds. The query marks it as ours and keeps the folder path working.
+    func skillSource(connection name: String, profile: OCBuildProfile) -> URL? {
+        guard let skillPath, let skillRevision,
+              let base = profile.publicRepoRawURL(skillPath, revision: skillRevision),
+              var parts = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
+        parts.path += "/"
+        parts.queryItems = [URLQueryItem(name: "unbound", value: "\(id)-\(name)")]
+        return parts.url
+    }
+
+    /// The connection name in one of our marked skill sources for this preset, including older pins.
+    func skillConnection(in source: URL, profile: OCBuildProfile) -> String? {
+        guard let skillPath, profile.ownsPinnedSkillSource(source, path: skillPath),
+              let parts = URLComponents(url: source, resolvingAgainstBaseURL: false),
+              let items = parts.queryItems, items.count == 1, items[0].name == "unbound",
+              let value = items[0].value, value.hasPrefix("\(id)-") else { return nil }
+        let name = String(value.dropFirst("\(id)-".count))
+        return OCMCPRemote.validName(name) ? name : nil
     }
 
     /// A familiar name is not evidence that an endpoint belongs to a service.
@@ -79,6 +102,8 @@ package struct OpenCodeMCPPreset: Identifiable, Hashable, Sendable {
 
     static let recapPlaceholderAddress = "https://recap.example.com/mcp"
     static let graphbanPlaceholderAddress = "https://graphban.example.com/api/mcp"
+    /// Commit holding docs/graphban-skill. Update this pin together with the skill and presets.
+    package static let graphbanSkillRevision = "856b8d22d20d33f8de3402a65ec34e78333f583e"
 
     private static func recapPreset(_ profile: OCBuildProfile) -> Self {
         let recap = profile.recap
@@ -267,12 +292,12 @@ package struct OpenCodeMCPPreset: Identifiable, Hashable, Sendable {
               graphbanPlaceholderAddress, "https://github.com/asc-me/graphban/blob/main/docs/mcp.md",
               overview: "Read and update tasks on your own Graphban board, and keep notes where the agents working on them can find them.",
               example: "What’s ready next on my Graphban board? Take the top task and tell me when it’s done.",
-              access: "Enter your own Graphban server’s address and sign in in your browser, or paste an API key from Graphban’s Settings → API Keys. Sign-in needs an https:// address; a key works over http:// too.",
+              access: "Enter your own Graphban server’s address and sign in in your browser, or paste an API key from Graphban’s Settings → API Keys. Sign-in needs an https:// address; a key also works over http:// on this computer, a private network or Tailscale.",
               searchAliases: ["gban", "task board"],
               editableAddress: true, requiresAddress: true, addressPlaceholder: graphbanPlaceholderAddress,
               allowsHTTP: true, apiKeyHeader: "X-API-Key",
               localAddressHint: "localhost means the computer running OpenCode.",
-              skillPath: "docs/graphban-skill"),
+              skillPath: "docs/graphban-skill", skillRevision: graphbanSkillRevision),
         .init("honeycomb", "Honeycomb", "Query observability data and traces", "waveform.path",
               "https://mcp.honeycomb.io/mcp", "https://www.honeycomb.io/technologies/ai-agents",
               overview: "Query Honeycomb observability data and inspect traces to investigate performance or errors.",

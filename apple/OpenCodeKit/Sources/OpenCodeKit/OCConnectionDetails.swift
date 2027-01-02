@@ -39,6 +39,7 @@ struct OCMCPDetails: View {
     @State private var resourceIssue: String?
     @State private var readIssue: String?
     @State private var actionIssue: String?
+    @State private var actionNote: String?
     @State private var signIn: OCConnectionSignIn?
     @State private var removing: OCConnectionRemoval?
     @State private var mutation: Task<Void, Never>?
@@ -75,6 +76,12 @@ struct OCMCPDetails: View {
             if record.live?.state == .connected { resourceSection }
             if let readIssue { Section { Label(readIssue, systemImage: "exclamationmark.circle") } }
             if let actionIssue { Section { Label(actionIssue, systemImage: "exclamationmark.circle") } }
+            if let actionNote {
+                Section {
+                    Label(actionNote, systemImage: "info.circle").font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
             if let server = record.live, server.state == .needsAuth,
                record.configured?.authorization == "API key header" {
                 Section {
@@ -111,7 +118,12 @@ struct OCMCPDetails: View {
         .alert("Remove \(removing?.name ?? "connection")?",
                isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                presenting: removing) { selection in
-            Button("Remove", role: .destructive) { perform { try await inventory.remove(selection) } }
+            Button("Remove", role: .destructive) {
+                perform {
+                    let kept = try await inventory.remove(selection)
+                    actionNote = kept
+                }
+            }
                 .accessibilityIdentifier("opencode-mcp.details.remove.confirm")
             Button("Cancel", role: .cancel) {}
         } message: { selection in
@@ -224,7 +236,7 @@ struct OCMCPDetails: View {
         .disabled(!canAct)
     }
 
-    private func requestRefresh() { actionIssue = nil; refresh = UUID() }
+    private func requestRefresh() { actionIssue = nil; actionNote = nil; refresh = UUID() }
 
     private func load() async {
         guard mutation == nil else { return }
@@ -287,6 +299,7 @@ struct OCMCPDetails: View {
     private func perform(_ action: @escaping @MainActor () async throws -> Void) {
         guard canAct else { return }
         actionIssue = nil
+        actionNote = nil
         mutation = Task {
             defer {
                 mutation = nil
