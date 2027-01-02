@@ -83,8 +83,9 @@ struct OCMCPConfigurationConfirmationTests {
         try fixture.state.withLock { $0 = try .init() }
         let config = OCGlobalConfig(api: try makeAPI())
         let headers = ["X-API-Key": "gb_sk_fixture"]
+        let skill = URL(string: "https://raw.githubusercontent.com/example/unbound/main/docs/graphban-skill")!
         try await config.addServer(name: "graphban", url: "http://fixture.invalid/api/mcp",
-                                   headers: headers, allowsHTTP: true, directory: fixture.project)
+                                   headers: headers, allowsHTTP: true, skillSource: skill, directory: fixture.project)
         let saved = try await config.mcpConfiguration(directory: fixture.project)
         let definition = try #require(saved.definitions["graphban"])
         #expect(definition.authorization == "API key header")
@@ -94,6 +95,7 @@ struct OCMCPConfigurationConfirmationTests {
             return try OCJSONDocument(state.contents).value
         }
         #expect(before["mcp"]["servers"]["graphban"]["headers"]["X-API-Key"].string == "gb_sk_fixture")
+        #expect(before["skills"].array.contains(.string(skill.absoluteString)))
         let removal = try #require(definition.removal)
         try await config.removeServer(removal, directory: fixture.project)
         let after = try await config.mcpConfiguration(directory: fixture.project)

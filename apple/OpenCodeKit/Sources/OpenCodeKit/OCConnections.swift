@@ -673,7 +673,9 @@ private struct OCConnectionDirectory: View {
                         Button("Details") { details = .init(configured: entry, live: nil) }
                             .buttonStyle(OCConnectionActionStyle())
                         if let removal = entry.removal {
-                            Button("Remove…", role: .destructive) { removing = .global(removal) }
+                            Button("Remove…", role: .destructive) {
+                                removing = OCConnectionRemoval(global: removal, preset: entry.displayPreset)
+                            }
                                 .buttonStyle(OCConnectionActionStyle())
                                 .disabled(mutation != nil)
                         }
@@ -742,10 +744,11 @@ private struct OCConnectionDirectory: View {
                     details = .init(configured: saved.value?.definitions[server.name], live: server)
                 }
                 Button("Remove…", role: .destructive) {
+                    let preset = saved.value?.definitions[server.name]?.displayPreset
                     if let removal = saved.value?.definitions[server.name]?.removal {
-                        removing = .global(removal)
+                        removing = OCConnectionRemoval(global: removal, preset: preset)
                     } else {
-                        removing = .runtime(server)
+                        removing = OCConnectionRemoval(runtime: server, preset: preset)
                     }
                 }
             } label: {
@@ -939,12 +942,14 @@ private struct OCConnectionDirectory: View {
             OCUnsent.clear(addDraft.key, ifRevision: revision)
             if self.addDraft?.id == addDraft.id { self.addDraft = nil }
         }
+        let skillSource = addDraft.preset?.skillPath.flatMap { OCBuildProfile.current.publicRepoRawURL($0) }
         perform(onAddSaved: finish) {
             if addDraft.globallyEditable {
                 try await inventory.ensureNew(remote)
                 try await OCGlobalConfig(api: api).addServer(name: remote.name, url: remote.url,
                                                              headers: remote.headers,
                                                              allowsHTTP: addDraft.preset?.allowsHTTP == true,
+                                                             skillSource: skillSource,
                                                              directory: directory)
             } else {
                 let config = try await OCGlobalConfig(api: api).mcpConfiguration(directory: directory)
@@ -961,7 +966,8 @@ private struct OCConnectionDirectory: View {
                 }
                 try Task.checkCancellation()
                 if let message = check.message {
-                    await rollback(remote, editable: addDraft.globallyEditable)
+                    await rollback(remote, editable: addDraft.globallyEditable,
+                                   preset: addDraft.preset, skillSource: skillSource)
                     throw OCError(message)
                 }
                 if check.result == .needsSignIn {
@@ -983,11 +989,14 @@ private struct OCConnectionDirectory: View {
     }
 
     /// Takes back a new offline or refused connection so the form can be corrected and nothing is left behind.
-    private func rollback(_ remote: OCMCPRemote, editable: Bool) async {
+    private func rollback(_ remote: OCMCPRemote, editable: Bool, preset: OpenCodeMCPPreset?, skillSource: URL?) async {
         if editable {
             if let definition = try? await OCGlobalConfig(api: api).mcpConfiguration(directory: directory).definitions[remote.name],
                let removal = definition.removal {
                 try? await OCGlobalConfig(api: api).removeServer(removal, directory: directory)
+                if let preset, let skillSource {
+                    try? await OCGlobalConfig(api: api).removeSkillSource(skillSource, keepingFor: preset, directory: directory)
+                }
             }
         } else if let rows = try? await inventory.mcpServers(),
                   let server = rows.first(where: { $0.name == remote.name }) {
@@ -1090,19 +1099,44 @@ struct OCConnectionSignIn: Identifiable, Equatable, Sendable {
     }
 }
 
-enum OCConnectionRemoval {
-    case global(OCGlobalMCPEntry)
-    case runtime(OCMCPServer)
+struct OCConnectionRemoval: Identifiable, Equatable, Sendable {
+    enum Target: Equatable, Sendable {
+        case global(OCGlobalMCPEntry)
+        case runtime(OCMCPServer)
+    }
+
+    let target: Target
+    let preset: OpenCodeMCPPreset?
+    let skillSource: URL?
+    let removesSignIn: Bool
+
+    init(global entry: OCGlobalMCPEntry, preset: OpenCodeMCPPreset?, profile: OCBuildProfile = .current) {
+        target = .global(entry)
+        self.preset = preset
+        skillSource = preset?.skillPath.flatMap { profile.publicRepoRawURL($0) }
+        removesSignIn = preset?.requiresAddress == true
+    }
+
+    init(runtime server: OCMCPServer, preset: OpenCodeMCPPreset?, profile: OCBuildProfile = .current) {
+        target = .runtime(server)
+        self.preset = preset
+        skillSource = preset?.skillPath.flatMap { profile.publicRepoRawURL($0) }
+        removesSignIn = preset?.requiresAddress == true
+    }
+
+    var id: String { name }
 
     var message: String {
-        switch self {
-        case .global: "This removes the connection from OpenCode’s saved settings."
+        switch target {
+        case .global:
+            if removesSignIn { "This removes the connection and any saved sign-in from OpenCode’s settings." }
+            else { "This removes the connection from OpenCode’s saved settings." }
         case .runtime: "This removes the connection for now. It can come back when OpenCode restarts."
         }
     }
 
     var name: String {
-        switch self {
+        switch target {
         case .global(let entry): entry.name
         case .runtime(let server): server.name
         }
@@ -1117,28 +1151,57 @@ extension OCConnectionInventory {
     }
 
     func remove(_ selection: OCConnectionRemoval) async throws {
-        // OpenCode keeps an MCP server's stored sign-in after its configuration is gone.
         let live = try? await mcpServers().first(where: { $0.name == selection.name })
         let integrationID: String?
-        if case .runtime(let server) = selection {
+        switch selection.target {
+        case .runtime(let server):
             integrationID = live?.integrationID ?? server.integrationID
-        } else {
+        case .global:
             integrationID = live?.integrationID
         }
-        if let integrationID {
-            let auth = OCIntegrationAuth(api: api, directory: directory)
-            if let integration = try? await auth.integration(integrationID) {
-                for connection in integration.connections where connection.canManage {
-                    try? await auth.changeCredential(connection, remove: true)
-                }
-            }
+        // Keep this server's own credential IDs before its configuration disappears, but delete them only later.
+        var credentials: [String] = []
+        if selection.removesSignIn, let integrationID {
+            credentials = await storedCredentialIDs(for: integrationID)
         }
-        switch selection {
+        // 1. Remove the configuration and confirm it is gone before touching its sign-in.
+        switch selection.target {
         case .global(let entry):
             try await OCGlobalConfig(api: api).removeServer(entry, directory: directory)
         case .runtime(let server):
             try await change(server, action: .remove)
+            try await confirmRemoved(server.name)
         }
+        // 2. Remove a skill source this connection added, unless another connection uses the same preset.
+        if let preset = selection.preset, let skillSource = selection.skillSource {
+            try await OCGlobalConfig(api: api).removeSkillSource(skillSource, keepingFor: preset, directory: directory)
+        }
+        // 3. Delete only this MCP integration's own credential, only for an own-server connection,
+        //    and only when no remaining server registers the same integration.
+        guard selection.removesSignIn, let integrationID, !credentials.isEmpty else { return }
+        if let remaining = try? await mcpServers(),
+           remaining.contains(where: { $0.integrationID == integrationID }) { return }
+        for id in credentials {
+            _ = try? await api.send("DELETE", "/api/credential/" + OCAPI.segment(id))
+        }
+    }
+
+    private func storedCredentialIDs(for integrationID: String) async -> [String] {
+        guard let response = try? await api.get("/api/credential") else { return [] }
+        return response["data"].array.compactMap { row in
+            guard row["integrationID"].string == integrationID,
+                  let id = row["id"].string, id.hasPrefix("cred_"),
+                  let type = row["value"]["type"].string, ["oauth", "key"].contains(type) else { return nil }
+            return id
+        }
+    }
+
+    private func confirmRemoved(_ name: String) async throws {
+        for delay in [50, 100, 200, 400, 700, 1_000] {
+            try await Task.sleep(for: .milliseconds(delay))
+            if let rows = try? await mcpServers(), !rows.contains(where: { $0.name == name }) { return }
+        }
+        throw OCError("OpenCode didn’t confirm that the connection was removed. Its saved sign-in was kept.")
     }
 }
 
@@ -1261,6 +1324,15 @@ private struct OCConnectionAddPage: View {
         guard !signInNeedsHTTPS else { return nil }
         return .init(name: name, address: address, preset: draft.preset, key: keyInput)
     }
+    private var addressHost: String? {
+        guard let components = URLComponents(string: trimmedAddress), let scheme = components.scheme?.lowercased(),
+              ["https", "http"].contains(scheme) else { return nil }
+        return components.host
+    }
+    private var showsLocalAddressHint: Bool {
+        guard draft.preset?.localAddressHint != nil else { return false }
+        return OCMCPRemote.isLocalHost(addressHost)
+    }
     private var preset: OpenCodeMCPPreset? {
         .verified(address: remote?.url)
     }
@@ -1312,7 +1384,7 @@ private struct OCConnectionAddPage: View {
                         } else {
                             Text("Enter a valid \(original.allowsHTTP ? "http:// or https://" : "https://") address, such as \(original.addressPlaceholder ?? "https://example.com/mcp").")
                         }
-                        if let hint = original.addressHint {
+                        if showsLocalAddressHint, let hint = original.localAddressHint {
                             Text(verbatim: hint)
                         }
                     }

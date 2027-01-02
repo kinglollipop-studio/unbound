@@ -95,15 +95,30 @@ struct OCMCPGuideTests {
         #expect(graphban.allowsHTTP)
         #expect(graphban.apiKeyHeader == "X-API-Key")
         #expect(graphban.documentation?.absoluteString == "https://github.com/asc-me/graphban/blob/main/docs/mcp.md")
-        #expect(graphban.addressHint?.localizedCaseInsensitiveContains("localhost") == true)
-        #expect(graphban.addressHint?.localizedCaseInsensitiveContains("running OpenCode") == true)
-        #expect(graphban.access.localizedCaseInsensitiveContains("localhost"))
-        #expect(graphban.access.localizedCaseInsensitiveContains("machine running OpenCode"))
+        #expect(graphban.localAddressHint == "localhost means the computer running OpenCode.")
+        #expect(graphban.skillPath == "docs/graphban-skill")
+        #expect(!graphban.access.localizedCaseInsensitiveContains("localhost"))
+        #expect(graphban.access.contains("Sign-in") && graphban.access.contains("API key"))
         #expect(OCConnectionCategory.preset(graphban) == .productivity)
         #expect(ConnectionLogo.asset(for: graphban.id) == nil)
         #expect(OpenCodeMCPPreset.matching("graphban").contains { $0.id == "graphban" })
         #expect(OpenCodeMCPPreset.matching("task board").contains { $0.id == "graphban" })
         #expect(OpenCodeMCPPreset.verified(address: graphban.address, among: presets) == nil)
+    }
+
+    @Test func graphbanGetsItsSkillSourceFromThePublicRepository() throws {
+        let profile = OCBuildProfile(info: ["UnboundPublicRepoURL": "https://github.com/example/unbound"],
+                                     bundleIdentifier: "org.example.unbound")
+        let graphban = try #require(OpenCodeMCPPreset.catalog(profile: profile).first { $0.id == "graphban" })
+        let path = try #require(graphban.skillPath)
+        #expect(profile.publicRepoRawURL(path)?.absoluteString
+            == "https://raw.githubusercontent.com/example/unbound/main/docs/graphban-skill")
+        let other = OCBuildProfile(info: ["UnboundPublicRepoURL": "https://example.net/unbound"],
+                                   bundleIdentifier: "org.example.unbound")
+        #expect(other.publicRepoRawURL(path) == nil)
+        let none = OCBuildProfile(info: [:], bundleIdentifier: "org.example.unbound")
+        #expect(none.publicRepoRawURL(path) == nil)
+        #expect(profile.publicRepoRawURL("docs/a b") == nil)
     }
 
     @Test func elevenLabsUsesItsOfficialHostedConnection() throws {

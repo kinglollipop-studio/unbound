@@ -46,7 +46,7 @@ extension OCGlobalConfig {
     }
 
     func addServer(name: String, url: String, headers: [String: String] = [:], allowsHTTP: Bool = false,
-                   directory: String) async throws {
+                   skillSource: URL? = nil, directory: String) async throws {
         let schemes = allowsHTTP ? ["https", "http"] : ["https"]
         guard OCMCPRemote.validName(name), let parts = URLComponents(string: url),
               let scheme = parts.scheme?.lowercased(), schemes.contains(scheme),
@@ -72,8 +72,42 @@ extension OCGlobalConfig {
         }
         var value: OCValue = ["type": "remote", "url": .string(url)]
         if !headers.isEmpty { value["headers"] = .object(headers.mapValues { .string($0) }) }
-        try await source.edit(["mcp", "servers", name], value: value, api: api)
+        let document = try source.document
+        var updated = try document.editing(["mcp", "servers", name], value: value)
+        if let skillSource, let skills = try Self.skillsAfterAdding(skillSource.absoluteString, to: document.value) {
+            updated = try OCJSONDocument(updated).editing(["skills"], value: skills)
+        }
+        try await source.write(updated, api: api)
         try await confirm(source, name: name, url: url, headers: headers, directory: directory)
+    }
+
+    /// Removes a skill source this connection added once no remaining connection uses the same preset.
+    func removeSkillSource(_ source: URL, keepingFor preset: OpenCodeMCPPreset, directory: String) async throws {
+        let configuration = try await mcpConfiguration(directory: directory)
+        if configuration.definitions.values.contains(where: { $0.displayPreset?.skillPath == preset.skillPath }) {
+            return
+        }
+        let file = try await file()
+        let document = try file.document
+        let skills = document.value["skills"].array
+        let entry: OCValue = .string(source.absoluteString)
+        guard skills.contains(entry) else { return }
+        let remaining = skills.filter { $0 != entry }
+        let updated = try document.editing(["skills"], value: remaining.isEmpty ? nil : OCValue.array(remaining))
+        try await file.write(updated, api: api)
+    }
+
+    private static func skillsAfterAdding(_ source: String, to document: OCValue) throws -> OCValue? {
+        let current = document["skills"]
+        let list: [OCValue]
+        switch current {
+        case .null: list = []
+        case .array(let values): list = values
+        default: throw OCError("OpenCode’s skill sources setting is not a list, so the skill could not be added.")
+        }
+        let entry: OCValue = .string(source)
+        guard !list.contains(entry) else { return nil }
+        return .array(list + [entry])
     }
 
     func removeServer(_ expected: OCGlobalMCPEntry, directory: String) async throws {

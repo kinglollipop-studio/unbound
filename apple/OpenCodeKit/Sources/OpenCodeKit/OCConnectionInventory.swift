@@ -206,6 +206,13 @@ struct OCMCPRemote: Equatable, Sendable {
         name.trimmingCharacters(in: .whitespacesAndNewlines).wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9_-]{0,63}/) != nil
     }
 
+    /// A host that refers to the computer OpenCode is running on.
+    static func isLocalHost(_ host: String?) -> Bool {
+        guard let host else { return false }
+        let value = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        return value == "localhost" || value == "127.0.0.1" || value == "::1"
+    }
+
     static func usesExampleAddress(_ address: String, preset: OpenCodeMCPPreset?) -> Bool {
         guard let example = preset?.addressPlaceholder, let placeholder = URLComponents(string: example)?.host,
               let host = URLComponents(string: address.trimmingCharacters(in: .whitespacesAndNewlines))?.host else {

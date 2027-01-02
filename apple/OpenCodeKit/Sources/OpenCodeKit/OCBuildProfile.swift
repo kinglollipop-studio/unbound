@@ -54,6 +54,16 @@ struct OCBuildProfile: Sendable {
         return Self.publicRepoFileURL(path, base: publicRepoURL)
     }
 
+    /// A raw file or folder URL on the public GitHub repository, for files OpenCode fetches over HTTPS.
+    func publicRepoRawURL(_ path: String) -> URL? {
+        guard let publicRepoURL, publicRepoURL.host()?.lowercased() == "github.com" else { return nil }
+        let repo = publicRepoURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let relative = String(path.drop(while: { $0 == "/" }))
+        guard !repo.isEmpty, !relative.isEmpty,
+              !repo.contains(where: \.isWhitespace), !relative.contains(where: \.isWhitespace) else { return nil }
+        return URL(string: "https://raw.githubusercontent.com/\(repo)/main/\(relative)")
+    }
+
     var issuesURL: URL? {
         guard let publicRepoURL else { return nil }
         return URL(string: publicRepoURL.absoluteString + "/issues")

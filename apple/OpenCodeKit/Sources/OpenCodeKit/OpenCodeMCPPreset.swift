@@ -18,8 +18,10 @@ package struct OpenCodeMCPPreset: Identifiable, Hashable, Sendable {
     package let allowsHTTP: Bool
     /// Request header that carries an API key, when the user may paste one instead of signing in.
     package let apiKeyHeader: String?
-    /// A note shown beneath the address field, such as where localhost points.
-    package let addressHint: String?
+    /// A short note shown beneath the address field only while the address is localhost, such as where it points.
+    package let localAddressHint: String?
+    /// Path in the public repository to an OpenCode skill source added with this connection.
+    package let skillPath: String?
     let overview: String
     let example: String
     let access: String
@@ -28,7 +30,8 @@ package struct OpenCodeMCPPreset: Identifiable, Hashable, Sendable {
     private init(_ id: String, _ title: String, _ summary: String, _ symbol: String, _ address: String, _ docs: String?,
                  overview: String, example: String, access: String, searchAliases: [String] = [],
                  editableAddress: Bool = false, requiresAddress: Bool = false, addressPlaceholder: String? = nil,
-                 allowsHTTP: Bool = false, apiKeyHeader: String? = nil, addressHint: String? = nil) {
+                 allowsHTTP: Bool = false, apiKeyHeader: String? = nil, localAddressHint: String? = nil,
+                 skillPath: String? = nil) {
         self.id = id
         self.title = title
         self.summary = summary
@@ -40,7 +43,8 @@ package struct OpenCodeMCPPreset: Identifiable, Hashable, Sendable {
         self.addressPlaceholder = addressPlaceholder
         self.allowsHTTP = allowsHTTP
         self.apiKeyHeader = apiKeyHeader
-        self.addressHint = addressHint
+        self.localAddressHint = localAddressHint
+        self.skillPath = skillPath
         self.overview = overview
         self.example = example
         self.access = access
@@ -263,11 +267,12 @@ package struct OpenCodeMCPPreset: Identifiable, Hashable, Sendable {
               graphbanPlaceholderAddress, "https://github.com/asc-me/graphban/blob/main/docs/mcp.md",
               overview: "Read and update tasks on your own Graphban board, and keep notes where the agents working on them can find them.",
               example: "What’s ready next on my Graphban board? Take the top task and tell me when it’s done.",
-              access: "Enter the address of your own Graphban server, such as http://localhost:8000/api/mcp. OpenCode runs on the computer or server you connect to, so localhost means the machine running OpenCode, not this device. Sign in in your browser, or paste an API key from Graphban’s Settings → API Keys. Sign-in needs an https:// address; a key works over http:// too.",
+              access: "Enter your own Graphban server’s address and sign in in your browser, or paste an API key from Graphban’s Settings → API Keys. Sign-in needs an https:// address; a key works over http:// too.",
               searchAliases: ["gban", "task board"],
               editableAddress: true, requiresAddress: true, addressPlaceholder: graphbanPlaceholderAddress,
               allowsHTTP: true, apiKeyHeader: "X-API-Key",
-              addressHint: "OpenCode runs on the computer or server it is installed on, so localhost means the machine running OpenCode, not the device showing this screen."),
+              localAddressHint: "localhost means the computer running OpenCode.",
+              skillPath: "docs/graphban-skill"),
         .init("honeycomb", "Honeycomb", "Query observability data and traces", "waveform.path",
               "https://mcp.honeycomb.io/mcp", "https://www.honeycomb.io/technologies/ai-agents",
               overview: "Query Honeycomb observability data and inspect traces to investigate performance or errors.",

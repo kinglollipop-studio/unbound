@@ -206,11 +206,15 @@ struct OCMCPDetails: View {
                 .accessibilityIdentifier("opencode-mcp.details.\(action.rawValue)")
             }
             if let removal = record.configured?.removal {
-                Button("Remove…", role: .destructive) { removing = .global(removal) }
-                    .accessibilityIdentifier("opencode-mcp.details.remove-global")
+                Button("Remove…", role: .destructive) {
+                    removing = OCConnectionRemoval(global: removal, preset: record.configured?.displayPreset)
+                }
+                .accessibilityIdentifier("opencode-mcp.details.remove-global")
             } else if let server = record.live {
-                Button("Remove…", role: .destructive) { removing = .runtime(server) }
-                    .accessibilityIdentifier("opencode-mcp.details.remove-runtime")
+                Button("Remove…", role: .destructive) {
+                    removing = OCConnectionRemoval(runtime: server, preset: record.configured?.displayPreset)
+                }
+                .accessibilityIdentifier("opencode-mcp.details.remove-runtime")
             }
         } header: {
             Text("Manage")

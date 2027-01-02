@@ -452,9 +452,21 @@ struct OCConnectionInventoryTests {
                            key: "gb_sk_bad\nline") == nil)
         #expect(OCMCPRemote(name: "graphban", address: "https://graphban.example.com/api/mcp", preset: graphban) == nil)
         #expect(OCMCPRemote(name: "graphban", address: "http://user:secret@localhost:8000", preset: graphban) == nil)
+        #expect(OCMCPRemote.isLocalHost("localhost") && OCMCPRemote.isLocalHost("127.0.0.1"))
+        #expect(OCMCPRemote.isLocalHost("::1") && OCMCPRemote.isLocalHost("[::1]"))
+        #expect(!OCMCPRemote.isLocalHost("graphban.example.com") && !OCMCPRemote.isLocalHost("192.168.1.5"))
+        #expect(!OCMCPRemote.isLocalHost(nil))
         // Other presets keep their HTTPS requirement and never put a key in a header.
         #expect(OCMCPRemote(name: "recap", address: "http://recap.example.org", preset: recap) == nil)
         #expect(OCMCPRemote(name: "sample", address: "http://fixture.invalid", preset: nil) == nil)
+        // A connection someone named graphban shows our preset, but its name alone unlocks neither HTTP nor a key header.
+        let named = OCConfiguredMCP(name: "graphban", scope: .global,
+                                    value: ["type": "remote", "url": "https://elsewhere.example/mcp"], removal: nil)
+        #expect(named.displayPreset?.id == "graphban")
+        #expect(OCMCPRemote(name: "graphban", address: "http://elsewhere.example/mcp") == nil)
+        let noPreset = try #require(OCMCPRemote(name: "graphban", address: "https://elsewhere.example/mcp",
+                                                key: "gb_sk_fixture"))
+        #expect(noPreset.headers.isEmpty)
         let recapRemote = try #require(OCMCPRemote(name: "recap", address: "https://recap.example.org",
                                                    preset: recap, key: "ignored"))
         #expect(recapRemote.headers.isEmpty)
