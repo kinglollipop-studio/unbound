@@ -345,7 +345,7 @@ def run_test(manifest, device, workspace, environment, invite, test, layout="the
             OFFLINE["stop_child"](child)
     # Only diagnostics useful for these tests, never the raw XCTest log or fixture outputs.
     for line in log.read_text(errors="replace").splitlines():
-        if any(marker in line for marker in ("Folded Duo window:", "Unfolded Duo window:", "Duo fixture", "Duo pairing:", "Duo comment:", "XCTAssert", "error:", "Test Case ",
+        if any(marker in line for marker in ("Folded Duo window:", "Unfolded Duo window:", "Duo fixture", "Duo pairing:", "Duo comment:", "Workbench widths:", "XCTAssert", "error:", "Test Case ",
                                              "** TEST ", "Could not scroll", "Couldn’t tap")):
             for secret in (invite, *issued):
                 if secret:
@@ -379,7 +379,6 @@ def main():
     os.umask(0o077)
     binary = STOCK["checked_binary"](args.binary)
     with stock_fixture(binary, args.workspace.resolve()) as fixture:
-        fixture.session("Everything", primary=True, order=0)
         if args.workbench:
             environment = seed_workbench(fixture)
             for suite, test in WORKBENCH_TESTS:
@@ -389,6 +388,7 @@ def main():
                 environment["OC_TEST_RESIZE_PAIR"] = f"http://127.0.0.1:{fixture.port}/auth/connect/{invite}"
                 run_test(args.manifest, args.device, visit, environment, invite, test, "the 11-inch iPad", suite=suite)
             return
+        fixture.session("Everything", primary=True, order=0)
         if args.hinge:
             environment = seed_fold(fixture, dark=args.test == COMPACT_TEST)
             environment["OC_TEST_DUO_UNFOLDED"] = "1"

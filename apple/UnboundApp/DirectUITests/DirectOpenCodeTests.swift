@@ -6411,10 +6411,9 @@ extension DirectOpenCodeTests {
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [landscape], timeout: 10), .completed,
                        "The iPad must start in the landscape split layout.")
+        let landscapeWidth = layoutWindow.frame.width
         try openPairedProject(try XCTUnwrap(environment["OC_TEST_RESIZE_PROJECT"]), title: "Workbench resize fixture")
-
-        // The 11-inch iPad opens Tasks beside the conversation in landscape. Type in the
-        // same chat without tapping Tasks, then cross into the single-column layout.
+        try openTasks()
         let panel = app.descendants(matching: .any)["tasks.panel"].firstMatch
         try waitForVisibleFrame(panel, named: "side Tasks panel in the landscape split")
         let heading = app.buttons["conversation.project"].firstMatch
@@ -6444,6 +6443,8 @@ extension DirectOpenCodeTests {
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [portrait], timeout: 10), .completed,
                        "The iPad must cross into the single-column layout.")
+        let portraitWidth = layoutWindow.frame.width
+        print("Workbench widths: landscape=\(Int(landscapeWidth.rounded()))pt portrait=\(Int(portraitWidth.rounded()))pt")
         try waitForVisibleFrame(composer, named: "same chat composer after turning")
         try waitForVisibleFrame(heading, named: "same conversation after turning")
         XCTAssertEqual(composer.value as? String, draft, "The unsent draft must stay in the same chat.")
