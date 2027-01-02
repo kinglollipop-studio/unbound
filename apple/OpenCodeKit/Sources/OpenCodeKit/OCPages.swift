@@ -53,6 +53,22 @@ final class OCOpenEdit {
 /// layout keeps its current stack instead of rebuilding it on a resize.
 @MainActor @Observable
 final class OCPageStack {
+    @MainActor
+    final class Scope {
+        private let token = UUID()
+        private weak var stack: OCPageStack?
+
+        func update(in stack: OCPageStack?, pushed: Bool) {
+            if self.stack !== stack {
+                self.stack?.closed(token)
+                self.stack = stack
+            }
+            if pushed { stack?.opened(token) } else { stack?.closed(token) }
+        }
+
+        isolated deinit { stack?.closed(token) }
+    }
+
     private var tokens: Set<UUID> = []
     var isPushed: Bool { !tokens.isEmpty }
 
@@ -105,14 +121,14 @@ extension View {
 private struct OCPageStackMember<Item: Identifiable>: ViewModifier {
     let item: Binding<Item?>
     @Environment(OCPageStack.self) private var stack: OCPageStack?
-    @State private var token = UUID()
+    @State private var scope = OCPageStack.Scope()
 
     func body(content: Content) -> some View {
-        content
-            .onChange(of: item.wrappedValue?.id, initial: true) { _, id in
-                if id == nil { stack?.closed(token) } else { stack?.opened(token) }
-            }
-            .onDisappear { stack?.closed(token) }
+        content.onChange(of: item.wrappedValue?.id, initial: true) { _, id in
+            // The presenting view disappears when its destination is pushed.
+            // Only the pop (or removal of its view state) ends this scope.
+            scope.update(in: stack, pushed: id != nil)
+        }
     }
 }
 
