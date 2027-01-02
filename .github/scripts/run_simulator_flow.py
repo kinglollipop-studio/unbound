@@ -101,6 +101,7 @@ def seed_fold(fixture):
         <h1>A page with saved edits</h1>
         <button id="save">Save a page edit</button>
         <p>A paragraph for a comment.</p>
+        <p id="ready" role="status"></p>
         <p id="saved" role="status"></p>
         <p id="live" role="status"></p>
         <script>
@@ -108,7 +109,8 @@ def seed_fold(fixture):
         const load = () => bridge.postMessage({stateAction: "load"});
         const saved = document.getElementById("saved");
         const live = document.getElementById("live");
-        load().then(json => {
+        if (bridge) load().then(json => {
+          document.getElementById("ready").textContent = "Page storage ready";
           if (JSON.parse(json)?.edit === "draft page edit") {
             saved.textContent = "Saved page edit restored";
           }

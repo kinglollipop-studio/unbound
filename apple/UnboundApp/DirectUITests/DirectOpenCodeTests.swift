@@ -288,7 +288,8 @@ final class DirectOpenCodeTests: XCTestCase {
         let divider = app.descendants(matching: .any)["artifact.divider"].firstMatch
         let words = "This comment was not sent."
 
-        try waitForVisibleFrame(save, named: "artifact save action", timeout: 18)
+        try waitForVisibleFrame(web.staticTexts["Page storage ready"].firstMatch, named: "verified artifact", timeout: 18)
+        try waitForVisibleFrame(save, named: "artifact save action")
         XCTAssertTrue(divider.exists, "The original reader must be beside the workspace.")
         save.tap()
         try waitForVisibleFrame(web.staticTexts["Saved edit verified"].firstMatch, named: "saved page edit")
@@ -310,7 +311,8 @@ final class DirectOpenCodeTests: XCTestCase {
             } else {
                 let folded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                     let frame = self.app.windows.firstMatch.frame
-                    return (1..<500).contains(min(frame.width, frame.height)) && max(frame.width, frame.height) < 700
+                    let short = min(frame.width, frame.height)
+                    return short > 0 && short < 500 && max(frame.width, frame.height) < 700
                 }, object: app)
                 let result = await XCTWaiter.fulfillment(of: [folded], timeout: 12)
                 XCTAssertEqual(result, .completed, "The simulator did not switch to its outer window.")
