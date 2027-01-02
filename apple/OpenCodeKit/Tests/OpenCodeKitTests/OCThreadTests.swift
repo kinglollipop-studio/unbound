@@ -5700,6 +5700,78 @@ struct OCThreadTests {
         #expect(result.complete && result.files == [String(repeating: "0", count: 64) + ".json"])
     }
 
+    @Test func coldOutboxOnlyDiscoversRecentlySubmittedMessages() async throws {
+        let folder = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for (index, hours) in [nil, 23, 25, -1].enumerated() {
+            let filename = String(repeating: String(index), count: 64) + ".json"
+            try savedDelivery(hoursOld: hours).write(to: folder.appending(component: filename))
+        }
+        let result = await OCDraftFile.savedOutboxFiles(in: folder)
+        #expect(result.complete)
+        #expect(result.files == [String(repeating: "1", count: 64) + ".json"])
+    }
+
+    @Test(arguments: [false, true], [nil, 23, 25, -1] as [Int?]) @MainActor
+    func onlyRecentMessagesResumeInAnOpenOrRestoredChat(_ archived: Bool, _ hours: Int?) async throws {
+        let fixture = try makeFixture()
+        defer { cleanup(fixture) }
+        try FileManager.default.createDirectory(at: fixture.draftPath.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try savedDelivery(hoursOld: hours).write(to: fixture.draftPath)
+        var raw = fixture.session.raw
+        if archived { raw["time"]["archived"] = 1 }
+        let thread = OCThread(client: fixture.client, session: try OCSession(raw: raw), profile: fixture.profile)
+        defer { thread.deactivate() }
+        let pending = try #require(thread.pendingDelivery)
+        if archived {
+            // Read while archived as well as after restoring it.
+            await thread.synchronize()
+            #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs.isEmpty })
+            thread.session = fixture.session
+        }
+        await thread.synchronize()
+        if hours == 23 {
+            try await waitForDeliveryFixture { thread.pendingDelivery == nil && !thread.sending }
+        } else {
+            #expect(!thread.sending && !thread.awaitingReceipt && !thread.waitsForConnection)
+            #expect(thread.requiresManualSend && thread.deliveryStatusReason != nil)
+            #expect(thread.pendingDelivery == pending && thread.canEditUnsent)
+            #expect(try JSONDecoder().decode(OCDraftFile.self, from: Data(contentsOf: fixture.draftPath)).pending == pending)
+            #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs.isEmpty })
+            await thread.retry(messageID: pending.id)
+        }
+        #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs } == [pending.id])
+    }
+
+    @Test @MainActor func aRecentHeadReceiptDoesNotSendAnExpiredFollower() async throws {
+        let fixture = try makeFixture()
+        defer { cleanup(fixture) }
+        let head = OCOutgoing(id: "msg_recent_head", text: "Head already received", files: [], postStarted: true)
+        let saved = try JSONDecoder().decode(OCDraftFile.self, from: savedDelivery(hoursOld: 25))
+        let follower = try #require(saved.pending)
+        try OCDraftFile(pending: head, queued: [follower]).store(at: fixture.draftPath)
+        OCThreadProtocol.wire.withLock { $0.messages = [rawMessage(head.id, head.sentText)] }
+        let thread = OCThread(client: fixture.client, session: fixture.session, profile: fixture.profile)
+        defer { thread.deactivate() }
+        await thread.synchronize()
+        #expect(thread.pendingDelivery == follower && !thread.sending && thread.requiresManualSend)
+        #expect(OCThreadProtocol.wire.withLock { $0.sentPromptIDs.isEmpty })
+        thread.restoreUnsent(messageID: follower.id)
+        #expect(thread.pendingDelivery == nil && thread.composer.text == follower.text)
+    }
+
+    private func savedDelivery(hoursOld: Int?) throws -> Data {
+        let item = OCOutgoing(id: "msg_saved_delivery", text: "Keep these words", files: [])
+        let encoded = try JSONEncoder().encode(OCDraftFile(pending: item))
+        var file = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        var head = try #require(file["pending"] as? [String: Any])
+        head["submittedAt"] = hoursOld.map { Date().addingTimeInterval(-Double($0) * 3600).timeIntervalSinceReferenceDate }
+        file["pending"] = head
+        return try JSONSerialization.data(withJSONObject: file)
+    }
+
     @Test @MainActor func anEarlierHealthyReadCannotSpendTheWakeForALaterWaitingMessage() async throws {
         let fixture = try makeFixture(retryDelays: [30])
         defer { cleanup(fixture) }

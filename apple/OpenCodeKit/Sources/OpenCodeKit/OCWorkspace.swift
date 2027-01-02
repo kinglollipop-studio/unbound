@@ -2814,13 +2814,21 @@ struct OCOutgoing: Codable, Equatable, Sendable {
     var questionIDs: [String]?
     var visitorFeedback: OCVisitorFeedbackBatch? = nil
     var visitorPostStarted: Bool? = nil
+    /// Older drafts have no date. Only a recent, explicitly submitted item can send itself.
+    var submittedAt: Date? = .now
     /// One answer to whether OpenCode may already have this message, including older saved drafts.
     var postMayHaveStarted: Bool { postStarted == true || modelCheckedPostStarted == true || visitorPostStarted == true }
     var deliveryFailureHeading: String {
         postMayHaveStarted ? String(localized: "Delivery not confirmed") : String(localized: "Not sent yet")
     }
     var isCommand: Bool { correction == nil && visitorFeedback == nil && text.hasPrefix("/") }
-    var resumesOnConnection: Bool { !isCommand && delivery != .queue && stopped != true && retryBlocked != true }
+    var automaticallyRetries: Bool { !isCommand && delivery != .queue && stopped != true && retryBlocked != true }
+    var isRecentlySubmitted: Bool {
+        guard let submittedAt else { return false }
+        let age = Date().timeIntervalSince(submittedAt)
+        return age >= 0 && age <= 24 * 60 * 60
+    }
+    var resumesOnConnection: Bool { automaticallyRetries && isRecentlySubmitted }
     /// The message as OpenCode stores it, with the quote it answers, the message it replaces and its long pastes.
     var sentText: String {
         visitorFeedback?.prompt ?? OCSentText.prompt(text, pastes: pastes ?? [], replyTo: replyTo, correction: correction)

@@ -2734,17 +2734,25 @@ final class OCThread: Identifiable {
     var awaitingReceipt: Bool {
         guard let pending = pendingDelivery else { return false }
         return sendingID == pending.id ||
-            (session.archivedAt == nil && (deliveryError == nil || deliveryError == Self.reconnecting))
+            (session.archivedAt == nil && !requiresManualSend && (deliveryError == nil || deliveryError == Self.reconnecting))
+    }
+
+    var requiresManualSend: Bool {
+        guard let item = pendingDelivery else { return false }
+        return item.automaticallyRetries && !item.isRecentlySubmitted
     }
 
     var deliveryStatusReason: String? {
-        if session.archivedAt != nil, !sending, pendingDelivery?.resumesOnConnection == true {
+        if session.archivedAt != nil, !sending, pendingDelivery?.automaticallyRetries == true {
             return String(localized: "This conversation is archived. Restore it to send this message.")
+        }
+        if requiresManualSend, !sending {
+            return String(localized: "This saved message won’t send automatically. Send it if you still want to.")
         }
         return deliveryError
     }
 
-    var showsDeliveryRetry: Bool { session.archivedAt == nil && deliveryRetrying && deliveryRetryIsSlow }
+    var showsDeliveryRetry: Bool { session.archivedAt == nil && !requiresManualSend && deliveryRetrying && deliveryRetryIsSlow }
 
     private var canReviewDelivery: Bool {
         !deactivated && session.archivedAt == nil && !sending && !confirmingStoppedDelivery && awaitsDelivery
@@ -2901,7 +2909,7 @@ final class OCThread: Identifiable {
 
     private func continueDelivery(after item: OCOutgoing) {
         if let next = composer.pending {
-            if next.id != item.id { startTransmit(next) }
+            if next.id != item.id { startTransmit(next, automatically: true) }
         } else {
             onDeliverySettled?(id)
         }
@@ -2967,28 +2975,30 @@ final class OCThread: Identifiable {
         }
     }
 
-    @discardableResult
-    private func startTransmit(_ item: OCOutgoing) -> Task<Void, Never>? {
-        guard !deactivated, !draftReadFailed, !sending, sendTask == nil, item.id == composer.pending?.id else { return nil }
-        // A receipt can promote the next message while the chat is archived.
-        // Keep the new head available for Stop or for delivery after restore.
-        guard session.archivedAt == nil else {
-            if item.resumesOnConnection {
-                deliveryError = Self.savedWaiting
-            } else if item.isCommand {
-                deliveryError = "The command wasn’t sent. Edit it to return it to your draft."
-            } else if item.delivery == .queue {
-                if item.postMayHaveStarted {
-                    deliveryError = Self.unconfirmedHold
-                } else {
-                    // Save that this Hold never started, so it stays editable
-                    // on restore and isn't mistaken for an uncertain receipt.
-                    var draft = composer
-                    draft.pending?.holdRejected = true
-                    commitDraft(draft)
-                    deliveryError = "The message wasn’t held. Edit it to return it to your draft."
-                }
+    /// A promoted item may no longer be allowed to send. Do not drop it.
+    private func pauseBeforeSending(_ item: OCOutgoing) {
+        if item.automaticallyRetries {
+            deliveryError = Self.savedWaiting
+        } else if item.isCommand {
+            deliveryError = "The command wasn’t sent. Edit it to return it to your draft."
+        } else if item.delivery == .queue {
+            if item.postMayHaveStarted {
+                deliveryError = Self.unconfirmedHold
+            } else {
+                // This Hold never started; keep it editable, not an uncertain receipt.
+                var draft = composer
+                draft.pending?.holdRejected = true
+                commitDraft(draft)
+                deliveryError = "The message wasn’t held. Edit it to return it to your draft."
             }
+        }
+    }
+
+    @discardableResult
+    private func startTransmit(_ item: OCOutgoing, automatically: Bool = false) -> Task<Void, Never>? {
+        guard !deactivated, !draftReadFailed, !sending, sendTask == nil, item.id == composer.pending?.id else { return nil }
+        guard session.archivedAt == nil, !automatically || item.isRecentlySubmitted else {
+            pauseBeforeSending(item)
             return nil
         }
         // Displaying an accepted checkpoint isn't proof that the pending prompt is on disk.
@@ -2997,7 +3007,7 @@ final class OCThread: Identifiable {
         sendingID = item.id
         let modelSave = modelChanges.inFlight
         let task = Task {
-            await self.transmit(item, after: modelSave)
+            await self.transmit(item, automatically: automatically, after: modelSave)
             self.sendingID = nil
             self.sendTask = nil
             self.continueDelivery(after: item)
@@ -3006,7 +3016,9 @@ final class OCThread: Identifiable {
         return task
     }
 
-    private func transmit(_ item: OCOutgoing, after modelSave: Task<Bool, Never>?) async {
+    private struct AutomaticDeliveryExpired: Error {}
+
+    private func transmit(_ item: OCOutgoing, automatically: Bool, after modelSave: Task<Bool, Never>?) async {
         guard !deactivated, !Task.isCancelled else { return }
         // Keep the retry explanation on screen while an automatic attempt is in flight.
         if deliveryError != Self.reconnecting || !deliveryRetrying { deliveryError = nil }
@@ -3016,7 +3028,7 @@ final class OCThread: Identifiable {
             if item.selectedSkillHasDraft == true {
                 throw OCError(Self.skillWithDraftError)
             }
-            if let receipt = try await post(item, after: modelSave, attemptedPrompt: &attemptedPrompt) {
+            if let receipt = try await post(item, automatically: automatically, after: modelSave, attemptedPrompt: &attemptedPrompt) {
                 guard !deactivated, !Task.isCancelled, composer.pending?.id == item.id else { return }
                 if let prompt = OCQueuedPrompt(raw: receipt, scopeID: client.api.scopeID) {
                     releaseBackgroundText(inbox: [prompt.raw])
@@ -3026,6 +3038,8 @@ final class OCThread: Identifiable {
             guard !deactivated, !Task.isCancelled else { return }
             await acknowledgeConfirmedPrompt(item)?.value
             await synchronize()
+        } catch is AutomaticDeliveryExpired {
+            if !deactivated, item.id == composer.pending?.id { pauseBeforeSending(item) }
         } catch {
             guard !deactivated, !Task.isCancelled, item.id == composer.pending?.id else { return }
             #if os(macOS)
@@ -3098,7 +3112,8 @@ final class OCThread: Identifiable {
         commitDraft(draft)
     }
 
-    private func post(_ item: OCOutgoing, after modelSave: Task<Bool, Never>?, attemptedPrompt: inout Bool) async throws -> OCValue? {
+    private func post(_ item: OCOutgoing, automatically: Bool, after modelSave: Task<Bool, Never>?,
+                      attemptedPrompt: inout Bool) async throws -> OCValue? {
         var closeAdmission: AsyncStream<Void>.Continuation?
         defer {
             if let closeAdmission {
@@ -3127,6 +3142,7 @@ final class OCThread: Identifiable {
         // A message sent during a reply always joins that reply.
         let delivery = item.delivery ?? .steer
         if item.isCommand {
+            guard !automatically || item.isRecentlySubmitted else { throw AutomaticDeliveryExpired() }
             try await runCommand(item.text, files: files, agents: item.mentionedAgents ?? [], delivery: delivery)
             return nil
         }
@@ -3137,6 +3153,8 @@ final class OCThread: Identifiable {
             try Task.checkCancellation()
             guard !deactivated, composer.pending?.id == item.id else { throw CancellationError() }
         }
+        // Model or visitor checks can outlast the automatic send window.
+        guard !automatically || item.isRecentlySubmitted else { throw AutomaticDeliveryExpired() }
         if composer.pending?.postStarted != true {
             guard composer.pending?.id == item.id else { throw CancellationError() }
             var draft = composer
@@ -3234,7 +3252,7 @@ final class OCThread: Identifiable {
                 await OCAPI.$readTimeout.withValue(nil) { await self.synchronize() }
                 guard !Task.isCancelled, self.canAutomaticallyRetry(item) else { return }
                 if self.sending { continue }
-                await self.startTransmit(item)?.value
+                await self.startTransmit(item, automatically: true)?.value
                 if self.deliveryError != Self.reconnecting { return }
             }
             if self?.composer.pending?.id == item.id {
@@ -3249,7 +3267,7 @@ final class OCThread: Identifiable {
         guard !deactivated, !retrying, !confirmingStoppedDelivery, !sending, sendTask == nil,
               let item = composer.pending, waitsForConnection else { return }
         if let wake = deliverySnapshotWake, wake.epoch == epoch, wake.messageID == item.id { return }
-        guard startTransmit(item) != nil else { return }
+        guard startTransmit(item, automatically: true) != nil else { return }
         deliverySnapshotWake = (epoch, item.id)
         if deliveryError == Self.stillOffline || deliveryError == Self.savedWaiting {
             // The card is already visible. Keep its controls while this receipt is pending.

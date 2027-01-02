@@ -3412,7 +3412,7 @@ struct OCChat: View {
     private func deliveryStatus(_ pending: OCOutgoing, showsWords: Bool) -> some View {
         let retrying = thread.showsDeliveryRetry
         return OCUnsentMessage(pending: pending, sending: thread.awaitingReceipt && !retrying, slow: thread.sending && slowSend,
-                        retrying: retrying, problem: thread.deliveryStatusReason,
+                        retrying: retrying, manualSend: thread.requiresManualSend, problem: thread.deliveryStatusReason,
                         retry: !retrying && thread.canRestoreUnsent && !pending.isCommand ? { Task { await thread.retry(messageID: pending.id) } } : nil,
                         stop: thread.canStopTrying ? { Task { await thread.stopTrying(messageID: pending.id) } } : nil,
                         edit: thread.canEditUnsent ? { thread.restoreUnsent(messageID: pending.id) } : nil,

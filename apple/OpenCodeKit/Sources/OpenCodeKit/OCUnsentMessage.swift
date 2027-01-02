@@ -53,6 +53,7 @@ struct OCUnsentMessage: View {
     let slow: Bool
     /// Automatic retries have gone on long enough to show the problem and what can be done now.
     var retrying = false
+    var manualSend = false
     let problem: String?
     /// What can be done with it now. While its delivery is being confirmed, it can only be copied.
     let retry: (() -> Void)?
@@ -65,7 +66,9 @@ struct OCUnsentMessage: View {
     @State private var announcedFailure = false
 
     private var text: String { pending.visitorFeedback?.title ?? (pending.text.isEmpty ? pending.pastes?.first?.opening ?? "" : pending.text) }
-    private var failureHeading: String { pending.deliveryFailureHeading }
+    private var failureHeading: String {
+        manualSend && !pending.postMayHaveStarted ? String(localized: "Not sent") : pending.deliveryFailureHeading
+    }
     private var spokenFailure: String? {
         guard announcesFailure, !sending, let problem else { return nil }
         return String(localized: "\(failureHeading). \(problem)")
@@ -122,7 +125,7 @@ struct OCUnsentMessage: View {
     @ViewBuilder private func actions(inRow: Bool) -> some View {
         // Whether a command ran can't be known, so it isn't sent twice.
         if let retry {
-            OCCardButton("Send again", .main, action: retry).fixedSize(horizontal: inRow, vertical: false)
+            OCCardButton(manualSend ? "Send" : "Send again", .main, action: retry).fixedSize(horizontal: inRow, vertical: false)
                 .accessibilityIdentifier("conversation.unsent.retry")
         }
         if let stop {
