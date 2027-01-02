@@ -5,6 +5,76 @@ import Testing
 @testable import OpenCodeKit
 
 @MainActor struct OCReactionGridTests {
+    @Test func foldingTheBubbleClosesItsPicker() async throws {
+        let stage = PickerStage()
+        defer { stage.window.close() }
+        try await stage.open()
+        stage.bubbleExists = false
+        try await stage.settle()
+        #expect(!stage.showing)
+        #expect(!stage.parts.choosing)
+    }
+
+    @Test func hidingTheChatClosesItsPickerWithoutRemovingTheBubble() async throws {
+        let stage = PickerStage()
+        defer { stage.window.close() }
+        try await stage.open()
+        stage.hidden = true
+        try await stage.settle()
+        #expect(stage.bubbleExists)
+        #expect(!stage.showing)
+        #expect(!stage.parts.choosing)
+    }
+
+    @Observable @MainActor
+    private final class PickerStage {
+        let window: NSWindow
+        let press = OCPress()
+        let parts = OCOpenedParts()
+        var showing = false
+        var bubbleExists = true
+        var hidden = false
+
+        init() {
+            _ = NSApplication.shared
+            window = NSWindow(contentRect: CGRect(x: -6_000, y: 0, width: 440, height: 440),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: Fixture(stage: self))
+            window.orderFrontRegardless()
+        }
+
+        func open() async throws {
+            try await settle()
+            showing = true
+            try await settle()
+            try #require(showing)
+        }
+
+        func settle() async throws {
+            for _ in 0..<12 {
+                window.contentView?.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+    }
+
+    private struct Fixture: View {
+        @Bindable var stage: PickerStage
+
+        var body: some View {
+            ScrollView {
+                if stage.bubbleExists {
+                    Text("Fixture message")
+                        .ocReactionPopover(isPresented: $stage.showing, current: nil, press: stage.press, key: "reply") { _ in }
+                }
+            }
+            .environment(\.ocOpenedParts, stage.parts)
+            .environment(\.ocOutOfSight, stage.hidden)
+            .frame(width: 440, height: 440)
+        }
+    }
+
     private func scroller(_ view: NSView) -> NSScrollView? {
         (view as? NSScrollView) ?? view.subviews.lazy.compactMap(scroller).first
     }
