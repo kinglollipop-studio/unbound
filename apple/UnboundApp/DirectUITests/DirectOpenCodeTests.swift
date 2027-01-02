@@ -5691,8 +5691,7 @@ final class DirectOpenCodeTests: XCTestCase {
                     "Full Screen", "files.preview.fullscreen")).firstMatch
                 try waitForControl(enter, named: "full screen button", timeout: 10)
                 enter.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-                let exit = app.buttons.matching(NSPredicate(format: "label == %@ OR identifier == %@",
-                    "Exit Full Screen", "files.preview.fullscreen")).firstMatch
+                let exit = app.buttons.matching(NSPredicate(format: "label == %@", "Exit Full Screen")).firstMatch
                 XCTAssertTrue(exit.waitForExistence(timeout: 10), "Full screen did not open.")
                 try await Task.sleep(for: .seconds(1))
                 try await saveDriveSnapshot("\(name)-fullscreen-\(appearance)\(suffix)")
