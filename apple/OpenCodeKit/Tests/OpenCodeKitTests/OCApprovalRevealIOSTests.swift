@@ -122,6 +122,7 @@ struct OCApprovalRevealIOSTests {
                 .environment(\.scenePhase, .active)
                 .environment(\.duetPalette, DuetPalette.resolved(for: look.dark ? .dark : .light))
                 .environment(\._accessibilityReduceMotion, look.still)
+                .environment(\.accessibilityEnabled, true)
                 .dynamicTypeSize(look.large ? .accessibility2 : .large))
             window.makeKeyAndVisible()
         }
@@ -167,7 +168,11 @@ struct OCApprovalRevealIOSTests {
                 let selector = NSSelectorFromString("accessibilityIdentifier")
                 if object.responds(to: selector),
                    object.perform(selector)?.takeUnretainedValue() as? String == identifier { return object }
-                let elements = (object.accessibilityElements ?? []).compactMap { $0 as? NSObject }
+                var elements = (object.accessibilityElements ?? []).compactMap { $0 as? NSObject }
+                let count = elements.isEmpty ? object.accessibilityElementCount() : 0
+                if count > 0, count < 1_000 {
+                    elements = (0..<count).compactMap { object.accessibilityElement(at: $0) as? NSObject }
+                }
                 let views = (object as? UIView)?.subviews ?? []
                 for child in elements + views { if let found = find(child, depth + 1) { return found } }
                 return nil

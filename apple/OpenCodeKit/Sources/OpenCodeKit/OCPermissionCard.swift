@@ -342,11 +342,11 @@ private struct OCPermissionRequestView: View {
         VStack(spacing: 8) {
             OCChoiceRow(title: String(localized: "Allow once"), detail: String(localized: "It asks again next time."),
                         mark: .none, busy: submission.action == .once) { submit(.once) }
-                .disabled(pending == .partial)
+                .disabled(pending == .partial).opacity(pending == .partial ? 0.45 : 1)
                 .accessibilityIdentifier("opencode.permission.once")
             OCChoiceRow(title: String(localized: "Always allow"), detail: alwaysCovers, verbatimDetail: true,
                         mark: .none, busy: submission.action == .always) { submit(.always) }
-                .disabled(actionName.isEmpty || pending == .partial)
+                .disabled(actionName.isEmpty || pending == .partial).opacity(pending == .partial ? 0.45 : 1)
                 .accessibilityIdentifier("opencode.permission.always")
             OCChoiceRow(title: String(localized: "Don’t allow"), detail: String(localized: "This step is left out. You can say what to do instead."),
                         mark: .none) {
