@@ -199,6 +199,47 @@ struct OCBuildProfileTests {
         #expect(conflicting.customTheme == nil)
     }
 
+    @Test func publicMacBuildIsolatedWithoutPortableMode() throws {
+        #if os(macOS)
+        let owner = OCBuildProfile(info: ["UnboundStorageNamespace": "net.example.owner"],
+                                   bundleIdentifier: "net.example.owner")
+        let trial = OCBuildProfile(info: ["UnboundStorageNamespace": "net.example.trial"],
+                                   bundleIdentifier: "net.example.trial")
+        let release = OCBuildProfile(info: [
+            "UnboundStorageNamespace": "net.example.release",
+            "UnboundIsolatedMacStorage": true,
+            "UnboundDisableMacChromeBridge": true
+        ], bundleIdentifier: "net.example.release")
+        #expect(!release.isPortable)
+        #expect(release.storageDirectory == "UB-15c45f8848")
+        #expect(release.pairingKeychainService == "net.example.release.stock-opencode")
+        #expect(release.pairingKeychainService != owner.pairingKeychainService)
+        #expect(release.pairingKeychainService != trial.pairingKeychainService)
+        #expect(release.pairingURLScheme == "unbound-net.example.release")
+        #expect(!release.allowsMacChromeBridge)
+        #expect(release.sharedCopyPrefix == "unbound-net.example.release-share-")
+
+        let home = URL(fileURLWithPath: "/Users/fixture")
+        #expect(release.macOpenCodeHome(under: home)
+                == home.appending(path: "Library/Application Support/UB-15c45f8848/Personal Hub/state/opencode/home",
+                                  directoryHint: .isDirectory))
+        for existing in [owner, trial] {
+            #expect(existing.storageDirectory == "Unbound")
+            #expect(existing.macOpenCodeHome(under: home) == home)
+            #expect(existing.pairingURLScheme == "unbound")
+            #expect(existing.allowsMacChromeBridge)
+            #expect(existing.sharedCopyPrefix == "unbound-share-")
+            #expect(!release.sharedCopyPrefix.hasPrefix(existing.sharedCopyPrefix))
+        }
+        let oldURL = try #require(URL(string: "unbound://pair#https://example.com/auth/connect/fixture"))
+        let newURL = try #require(URL(string: "unbound-net.example.release://pair#https://example.com/auth/connect/fixture"))
+        #expect(OCPairing.invitationLink(from: oldURL, scheme: release.pairingURLScheme) == nil)
+        #expect(OCPairing.invitationLink(from: newURL, scheme: owner.pairingURLScheme) == nil)
+        let pasted = try OCPairing.pasted(oldURL.absoluteString)
+        #expect(OCPairing.invitationLink(from: newURL, scheme: release.pairingURLScheme) == pasted)
+        #endif
+    }
+
     @Test func portableBuildIsolatesStorageDirectoryOnMacOS() {
         let owner = OCBuildProfile(info: [:], bundleIdentifier: "com.example.app")
         #expect(!owner.isPortable)

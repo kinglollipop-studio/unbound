@@ -16,7 +16,7 @@ This skill answers questions about Unbound itself: installing, setting up and us
 3. Do everything the agent can do itself: read configuration, plugins, providers and status, run a harmless test, or prepare the exact command or setting. Do not send the user to do what you can do. If the check needs a server address or port, look for it in the server's OpenCode configuration or environment before giving up; if it is still not available, say briefly that you could not check the server from here instead of guessing, and still do what you can and give the full steps and link.
 4. For steps only the person can do (passwords, API keys, OAuth sign-in approvals, payments, OS permission dialogs, phone taps, TestFlight), give the exact path from the steps. When the feature lists a page link, include it exactly as a Markdown link the user can tap, for example [Server](unbound://settings/server).
 5. Finish with the success check from the reference and the one or two most likely fixes. If the reference says something is not verified, say plainly what has not been tested and what would confirm it.
-6. These guides match facts updated 2026-12-31 for OpenCode 2.7.0. If the app shows different labels, ask the user to check **Settings** → **Server** → **About** → **App build** and say the guide may be older than their app.
+6. These guides match facts updated 2027-01-02 for OpenCode 2.7.0. If the app shows different labels, ask the user to check **Settings** → **Server** → **About** → **App build** and say the guide may be older than their app.
 
 ## Settings links
 

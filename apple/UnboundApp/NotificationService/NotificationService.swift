@@ -17,6 +17,17 @@ final class NotificationService: UNNotificationServiceExtension {
         content.body = summary
         if let sessionID = message.sessionID { content.threadIdentifier = sessionID }
         if message.isTimeSensitive { content.interruptionLevel = .timeSensitive }
+        if let target = message.approvalTarget {
+            let origin = try? OCPushKeychain().enrolledOrigin(deviceID: envelope.deviceID)
+            let carried = OCApprovalTarget(
+                conversationID: target.conversationID, sessionID: target.sessionID,
+                requestID: target.requestID, kind: target.kind,
+                directory: target.directory, origin: origin)
+            content.userInfo[OCApprovalNotifications.targetKey] = carried.userInfo
+            if target.kind == .permission {
+                content.categoryIdentifier = OCApprovalNotifications.permissionCategory
+            }
+        }
         contentHandler(content)
     }
 }

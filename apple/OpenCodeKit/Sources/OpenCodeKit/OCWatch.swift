@@ -22,6 +22,8 @@ final class OCWatch {
     /// The conversation whose larger view is open.
     var opened: String? { didSet { schedule() } }
     var screenPickerRequests = 0
+    var picker: OCWatchPickerPresentation?
+    private(set) var foregroundRequests = 0
     /// The owner has the server's Chrome, from Take over until Done.
     private(set) var turn: OCServerChromeTurn?
     @ObservationIgnored private var takesOverNext: (screen: OCServerScreen, ask: OCTakeoverAsk?)?
@@ -180,6 +182,16 @@ final class OCWatch {
     }
 
     func endTurn() { turn = nil }
+
+    /// A notification opened its request at the front of the app, over any floating
+    /// detail sheet, picker or takeover cover.
+    func bringToFront() {
+        takesOverNext = nil
+        opened = nil
+        picker = nil
+        turn = nil
+        foregroundRequests += 1
+    }
 
     private func tellTurn(_ id: String) {
         guard let turn else { return }

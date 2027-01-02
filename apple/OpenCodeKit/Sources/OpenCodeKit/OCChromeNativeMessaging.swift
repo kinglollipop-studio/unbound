@@ -247,7 +247,7 @@ public enum OCChromeNativeMessaging {
     public static func handleLaunch() -> Bool {
         let args = CommandLine.arguments
         guard args.count > 1, args[1].hasPrefix("chrome-extension://") else { return false }
-        guard args[1] == origin, !OCBuildProfile.current.isPortable else { return true }
+        guard args[1] == origin, OCBuildProfile.current.allowsMacChromeBridge else { return true }
         signal(SIGPIPE, SIG_IGN)
         do {
             let socket = try OCChromeStream()
@@ -357,7 +357,7 @@ final class OCPairedChrome {
 
     func start(home: URL, executable: URL, profile: UUID?, socketURL: URL? = nil,
                pin: @escaping @MainActor (UUID) -> Void) throws {
-        if OCBuildProfile.current.isPortable { throw OCChromeLinkError.notIncluded }
+        guard OCBuildProfile.current.allowsMacChromeBridge else { throw OCChromeLinkError.notIncluded }
         if enabled && self.profile == profile { return }
         stop()
         do {

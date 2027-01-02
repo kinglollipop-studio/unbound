@@ -2,8 +2,16 @@ import SwiftUI
 
 @main
 struct UnboundWatchApp: App {
-    @State private var model = WatchModel()
+    @State private var model: WatchModel
     @Environment(\.scenePhase) private var phase
+
+    @MainActor
+    init() {
+        let model = WatchModel()
+        _model = State(initialValue: model)
+        WatchNotificationRouter.shared.attach(model)
+        model.startPhoneHandoff()
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -44,6 +52,12 @@ struct WatchRoot: View {
     // Always On can dim before the scene goes inactive.
     private var visible: Bool { phase == .active && !dimmed }
 
+    /// The cover presents its own notice while a call is open.
+    private var rootNotice: Binding<WatchApprovalNotice?> {
+        Binding(get: { model.call == nil ? model.approvalNotice : nil },
+                set: { model.approvalNotice = $0 })
+    }
+
     var body: some View {
         NavigationStack(path: $model.path) {
             Group {
@@ -57,7 +71,18 @@ struct WatchRoot: View {
                 }
             }
         }
-        .fullScreenCover(item: $model.call) { call in WatchCallView(model: model, call: call) }
+        .fullScreenCover(item: $model.call) { call in
+            WatchCallView(model: model, call: call)
+                // A live call covers the root, so its result notice belongs inside the cover.
+                .sheet(item: $model.approvalNotice) { notice in
+                    WatchApprovalNoticeView(model: model, notice: notice)
+                        .preferredColorScheme(.dark)
+                }
+        }
+        .sheet(item: rootNotice) { notice in
+            WatchApprovalNoticeView(model: model, notice: notice)
+                .preferredColorScheme(.dark)
+        }
         .onChange(of: visible, initial: true) { _, visible in model.setForeground(visible) }
         .task(id: visible ? model.api?.scopeID : nil) {
             if visible { await model.runForeground() }
