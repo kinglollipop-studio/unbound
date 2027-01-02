@@ -337,9 +337,9 @@ enum WatchTurn {
     }
 
     static func response(to id: String, in transcript: WatchTranscript, own: Set<String> = []) -> Response? {
+        if transcript.removedIDs.contains(id) { return .init("That request was removed from the chat.") }
         let rows = transcript.rows
         guard let start = rows.firstIndex(where: { $0.id == id }) else { return nil }
-        if transcript.removedIDs.contains(id) { return .init("That request was removed from the chat.") }
         let visible = Dictionary(transcript.lines.map { ($0.id, $0.text) }, uniquingKeysWith: { first, _ in first })
         var said: Response?, finished: Response?
         for row in rows.dropFirst(start + 1) {
@@ -373,6 +373,7 @@ enum WatchTurn {
 @MainActor
 final class WatchHistoryVisibility {
     private var state: OCMessageDeletions?
+    private var identity: String?
     private var previous: Set<String> = []
     private var restored: Set<String> = []
     private var confirmedDelete = false
@@ -400,6 +401,7 @@ final class WatchHistoryVisibility {
         let problem = OCError("Couldn’t check which messages are visible.")
         if session.workspaceID != nil {
             state = nil
+            identity = nil
             previous = []
             restored = []
             confirmedDelete = false
@@ -409,13 +411,18 @@ final class WatchHistoryVisibility {
             return .init(confirmed: confirmed)
         }
         guard let directory = session.directory, !directory.isEmpty else { throw problem }
-        let scoped = OCMessageDeletions.scoped(api: client.api, session: session)
-        if state !== scoped {
-            state = scoped
-            previous = scoped.removedIDs
+        let key = "\(client.api.pendingTaskScope)|\(session.id)|\(session.directory ?? "")|\(session.workspaceID ?? "")"
+        let scoped: OCMessageDeletions
+        if let state, identity == key {
+            scoped = state
+        } else {
+            let fresh = OCMessageDeletions.local(api: client.api, session: session)
+            state = fresh
+            identity = key
+            previous = fresh.removedIDs
             restored = []
             confirmedDelete = false
-            scoped.invalidate()
+            scoped = fresh
         }
         let generation = scoped.generation
         let check = await scoped.refresh(api: client.api, session: session)
@@ -454,12 +461,304 @@ final class WatchHistoryVisibility {
     }
 }
 
+/// Reads the chat for every request one live call is waiting on: one inbox and
+/// newest history read per round for all of them, and each older prompt is found
+/// once and kept in its own row cache. Requests added during a round wait for the
+/// next one. Errors are counted per request so a deleted chat or a broken
+/// connection stops "Thinking" instead of polling forever.
+@MainActor
+final class WatchCallPoller {
+    private struct Tracked {
+        let id: String
+        var failures = 0
+        var seen = false
+        var rows: [OCMessage] = []
+        var hasEarlier = false
+        var missing = false
+        var outOfRange = false
+
+        init(_ id: String) { self.id = id }
+    }
+
+    private struct Attempt {
+        var outcomes: [String: WatchTurn.Response]
+        var retry: Bool
+    }
+
+    private let client: OCSessionClient
+    private let visibility: WatchHistoryVisibility
+    private let limit: Int
+    private let pageBudget: Int
+    private let failureLimit: Int
+    private let maskRefreshRounds: Int
+    private var requests: [Tracked] = []
+    private var mask: WatchHistoryMask?
+    private var maskEpoch = 0
+    private var lastMaskRound = 0
+    private var round = 0
+    private var epoch = 0
+    private var hasReadNewest = false
+    private var lastNewestIDs: Set<String> = []
+
+    init(client: OCSessionClient, visibility: WatchHistoryVisibility, limit: Int = 60,
+         pageBudget: Int = 4, failureLimit: Int = 3, maskRefreshRounds: Int = 15) {
+        self.client = client
+        self.visibility = visibility
+        self.limit = limit
+        self.pageBudget = pageBudget
+        self.failureLimit = failureLimit
+        self.maskRefreshRounds = maskRefreshRounds
+    }
+
+    var isEmpty: Bool { requests.isEmpty }
+
+    func add(_ requestID: String) {
+        guard !requests.contains(where: { $0.id == requestID }) else { return }
+        requests.append(Tracked(requestID))
+    }
+
+    /// The connection changed, so the next round confirms message visibility again.
+    func reconnect() {
+        epoch += 1
+        mask = nil
+        hasReadNewest = false
+    }
+
+    /// One read per round for all waiting requests. A queued prompt waits in the
+    /// inbox; once a prompt is found its rows are kept, so older pages are walked
+    /// only once for it.
+    func poll(session: OCSession, own: Set<String>) async -> [String: WatchTurn.Response] {
+        guard !requests.isEmpty else { return [:] }
+        while !Task.isCancelled {
+            let attempt = await pollOnce(session: session, own: own)
+            if !attempt.retry { return attempt.outcomes }
+        }
+        return [:]
+    }
+
+    private func pollOnce(session: OCSession, own: Set<String>) async -> Attempt {
+        // Only requests present when this round begins take part; one added while a read is in flight waits for the next round.
+        let active = requests
+        let activeIDs = Set(active.map(\.id))
+        guard !active.isEmpty else { return Attempt(outcomes: [:], retry: false) }
+        round += 1
+        let roundEpoch = epoch
+        var working = active
+        var outcomes: [String: WatchTurn.Response] = [:]
+        // Read the queue before history: a prompt promoted between the two reads is still in at least one.
+        var queued = Set<String>()
+        if working.contains(where: { !$0.seen }) {
+            do {
+                let ids = Set(try await client.inbox(session.id).compactMap { $0["id"].string })
+                queued = Set(working.filter { !$0.seen && ids.contains($0.id) }.map(\.id))
+                for index in working.indices where queued.contains(working[index].id) {
+                    working[index].failures = 0
+                }
+            } catch {
+                if Task.isCancelled { return Attempt(outcomes: [:], retry: false) }
+                if isReconnect(error) { return Attempt(outcomes: [:], retry: true) }
+                if isGone(error) {
+                    return commit(resolve(active, &outcomes, "This chat is no longer there. Tell the owner to check the conversation."),
+                                  outcomes: outcomes, activeIDs: activeIDs)
+                }
+                return commit(fail(working, &outcomes), outcomes: outcomes, activeIDs: activeIDs)
+            }
+        }
+        guard working.contains(where: { $0.seen || !queued.contains($0.id) }) else {
+            return commit(working, outcomes: outcomes, activeIDs: activeIDs)
+        }
+        let newest: OCHistoryPage
+        do {
+            newest = try await client.history(session.id, limit: limit)
+        } catch {
+            if Task.isCancelled { return Attempt(outcomes: [:], retry: false) }
+            if isReconnect(error) { return Attempt(outcomes: [:], retry: true) }
+            if isGone(error) {
+                return commit(resolve(active, &outcomes, "This chat is no longer there. Tell the owner to check the conversation."),
+                              outcomes: outcomes, activeIDs: activeIDs)
+            }
+            return commit(fail(working, &outcomes), outcomes: outcomes, activeIDs: activeIDs)
+        }
+        let newestIDs = Set(newest.rows.map(\.id))
+        let idsChanged = !hasReadNewest || newestIDs != lastNewestIDs
+        hasReadNewest = true
+        lastNewestIDs = newestIDs
+        var maskRefreshed = false
+        if mask == nil || maskEpoch != epoch || idsChanged || round - lastMaskRound >= maskRefreshRounds {
+            do {
+                mask = try await visibility.snapshot(client: client, session: session, requiresFresh: true)
+                maskEpoch = epoch
+                lastMaskRound = round
+                maskRefreshed = true
+            } catch {
+                if Task.isCancelled { return Attempt(outcomes: [:], retry: false) }
+                if isReconnect(error) { return Attempt(outcomes: [:], retry: true) }
+                if isGone(error) {
+                    return commit(resolve(active, &outcomes, "This chat is no longer there. Tell the owner to check the conversation."),
+                                  outcomes: outcomes, activeIDs: activeIDs)
+                }
+                return commit(fail(working, &outcomes), outcomes: outcomes, activeIDs: activeIDs)
+            }
+        }
+        var olderPages: [String: OCHistoryPage] = [:]
+        do {
+            for index in working.indices {
+                if !working[index].seen, queued.contains(working[index].id) { continue }
+                if let current = mask, current.removed.contains(working[index].id) { continue }
+                if working[index].seen {
+                    let merged = OCHistoryPage.merge(previous: working[index].rows, recent: newest.rows)
+                    if merged.contains(where: { $0.id == working[index].id }) {
+                        working[index].rows = merged
+                        continue
+                    }
+                    // A large gap or revert lost the prompt; search again from the newest page.
+                    working[index].seen = false
+                    working[index].rows = []
+                    working[index].hasEarlier = false
+                    working[index].missing = false
+                    working[index].outOfRange = false
+                }
+                var rows = newest.rows
+                var cursor = newest.next
+                var pages = 1
+                var found = rows.contains(where: { $0.id == working[index].id })
+                var seenCursors = Set<String>()
+                while !found, let next = cursor, pages < pageBudget, seenCursors.insert(next).inserted {
+                    let page: OCHistoryPage
+                    if let cached = olderPages[next] {
+                        page = cached
+                    } else {
+                        page = try await client.history(session.id, cursor: next, limit: limit)
+                        olderPages[next] = page
+                    }
+                    rows = OCHistoryPage.prepend(page.rows, to: rows)
+                    cursor = page.next
+                    pages += 1
+                    if rows.contains(where: { $0.id == working[index].id }) { found = true }
+                }
+                if found {
+                    working[index].rows = rows
+                    working[index].hasEarlier = cursor != nil
+                    working[index].seen = true
+                } else {
+                    working[index].outOfRange = cursor != nil
+                    working[index].missing = cursor == nil
+                }
+            }
+        } catch {
+            if Task.isCancelled { return Attempt(outcomes: [:], retry: false) }
+            if isReconnect(error) { return Attempt(outcomes: [:], retry: true) }
+            if isGone(error) {
+                return commit(resolve(active, &outcomes, "This chat is no longer there. Tell the owner to check the conversation."),
+                              outcomes: outcomes, activeIDs: activeIDs)
+            }
+            return commit(fail(working, &outcomes), outcomes: outcomes, activeIDs: activeIDs)
+        }
+        // A reconnect while this round was reading must not evaluate rows with an empty or stale mask.
+        if epoch != roundEpoch || mask == nil || maskEpoch != epoch {
+            return Attempt(outcomes: [:], retry: true)
+        }
+        let currentMask = mask ?? WatchHistoryMask()
+        if !maskRefreshed, working.contains(where: { outcome(for: $0, mask: currentMask, own: own) != nil }) {
+            do {
+                mask = try await visibility.snapshot(client: client, session: session, requiresFresh: true)
+                maskEpoch = epoch
+                lastMaskRound = round
+                maskRefreshed = true
+            } catch {
+                if Task.isCancelled { return Attempt(outcomes: [:], retry: false) }
+                if isReconnect(error) { return Attempt(outcomes: [:], retry: true) }
+                if isGone(error) {
+                    return commit(resolve(active, &outcomes, "This chat is no longer there. Tell the owner to check the conversation."),
+                                  outcomes: outcomes, activeIDs: activeIDs)
+                }
+                return commit(fail(working, &outcomes), outcomes: outcomes, activeIDs: activeIDs)
+            }
+            if epoch != roundEpoch || mask == nil || maskEpoch != epoch {
+                return Attempt(outcomes: [:], retry: true)
+            }
+        }
+        let finalMask = mask ?? WatchHistoryMask()
+        var remaining: [Tracked] = []
+        for var request in working {
+            if let response = outcome(for: request, mask: finalMask, own: own) {
+                outcomes[request.id] = response
+            } else {
+                request.failures = 0
+                remaining.append(request)
+            }
+        }
+        return commit(remaining, outcomes: outcomes, activeIDs: activeIDs)
+    }
+
+    private func commit(_ remaining: [Tracked], outcomes: [String: WatchTurn.Response],
+                        activeIDs: Set<String>) -> Attempt {
+        let added = requests.filter { !activeIDs.contains($0.id) }
+        requests = remaining + added
+        return Attempt(outcomes: outcomes, retry: false)
+    }
+
+    private func resolve(_ active: [Tracked], _ outcomes: inout [String: WatchTurn.Response],
+                         _ words: String) -> [Tracked] {
+        for request in active { outcomes[request.id] = .init(words) }
+        return []
+    }
+
+    private func fail(_ active: [Tracked], _ outcomes: inout [String: WatchTurn.Response]) -> [Tracked] {
+        var remaining: [Tracked] = []
+        for var request in active {
+            request.failures += 1
+            if request.failures >= failureLimit {
+                outcomes[request.id] = .init("I couldn’t check the chat for the answer. Tell the owner to look in the conversation.")
+            } else {
+                remaining.append(request)
+            }
+        }
+        return remaining
+    }
+
+    private func outcome(for request: Tracked, mask: WatchHistoryMask, own: Set<String>) -> WatchTurn.Response? {
+        if mask.removed.contains(request.id) { return .init("That request was removed from the chat.") }
+        if request.seen {
+            let transcript = WatchTranscript(rows: request.rows, hasEarlier: request.hasEarlier,
+                                             removedIDs: mask.removed, restoredIDs: mask.restored)
+            return WatchTurn.response(to: request.id, in: transcript, own: own)
+        }
+        if request.outOfRange { return .init("I couldn’t find that result in the recent conversation. Check it there.") }
+        if request.missing { return .init("That request was removed from the chat.") }
+        return nil
+    }
+
+    private func isGone(_ error: any Error) -> Bool {
+        (error as? OCError)?.status == 404
+    }
+
+    private func isReconnect(_ error: any Error) -> Bool {
+        !Task.isCancelled && error is CancellationError
+    }
+}
+
 extension OCSessionClient {
     /// Voice keeps the last native page: a queued prompt has no history to
     /// backfill until OpenCode admits it into the transcript.
-    func recentWatchTranscript(_ session: OCSession, visibility: WatchHistoryVisibility, limit: Int) async throws -> WatchTranscript {
+    /// Giving IDs loads older pages, up to a bounded count, until those IDs are in the rows.
+    func recentWatchTranscript(_ session: OCSession, visibility: WatchHistoryVisibility, limit: Int,
+                               containing ids: Set<String> = [], pages: Int = 4) async throws -> WatchTranscript {
         let page = try await history(session.id, limit: limit)
-        return try await visibleWatchTranscript(page, session: session, visibility: visibility)
+        var rows = page.rows
+        var next = page.next
+        var loaded = Set(rows.map(\.id))
+        var seen = Set<String>()
+        var count = 1
+        while !ids.isSubset(of: loaded), let cursor = next, count < pages, seen.insert(cursor).inserted {
+            let older = try await history(session.id, cursor: cursor, limit: limit)
+            rows = OCHistoryPage.prepend(older.rows, to: rows)
+            loaded.formUnion(older.rows.map(\.id))
+            next = older.next
+            count += 1
+        }
+        let mask = try await visibility.snapshot(client: self, session: session, requiresFresh: true)
+        return WatchTranscript(rows: rows, hasEarlier: next != nil, removedIDs: mask.removed, restoredIDs: mask.restored)
     }
 
     func visibleWatchTranscript(_ page: OCHistoryPage, session: OCSession, visibility: WatchHistoryVisibility) async throws -> WatchTranscript {

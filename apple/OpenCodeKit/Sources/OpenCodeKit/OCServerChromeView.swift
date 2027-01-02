@@ -153,6 +153,13 @@ struct OCServerChromeScreen: View {
         }
         .background(palette.background.ignoresSafeArea())
         .task { await turn.run() }
+        .onDisappear {
+            // Leaving always ends the takeover and closes the screen.
+            Task {
+                await turn.leave()
+                close()
+            }
+        }
         .task(id: display.link) { await reconnect() }
         .onChange(of: scenePhase) { _, phase in
             // The connection ends while the app is away. Start fresh instead of showing an old picture.
@@ -162,6 +169,7 @@ struct OCServerChromeScreen: View {
             if phase == .over, turn.issue == nil { close() }
         }
         .sheet(isPresented: $asking) { handBack }
+        .interactiveDismissDisabled()
         .accessibilityIdentifier("chrome.screen")
     }
 
@@ -191,6 +199,7 @@ struct OCServerChromeScreen: View {
     #endif
 
     private var title: String {
+        if turn.phase == .ending, turn.page == nil { return "Closing \(turn.screen.name)" }
         if turn.phase == .using || turn.phase == .ending { return "You have \(turn.screen.name)" }
         return turn.screen == .chrome ? "Chrome" : "Desktop"
     }
@@ -277,6 +286,9 @@ struct OCServerChromeScreen: View {
             }
         case .starting:
             ProgressView("Opening \(turn.screen.name)…").tint(palette.muted).foregroundStyle(palette.muted)
+        case .ending where turn.page == nil:
+            ProgressView("Closing…").tint(palette.muted).foregroundStyle(palette.muted)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .using, .ending:
             if let page = turn.page {
                 OCServerChromeSurface(display: display, page: page)
@@ -369,8 +381,10 @@ struct OCServerChromeScreen: View {
         case .using where turn.paused != nil: asking = true
         case .using: end(carryOn: false)
         case .starting, .failed:
-            turn.abandon()
-            close()
+            Task {
+                await turn.leave()
+                close()
+            }
         case .over: close()
         case .ending: break
         }
