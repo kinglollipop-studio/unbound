@@ -1,49 +1,110 @@
 import Foundation
+#if os(iOS)
+import Darwin
+#endif
 
-/// Copy for alerts that depends on how this build is signed. A self-built
-/// app has no Apple push topic and cannot ask for delivery; builds with a
-/// push topic keep the ordinary wording and can point at their server.
+/// What this signed build can receive. A push topic without the signed APNs
+/// entitlement cannot register with Apple; a build without a topic cannot ask
+/// for delivery.
+struct OCAlertBuild: Equatable, Sendable {
+    let pushTopic: String?
+    let hasPushEntitlement: Bool
+
+    init(pushTopic: String?, hasPushEntitlement: Bool = true) {
+        self.pushTopic = pushTopic
+        self.hasPushEntitlement = hasPushEntitlement
+    }
+
+    var canDeliverAlerts: Bool { pushTopic != nil && hasPushEntitlement }
+
+    static let current: OCAlertBuild = {
+        let topic = OCBuildProfile.current.pushTopic
+        return OCAlertBuild(pushTopic: topic, hasPushEntitlement: Self.hasPushEntitlement())
+    }()
+
+    private static func hasPushEntitlement() -> Bool {
+        #if os(iOS)
+        // SecTask lives in Security.framework on iOS but is not declared in
+        // the iOS SDK, so resolve it at runtime to read this signed app's
+        // own aps-environment entitlement.
+        guard let handle = dlopen("/System/Library/Frameworks/Security.framework/Security", RTLD_NOW) else {
+            return false
+        }
+        defer { dlclose(handle) }
+        typealias MakeTask = @convention(c) (UnsafeRawPointer?) -> Unmanaged<CFTypeRef>?
+        typealias CopyEntitlement = @convention(c) (CFTypeRef, CFString, UnsafeMutableRawPointer?) -> Unmanaged<CFTypeRef>?
+        guard let createPointer = dlsym(handle, "SecTaskCreateFromSelf"),
+              let copyPointer = dlsym(handle, "SecTaskCopyValueForEntitlement") else { return false }
+        let makeTask = unsafeBitCast(createPointer, to: MakeTask.self)
+        let copyEntitlement = unsafeBitCast(copyPointer, to: CopyEntitlement.self)
+        guard let task = makeTask(nil)?.takeRetainedValue(),
+              let value = copyEntitlement(task, "aps-environment" as CFString, nil)?.takeRetainedValue(),
+              let environment = value as? String else { return false }
+        return !environment.isEmpty
+        #else
+        return true
+        #endif
+    }
+}
+
+/// Why this build cannot offer alert enrollment for the paired server.
+enum OCAlertUnavailableReason: Equatable, Sendable {
+    case insecure
+    case build
+    case server
+    case connection
+}
+
+enum OCAlertDelivery: Equatable, Sendable {
+    case checking
+    case available
+    case unavailable(OCAlertUnavailableReason)
+}
+
+/// Copy for alerts that depends on this build and the paired server, never on
+/// a beta flag.
 enum OCAlertSetupCopy {
-    static let requirement = String(localized: "If you build Unbound yourself, iPhone and iPad alerts need a paid Apple Developer account and Apple push delivery set up on your server.")
-    static let without = String(localized: "Without alerts, open Unbound to check for replies and approvals.")
     static let friendly = String(localized: "Get a notification when a task finishes or asks a question.")
-    static let serverUnavailable = String(localized: "This server couldn’t deliver alerts; ask whoever set it up to check notifications.")
     static let otherDevices = String(localized: "Unbound push notifications are available on iPhone and iPad.")
     static let notOnMac = String(localized: "Push alerts are available on iPhone and iPad.")
+    static let insecure = String(localized: "Notifications need a secure connection. Pair again with the server address that starts with https.")
+    static let buildUnavailable = String(localized: "This build can’t receive background alerts, so open Unbound to check for replies and approvals.")
+    static let serverUnavailable = String(localized: "This server can’t deliver background alerts to this app, so open Unbound to check for replies and approvals.")
+    static let connectionUnavailable = String(localized: "Couldn’t check background alerts for this server, so open Unbound to check for replies and approvals.")
 
     enum Device { case phone, pad, mac }
 
-    static func needsSetup(_ pushTopic: String?) -> Bool { pushTopic == nil }
-
-    /// Only a build with a push topic shows the in-chat offer. A self-built
-    /// build cannot deliver alerts; Settings and the checklist explain it.
-    static func showsOffer(pushTopic: String?) -> Bool { pushTopic != nil }
-
-    /// A build that can deliver alerts keeps the friendly purpose sentence;
-    /// a self-built build says what it needs and what still works.
-    static func offerDetails(pushTopic: String?) -> [String] {
-        needsSetup(pushTopic) ? [requirement, without] : [friendly]
-    }
-
-    /// The settings page only explains the requirement where this build
-    /// cannot ask for delivery.
-    static func settingsExplanation(pushTopic: String?) -> [String]? {
-        needsSetup(pushTopic) ? [requirement, without] : nil
-    }
-
-    static func relayDetails(pushTopic: String?) -> [String] {
-        needsSetup(pushTopic) ? [requirement, without] : [serverUnavailable]
-    }
-
-    static func notEnabledDetails(pushTopic: String?, device: Device) -> [String] {
-        guard needsSetup(pushTopic) else {
-            switch device {
-            case .phone: return [String(localized: "Alerts aren’t enabled on this iPhone.")]
-            case .pad: return [String(localized: "Alerts aren’t enabled on this iPad.")]
-            case .mac: return [String(localized: "Alerts aren’t enabled.")]
-            }
+    static func unavailableSentence(_ reason: OCAlertUnavailableReason) -> String {
+        switch reason {
+        case .insecure: insecure
+        case .build: buildUnavailable
+        case .server: serverUnavailable
+        case .connection: connectionUnavailable
         }
-        return [requirement, without]
+    }
+
+    static func sentence(for delivery: OCAlertDelivery) -> String? {
+        if case .unavailable(let reason) = delivery { return unavailableSentence(reason) }
+        return nil
+    }
+
+    /// Decides from the signed build and the paired server's relay.
+    static func delivery(build: OCAlertBuild, server: OCPushRelayState) -> OCAlertDelivery {
+        guard build.canDeliverAlerts else { return .unavailable(.build) }
+        switch server {
+        case .unknown: return .checking
+        case .compatible: return .available
+        case .incompatible: return .unavailable(.server)
+        case .unreachable: return .unavailable(.connection)
+        }
+    }
+
+    static func notEnabledDetails(device: Device) -> [String] {
+        switch device {
+        case .phone: [String(localized: "Alerts aren’t enabled on this iPhone.")]
+        case .pad: [String(localized: "Alerts aren’t enabled on this iPad.")]
+        case .mac: [String(localized: "Alerts aren’t enabled.")]
+        }
     }
 }
 
@@ -264,6 +325,8 @@ private final class OCNotificationState {
     struct Status {
         var authorization: UNAuthorizationStatus?
         var device: OCPushDevice?
+        /// Whether the paired server has a relay for this build's production push topic.
+        var relay: OCPushRelayState = .unknown
         /// True once the server's record for this device has been read; false before then or after a failed read.
         var checked = false
         var enrolled = false
@@ -331,16 +394,33 @@ private final class OCNotificationState {
             if renewalAfterBusy[api.scopeID] != .foreground { renewalAfterBusy[api.scopeID] = reason }
             return
         }
-        if reason == .reconnect, !previous.enrolled || previous.issue == nil { return }
+        if reason == .reconnect, previous.relay == .compatible, !previous.enrolled || previous.issue == nil { return }
         guard var state = start(api) else { return }
         defer { finish(state, api: api) }
         let client = OCPushClient(api: api)
         do {
             state.authorization = await center.notificationSettings().authorizationStatus
             try Task.checkCancellation()
+            let build = OCAlertBuild.current
+            guard build.canDeliverAlerts else {
+                state.enrolled = try client.hasEnrollment()
+                state.checked = true
+                state.device = nil
+                return
+            }
+            if api.baseURL.scheme == "https" {
+                let relay = await client.relayState()
+                try Task.checkCancellation()
+                state.relay = Self.mergedRelay(previous: state.relay, checked: relay)
+            }
             state.enrolled = try client.hasEnrollment()
             guard state.enrolled else {
                 state.device = nil
+                return
+            }
+            guard state.relay == .compatible else {
+                state.device = nil
+                state.checked = true
                 return
             }
             // A registration whose relay expiry passed is still worth renewing; only a removed one is not.
@@ -370,6 +450,17 @@ private final class OCNotificationState {
         }
     }
 
+    /// A temporary failure keeps an already verified working relay; a real
+    /// incompatibility or missing relay updates the state.
+    private static func mergedRelay(previous: OCPushRelayState, checked: OCPushRelayState) -> OCPushRelayState {
+        switch checked {
+        case .compatible: .compatible
+        case .incompatible: .incompatible
+        case .unreachable: previous == .compatible ? .compatible : .unreachable
+        case .unknown: previous
+        }
+    }
+
     func perform(_ action: Action, api: OCAPI) async {
         guard isAttached(api), var state = start(api) else { return }
         defer { finish(state, api: api) }
@@ -377,12 +468,17 @@ private final class OCNotificationState {
         do {
             switch action {
             case .enable:
+                guard OCAlertBuild.current.canDeliverAlerts else {
+                    state.enrolled = (try? client.hasEnrollment()) ?? state.enrolled
+                    return
+                }
                 state.authorization = await center.notificationSettings().authorizationStatus
                 guard state.authorization != .denied else { return }
                 let info = try await client.info()
                 guard info.environment == "production", info.topic == Bundle.main.bundleIdentifier else {
                     throw OCNotificationError.relay
                 }
+                state.relay = .compatible
                 guard isAttached(api) else { return }
                 if state.authorization == .notDetermined || state.authorization == .provisional {
                     _ = try await center.requestAuthorization(options: [.alert, .sound])
@@ -413,6 +509,10 @@ private final class OCNotificationState {
         } catch {
             state.issue = error.localizedDescription
             state.enrolled = (try? client.hasEnrollment()) ?? state.enrolled
+            if case .enable = action, api.baseURL.scheme == "https" {
+                let relay = await client.relayState()
+                if relay == .incompatible || relay == .unreachable { state.relay = relay }
+            }
         }
     }
 
@@ -787,10 +887,27 @@ extension View {
 /// Whether this device gets notifications, for the row in Settings.
 @MainActor
 enum OCNotificationSummary {
+    /// What the signed build and this paired server can actually do together.
+    static func delivery(for api: OCAPI) -> OCAlertDelivery {
+        if api.baseURL.scheme != "https" { return .unavailable(.insecure) }
+        return OCAlertSetupCopy.delivery(build: .current, server: OCNotificationState.shared.status(for: api).relay)
+    }
+
+    /// Rechecks permission, relay compatibility and enrollment for this server.
+    static func refresh(for api: OCAPI) async {
+        await OCNotificationState.shared.renew(api)
+    }
+
     static func checklistStatus(for api: OCAPI) -> OCSetupChecklistStatus.Notifications {
-        guard api.baseURL.scheme == "https" else { return .needsSecureConnection }
+        switch delivery(for: api) {
+        case .unavailable(.insecure): return .needsSecureConnection
+        case .unavailable(let reason): return .notAvailable(reason)
+        case .checking: return .checking
+        case .available: break
+        }
         let status = OCNotificationState.shared.status(for: api)
-        guard let authorization = status.authorization, !status.busy else { return .checking }
+        guard !status.busy else { return .checking }
+        guard let authorization = status.authorization else { return .checking }
         if authorization == .denied { return .denied }
         if status.issue != nil { return .unavailable }
         guard status.enrolled else { return .notEnabled }
@@ -800,6 +917,7 @@ enum OCNotificationSummary {
     }
 
     static func value(for api: OCAPI) -> String? {
+        guard delivery(for: api) == .available else { return nil }
         let status = OCNotificationState.shared.status(for: api)
         guard let authorization = status.authorization else { return nil }
         return authorization != .denied && OCPushClient.reportsOn(enrolled: status.enrolled, device: status.device,
@@ -809,55 +927,76 @@ enum OCNotificationSummary {
 }
 
 /// Asks once, in the main chat, on a device that has never been asked.
-/// iOS shows its own question only after the owner agrees here.
+/// When this build or the server cannot deliver alerts, it says so plainly
+/// instead of offering a switch that would fail.
 struct OCNotificationOffer: View {
     let api: OCAPI
     let chatID: String
     @Environment(\.duetPalette) private var palette
     @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage("unbound.notifications.declined") private var declined = false
+    @AppStorage("unbound.notifications.unavailableDismissed") private var unavailableDismissed = false
     private let state = OCNotificationState.shared
 
     var body: some View {
         let status = state.status(for: api)
-        if OCAlertSetupCopy.showsOffer(pushTopic: OCBuildProfile.current.pushTopic),
-           !declined, api.baseURL.scheme == "https", status.authorization == .notDetermined, !status.enrolled {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    if !typeSize.isAccessibilitySize {
-                        Image(systemName: "bell").foregroundStyle(palette.muted).accessibilityHidden(true)
-                    }
-                    Text("Know when something needs you").font(.headline).accessibilityAddTraits(.isHeader)
-                }
-                offerDescription
-                if let issue = status.issue {
-                    Text(verbatim: issue).font(.footnote).foregroundStyle(palette.warn)
-                }
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { notNow; allow(busy: status.busy) }
-                    VStack(spacing: 8) { allow(busy: status.busy); notNow }
-                }
-                .disabled(status.busy)
+        let delivery = OCNotificationSummary.delivery(for: api)
+        if api.baseURL.scheme == "https", !status.enrolled {
+            switch delivery {
+            case .available:
+                if !declined, status.authorization == .notDetermined { offer(status) }
+            case .unavailable(let reason):
+                if !declined, !unavailableDismissed { unavailable(reason) }
+            case .checking:
+                EmptyView()
             }
-            .fixedSize(horizontal: false, vertical: true)
-            .foregroundStyle(palette.ink)
-            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .duetCard(cornerRadius: 22)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("notifications.offer")
-            .ocWatchBounds(.notificationOffer, in: chatID)
         }
     }
 
-    @ViewBuilder private var offerDescription: some View {
-        let lines = OCAlertSetupCopy.offerDetails(pushTopic: OCBuildProfile.current.pushTopic)
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(lines, id: \.self) { text in
-                Text(verbatim: text)
+    private func offer(_ status: OCNotificationState.Status) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                if !typeSize.isAccessibilitySize {
+                    Image(systemName: "bell").foregroundStyle(palette.muted).accessibilityHidden(true)
+                }
+                Text("Know when something needs you").font(.headline).accessibilityAddTraits(.isHeader)
             }
+            Text(verbatim: OCAlertSetupCopy.friendly)
+                .font(.subheadline).foregroundStyle(palette.muted)
+            if let issue = status.issue {
+                Text(verbatim: issue).font(.footnote).foregroundStyle(palette.warn)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { notNow; allow(busy: status.busy) }
+                VStack(spacing: 8) { allow(busy: status.busy); notNow }
+            }
+            .disabled(status.busy)
         }
-        .font(lines.count > 1 ? Font.footnote : Font.subheadline)
-        .foregroundStyle(palette.muted)
+        .fixedSize(horizontal: false, vertical: true)
+        .foregroundStyle(palette.ink)
+        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+        .duetCard(cornerRadius: 22)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("notifications.offer")
+        .ocWatchBounds(.notificationOffer, in: chatID)
+    }
+
+    private func unavailable(_ reason: OCAlertUnavailableReason) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(verbatim: OCAlertSetupCopy.unavailableSentence(reason))
+                .font(.subheadline)
+                .foregroundStyle(palette.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            OCCardButton("Got it", .quiet) { unavailableDismissed = true }
+                .accessibilityIdentifier("notifications.offer.dismiss")
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .foregroundStyle(palette.ink)
+        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+        .duetCard(cornerRadius: 22)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("notifications.offer")
+        .ocWatchBounds(.notificationOffer, in: chatID)
     }
 
     private var notNow: some View {
@@ -880,57 +1019,64 @@ struct OCNotifications: View {
     private var status: OCNotificationState.Status { state.status(for: api) }
 
     var body: some View {
+        let delivery = OCNotificationSummary.delivery(for: api)
         OCSettingsScroll(title: String(localized: "Notifications"), anchorReady: anchorReady) {
-            if !status.enrolled { explanation }
             if api.baseURL.scheme != "https" {
                 words("Notifications need a secure connection. Pair again with the server address that starts with https.")
                     .accessibilityIdentifier("notifications.requires-https")
                     .id("notifications.switch")
-            } else if status.authorization == nil {
-                ProgressView("Checking notifications…").frame(maxWidth: .infinity).padding(.vertical, 24)
-            } else if status.authorization == .denied {
-                OCSettingsGroup(note: String(localized: "They’re turned off for Unbound in the Settings app.")) {
-                    Button {
-                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
-                    } label: {
-                        OCSettingsLine(title: String(localized: "Open Settings"), value: String(localized: "Off"), indicator: "arrow.up.forward")
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Opens the Settings app")
-                    .accessibilityIdentifier("notifications.system")
-                }
-                .id("notifications.switch")
             } else {
-                preferences
-            }
-            if let issue = status.issue { problem(issue) } else if status.enrolled, status.checked, status.device == nil, !status.busy, status.authorization != .denied {
-                problem(String(localized: "The server doesn’t know this device yet."))
+                switch delivery {
+                case .unavailable(let reason):
+                    outage(OCAlertSetupCopy.unavailableSentence(reason))
+                case .checking:
+                    ProgressView("Checking notifications…").frame(maxWidth: .infinity).padding(.vertical, 24)
+                case .available:
+                    if status.authorization == nil {
+                        ProgressView("Checking notifications…").frame(maxWidth: .infinity).padding(.vertical, 24)
+                    } else if status.authorization == .denied {
+                        OCSettingsGroup(note: String(localized: "They’re turned off for Unbound in the Settings app.")) {
+                            Button {
+                                if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+                            } label: {
+                                OCSettingsLine(title: String(localized: "Open Settings"), value: String(localized: "Off"), indicator: "arrow.up.forward")
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Opens the Settings app")
+                            .accessibilityIdentifier("notifications.system")
+                        }
+                        .id("notifications.switch")
+                    } else {
+                        preferences
+                    }
+                    if let issue = status.issue { problem(issue) } else if status.enrolled, status.checked, status.device == nil, !status.busy, status.authorization != .denied {
+                        problem(String(localized: "The server doesn’t know this device yet."))
+                    }
+                }
             }
         }
         .disabled(status.busy)
     }
 
     private var anchorReady: Bool {
-        if jump?.row == "notifications.delivery" { return isOn && status.device != nil }
+        let delivery = OCNotificationSummary.delivery(for: api)
+        if jump?.row == "notifications.delivery" { return delivery == .available && isOn && status.device != nil }
+        if case .unavailable = delivery { return true }
         return api.baseURL.scheme != "https" || status.authorization != nil
+    }
+
+    @ViewBuilder private func outage(_ text: String) -> some View {
+        Text(verbatim: text)
+            .foregroundStyle(palette.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 16)
+            .accessibilityIdentifier("notifications.unavailable")
+            .id("notifications.unavailable")
     }
 
     /// Trying again only helps a device that is meant to get them.
     @ViewBuilder private func problem(_ text: String) -> some View {
         OCSettingsProblem(text: text, retry: status.enrolled && status.authorization != .denied ? { perform(.enable) } : nil)
-    }
-
-    @ViewBuilder private var explanation: some View {
-        if let lines = OCAlertSetupCopy.settingsExplanation(pushTopic: OCBuildProfile.current.pushTopic) {
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(lines, id: \.self) { text in
-                    Text(verbatim: text)
-                }
-            }
-            .font(.footnote).foregroundStyle(palette.muted)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 16)
-        }
     }
 
     private func words(_ text: LocalizedStringKey) -> some View {

@@ -450,7 +450,7 @@
             "Under **To start chatting**, check **Server** (badge **Connected**; **Check connection** if offline) and the provider row. A paired server initially shows **AI provider** → **Not connected**; tap **Connect an AI provider** to open **Connections** with **Models** selected under **Model providers**.",
             "For Claude choose **Claude Agent** → **Use Claude Code sign-in** (see provider-claude); for other providers choose one under **Model providers** and follow the browser, device-code, or API-key prompt when offered, or follow OpenCode provider setup on the server. Charges may apply; Claude Code is not needed.",
             "Return to **Setup checklist** and look for **2 of 2 ready**; the AI provider row then shows the provider name and **Connected**.",
-            "Under **Optional**, use **Dictation** → **Open Dictation settings** (or **Open microphone settings** when microphone access is off) and **Notifications** → **Set up alerts** / **Open Notifications settings** (push is iPhone/iPad only; Mac says **Unbound push notifications are available on iPhone and iPad**). This test version does not send push alerts yet.",
+            "Under **Optional**, use **Dictation** → **Open Dictation settings** (or **Open microphone settings** when microphone access is off) and **Notifications** → **Set up alerts** / **Open Notifications settings** (push is iPhone/iPad only; Mac says **Unbound push notifications are available on iPhone and iPad**). If this build or server can't deliver alerts, Notifications shows one plain sentence instead of a switch.",
             "On the first-day card, choose **Skip optional steps** once chat is ready or **Not now**; the checklist closes by itself when every applicable check is ready."
           ]
         }
@@ -459,7 +459,7 @@
       "fixes": [
         "Offline/“Checking…” → fix **Server** first; provider check may still say **Checking…** until online.",
         "“Not connected”/“Couldn’t check the AI provider” → open **Connections** → **Models**, choose the provider and retry; `Retry checking providers` refreshes the list.",
-        "On a server from the current test version, the optional **Notifications** row may be skipped because push alerts are not sent yet.",
+        "If this build or the paired server can't deliver push alerts, the optional **Notifications** row explains why and Notifications shows one plain sentence instead of a switch.",
         "A checklist “Connected” may count a saved untested key, and an accountless local model may not be recognized as an account — trust a real reply over the badge.",
         "Dictation says choose a model/Apple download → open Dictation settings; notifications unavailable → check secure `https` server, OS permission, and the server's relay."
       ],
@@ -2185,13 +2185,13 @@
         "Advanced"
       ],
       "statusDetail": "Needs a server; Advanced to set up; after a relay is provisioned, A few taps per device.",
-      "needs": "A supported private HTTPS-paired OpenCode server with native push configuration, a private Apple delivery relay with authorized APNs credential/signing topic and correct identity, matching signed APNs entitlement/topic, and iOS notification permission. No hosted relay is included. The user/operator needs their own paid Apple Developer team and own relay deployment (using the private relay setup), or must use a distributor's relay if one is offered. Apple/host/network costs are separate; no separate Unbound per-alert fee is evidenced. About 1–3 minutes per device once deployed; 30–90+ minutes infrastructure.",
+      "needs": "A supported private HTTPS-paired OpenCode server with native push configuration, a private Apple delivery relay with authorized APNs credential/signing topic and correct identity, matching signed APNs entitlement/topic, and iOS notification permission. No hosted relay is included. A self-built app needs the user/operator's own paid Apple Developer team and relay deployment (using the private relay setup), or a distributor's relay if one is offered. If this build or paired server can't deliver alerts, Notifications shows one plain sentence instead of a switch. Apple/host/network costs are separate; no separate Unbound per-alert fee is evidenced. About 1–3 minutes per device once deployed; 30–90+ minutes infrastructure.",
       "steps": [
         {
           "heading": "",
           "items": [
-            "On each device: **Settings** → **Notifications** → **On this device** and allow Apple's permission.",
-            "The setup checklist may offer **Set up alerts**; an onboarding card may say **Turn on alerts**.",
+            "On each device: **Settings** → **Notifications** → **On this device** and allow Apple's permission. When alerts aren't available for this build or server, that page shows one plain sentence instead of **On this device**.",
+            "When delivery is available, the setup checklist may offer **Set up alerts**; an onboarding card may say **Turn on alerts**.",
             "Choose **Send me** → **Everything** or **Only what needs me**.",
             "Per project: open its name/icon → **Notifications** → **Notify me about this [project/channel]** → **Every reply** / **Only what needs me**.",
             "Optional **Unbound Quiet Alerts** suppresses alerts for the conversation already visible/some replies; **Proactive** → **Quiet hours** is separate.",
@@ -2203,7 +2203,7 @@
       "fixes": [
         "No secure connection → pair with correct private `https` URL.",
         "OS denied → use **Open Settings**, allow notifications, check Focus/preview.",
-        "Device missing/relay failure → retry enrollment, check the selected HTTPS origin/network account, operator checks relay/APNs topic/environment; the checklist may say “This server couldn’t deliver alerts…”.",
+        "Device missing/relay failure → retry enrollment, check the selected HTTPS origin/network account, operator checks relay/APNs topic/environment; if this build or server can't deliver alerts, Notifications shows one plain sentence and no switch.",
         "No alert while expecting one → check both device and project levels, Quiet Alerts/visible chat, Focus, and Quiet hours.",
         "Lock screen defaults to generic encrypted payload; don't promise it always immediately clears old alerts."
       ],
@@ -2211,7 +2211,7 @@
         "check": "App-local permission/enrollment; server side can verify push configuration/paired device if an admin API exists, and `/api/info` shows server health. Agent cannot verify Apple banner delivery.",
         "roles": "Person taps allow notifications and approves Apple signing/relay provisioning (or distributor); agent/operator can check server/relay logs (without reading payloads).",
         "data": "Stock OpenCode chooses recipients and encrypts content; the relay/Apple receive a generic notification plus encrypted data; the device extension decrypts title/preview. Apple never gets the plaintext from the app's encrypted payload in this design, but the relay/Apple still see metadata.",
-        "unverified": "Actual APNs delivery, background/force-quit behavior, and any hosted relay on the public release. The server guide's current test build note says push alerts are not yet delivered; code supports private relay. Confirm on a physical iPhone with a disposable server + relay."
+        "unverified": "Actual APNs delivery, background/force-quit behavior, and any hosted relay on a public release. Confirm on a physical iPhone with a disposable server + relay."
       },
       "links": [
         {

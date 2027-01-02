@@ -66,9 +66,7 @@ enum OCLearnAlerts {
     #endif
 
     static func failureMessage(for status: OCSetupChecklistStatus.Notifications,
-                               pushTopic: String? = OCBuildProfile.current.pushTopic,
-                               relayReady: Bool? = nil,
-                               device: OCAlertSetupCopy.Device = .phone) -> String {
+                               delivery: OCAlertDelivery) -> String {
         switch status {
         case .denied:
             return String(localized: "Notifications are off. Allow them for Unbound in the device’s settings, then try again.")
@@ -76,14 +74,10 @@ enum OCLearnAlerts {
             return String(localized: "Alerts need a secure connection. Pair again with the server address that starts with https.")
         case .paused:
             return String(localized: "Alerts are paused on this device. Turn them back on in Notifications settings, then try again.")
+        case .notAvailable(let reason):
+            return OCAlertSetupCopy.unavailableSentence(reason)
         case .unavailable, .notEnabled:
-            if OCAlertSetupCopy.needsSetup(pushTopic) {
-                return OCAlertSetupCopy.notEnabledDetails(pushTopic: pushTopic, device: device)
-                    .joined(separator: " ")
-            }
-            if status == .unavailable || relayReady == false {
-                return OCAlertSetupCopy.relayDetails(pushTopic: pushTopic).joined(separator: " ")
-            }
+            if let sentence = OCAlertSetupCopy.sentence(for: delivery) { return sentence }
             return String(localized: "Couldn’t turn on alerts on this device. Check Notifications in Settings, then try again.")
         default:
             return String(localized: "Couldn’t turn on alerts on this device. Check Notifications in Settings, then try again.")
@@ -281,14 +275,21 @@ struct OCLearnGuidesFlow: View {
         }
     }
 
+    private var alertDelivery: OCAlertDelivery { OCLearnHelpBuilder.alertDelivery(app: app) }
+
     private var goalItems: [OCLearnGoalItem] {
         OCLearnCatalog.goalOrder.map { id in
             let meta = OCLearnCatalog.guide(id)
             let done = progress.done.contains(id)
             let started = (id == "worker" && workerAttempt != nil) || (progress.steps[id] ?? 0) > 0
+            var detail = meta.goalDetail
+            if id == "worker" && canMakePage {
+                detail = String(localized: "Ready now. Uses the AI you connected.")
+            } else if id == "alerts", let sentence = OCAlertSetupCopy.sentence(for: alertDelivery) {
+                detail = sentence
+            }
             return OCLearnGoalItem(
-                id: id, title: meta.title,
-                detail: id == "worker" && canMakePage ? String(localized: "Ready now. Uses the AI you connected.") : meta.goalDetail,
+                id: id, title: meta.title, detail: detail,
                 status: done ? String(localized: "Tried") : started ? String(localized: "In progress") : nil,
                 selected: effectivePicks.contains(id))
         }
@@ -352,6 +353,10 @@ struct OCLearnGuidesFlow: View {
         if currentID == "phone", app.server.local {
             copy = String(localized: "Your phone can’t connect to the Mac app on its own. Set up a computer that can stay on. Connecting your phone won’t move the chats saved on this Mac.")
             actionTitle = String(localized: "Open Server settings")
+        }
+        if currentID == "alerts", step == 0, let sentence = OCAlertSetupCopy.sentence(for: alertDelivery) {
+            copy = sentence
+            actionTitle = String(localized: "Open Notifications")
         }
         let note: String? = currentID == "worker" && step == 0 ? progress.sent : nil
         let checked: String? = step > 0 ? meta.steps[max(0, step - 1)].checkedNote : nil
@@ -442,7 +447,10 @@ struct OCLearnGuidesFlow: View {
                 startLiveVoice()
             }
         case "alerts":
-            if step == 0 {
+            if case .unavailable = alertDelivery {
+                fail(nil)
+                app.present(.settings, settingsPage: .notifications)
+            } else if step == 0 {
                 startGuideAction { ticket in await allowAlerts(ticket) }
             } else {
                 startGuideAction { ticket in await checkAlertDelivered(ticket) }
@@ -713,9 +721,7 @@ struct OCLearnGuidesFlow: View {
         await OCLearnAlerts.enable(for: workspace.api)
         guard !Task.isCancelled, action.isCurrent(ticket) else { return }
         let status = OCNotificationSummary.checklistStatus(for: workspace.api)
-        let relay = try? await OCPushClient(api: workspace.api).info()
-        let relayReady = relay?.topic == Bundle.main.bundleIdentifier && relay != nil
-        let device: OCAlertSetupCopy.Device = UIDevice.current.userInterfaceIdiom == .pad ? .pad : .phone
+        let delivery = OCNotificationSummary.delivery(for: workspace.api)
         let state = await OCLearnRealState.read()
         await MainActor.run {
             guard action.isCurrent(ticket) else { return }
@@ -723,7 +729,7 @@ struct OCLearnGuidesFlow: View {
             if OCLearnAlerts.isReady(status) {
                 setStep(1, for: ticket.guide)
             } else {
-                fail(OCLearnAlerts.failureMessage(for: status, relayReady: relayReady, device: device))
+                fail(OCLearnAlerts.failureMessage(for: status, delivery: delivery))
             }
         }
         #else
@@ -858,7 +864,7 @@ struct OCLearnGuidesFlow: View {
         OCLearnHelpScreen(
             features: OCLearnHelpBuilder.features(app: app, sockets: sockets),
             guides: OCLearnHelpBuilder.guides(app: app, sockets: sockets),
-            faq: OCLearnHelpBuilder.faq(),
+            faq: OCLearnHelpBuilder.faq(delivery: alertDelivery),
             canResume: visit.canResume,
             resumeLabel: visit.resumeLabel,
             onAsk: { pendingHelp = .ask; showsHelp = false },

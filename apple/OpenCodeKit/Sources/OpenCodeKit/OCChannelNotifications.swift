@@ -14,8 +14,7 @@ struct OCChannelNotifications: View {
     var body: some View {
         Group {
             if let choice {
-                OCSettingsGroup(note: choice.hasPhones ? nil
-                                : String(localized: "No iPhone or iPad gets notifications from this server yet. Turn them on in Settings there.")) {
+                OCSettingsGroup(note: emptyNote(choice)) {
                     OCSettingsSwitch(title: String(localized: "Notify me about this \(noun)"), isOn: Binding {
                         choice.isOn
                     } set: { save($0 ? choice.levelWhenOn : .none) }, id: "channel.notifications.on")
@@ -34,6 +33,16 @@ struct OCChannelNotifications: View {
         }
         .disabled(saving)
         .task(id: phase) { if phase == .active { await load() } }
+    }
+
+    private func emptyNote(_ choice: OCPushChoice) -> String? {
+        guard !choice.hasPhones else { return nil }
+        #if os(iOS)
+        if case .unavailable(let reason) = OCNotificationSummary.delivery(for: api) {
+            return OCAlertSetupCopy.unavailableSentence(reason)
+        }
+        #endif
+        return String(localized: "No iPhone or iPad gets notifications from this server yet. Turn them on in Settings there.")
     }
 
     private func answer(_ title: String, _ level: OCPushLevel, in choice: OCPushChoice) -> some View {

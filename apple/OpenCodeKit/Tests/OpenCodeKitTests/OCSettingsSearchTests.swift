@@ -197,3 +197,21 @@ import Testing
     #expect(index.keys(matching: "realtime").contains("providers"))
     #expect(index.keys(matching: "model providers").contains("providers"))
 }
+
+@Test func unavailableAlertsSearchOffersOnePlainSentenceInsteadOfEnrollmentRows() {
+    #if os(iOS)
+    let sentence = OCAlertSetupCopy.serverUnavailable
+    for query in ["On this device", "Send me", "push alerts", "notifications"] {
+        let hits = OCSettingsSearch.hits(query, usage: false, alerts: .unavailable(.server))
+            .filter { $0.page == .notifications }
+        #expect(hits.map(\.title) == [sentence], "\(query)")
+        #expect(hits.allSatisfy { $0.anchor == nil })
+    }
+    let working = OCSettingsSearch.hits("On this device", usage: false, alerts: .available)
+        .filter { $0.page == .notifications }
+    #expect(working.contains { $0.anchor == "notifications.switch" })
+    let checking = OCSettingsSearch.hits("Send me", usage: false, alerts: .checking)
+        .filter { $0.page == .notifications }
+    #expect(checking.contains { $0.anchor == "notifications.delivery" })
+    #endif
+}

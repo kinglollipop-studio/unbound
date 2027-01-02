@@ -4,68 +4,64 @@ import Testing
 
 @Suite("Notification wording")
 struct OCNotificationWordingTests {
-    @Test func requirementNamesDeveloperAccountAndServerDelivery() {
-        let text = OCAlertSetupCopy.requirement
-        #expect(text.localizedCaseInsensitiveContains("If you build Unbound yourself"))
-        #expect(text.localizedCaseInsensitiveContains("paid Apple Developer account"))
-        #expect(text.localizedCaseInsensitiveContains("Apple push delivery"))
-        #expect(text.localizedCaseInsensitiveContains("server"))
-        #expect(!text.localizedCaseInsensitiveContains("Enable notifications"))
+    @Test func workingBuildKeepsFriendlyOfferAndStatusWording() {
+        #expect(OCAlertSetupCopy.friendly == "Get a notification when a task finishes or asks a question.")
+        #expect(OCAlertSetupCopy.notEnabledDetails(device: .phone) == ["Alerts aren’t enabled on this iPhone."])
+        #expect(OCAlertSetupCopy.notEnabledDetails(device: .pad) == ["Alerts aren’t enabled on this iPad."])
+        #expect(OCAlertSetupCopy.notEnabledDetails(device: .mac) == ["Alerts aren’t enabled."])
+        #expect(OCAlertSetupCopy.notOnMac == "Push alerts are available on iPhone and iPad.")
+        #expect(OCAlertSetupCopy.otherDevices == "Unbound push notifications are available on iPhone and iPad.")
     }
 
-    @Test func explainsWhatWorksWithoutAlerts() {
-        let text = OCAlertSetupCopy.without
+    @Test(arguments: [OCAlertUnavailableReason.build, .server, .connection])
+    func outageCopyIsOnePlainSentenceWithoutBetaOrDeveloperSetup(reason: OCAlertUnavailableReason) {
+        let text = OCAlertSetupCopy.unavailableSentence(reason)
+        #expect(text.hasPrefix("This build") || text.hasPrefix("This server") || text.hasPrefix("Couldn’t check"))
         #expect(text.localizedCaseInsensitiveContains("open Unbound"))
         #expect(text.localizedCaseInsensitiveContains("replies and approvals"))
-        #expect(!text.localizedCaseInsensitiveContains("Enable notifications"))
+        #expect(!text.localizedCaseInsensitiveContains("TestFlight"))
+        #expect(!text.localizedCaseInsensitiveContains("beta"))
+        #expect(!text.localizedCaseInsensitiveContains("Apple Developer"))
+        #expect(text.hasSuffix("."))
+        #expect(text.filter { $0 == "." }.count == 1)
     }
 
-    @Test func offerKeepsPurposeSentenceOnBuildsThatCanDeliverAlerts() {
-        #expect(OCAlertSetupCopy.friendly == "Get a notification when a task finishes or asks a question.")
-        #expect(OCAlertSetupCopy.offerDetails(pushTopic: "net.fixture.App") == [OCAlertSetupCopy.friendly])
-        #expect(OCAlertSetupCopy.offerDetails(pushTopic: nil) == [OCAlertSetupCopy.requirement, OCAlertSetupCopy.without])
+    @Test func insecureCopyIsPreserved() {
+        #expect(OCAlertSetupCopy.unavailableSentence(.insecure) == OCAlertSetupCopy.insecure)
+        #expect(OCAlertSetupCopy.insecure.localizedCaseInsensitiveContains("https"))
     }
 
-    @Test func requirementOnlyAppearsOnSelfBuiltApps() throws {
+    @Test func buildCapabilityNeedsBothTopicAndEntitlement() {
+        let noTopic = OCAlertBuild(pushTopic: nil, hasPushEntitlement: true)
+        let noEntitlement = OCAlertBuild(pushTopic: "net.fixture.App", hasPushEntitlement: false)
+        let ready = OCAlertBuild(pushTopic: "net.fixture.App", hasPushEntitlement: true)
+        #expect(!noTopic.canDeliverAlerts)
+        #expect(!noEntitlement.canDeliverAlerts)
+        #expect(ready.canDeliverAlerts)
+    }
+
+    @Test func deliveryCombinesBuildCapabilityAndServerCompatibility() {
+        let ready = OCAlertBuild(pushTopic: "net.fixture.App", hasPushEntitlement: true)
+        let noTopic = OCAlertBuild(pushTopic: nil, hasPushEntitlement: true)
+        let noEntitlement = OCAlertBuild(pushTopic: "net.fixture.App", hasPushEntitlement: false)
+
+        #expect(OCAlertSetupCopy.delivery(build: noTopic, server: .compatible) == .unavailable(.build))
+        #expect(OCAlertSetupCopy.delivery(build: noEntitlement, server: .compatible) == .unavailable(.build))
+        #expect(OCAlertSetupCopy.delivery(build: ready, server: .unknown) == .checking)
+        #expect(OCAlertSetupCopy.delivery(build: ready, server: .compatible) == .available)
+        #expect(OCAlertSetupCopy.delivery(build: ready, server: .incompatible) == .unavailable(.server))
+        #expect(OCAlertSetupCopy.delivery(build: ready, server: .unreachable) == .unavailable(.connection))
+        #expect(OCAlertSetupCopy.sentence(for: .available) == nil)
+        #expect(OCAlertSetupCopy.sentence(for: .checking) == nil)
+        #expect(OCAlertSetupCopy.sentence(for: .unavailable(.build)) == OCAlertSetupCopy.buildUnavailable)
+        #expect(OCAlertSetupCopy.sentence(for: .unavailable(.server)) == OCAlertSetupCopy.serverUnavailable)
+        #expect(OCAlertSetupCopy.sentence(for: .unavailable(.connection)) == OCAlertSetupCopy.connectionUnavailable)
+    }
+
+    @Test func profileTopicMustMatchBundleAndServerChecksUseThatTopic() throws {
         let selfBuilt = OCBuildProfile(info: [:], bundleIdentifier: "net.fixture.App")
         let distributed = OCBuildProfile(info: ["UnboundPushTopic": "net.fixture.App"], bundleIdentifier: "net.fixture.App")
         #expect(selfBuilt.pushTopic == nil)
         #expect(distributed.pushTopic == "net.fixture.App")
-
-        let selfBuiltTexts = OCAlertSetupCopy.offerDetails(pushTopic: selfBuilt.pushTopic)
-            + (OCAlertSetupCopy.settingsExplanation(pushTopic: selfBuilt.pushTopic) ?? [])
-            + OCAlertSetupCopy.relayDetails(pushTopic: selfBuilt.pushTopic)
-            + OCAlertSetupCopy.notEnabledDetails(pushTopic: selfBuilt.pushTopic, device: .phone)
-        #expect(selfBuiltTexts.contains(OCAlertSetupCopy.requirement))
-        #expect(selfBuiltTexts.contains(OCAlertSetupCopy.without))
-
-        let distributedTexts = OCAlertSetupCopy.offerDetails(pushTopic: distributed.pushTopic)
-            + (OCAlertSetupCopy.settingsExplanation(pushTopic: distributed.pushTopic) ?? [])
-            + OCAlertSetupCopy.relayDetails(pushTopic: distributed.pushTopic)
-            + OCAlertSetupCopy.notEnabledDetails(pushTopic: distributed.pushTopic, device: .phone)
-            + OCAlertSetupCopy.notEnabledDetails(pushTopic: distributed.pushTopic, device: .pad)
-            + OCAlertSetupCopy.notEnabledDetails(pushTopic: distributed.pushTopic, device: .mac)
-        #expect(!distributedTexts.contains(OCAlertSetupCopy.requirement))
-        #expect(!distributedTexts.contains { $0.localizedCaseInsensitiveContains("Apple Developer") })
-        #expect(OCAlertSetupCopy.offerDetails(pushTopic: distributed.pushTopic) == [OCAlertSetupCopy.friendly])
-        #expect(OCAlertSetupCopy.settingsExplanation(pushTopic: distributed.pushTopic) == nil)
-        #expect(OCAlertSetupCopy.relayDetails(pushTopic: distributed.pushTopic) == [OCAlertSetupCopy.serverUnavailable])
-    }
-
-    @Test func inChatOfferOnlyShowsOnBuildsWithPushTopic() {
-        let selfBuilt = OCBuildProfile(info: [:], bundleIdentifier: "net.fixture.App")
-        let distributed = OCBuildProfile(info: ["UnboundPushTopic": "net.fixture.App"], bundleIdentifier: "net.fixture.App")
-        #expect(!OCAlertSetupCopy.showsOffer(pushTopic: selfBuilt.pushTopic))
-        #expect(OCAlertSetupCopy.showsOffer(pushTopic: distributed.pushTopic))
-    }
-
-    @Test func checklistKeepsPreviousWordingOnBuildsThatCanDeliverAlerts() {
-        #expect(OCAlertSetupCopy.notEnabledDetails(pushTopic: "net.fixture.App", device: .phone) == ["Alerts aren’t enabled on this iPhone."])
-        #expect(OCAlertSetupCopy.notEnabledDetails(pushTopic: "net.fixture.App", device: .pad) == ["Alerts aren’t enabled on this iPad."])
-        #expect(OCAlertSetupCopy.notEnabledDetails(pushTopic: "net.fixture.App", device: .mac) == ["Alerts aren’t enabled."])
-        #expect(OCAlertSetupCopy.relayDetails(pushTopic: nil) == [OCAlertSetupCopy.requirement, OCAlertSetupCopy.without])
-        #expect(!OCAlertSetupCopy.relayDetails(pushTopic: nil).contains { $0.localizedCaseInsensitiveContains("server couldn’t deliver") })
-        #expect(OCAlertSetupCopy.notOnMac == "Push alerts are available on iPhone and iPad.")
-        #expect(OCAlertSetupCopy.otherDevices == "Unbound push notifications are available on iPhone and iPad.")
     }
 }

@@ -36,9 +36,10 @@ enum OCSettingsSearch {
         }
     }
 
-    static func hits(_ query: String, usage: Bool, planLimit: Bool = false, catalog: OCModelCatalog? = nil) -> [OCSettingsHit] {
+    static func hits(_ query: String, usage: Bool, planLimit: Bool = false, catalog: OCModelCatalog? = nil,
+                     alerts: OCAlertDelivery = .available) -> [OCSettingsHit] {
         guard !query.allSatisfy(\.isWhitespace) else { return [] }
-        var rows = all().filter { usage || $0.page != .usage || $0.anchor == nil }
+        var rows = all(alerts: alerts).filter { usage || $0.page != .usage || $0.anchor == nil }
         let agents: [(String, String, String?)] = catalog?.settingsAgents().map { ($0.id, $0.displayTitle, $0.purpose) }
             ?? (["build", "plan"] + OCModelCatalog.builtInWorkerIDs).map { ($0, OCModelAgent.displayTitle(for: $0), nil) }
         rows += agents.map { id, title, purpose in
@@ -53,8 +54,30 @@ enum OCSettingsSearch {
         return rows.filter { matches(query, [$0.title, $0.place] + $0.terms) }
     }
 
-    static func all() -> [OCSettingsHit] {
-        models + voice + proactive + instructions + permissions + connections + files + device + server
+    static func all(alerts: OCAlertDelivery = .available) -> [OCSettingsHit] {
+        models + voice + proactive + instructions + permissions + connections + files + device + notificationHits(alerts) + server
+    }
+
+    /// Enrollment rows only when this build and server can deliver; otherwise
+    /// search offers the same one plain sentence as the Notifications page.
+    private static func notificationHits(_ alerts: OCAlertDelivery) -> [OCSettingsHit] {
+        #if os(iOS)
+        switch alerts {
+        case .available, .checking:
+            return [
+                .init(String(localized: "On this device"), .notifications, ["Push", "Alerts"], anchor: "notifications.switch"),
+                .init(String(localized: "Send me"), .notifications, ["Push", "Alerts", "Only what needs me"],
+                      anchor: "notifications.delivery")
+            ]
+        case .unavailable(let reason):
+            return [
+                .init(OCAlertSetupCopy.unavailableSentence(reason), .notifications,
+                      ["Push", "Alerts", "Background alerts", "Notifications", "On this device", "Send me"])
+            ]
+        }
+        #else
+        return []
+        #endif
     }
 
     @MainActor static func projectHits(_ query: String, name: String, task: Bool, nativeKeys: Set<String>,
@@ -235,11 +258,6 @@ enum OCSettingsSearch {
             rows.append(.init(String(localized: "Share widget details"), .general, under: String(localized: "Home Screen widgets"),
                               ["Launcher", "Needs you", "Activity"], anchor: "settings.homeWidgets.details"))
         }
-        rows += [
-            .init(String(localized: "On this device"), .notifications, ["Push", "Alerts"], anchor: "notifications.switch"),
-            .init(String(localized: "Send me"), .notifications, ["Push", "Alerts", "Only what needs me"],
-                  anchor: "notifications.delivery")
-        ]
         #else
         rows.append(.init(String(localized: "Push notifications"), .notifications, ["Alerts", "Send me"],
                           anchor: "notifications.availability"))
