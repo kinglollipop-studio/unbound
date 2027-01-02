@@ -13,7 +13,7 @@ You need: Online server with write access; GitHub sign-in only if selecting repo
 - To reuse an existing server folder, toggle **Use an existing folder** → **Folder** (enter an absolute path on the server, or **Use the open conversation’s folder**), then **Create**.
 - Send a prompt in the new conversation.
 - Confirm sidebar placement and use [conversation name] → **Advanced** → **Copy folder path** or **Files** to locate it.
-- Right-click for **Rename**, **Name and icon**, **Move to Channels** / **Move to Projects**, or **Archive**; sidebar menu **Archived** → **Restore** brings an archived chat back.
+- Right-click for **Rename**, **Name and icon**, **Move to Channels** / **Move to Projects**, or **Archive**; **Archived** at the bottom of the sidebar → **Restore** brings an archived chat back.
 - **Delete conversation** is permanent for the conversation/tasks, not the files/repository.
 
 ## Check that it worked

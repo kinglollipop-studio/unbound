@@ -121,6 +121,11 @@ struct OCChannelSidebar: View {
                             workspace.showArchived ? "No archived conversations" : "No channels yet")
                         .font(.callout).foregroundStyle(palette.muted).padding(SidebarSize.inset)
                 }
+                if !workspace.showArchived, snapshot != nil {
+                    actionRow("Archived", icon: "archivebox") { showArchive(true) }
+                        .accessibilityIdentifier("sidebar.archive.row")
+                        .padding(.top, SidebarSize.titleGap)
+                }
             }
             .padding(.horizontal, SidebarSize.side).padding(.bottom, 12)
             // Held and moved, a row goes where it is dropped. Held still, it shows its menu.
@@ -289,27 +294,35 @@ struct OCChannelSidebar: View {
     }
 
     private var listMenu: some View {
+        #if os(iOS)
         Menu {
-            Button("Settings", systemImage: "gearshape") { app.settings() }
-                .accessibilityIdentifier("sidebar.account")
-            Button("Servers", systemImage: "server.rack") { app.present(.server) }
-            Divider()
-            Button(workspace.showArchived ? "Show channels" : "Archived",
-                   systemImage: workspace.showArchived ? "arrow.uturn.backward" : "archivebox") {
-                showArchive(!workspace.showArchived)
-            }
-            .accessibilityIdentifier("sidebar.archive")
-            #if os(iOS)
-            if widthClass != .compact {
-                Divider()
-                Button("Hide sidebar", systemImage: "sidebar.left", action: close)
-                    .accessibilityIdentifier("sidebar.close")
-            }
-            #endif
+            sidebarMenuItems
+        } label: { toolbarIcon("line.3.horizontal", round: true) }
+            primaryAction: { close() }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            .accessibilityLabel("Hide sidebar")
+            .accessibilityHint("Touch and hold for Settings, Servers and Archived")
+            .accessibilityIdentifier("sidebar.close")
+        #else
+        Menu {
+            sidebarMenuItems
         } label: { toolbarIcon("line.3.horizontal", round: true) }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
             .accessibilityLabel("Sidebar menu, \(app.server.name)")
             .accessibilityIdentifier("sidebar.menu")
+        #endif
+    }
+
+    @ViewBuilder private var sidebarMenuItems: some View {
+        Button("Settings", systemImage: "gearshape") { app.settings() }
+            .accessibilityIdentifier("sidebar.account")
+        Button("Servers", systemImage: "server.rack") { app.present(.server) }
+        Divider()
+        Button(workspace.showArchived ? "Show channels" : "Archived",
+               systemImage: workspace.showArchived ? "arrow.uturn.backward" : "archivebox") {
+            showArchive(!workspace.showArchived)
+        }
+        .accessibilityIdentifier("sidebar.archive")
     }
 
     private func toolbarIcon(_ symbol: String, round: Bool = false) -> some View {
@@ -572,7 +585,7 @@ struct OCChannelSidebar: View {
         ), titleVisibility: .visible) {
             Button("Archive") { setArchived(true, for: item) }
         } message: {
-            Text("\(item.sidebarTitle) moves to Archived. You can restore it from the sidebar menu.")
+            Text("\(item.sidebarTitle) moves to Archived. You can restore it from Archived at the bottom of the sidebar.")
         }
     }
 
