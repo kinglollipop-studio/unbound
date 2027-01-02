@@ -22,6 +22,7 @@ final class OCPress {
     /// In the window, to keep the same words under the finger.
     private(set) var height: CGFloat = 0
     private var touched: ContinuousClock.Instant?
+    private var touchAnchor: UnitPoint?
     var widths: [String: CGFloat] = [:]
     private var heights: [String: CGFloat] = [:]
     private var sideways: [String: OCSidewaysOffsets] = [:]
@@ -38,11 +39,32 @@ final class OCPress {
     func began(_ key: String, at point: CGPoint, height: CGFloat) {
         (self.key, self.point, self.height, place) = (key, point, height, nil)
         touched = .now
+        if let width = widths[key], let measuredHeight = heights[key], width > 0, measuredHeight > 0,
+           point.x.isFinite, point.y.isFinite {
+            touchAnchor = UnitPoint(x: min(max(point.x / width, 0), 1), y: min(max(point.y / measuredHeight, 0), 1))
+        } else {
+            touchAnchor = nil
+        }
     }
 
     func measure(_ size: CGSize, in key: String) {
         widths[key] = size.width
         heights[key] = size.height
+    }
+
+    /// Use the fraction captured at touch-down, not a point from before this menu.
+    func anchor(in key: String, now: ContinuousClock.Instant = .now) -> UnitPoint? {
+        guard self.key == key, let touched, now - touched < .seconds(2) else { return nil }
+        return touchAnchor
+    }
+
+    /// The middle of the part of a bubble on screen, for a menu opened without a fresh touch on it.
+    static func visibleAnchor(of frame: CGRect, in window: CGRect?) -> UnitPoint? {
+        guard let window, window.width > 0, window.height > 0, !frame.isEmpty, !frame.isNull else { return nil }
+        let visible = frame.intersection(window)
+        guard !visible.isNull, !visible.isEmpty else { return nil }
+        return UnitPoint(x: min(max((visible.midX - frame.minX) / frame.width, 0), 1),
+                         y: min(max((visible.midY - frame.minY) / frame.height, 0), 1))
     }
 
     /// A menu can also open without a touch. Its preview then starts at the beginning.

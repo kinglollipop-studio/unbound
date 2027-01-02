@@ -12,6 +12,10 @@ on:
         description: Also exercise question choice on the unfolded Duo
         type: boolean
         default: false
+      emoji_grid:
+        description: Check the emoji grid on a long message on each simulator
+        type: boolean
+        default: false
   pull_request:
     types: [labeled]
 
@@ -182,7 +186,7 @@ jobs:
             "-only-testing:UnboundUITests/DirectOpenCodeTests/$SMOKE_TEST"
       - name: Fetch pinned stock OpenCode for the Duo fixtures
         id: stock
-        if: github.event_name == 'workflow_dispatch' && inputs.question_choice && matrix.kind == 'Duo'
+        if: github.event_name == 'workflow_dispatch' && (inputs.emoji_grid || (inputs.question_choice && matrix.kind == 'Duo'))
         run: |
           set -euo pipefail
           archive="$RUNNER_TEMP/opencode-darwin-arm64.zip"
@@ -197,3 +201,18 @@ jobs:
           python3 -IB .github/scripts/run_simulator_flow.py \
             "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$(cat "$RUNNER_TEMP/device-id")" \
             "$RUNNER_TEMP/question-choice"
+      - name: Run the emoji grid on a long message
+        if: github.event_name == 'workflow_dispatch' && inputs.emoji_grid && steps.stock.outcome == 'success'
+        run: |
+          kind="$(printf '%s' "${{ matrix.kind }}" | tr '[:upper:]' '[:lower:]')"
+          python3 -IB .github/scripts/run_emoji_grid_flow.py \
+            "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$(cat "$RUNNER_TEMP/device-id")" \
+            "$RUNNER_TEMP/emoji-grid" "$kind"
+      - name: Keep the emoji grid pictures
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.emoji_grid
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: emoji-grid-${{ matrix.kind }}
+          path: ${{ runner.temp }}/emoji-grid/screenshots
+          retention-days: 14
+          if-no-files-found: warn

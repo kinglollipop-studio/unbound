@@ -13,6 +13,7 @@ settings:
     # Set these values here for signed iPhone, iPad and Watch builds. The defaults build unsigned.
     DEVELOPMENT_TEAM: ""
     UNBOUND_APP_BUNDLE_ID: org.example.unbound
+    UNBOUND_PAIRING_URL_SCHEME: unbound
     UNBOUND_WIDGET_APP_GROUP: group.$(UNBOUND_APP_BUNDLE_ID).widgets
     UNBOUND_KEYCHAIN_GROUP: $(AppIdentifierPrefix)$(UNBOUND_APP_BUNDLE_ID)
     # Set to the public repository base URL, e.g. https://github.com/<org>/<repo>, before publishing.
@@ -58,7 +59,7 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: OpenCode pairing
             CFBundleURLSchemes:
-              - unbound
+              - $(UNBOUND_PAIRING_URL_SCHEME)
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         NSCameraUsageDescription: Scan a pairing code from your OpenCode server.
