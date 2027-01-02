@@ -13,7 +13,7 @@ on:
         type: boolean
         default: false
       plans:
-        description: Check flat plan usage and live agent counts on iPhone
+        description: Check flat plan usage and live agent counts on iPhone and the unfolded Duo
         type: boolean
         default: false
   pull_request:
@@ -202,16 +202,18 @@ jobs:
             "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$(cat "$RUNNER_TEMP/device-id")" \
             "$RUNNER_TEMP/question-choice"
       - name: Run flat plan usage and live agent pictures
-        if: github.event_name == 'workflow_dispatch' && inputs.plans && matrix.kind == 'iPhone' && steps.stock.outcome == 'success'
+        if: github.event_name == 'workflow_dispatch' && inputs.plans && (matrix.kind == 'iPhone' || matrix.kind == 'Duo') && steps.stock.outcome == 'success'
         run: |
+          extra=()
+          if [[ "${{ matrix.kind }}" == "Duo" ]]; then extra+=(--duo); fi
           python3 -IB .github/scripts/run_plans_flow.py \
             "$RUNNER_TEMP/stock-opencode/opencode" "$SIM_TEST_MANIFEST" "$(cat "$RUNNER_TEMP/device-id")" \
-            "$RUNNER_TEMP/plans-flow"
+            "$RUNNER_TEMP/plans-flow" "${extra[@]}"
       - name: Keep the flat plan pictures
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.plans && matrix.kind == 'iPhone'
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.plans && (matrix.kind == 'iPhone' || matrix.kind == 'Duo')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: plans-flow-iPhone
+          name: plans-flow-${{ matrix.kind }}
           path: ${{ runner.temp }}/plans-flow/screenshots
           retention-days: 14
           if-no-files-found: warn

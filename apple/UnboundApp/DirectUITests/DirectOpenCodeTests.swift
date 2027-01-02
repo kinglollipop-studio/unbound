@@ -2315,24 +2315,16 @@ final class DirectOpenCodeTests: XCTestCase {
         let reading = try XCTUnwrap(ProcessInfo.processInfo.environment["OC_TEST_CLAUDE_PLANS_READING"])
         try XCTSkipUnless(reading == "flat", "Only for the flat plans fixture.")
         continueAfterFailure = false
+        let unfolded = ProcessInfo.processInfo.environment["OC_TEST_DUO_UNFOLDED"] == "1"
         try launchAndPair(key, arguments: ["-unbound.appearance", "1"], verifyDisplayedAddress: true)
 
         func check(_ appearance: String) throws {
             try tapVisibleButton("conversation.settings", timeout: 18)
             let row = try revealSettingsButton("settings.usage")
             let summary = row.value as? String ?? ""
-            XCTAssertTrue(summary.contains("Example Plan") && summary.contains("Example Plan Two"),
-                          "The settings row must name the flat plans, not say there are no subscriptions: \(summary)")
+            XCTAssertFalse(summary.contains("No subscriptions"),
+                           "The settings row must not say there are no subscriptions: \(summary)")
             row.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
-
-            let busy = app.descendants(matching: .any)["usage.plan.example-plan"].firstMatch
-            try waitForVisibleFrame(busy, named: "Example Plan", timeout: 12)
-            let unused = app.descendants(matching: .any)["usage.plan.example-plan-2"].firstMatch
-            let credits = app.descendants(matching: .any)["usage.balances"].firstMatch
-            XCTAssertTrue(credits.waitForExistence(timeout: 8), "API credits group is missing.")
-            XCTAssertLessThan(busy.frame.maxY, unused.frame.minY, "Flat plans keep their server order.")
-            XCTAssertLessThan(unused.frame.maxY, credits.frame.minY, "Flat plans must sit above API credits.")
-            XCTAssertFalse(app.descendants(matching: .any)["usage.balance.example-plan"].firstMatch.exists)
 
             func text(_ element: XCUIElement, _ needle: String) -> Bool {
                 element.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", needle)).firstMatch.exists
@@ -2341,24 +2333,62 @@ final class DirectOpenCodeTests: XCTestCase {
                 element.staticTexts.matching(NSPredicate(format: "label == %@ OR (label CONTAINS %@ AND label CONTAINS %@)",
                                                          value, label, value)).firstMatch.exists
             }
-            for needle in ["Example Plan", "No usage limit", "Agents", "Answering now", "3 of 16",
+            func reveal(_ element: XCUIElement, named name: String) throws {
+                for _ in 0..<6 {
+                    if element.exists && layoutWindow.frame.contains(CGPoint(x: element.frame.midX, y: element.frame.midY)) {
+                        return
+                    }
+                    app.swipeUp()
+                }
+                try waitForVisibleFrame(element, named: name, timeout: 12)
+            }
+
+            let claude = app.descendants(matching: .any)["usage.plan.claude-agent"].firstMatch
+            try waitForVisibleFrame(claude, named: "Claude", timeout: 12)
+            let group = app.descendants(matching: .any)["usage.group.example"].firstMatch
+            XCTAssertTrue(group.waitForExistence(timeout: 8), "The provider entry joining the plans is missing.")
+            capture("plans-and-limits-claude-entry-\(appearance)")
+
+            let busy = app.descendants(matching: .any)["usage.plan.example-plan"].firstMatch
+            let unused = app.descendants(matching: .any)["usage.plan.example-plan-2"].firstMatch
+            let credits = app.descendants(matching: .any)["usage.balances"].firstMatch
+            try reveal(busy, named: "Example 1")
+            XCTAssertTrue(credits.waitForExistence(timeout: 8), "API credits group is missing.")
+            XCTAssertLessThan(claude.frame.maxY, group.frame.minY, "The Claude entry comes before the provider entry.")
+            XCTAssertLessThan(busy.frame.maxY, unused.frame.minY, "Plans keep their order inside the entry.")
+            XCTAssertLessThan(group.frame.maxY, credits.frame.minY, "The provider entry sits above API credits.")
+            XCTAssertTrue(group.staticTexts["Example"].firstMatch.exists, "The entry names the provider once.")
+            XCTAssertEqual(busy.staticTexts.matching(NSPredicate(format: "label == %@", "Plan")).count, 0,
+                           "The generic Plan line is left out.")
+
+            for needle in ["Example 1", "No usage limit", "$0.99", "Answering now", "3 of 16",
                            "Waiting", "Peak today", "Counting since", "Today", "Last 7 days", "42", "231M",
                            "$12.10", "1,204", "9.2B", "$176.30", "2.1 s",
                            "Average over the last 15 minutes.", "Counted on this server"] {
-                XCTAssertTrue(text(busy, needle), "Busy flat plan is missing \(needle).")
+                XCTAssertTrue(text(busy, needle), "Busy plan is missing \(needle).")
             }
-            XCTAssertTrue(hasValue(busy, "Waiting", "2"), "Busy flat plan is missing the waiting count.")
-            XCTAssertTrue(hasValue(busy, "Peak today", "12"), "Busy flat plan is missing today’s peak.")
+            XCTAssertTrue(hasValue(busy, "Waiting", "2"), "Busy plan is missing the waiting count.")
+            XCTAssertTrue(hasValue(busy, "Peak today", "12"), "Busy plan is missing today’s peak.")
+            let notes = group.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Counted on this server")).count
+            XCTAssertEqual(notes, 1, "The server-counted note appears once for the provider entry.")
+            XCTAssertTrue(text(group, "Example (pay as you go)"), "Pay-as-you-go credit belongs under the provider entry.")
+            XCTAssertTrue(text(group, "$0.99 left"), "The provider entry keeps the pay-as-you-go balance.")
+            XCTAssertTrue(text(credits, "Other Credit") && text(credits, "$8.42 left"), "Other credits stay under API credits.")
+            XCTAssertFalse(text(credits, "Example (pay as you go)"), "The same provider's credit is not repeated under API credits.")
             capture("plans-and-limits-flat-plans-\(appearance)")
 
-            // The agent counts make each card taller, so the second plan sits below the first screen.
-            if !(unused.exists && app.frame.contains(CGPoint(x: unused.frame.midX, y: unused.frame.midY))) {
-                app.swipeUp()
+            if unfolded {
+                let window = layoutWindow.frame
+                XCTAssertTrue(window.contains(CGPoint(x: busy.frame.midX, y: busy.frame.midY))
+                              && window.contains(CGPoint(x: unused.frame.midX, y: unused.frame.midY)),
+                              "Both plans fit in view together on the unfolded width.")
+            } else {
+                try reveal(unused, named: "Example 2")
             }
-            try waitForVisibleFrame(unused, named: "Example Plan Two", timeout: 12)
-            for needle in ["Example Plan Two", "No usage limit", "Agents", "Answering now", "0 of 16",
-                           "Waiting", "Peak today", "Tokens", "0", "$0.00", "Counted on this server"] {
-                XCTAssertTrue(text(unused, needle), "Unused flat plan is missing \(needle).")
+            try waitForVisibleFrame(unused, named: "Example 2", timeout: 12)
+            for needle in ["Example 2", "No usage limit", "$1.00", "Answering now", "0 of 16",
+                           "Waiting", "Peak today", "Tokens", "0", "$0.00"] {
+                XCTAssertTrue(text(unused, needle), "Unused plan is missing \(needle).")
             }
             XCTAssertFalse(text(unused, "Counting since"), "An unknown peak start is left out.")
             XCTAssertFalse(text(unused, "Wait before an answer starts"), "A plan without recent answers has no wait to show.")

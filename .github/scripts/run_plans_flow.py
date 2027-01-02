@@ -25,26 +25,35 @@ export default { id: "unbound.limits", async setup(ctx) {
       const checkedAt = Date.now()
       const timeZone = "America/New_York"
       const since = checkedAt - 45 * 60 * 1000
-      const planRow = (provider, name, usage) => ({ provider, name, kind: "plan", state: "ok", balance: null,
-        plan: { name: "Plan" }, note: null, billingUrl: "https://billing.example.com/credits", checkedAt,
-        ...(usage ? { usage } : {}) })
-      return { alerts: true, providers: [], balances: [
-        planRow("example-plan", "Example Plan", {
+      const reset = checkedAt + 60 * 60 * 1000
+      const planRow = (provider, name, wallet, usage) => ({ provider, name, group: "example", kind: "plan", state: "ok",
+        balance: { left: wallet, currency: "USD" }, plan: { name: "Plan" }, note: null,
+        billingUrl: "https://billing.example.com/credits", checkedAt, ...(usage ? { usage } : {}) })
+      const claude = { provider: "claude-agent", name: "Claude", readable: true, usedBy: ["Claude"],
+        accounts: [{ id: "claude-1", ordinal: 1, state: "ok", checkedAt, windows: [
+          { id: "five-hour", label: "5-hour limit", percent: 34, reached: false, resetAt: reset },
+          { id: "week", label: "Weekly limit", percent: 41, reached: false, resetAt: reset + 4 * 86400000 },
+        ] }], credits: { has: false }, checkedAt }
+      return { alerts: true, providers: [claude], balances: [
+        planRow("example-plan", "Example 1", 0.99, {
           counted: "server", timeZone,
           today: { answers: 42, tokens: 231000000, costUsd: 12.10 },
           last7Days: { answers: 1204, tokens: 9200000000, costUsd: 176.30 },
           wait: { averageMs: 2100, samples: 38, minutes: 15 },
           live: { limit: 16, answering: 3, waiting: 2, peak: 12, peakSince: since },
         }),
-        planRow("example-plan-2", "Example Plan Two", {
+        planRow("example-plan-2", "Example 2", 1.00, {
           counted: "server", timeZone,
           today: { answers: 0, tokens: 0, costUsd: 0 },
           last7Days: { answers: 0, tokens: 0, costUsd: 0 },
           live: { limit: 16, answering: 0, waiting: 0, peak: 0 },
         }),
-        { provider: "example-credit", name: "Example Credit", kind: "credit", state: "ok",
-          balance: { left: 8.42, currency: "USD" }, plan: null, note: null,
+        { provider: "example-paygo", name: "Example (pay as you go)", group: "example", kind: "credit", state: "ok",
+          balance: { left: 0.99, currency: "USD" }, plan: null, note: null,
           billingUrl: "https://billing.example.com/credits", checkedAt },
+        { provider: "other-credit", name: "Other Credit", group: "other", kind: "credit", state: "ok",
+          balance: { left: 8.42, currency: "USD" }, plan: null, note: null,
+          billingUrl: "https://other.example.com/credits", checkedAt },
       ] }
     },
   })
@@ -165,6 +174,7 @@ def main():
     parser.add_argument("manifest", type=Path)
     parser.add_argument("device")
     parser.add_argument("workspace", type=Path)
+    parser.add_argument("--duo", action="store_true", help="Running on the unfolded iPhone Duo")
     args = parser.parse_args()
     os.umask(0o077)
     workspace = args.workspace.resolve()
@@ -182,13 +192,16 @@ def main():
         OFFLINE["wait_for"](active, "isolated limits fixture", seconds=20, interval=0.15)
         reply = fixture.request("POST", "/api/rpc/unbound.limits/listLimits" + location, {"input": {}})["output"]
         busy, unused = reply["balances"][:2]
-        if (busy["name"] != "Example Plan" or unused["name"] != "Example Plan Two"
-                or busy["usage"]["live"]["answering"] != 3 or unused["usage"]["live"]["peak"] != 0):
+        if (busy["name"] != "Example 1" or unused["name"] != "Example 2"
+                or busy.get("group") != "example" or busy.get("balance", {}).get("left") != 0.99
+                or busy["usage"]["live"]["answering"] != 3 or unused["usage"]["live"]["peak"] != 0
+                or reply["providers"][0]["provider"] != "claude-agent"):
             raise RuntimeError("The isolated limits fixture did not return the expected plans.")
         invite = fixture.request("POST", "/api/pair")["code"]
         environment = {
             "OC_TEST_CLAUDE_PLANS_PAIR": f"http://127.0.0.1:{fixture.port}/auth/connect/{invite}",
             "OC_TEST_CLAUDE_PLANS_READING": "flat",
+            "OC_TEST_DUO_UNFOLDED": "1" if args.duo else "0",
         }
         run_test(args.manifest, args.device, workspace, environment)
 
