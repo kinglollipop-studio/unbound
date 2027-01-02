@@ -1,3 +1,4 @@
+import CoreGraphics
 import SwiftUI
 
 /// A file that a turn saved to Google Drive or copied from it, taken from the tool's own record.
@@ -67,14 +68,22 @@ struct OCDriveFileCard: View {
     let file: OCDriveFile
     let drive: OCGoogleDrive
     let isVisible: Bool
+    var onOpen: (OCDriveOpen) -> Void = { _ in }
     @State private var outcome: OCGoogleDrive.UploadOutcome?
     @State private var onScreen = false
     @State private var confirming: OCGoogleDrive.UploadDecision?
     @State private var resolving: OCGoogleDrive.UploadDecision?
     @State private var problem: String?
     @State private var pollRound = 0
+    @State private var opening = false
+    @State private var supportsPreview: Bool?
+    @State private var preview: PreviewState = .none
     @Environment(\.duetPalette) private var palette
     @Environment(\.openURL) private var openURL
+
+    private enum PreviewState {
+        case none, loading, ready(CGImage), tooLarge, unavailable
+    }
 
     private var upload: OCGoogleDrive.UploadOutcome? {
         guard file.isWaiting else { return nil }
@@ -84,6 +93,17 @@ struct OCDriveFileCard: View {
     private var now: OCDriveFile {
         if case .saved(let sent) = upload { return sent }
         return file
+    }
+
+    private var mediaKind: OCDriveMediaKind? {
+        guard !now.isWaiting else { return nil }
+        return OCDriveMediaKind(filename: now.name)
+    }
+
+    private var driveURL: URL? {
+        if let url = now.url { return url }
+        guard !now.isWaiting else { return nil }
+        return URL(string: "https://drive.google.com/file/d/" + OCAPI.segment(now.id) + "/view")
     }
 
     private var heldReason: String? {
@@ -108,19 +128,47 @@ struct OCDriveFileCard: View {
         }
     }
 
+    private var previewKey: String? {
+        guard isVisible, onScreen, !now.isWaiting, mediaKind != nil, supportsPreview != false else { return nil }
+        return now.id + " " + now.name
+    }
+
     var body: some View {
         Group {
-            if !now.isWaiting, let url = now.url {
-                Button { openURL(url) } label: {
-                    header
-                        .padding(.horizontal, 14).padding(.vertical, 12)
-                        .contentShape(.rect(cornerRadius: 18))
+            if !now.isWaiting {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 8) {
+                        Button(action: openFile) {
+                            heading
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(now.name)
+                        .accessibilityValue(detail)
+                        .accessibilityHint("Opens the file")
+                        .accessibilityIdentifier("message.drive." + file.id)
+                        if let url = driveURL {
+                            Button { openURL(url) } label: {
+                                Label("Open in Drive", systemImage: "arrow.up.right.square")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(palette.accentInk)
+                                    .lineLimit(1)
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("message.drive.open." + file.id)
+                        }
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 12)
+                    if mediaKind != nil, supportsPreview != false {
+                        Button(action: openFile) {
+                            previewBox
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHidden(true)
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(now.name)
-                .accessibilityValue(detail)
-                .accessibilityHint("Opens it in Google Drive")
-                .accessibilityIdentifier("message.drive." + file.id)
             } else {
                 statusCard
             }
@@ -130,6 +178,7 @@ struct OCDriveFileCard: View {
         .frame(maxWidth: 340)
         .frame(maxWidth: .infinity, alignment: .leading)
         .onScrollVisibilityChange(threshold: 0.05) { onScreen = $0 }
+        .task(id: previewKey) { await loadPreview() }
         .task(id: pollID) {
             guard let round = pollID else { return }
             // Looks when it comes into view, then once a minute while it stays there.
@@ -147,9 +196,90 @@ struct OCDriveFileCard: View {
         }
     }
 
+    @ViewBuilder private var previewBox: some View {
+        ZStack {
+            palette.subtle
+            switch preview {
+            case .ready(let image):
+                Image(decorative: image, scale: 1)
+                    .resizable().scaledToFill()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if mediaKind == .video {
+                    Image(systemName: "play.circle.fill")
+                        .font(.system(size: 38))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, .black.opacity(0.45))
+                }
+            case .loading, .none:
+                ProgressView()
+            case .tooLarge:
+                VStack(spacing: 5) {
+                    Image(systemName: mediaKind == .video ? "film" : "photo")
+                        .font(.title2)
+                    Text("Too large to preview").font(.caption)
+                }
+                .foregroundStyle(palette.muted)
+            case .unavailable:
+                Image(systemName: mediaKind == .video ? "film" : "photo")
+                    .font(.title2)
+                    .foregroundStyle(palette.muted)
+            }
+        }
+        .frame(height: 160)
+        .frame(maxWidth: .infinity)
+        .clipped()
+        .contentShape(Rectangle())
+        .accessibilityHidden(true)
+    }
+
+    private func loadPreview() async {
+        if case .ready = preview { return }
+        guard let kind = mediaKind, !now.isWaiting else { return }
+        preview = .loading
+        do {
+            let info = try await drive.fileInfo(file.id)
+            try Task.checkCancellation()
+            supportsPreview = true
+            if let size = info.size, size > OCDrivePreviewLimits.automaticBytes {
+                preview = .tooLarge
+                return
+            }
+            guard kind == .video ? info.isVideoPreview : info.isImagePreview else {
+                preview = .unavailable
+                return
+            }
+            let image = try await OCDriveThumbnails.load(info, from: drive)
+            try Task.checkCancellation()
+            preview = .ready(image)
+        } catch is CancellationError {
+        } catch let error as OCError where error.rpcMethodMissing {
+            supportsPreview = false
+            preview = .none
+        } catch {
+            if !Task.isCancelled { preview = .unavailable }
+        }
+    }
+
+    private func openFile() {
+        guard !opening, !now.isWaiting else { return }
+        opening = true
+        Task {
+            defer { opening = false }
+            do {
+                let info = try await drive.fileInfo(file.id)
+                onOpen(OCDriveOpen(url: driveURL, name: now.name, fileID: file.id, info: info, failure: nil))
+            } catch let error as OCError where error.rpcMethodMissing {
+                if let url = driveURL { openURL(url) }
+            } catch {
+                onOpen(OCDriveOpen(url: driveURL, name: now.name, fileID: file.id, info: nil,
+                                   failure: OCServerSelection.explain(error)))
+            }
+        }
+    }
+
     private var statusCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            header
+            heading
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("message.drive." + file.id)
             if let heldReason {
@@ -169,7 +299,7 @@ struct OCDriveFileCard: View {
         .padding(.horizontal, 14).padding(.vertical, 12)
     }
 
-    private var header: some View {
+    private var heading: some View {
         HStack(spacing: 12) {
             ConnectionLogo(service: "google-drive", title: "Google Drive", size: 34, framed: false)
                 .accessibilityHidden(true)

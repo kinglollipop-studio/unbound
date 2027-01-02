@@ -113,6 +113,8 @@ final class OCOpenedParts {
     var foldOutput: ((OCStepOutputFold, OCStepOutputFold.Control, () -> Void) -> Void)?
     /// Opens a file a reply links to, by the path the reply gave.
     var openFile: ((String) -> Void)?
+    /// Opens a Google Drive link in a reply inside Unbound. False leaves it to the system.
+    var openDrive: ((URL) -> Bool)?
     /// Handles only native reader links on the paired server.
     var openArtifact: ((URL, String?, OCArtifactItem.Delivery?) -> Bool)?
     var openMockup: ((OCArtifactItem) -> Void)?

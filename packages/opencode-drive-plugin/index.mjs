@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto"
 import fs from "node:fs/promises"
 import path from "node:path"
-import { downloadSeconds, exportAs, folderType, hasSpace, placeFile, prepareDownloads, readableSize, realPath, safeName, shared, stageOpen, typeOf } from "./files.mjs"
+import { downloadHome, downloadSeconds, exportAs, folderType, hasSpace, placeFile, prepareDownloads, previewExport, previewName, readableSize, realPath, safeName, shared, stageInline, stageOpen, typeOf } from "./files.mjs"
 import { children as listChildren, folders as keepFolders, LostFolder, quote, searchAll } from "./folders.mjs"
 import { access, drive, DriveError, readClient, withinDailyQuota } from "./google.mjs"
 import { fingerprint, mustStay, removeSaved } from "./removal.mjs"
@@ -514,6 +514,82 @@ A Google document is copied as a Word, Excel or PowerPoint file unless you choos
       }
     }
 
+    // MARK: Showing a file in the app
+
+    const inlineChunkLimit = 1024 * 1024
+    const inlineToken = /^inline-\d+-[a-zA-Z0-9]{6}$/
+    const inlineFile = async (id, signal) => {
+      const file = await google("get_file_metadata", { fileId: id, excludeContentSnippets: true }, signal)
+      if (!file?.id || file.id !== id) throw new DriveError("Google Drive didn't confirm which file to show.", "refused")
+      if (file.trashed) throw new DriveError("This file is in Google Drive's trash.", "missing")
+      await folders.permitItem(file, signal)
+      const format = previewExport(file.mimeType ?? typeOf(file.title ?? "File"))
+      if (format.kind === "folder") throw new DriveError("This Google Drive item is a folder. Open the files in it one by one.", "folder")
+      if (format.kind === "unsupported") throw new DriveError("This kind of Google item can't be shown here. Open it in Google Drive.", "unsupported")
+      const copyAs = format.kind === "export" ? { extension: format.extension, mimeType: format.mimeType } : undefined
+      return { file, copyAs, mimeType: copyAs?.mimeType ?? file.mimeType ?? typeOf(file.title ?? "File") }
+    }
+    const inlineKnownSize = (file, copyAs) => {
+      if (copyAs) return undefined
+      const size = Number(file.fileSize)
+      return Number.isSafeInteger(size) && /^\d+$/.test(String(file.fileSize)) ? size : undefined
+    }
+    const inlineInfo = async (id, signal) => {
+      const { file, copyAs, mimeType } = await inlineFile(id, signal)
+      const size = inlineKnownSize(file, copyAs)
+      const title = file.title ?? "File"
+      return { id: file.id, name: title, filename: previewName(title, mimeType, copyAs?.extension), mimeType,
+        ...(size === undefined ? {} : { size }), ...(file.viewUrl ? { url: file.viewUrl } : {}),
+        ...(typeof file.modifiedTime === "string" ? { modifiedTime: file.modifiedTime } : {}) }
+    }
+    const inlineStart = async (id, signal) => {
+      const { file, copyAs, mimeType } = await inlineFile(id, signal)
+      const expected = inlineKnownSize(file, copyAs), knownSize = expected !== undefined
+      const home = await downloadHome("inline")
+      if (!await hasSpace(home, expected ?? 0)) throw new DriveError("There isn't enough free space on this computer to show the file.", "disk")
+      const tooSlow = knownSize && await slowDownload(expected)
+      if (tooSlow) throw new DriveError(`${tooSlow} No preview was started.`)
+      const staged = await stageInline()
+      try {
+        const started = performance.now()
+        await google("download_file_content", { fileId: file.id, destinationPath: staged.file,
+          ...(copyAs ? { exportMimeType: copyAs.mimeType } : {}) }, signal)
+        const info = await fs.stat(staged.file).catch(() => undefined)
+        if (!info?.isFile()) throw new DriveError("Google Drive didn't send the file.")
+        if (knownSize && info.size !== expected) {
+          throw new DriveError(`Google Drive reported ${expected} bytes, but ${info.size} bytes arrived. Try again.`)
+        }
+        if (knownSize) await measureDownload(info.size, performance.now() - started).catch(() => {})
+        const title = file.title ?? "File"
+        return { token: staged.token, size: info.size, mimeType, filename: previewName(title, mimeType, copyAs?.extension) }
+      } catch (error) {
+        await staged.close()
+        throw error
+      }
+    }
+    const inlineChunk = async (token, offset, length) => {
+      if (!inlineToken.test(token)) throw new DriveError("This preview has ended. Try again.", "missing")
+      const folder = path.join(await downloadHome("inline"), token)
+      const handle = await fs.open(path.join(folder, "file"), "r").catch((error) => {
+        if (error.code === "ENOENT") throw new DriveError("This preview has ended. Try again.", "missing")
+        throw error
+      })
+      try {
+        const buffer = Buffer.allocUnsafe(Math.min(length, inlineChunkLimit))
+        const read = await handle.read(buffer, 0, buffer.length, offset)
+        const now = new Date()
+        await fs.utimes(folder, now, now).catch(() => {})
+        return { base64: buffer.subarray(0, read.bytesRead).toString("base64"), length: read.bytesRead }
+      } finally {
+        await handle.close().catch(() => {})
+      }
+    }
+    const inlineFinish = async (token) => {
+      if (!inlineToken.test(token)) return { done: false }
+      await fs.rm(path.join(await downloadHome("inline"), token), { recursive: true, force: true })
+      return { done: true }
+    }
+
     async function connect(_, call) {
       const form = await ctx.session.form.create({
         sessionID: call.sessionID,
@@ -567,9 +643,9 @@ A Google document is copied as a Word, Excel or PowerPoint file unless you choos
       }
     }
     /** What went wrong is an answer, so the app can show it. */
-    const answering = (work) => async (input) => {
+    const answering = (work) => async (input, call) => {
       try {
-        return { ok: true, ...await work(input ?? {}) }
+        return { ok: true, ...await work(input ?? {}, call) }
       } catch (error) {
         if (error instanceof DriveError) return { ok: false, message: error.message, kind: error.kind }
         throw error
@@ -589,6 +665,11 @@ A Google document is copied as a Word, Excel or PowerPoint file unless you choos
         makeFolder: { input: object({ parent: text(200), name: text(200) }), output: any },
         outcome: { input: object({ id: text(100) }), output: any },
         resolveUpload: { input: object({ id: text(100), decision: { type: "string", enum: ["retry", "discard"] } }), output: any },
+        fileInfo: { input: object({ id: text(200) }), output: any },
+        fileStart: { input: object({ id: text(200) }), output: any },
+        fileChunk: { input: object({ token: text(100), offset: { type: "integer", minimum: 0 },
+          length: { type: "integer", minimum: 1, maximum: 1048576 } }), output: any },
+        fileFinish: { input: object({ token: text(100) }), output: any },
       },
       events: {},
     }, {
@@ -614,6 +695,10 @@ A Google document is copied as a Word, Excel or PowerPoint file unless you choos
         if (decision === "retry" && state.state === "waiting") waiting.send().catch(() => {})
         return state
       }),
+      fileInfo: answering(({ id }, call) => inlineInfo(id, call?.signal)),
+      fileStart: answering(({ id }, call) => inlineStart(id, call?.signal)),
+      fileChunk: answering(({ token, offset, length }) => inlineChunk(token, offset, length)),
+      fileFinish: answering(({ token }) => inlineFinish(token)),
     })
 
     // MARK: Sending what waits

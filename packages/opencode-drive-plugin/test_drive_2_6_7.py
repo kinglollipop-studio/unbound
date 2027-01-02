@@ -146,7 +146,7 @@ def scenario(opencode, root):
     for folder in (project, second, home / ".config/opencode"): folder.mkdir(parents=True)
     owner_original = project / ".drive-original/file"; owner_original.parent.mkdir(); owner_original.write_text("original")
     scratch = home / ".local/share/unbound"
-    abandoned = [scratch / "drive-open/open-2147483647-AAAAAA", scratch / "drive-check/check-2147483647-AAAAAA"]
+    abandoned = [scratch / "drive-open/open-2147483647-AAAAAA", scratch / "drive-check/check-2147483647-AAAAAA", scratch / "drive-inline/inline-2147483647-AAAAAA"]
     for folder in abandoned: folder.mkdir(parents=True); (folder / "file").write_text("abandoned")
     stalled_open = second / ".drive-open-2147483647-AAAAAA"
     stalled_open.mkdir(); (stalled_open / "file").write_text("partial")
@@ -341,6 +341,57 @@ def scenario(opencode, root):
         text = remove(); check("a file in Git stays", gone.exists() and "Git" in text, text)
         (project / "export.txt").write_text("x"); text = said(use("drive_save", {"path": "export.txt", "delete_here": True})); check("one that Git doesn't keep may go", not (project / "export.txt").exists(), text)
         check("nothing is left from comparing", not list((home / ".local/share/unbound/drive-check").iterdir()))
+
+        inline_bytes = os.urandom(1_200_000)
+        (root / "drive/gdoc1").write_bytes(b"%PDF-1.4 synthetic document")
+        (root / "drive/preview1").write_bytes(inline_bytes)
+        (root / "drive/avoiddoc").write_bytes(b"private")
+        extra = [
+            {"id": "gdoc1", "title": "Plan notes", "parentId": "root", "mimeType": "application/vnd.google-apps.document", "viewUrl": "https://docs.google.com/document/d/gdoc1/edit"},
+            {"id": "preview1", "title": "big.txt", "parentId": "root", "mimeType": "text/plain", "viewUrl": "https://drive.google.com/file/d/preview1/view"},
+            {"id": "gfold1", "title": "Shared folder", "parentId": "root", "mimeType": FOLDER},
+            {"id": "gone1", "title": "Gone.txt", "parentId": "root", "mimeType": "text/plain", "trashed": True},
+            {"id": "avoid1", "title": "Server backup", "parentId": "root", "mimeType": FOLDER},
+            {"id": "avoiddoc", "title": "Inside backup", "parentId": "avoid1", "mimeType": "text/plain"},
+        ]
+        (root / "drive/index.json").write_text(json.dumps([*drive(), *extra]))
+        doc = rpc("fileInfo", {"id": "gdoc1"})
+        check("a Google document is offered as a PDF named for it",
+              doc.get("ok") and doc.get("mimeType") == "application/pdf" and doc.get("name") == "Plan notes" and doc.get("filename") == "Plan notes.pdf" and doc.get("url"), doc)
+        calls_before = len(cli_calls())
+        started = rpc("fileStart", {"id": "gdoc1"})
+        export_calls = [call["flags"] for call in cli_calls()[calls_before:] if call["command"] == "download_file_content"]
+        check("a document preview exports it as a PDF", started.get("ok") and started.get("size") == len(b"%PDF-1.4 synthetic document")
+              and export_calls and export_calls[-1].get("exportMimeType") == "application/pdf", (started, export_calls))
+        first = rpc("fileChunk", {"token": started["token"], "offset": 0, "length": 10})
+        rest = rpc("fileChunk", {"token": started["token"], "offset": 10, "length": 100})
+        import base64 as _b64
+        check("preview chunks return the exact bytes", first.get("ok") and rest.get("ok")
+              and _b64.b64decode(first["base64"]) + _b64.b64decode(rest["base64"]) == b"%PDF-1.4 synthetic document", (first, rest))
+        check("the server keeps a preview copy only while it is read",
+              any((home / ".local/share/unbound/drive-inline").iterdir()) and rpc("fileFinish", {"token": started["token"]}).get("done")
+              and not list((home / ".local/share/unbound/drive-inline").iterdir()))
+        info = rpc("fileInfo", {"id": "preview1"})
+        check("an ordinary file reports its size, type and address",
+              info.get("ok") and info.get("size") == len(inline_bytes) and info.get("mimeType") == "text/plain"
+              and info.get("url") == "https://drive.google.com/file/d/preview1/view", info)
+        started = rpc("fileStart", {"id": "preview1"})
+        chunks = []
+        offset = 0
+        while offset < len(inline_bytes):
+            piece = rpc("fileChunk", {"token": started["token"], "offset": offset, "length": 1_048_576})
+            chunks.append(_b64.b64decode(piece["base64"])); offset += piece["length"]
+        check("a large file arrives in bounded chunks", b"".join(chunks) == inline_bytes and started["size"] == len(inline_bytes), offset)
+        rpc("fileFinish", {"token": started["token"]})
+        check("a preview copy is removed when it finishes", not list((home / ".local/share/unbound/drive-inline").iterdir()))
+        folder = rpc("fileInfo", {"id": "gfold1"})
+        check("a folder link says it is a folder", folder.get("ok") is False and folder.get("kind") == "folder" and "folder" in folder.get("message", ""), folder)
+        closed = rpc("fileInfo", {"id": "avoiddoc"})
+        check("a file in an off-limits folder stays closed", closed.get("ok") is False and closed.get("kind") == "closed" and "off limits" in closed.get("message", ""), closed)
+        missing = rpc("fileInfo", {"id": "gone1"})
+        check("a trashed file says it is gone", missing.get("ok") is False and missing.get("kind") == "missing" and "trash" in missing.get("message", ""), missing)
+        expired = rpc("fileChunk", {"token": "inline-1-AAAAAA", "offset": 0, "length": 1})
+        check("an expired preview asks to be opened again", expired.get("ok") is False and "ended" in expired.get("message", ""), expired)
 
         backup = rpc("makeFolder", {"parent": "root", "name": "Nightly"})["folder"]["id"]; (root / "drive/index.json").write_text(json.dumps([*drive(), {"id": "backup", "title": "Server backup", "parentId": "root", "mimeType": FOLDER}])); edit(backup, parentId="backup")
         count = len(drive()); held = [said(use("drive_save", {"path": "demo.mp4", "folder_id": backup})), said(use("drive_folder", {"folder_id": backup})), rpc("setFolder", {"owner": "main", "id": backup})["message"], rpc("makeFolder", {"parent": backup, "name": "x"})["message"]]

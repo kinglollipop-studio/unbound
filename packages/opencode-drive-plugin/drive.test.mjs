@@ -3,7 +3,7 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import test from "node:test"
-import { downloadSeconds, exportAs, placeFile, readableSize, realPath, safeName, shared, typeOf } from "./files.mjs"
+import { downloadSeconds, exportAs, placeFile, previewExport, previewName, readableSize, realPath, safeName, shared, typeOf } from "./files.mjs"
 import { searchAll } from "./folders.mjs"
 import { access, drive, readClient, withinDailyQuota } from "./google.mjs"
 
@@ -43,6 +43,26 @@ test("Google documents become ordinary files", () => {
   assert.equal(exportAs("video/mp4"), undefined)
   assert.throws(() => exportAs("application/vnd.google-apps.form"))
   assert.throws(() => exportAs("application/vnd.google-apps.document", "png"))
+})
+
+test("Google documents open as PDF previews and other Google items are named", () => {
+  for (const kind of ["document", "spreadsheet", "presentation"]) {
+    assert.deepEqual(previewExport(`application/vnd.google-apps.${kind}`),
+      { kind: "export", extension: "pdf", mimeType: "application/pdf" })
+  }
+  assert.deepEqual(previewExport("application/vnd.google-apps.folder"), { kind: "folder" })
+  assert.deepEqual(previewExport("application/vnd.google-apps.form"), { kind: "unsupported" })
+  assert.deepEqual(previewExport("application/vnd.google-apps.drawing"), { kind: "unsupported" })
+  assert.deepEqual(previewExport("video/mp4"), { kind: "file" })
+  assert.deepEqual(previewExport(undefined), { kind: "file" })
+})
+
+test("preview file names keep a usable extension without letting a title escape", () => {
+  assert.equal(previewName("Q3 plan", "application/vnd.google-apps.document", "pdf"), "Q3 plan.pdf")
+  assert.equal(previewName("../../.ssh/key", "image/png"), "ssh key.png")
+  assert.equal(previewName("clip.mp4", "video/mp4"), "clip.mp4")
+  assert.equal(previewName("Screenshot", "image/png"), "Screenshot.png")
+  assert.equal(previewName("notes", "text/plain", "txt"), "notes.txt")
 })
 
 test("a stuck page token stops listing without claiming the list is complete", async () => {

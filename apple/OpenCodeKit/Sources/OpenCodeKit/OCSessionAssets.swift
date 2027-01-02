@@ -102,8 +102,17 @@ private extension Character {
 final class OCMediaFile: Equatable, Sendable {
     let directory: URL
     let url: URL
+    private let removesDirectory: Bool
+
+    /// A copy in a cache that outlives this value.
+    init(cachedURL: URL) {
+        directory = cachedURL.deletingLastPathComponent()
+        url = cachedURL
+        removesDirectory = false
+    }
 
     init(filename: String, bytes: Data? = nil, downloaded: URL? = nil) throws {
+        removesDirectory = true
         defer { if let downloaded { try? FileManager.default.removeItem(at: downloaded) } }
         try Task.checkCancellation()
         let fm = FileManager.default
@@ -120,7 +129,7 @@ final class OCMediaFile: Equatable, Sendable {
         }
     }
 
-    deinit { try? FileManager.default.removeItem(at: directory) }
+    deinit { if removesDirectory { try? FileManager.default.removeItem(at: directory) } }
 
     static func == (lhs: OCMediaFile, rhs: OCMediaFile) -> Bool { lhs === rhs }
 }

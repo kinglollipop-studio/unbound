@@ -170,6 +170,52 @@ struct OCGoogleDrive: Sendable {
         try await uploadOutcome("resolveUpload", ["id": .string(id), "decision": .string(decision.rawValue)])
     }
 
+    // MARK: Showing a file inside Unbound
+
+    /// What Google Drive says about a file. An older plugin has no such method.
+    func fileInfo(_ id: String) async throws -> OCDriveInfo {
+        let answer = try await inlineAnswer("fileInfo", ["id": .string(id)])
+        guard let info = OCDriveInfo(answer), info.id == id else {
+            throw OCError(String(localized: "Google Drive didn’t describe this file."))
+        }
+        return info
+    }
+
+    /// Starts a copy on the server, ready to be read in chunks.
+    func startFile(_ id: String) async throws -> OCDriveStart {
+        let answer = try await inlineAnswer("fileStart", ["id": .string(id)])
+        guard let started = OCDriveStart(answer) else {
+            throw OCError(String(localized: "Google Drive didn’t start sending this file."))
+        }
+        return started
+    }
+
+    func readChunk(token: String, offset: Int64, length: Int) async throws -> Data {
+        let answer = try await inlineAnswer("fileChunk", [
+            "token": .string(token), "offset": .number(Decimal(Int(offset))), "length": .number(Decimal(length))
+        ])
+        guard let encoded = answer["base64"].string, let data = Data(base64Encoded: encoded),
+              answer["length"].int == data.count else {
+            throw OCError(String(localized: "Google Drive sent an unreadable part of this file."))
+        }
+        return data
+    }
+
+    func finishFile(_ token: String) async {
+        await Task.detached { [self] in
+            _ = try? await call("fileFinish", ["token": .string(token)])
+        }.value
+    }
+
+    private func inlineAnswer(_ method: String, _ input: OCValue) async throws -> OCValue {
+        let answer = try await call(method, input)
+        guard answer["ok"].bool == true else {
+            throw OCError(OCIntegrationAuth.display(answer["message"].string, limit: 600)
+                ?? String(localized: "Google Drive didn’t answer."))
+        }
+        return answer
+    }
+
     private func uploadOutcome(_ method: String, _ input: OCValue) async throws -> UploadOutcome {
         guard let outcome = UploadOutcome(try await ask(method, input)) else {
             throw OCError(String(localized: "The server didn’t return the upload status."))
