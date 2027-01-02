@@ -14,6 +14,12 @@ struct OCPushTapRouteTests {
         #expect(latest.route(current: target, connecting: false, now: instant) == .open)
     }
 
+    @Test func aTapForTheCurrentServerSurvivesAnAlreadyRunningManualSwitch() {
+        let tap = OCPushTapRoute(destination: old, expires: instant + .seconds(30))
+        #expect(tap.route(current: old, connecting: true, now: instant) == .waiting)
+        #expect(tap.route(current: target, connecting: false, now: instant) == .connect(old))
+        #expect(tap.route(current: old, connecting: false, now: instant) == .open)
+    }
     @Test(arguments: [true, false])
     func pauseClearAndSwitchDoNotLeaveAnOldServerToWaitFor(succeeded: Bool) {
         let first = OCPushTapRoute(destination: target, expires: instant + .seconds(30))
