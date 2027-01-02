@@ -1,0 +1,56 @@
+import XCTest
+
+@MainActor
+final class DriveVideoMacTests: XCTestCase {
+    func testDriveVideoOpensPlaysAndCloses() throws {
+        let link = try XCTUnwrap(ProcessInfo.processInfo.environment["OC_TEST_DRIVE_PAIR"],
+                                 "Use the isolated Drive video fixture.")
+        let app = XCUIApplication()
+        app.launchArguments = ["-unbound.openCode.selected", "isolated-fixture", "-unbound.openCode.origins", "()"]
+        app.launch()
+
+        let field = app.secureTextFields["server.link"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 30), "The pairing field did not appear.")
+        field.click()
+        field.typeText(link)
+        let confirm = app.buttons["server.confirm"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 15), "The pair button did not appear.")
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isEnabled == true"), object: confirm)
+        XCTAssertEqual(XCTWaiter().wait(for: [enabled], timeout: 10), .completed, "The pair button stayed disabled.")
+        confirm.click()
+
+        let card = app.buttons["Clip.mp4"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 45), "The Drive video card did not appear.")
+        if !card.isHittable, app.scrollViews.firstMatch.exists {
+            app.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: -300)
+        }
+        card.click()
+
+        let preview = app.descendants(matching: .any)["files.preview"].firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 30), "The Drive video did not open inside Unbound.")
+        let video = app.descendants(matching: .any)["files.video"].firstMatch
+        XCTAssertTrue(video.waitForExistence(timeout: 30), "The video player did not load.")
+
+        let play = app.buttons.matching(NSPredicate(format: "label IN %@",
+            ["Play", "Play Video", "Play Movie", "Play movie"])).firstMatch
+        if play.waitForExistence(timeout: 2) {
+            play.click()
+        } else {
+            video.click()
+            if play.waitForExistence(timeout: 2) {
+                play.click()
+            } else {
+                app.typeKey(" ", modifierFlags: [])
+            }
+        }
+        let playing = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS[c] %@", "Playing"),
+                                                object: video)
+        XCTAssertEqual(XCTWaiter().wait(for: [playing], timeout: 10), .completed, "The video did not play.")
+
+        let done = app.buttons["Done"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 10), "The preview has no Done button.")
+        done.click()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 10), "The video preview did not close.")
+        XCTAssertEqual(app.state, .runningForeground, "The app stopped after the video closed.")
+    }
+}

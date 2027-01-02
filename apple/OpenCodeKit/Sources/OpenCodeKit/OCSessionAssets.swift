@@ -467,15 +467,9 @@ struct OCMediaPreview: View {
     }
 
     @ViewBuilder private func preview(_ file: OCMediaFile) -> some View {
-        if let player, let playing = player.currentItem {
-            VideoPlayer(player: player).frame(minHeight: 210).padding()
-                .onReceive(playing.publisher(for: \.status).receive(on: DispatchQueue.main)) { status in
-                    if status == .failed { playbackFailed(playing) }
-                }
-                .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification,
-                                                                 object: playing).receive(on: DispatchQueue.main)) { _ in
-                    playbackFailed(playing)
-                }
+        if let player, player.currentItem != nil {
+            OCVideoPlayerView(player: player, onFailure: playbackFailed)
+                .frame(minHeight: 210).padding()
         } else {
             switch content {
             case .pdf:

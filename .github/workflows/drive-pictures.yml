@@ -185,3 +185,111 @@ jobs:
           path: ${{ runner.temp }}/drive-shots
           retention-days: 14
           if-no-files-found: warn
+  mac-app-video:
+    name: Mac app video
+    runs-on: xcode-27
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned XcodeGen
+        env:
+          XCODEGEN_VERSION: ${{ env.XCODEGEN_VERSION }}
+          XCODEGEN_SHA256: ${{ env.XCODEGEN_SHA256 }}
+        run: |
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          archive="$RUNNER_TEMP/xcodegen.zip"
+          curl --fail --silent --show-error --location --retry 2 \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.artifactbundle.zip" \
+            --output "$archive"
+          printf '%s  %s\n' "$XCODEGEN_SHA256" "$archive" | shasum -a 256 --check
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen.artifactbundle/xcodegen-$XCODEGEN_VERSION-macosx/bin" >> "$GITHUB_PATH"
+      - name: Generate the neutral unsigned project
+        working-directory: apple/UnboundApp
+        run: ./generate.sh --without-companions
+      - name: Resolve the pinned Swift packages before building
+        working-directory: apple/UnboundApp
+        run: |
+          xcodebuild -resolvePackageDependencies -project Unbound.xcodeproj -scheme UnboundMac \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -packageCachePath "$RUNNER_TEMP/PackageCache" \
+            -onlyUsePackageVersionsFromResolvedFile
+          python3 -I -c '
+          import json
+          import sys
+          expected, resolved = (json.load(open(path))["pins"] for path in sys.argv[1:])
+          if resolved != expected:
+              sys.exit("Resolved packages do not match the committed pins.")
+          ' Package.resolved Unbound.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+      - name: Build the Mac app and UI tests
+        working-directory: apple/UnboundApp
+        run: |
+          set -euo pipefail
+          xcodebuild build-for-testing -project Unbound.xcodeproj -scheme UnboundMac -configuration Debug \
+            -destination 'platform=macOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -packageCachePath "$RUNNER_TEMP/PackageCache" \
+            -disableAutomaticPackageResolution -jobs 3 CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO
+          manifest=$(find "$RUNNER_TEMP/DerivedData/Build/Products" -maxdepth 1 -name '*.xctestrun' | head -1)
+          test -n "$manifest" && test -f "$manifest"
+          echo "MAC_TEST_MANIFEST=$manifest" >> "$GITHUB_ENV"
+      - name: Fetch pinned stock OpenCode
+        run: |
+          set -euo pipefail
+          python3 -IB deploy/macos/fetch-opencode.py --arch arm64 --output "$RUNNER_TEMP/opencode-fetch"
+          mkdir -p "$RUNNER_TEMP/opencode"
+          unzip -q "$RUNNER_TEMP/opencode-fetch/opencode-darwin-arm64.zip" -d "$RUNNER_TEMP/opencode"
+          opencode=$(find "$RUNNER_TEMP/opencode" -type f -name opencode | head -1)
+          chmod +x "$opencode"
+          echo "OPENCODE_BINARY=$opencode" >> "$GITHUB_ENV"
+      - name: Start the isolated Drive video fixture
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/drive-video-shots"
+          python3 apple/Tests/StockOpenCode/run-drive-screens.py \
+            --opencode "$OPENCODE_BINARY" \
+            --root "$RUNNER_TEMP/drive-video-fixture" \
+            --output "$RUNNER_TEMP/drive-video-shots" \
+            --env "$RUNNER_TEMP/drive-video-env.sh" --only-video > "$RUNNER_TEMP/drive-video-fixture.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/drive-video.pid"
+          for _ in $(seq 1 120); do
+            [ -f "$RUNNER_TEMP/drive-video-env.sh" ] && break
+            if ! kill -0 "$(cat "$RUNNER_TEMP/drive-video.pid")" 2>/dev/null; then
+              cat "$RUNNER_TEMP/drive-video-fixture.log"
+              exit 1
+            fi
+            sleep 1
+          done
+          test -f "$RUNNER_TEMP/drive-video-env.sh"
+          grep '^OC_TEST_DRIVE_PAIR=' "$RUNNER_TEMP/drive-video-env.sh" >> "$GITHUB_ENV"
+      - name: Run the real Mac app video test
+        run: |
+          set -euo pipefail
+          manifest="$(dirname "$MAC_TEST_MANIFEST")/DriveVideoMac.xctestrun"
+          python3 - "$MAC_TEST_MANIFEST" "$manifest" <<'PY'
+          import os, plistlib, sys
+          payload = plistlib.load(open(sys.argv[1], "rb"))
+          for key, target in payload.items():
+              if key == "__xctestrun_metadata__":
+                  continue
+              target.setdefault("EnvironmentVariables", {}).update({
+                  "OC_TEST_DRIVE_PAIR": os.environ["OC_TEST_DRIVE_PAIR"],
+              })
+          open(sys.argv[2], "wb").write(plistlib.dumps(payload))
+          PY
+          xcodebuild test-without-building -xctestrun "$manifest" \
+            -destination 'platform=macOS' \
+            -parallel-testing-enabled NO \
+            "-only-testing:UnboundMacUITests/DriveVideoMacTests/testDriveVideoOpensPlaysAndCloses"
+      - name: Stop the Drive video fixture
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/drive-video.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/drive-video.pid")" 2>/dev/null || true
+          fi
+          if [ -f "$RUNNER_TEMP/drive-video-fixture.log" ]; then tail -40 "$RUNNER_TEMP/drive-video-fixture.log" || true; fi

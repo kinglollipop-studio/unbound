@@ -8,22 +8,18 @@ struct OCFileVideoPreview: View {
     @Environment(\.scenePhase) private var phase
     @State private var player: AVPlayer?
     @State private var failed = false
+    @State private var playing = false
 
     var body: some View {
         Group {
             if failed {
                 ContentUnavailableView("Couldn’t play this video", systemImage: "film",
                                        description: Text("Use File options to save or share the original."))
-            } else if let player, let playing = player.currentItem {
-                VideoPlayer(player: player)
-                    .onReceive(playing.publisher(for: \.status).receive(on: DispatchQueue.main)) { status in
-                        if status == .failed { playbackFailed(playing) }
-                    }
-                    .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification,
-                                                                     object: playing).receive(on: DispatchQueue.main)) { _ in
-                        playbackFailed(playing)
-                    }
+            } else if let player, player.currentItem != nil {
+                OCVideoPlayerView(player: player, onFailure: playbackFailed) { playing = $0 }
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("files.video")
+                    .accessibilityValue(Text(playing ? "Playing" : "Paused"))
             } else {
                 ProgressView("Preparing video…")
             }
@@ -47,6 +43,7 @@ struct OCFileVideoPreview: View {
 
     private func load() async {
         failed = false
+        playing = false
         player?.pause()
         player = nil
         guard let item = await OCMediaPreview.playbackItem(file) else {

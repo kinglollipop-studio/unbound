@@ -342,9 +342,6 @@ extension OCDriveInlineTests {
             "shot-clip": .init(info: clipInfo, data: clip),
             "shot-plan": .init(info: planInfo, data: plan),
         ]
-        let clipCard = try #require(OCDriveFile(["action": "saved", "id": "shot-clip", "name": "Clip.mp4",
-                                                "size": .number(Decimal(clip.count)), "folder": "Website",
-                                                "url": "https://drive.google.com/file/d/shot-clip/view"]))
 
         func render<V: View>(_ view: V, width: CGFloat, height: CGFloat, settle: TimeInterval) async throws -> Data {
             let size = CGSize(width: width, height: height)
@@ -427,14 +424,13 @@ extension OCDriveInlineTests {
             let pictureImage = try await render(picture, width: 760, height: 560, settle: 3)
             try pictureImage.write(to: output.appending(path: "mac-\(name)-picture.png"))
 
-            let videoView = ScrollView {
-                OCDriveFileCard(file: clipCard, drive: drive, isVisible: true, onOpen: { _ in })
-                    .padding(20)
-            }
-            .background(palette.background)
-            .environment(\.duetPalette, palette)
-            .environment(\.colorScheme, scheme)
-            let videoImage = try await render(videoView, width: 380, height: 300, settle: 2.5)
+            let video = OCFilePreview(drive: drive, info: try #require(OCDriveInfo(clipInfo)),
+                                      url: URL(string: "https://drive.google.com/file/d/shot-clip/view"))
+                .background(palette.background)
+                .environment(\.duetPalette, palette)
+                .environment(\.colorScheme, scheme)
+                .environment(\.scenePhase, .active)
+            let videoImage = try await render(video, width: 760, height: 560, settle: 4)
             try videoImage.write(to: output.appending(path: "mac-\(name)-video.png"))
 
             let document = OCFilePreview(drive: drive, info: try #require(OCDriveInfo(planInfo)),
