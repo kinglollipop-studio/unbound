@@ -661,6 +661,11 @@ public final class OpenCodeApplication {
     /// The artifact has just prepared or sent to a verified chat in this scene.
     func showConversation(for opening: OCArtifactWindowPresentation, in room: OCWindowRoom?) {
         guard windowPresentation(in: room)?.artifact === opening else { return }
+        showPreparedConversation(in: room)
+    }
+
+    func showPreparedConversation(in room: OCWindowRoom?) {
+        guard windowPresentation(in: room) != nil else { return }
         keepReaderChat(workspace?.thread, in: room)
         uncoverChat(in: room)
         tab = .chat
