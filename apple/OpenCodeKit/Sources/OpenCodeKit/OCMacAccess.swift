@@ -212,15 +212,20 @@ private struct OCMacService: OCMacAgent {
 /// Waits for the background part to answer a request. Only one wait runs at a time, and each ends exactly once.
 @MainActor
 final class OCAnswerWait {
+    private let sleep: @MainActor (Duration) async -> Void
     private var current: (id: UUID, name: String, finish: (Bool) -> Void)?
+
+    init(sleep: @escaping @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }) {
+        self.sleep = sleep
+    }
 
     /// False when no answer came in time. Once accepted, a macOS prompt may stay open longer. A newer wait ends this one.
     func wait(for name: String, atMost limit: Duration = .seconds(5)) async -> Bool {
         end(answered: true)
         return await withCheckedContinuation { continuation in
             let id = UUID()
-            let timer = Task { [weak self] in
-                try? await Task.sleep(for: limit)
+            let timer = Task { [weak self, sleep] in
+                await sleep(limit)
                 guard !Task.isCancelled, self?.current?.id == id else { return }
                 self?.end(answered: false)
             }
