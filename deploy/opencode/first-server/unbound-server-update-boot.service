@@ -1,0 +1,11 @@
+[Unit]
+Description=Restore an interrupted Unbound update before OpenCode listens
+Before=unbound-opencode.service
+RequiresMountsFor=/etc/unbound-opencode /var/lib/unbound-opencode /usr/local/lib/unbound-opencode
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/unbound-server recover-before-start
+TimeoutStartSec=240
+UMask=0077

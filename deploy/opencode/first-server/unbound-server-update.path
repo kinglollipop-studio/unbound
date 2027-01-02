@@ -1,0 +1,11 @@
+[Unit]
+Description=Watch for a request to install the tested Unbound server update
+
+[Path]
+PathExists=/run/unbound-server-update-request/update
+Unit=unbound-server-update.service
+TriggerLimitIntervalSec=120
+TriggerLimitBurst=5
+
+[Install]
+WantedBy=multi-user.target
