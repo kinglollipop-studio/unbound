@@ -234,6 +234,7 @@ struct OCGrowTransition: Transition {
 
     let place: Place
     var radius: CGFloat = 20
+    var extendsSlideIntoSafeArea = false
 
     // One path for every case. A branch here would build the open page again whenever `place` changes.
     func body(content: Content, phase: TransitionPhase) -> some View {
@@ -241,7 +242,7 @@ struct OCGrowTransition: Transition {
         content
             .clipShape(Window(height: open ? place.page.height : place.height,
                               radius: open || !place.fades ? 0 : radius / place.scale,
-                              whole: open || !place.fades))
+                              whole: open || (extendsSlideIntoSafeArea && !place.fades)))
             .scaleEffect(open ? 1 : place.scale, anchor: .topLeading)
             .offset(open ? .zero : place.offset)
             .opacity(open || !place.fades ? 1 : 0)
