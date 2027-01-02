@@ -144,7 +144,7 @@ final class OCDictation {
         self.control = control ?? OCDictationControl(recorder: OCVoiceRecorder())
         self.control.onPhase = { [weak self] in self?.phaseChanged($0) }
         self.control.reconcileBeforeFinalWords = { [weak self] in
-            guard let self, sending, let destination else { return }
+            guard let self, let destination else { return }
             edited(destination.text.wrappedValue)
         }
         self.control.onLive = { [weak self] in self?.show($0, at: $1) ?? true }
@@ -496,15 +496,12 @@ final class OCDictation {
                 return settle()
             }
             let draft = destination.text.wrappedValue
-            var fresh = OCLiveDraft()
-            // If the draft changed underneath, repeated words are better than lost ones.
-            let text = transcript.isEmpty ? nil : words.apply(transcript, to: draft) ?? fresh.apply(transcript, to: draft)
-            if let text, !destination.write(text) {
-                issue = "Couldn’t add the words to this draft. Your recording is kept."
-                endKeeping(finished: false)
-                return settle()
-            }
-            if text != nil {
+            if !transcript.isEmpty {
+                guard let text = words.apply(transcript, to: draft), destination.write(text) else {
+                    issue = "Couldn’t add the words to this draft. Your recording is kept."
+                    endKeeping(finished: false)
+                    return settle()
+                }
                 arrivals += 1
             }
             let saved = save()
