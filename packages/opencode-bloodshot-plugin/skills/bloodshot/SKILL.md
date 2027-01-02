@@ -1,11 +1,13 @@
 ---
 name: bloodshot
-description: Write, render and review your own short films in Blood with Bloodshot 0.1.1 (Blood 0.0.23). Use for a 2D or 3D film, camera moves, cuts, synthesized sound, still frames, contact sheets, short previews with sound, or picture and sound QA.
+description: Write, render and review your own short films in Blood with Bloodshot 0.1.2 (Blood 0.0.23). Use for a 2D or 3D film, camera moves, cuts, synthesized sound, still frames, contact sheets, short previews with sound, or picture and sound QA.
 ---
 
 # Bloodshot
 
-Bloodshot is a code-first film studio: a film is a `.blood` program that builds a 2D or 3D world, camera, lighting, cuts and synthesized sound, then renders from its timeline. Use `bloodshot_run` for every step. It prepares the pinned Bloodshot 0.1.1 tools and Blood 0.0.23 compiler once, runs headless, keeps caches in the runtime folder, and accepts paths relative to the project folder. No account or desktop is needed.
+**Only run films you made or read first.** A film is a program and runs with the same rights as OpenCode.
+
+Bloodshot is a code-first film studio: a film is a `.blood` program that builds a 2D or 3D world, camera, lighting, cuts and synthesized sound, then renders from its timeline. Use `bloodshot_run` for every step. It prepares the pinned Bloodshot 0.1.2 tools and Blood 0.0.23 compiler once, runs headless, keeps caches in the runtime folder, and accepts paths relative to the project folder. No account or desktop is needed.
 
 The standalone installer's two demo films are only starting lessons. You write your own film as `.blood` source inside the project folder, for example `out/paper_boat.blood`. Pass that path in the tool's `film` field. The tool stages your file into its pinned checkout under a safe unique name, so do not edit the checkout yourself.
 
@@ -37,30 +39,12 @@ Write files inside the project folder (create the folder first, for example `mkd
 
 Rendering uses the graphics hardware when present and falls back to the processor otherwise. On a server without a graphics chip, short 2D previews work fine (typically a few seconds to a minute for a few seconds of film), while path-traced 3D scenes are slow. Keep 3D work on this server to small stills and short checks.
 
-For full-length, full-HD, 60 fps or 3D-heavy renders, use an Apple Silicon Mac when the conversation can reach one through a shell (macOS 15+ with Xcode Command Line Tools and `ffmpeg` on PATH, for example `brew install ffmpeg`). The same pinned source and compiler work there:
-
-```sh
-command -v ffmpeg >/dev/null || export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
-command -v ffmpeg >/dev/null || { echo "Install ffmpeg first (for example brew install ffmpeg)."; exit 1; }
-DIR="$HOME/.local/share/unbound/film-tools/bloodshot-mac"
-mkdir -p "$DIR" && cd "$DIR"
-curl -fsSL https://github.com/anomalyco/bloodshot/archive/ff7732d4d40683674059ffa9d87e336167136947.tar.gz -o bloodshot.tar.gz
-printf '%s  %s\n' 64c839c50e6a69776ff0be6c71f198df50774db196d03e061fec32e31a7e3088 bloodshot.tar.gz | shasum -a 256 -c -
-tar -xzf bloodshot.tar.gz
-SRC="$DIR/bloodshot-ff7732d4d40683674059ffa9d87e336167136947"
-cd "$SRC" && ./scripts/bloodshot setup
-# Copy your project film into the checkout as src/examples/flagship/<name>.blood,
-# keeping namespace bloodshot.<name> and filename <name>.blood. Then:
-./scripts/bloodshot verify <name>
-./scripts/bloodshot render <name> "$PWD/out/full.mp4" --preset master
-```
-
-`setup` checks the pinned Blood compiler checksum before extracting and stages the matching packages; Metal does the rendering. Copy the finished file back to the project folder. If the conversation has no way to run commands on a Mac, tell the person what was checked and that the full render belongs there.
+For full-length, full-HD, 60 fps or 3D-heavy renders, use an Apple Silicon Mac (macOS 15+). Connect Bloodshot on the Mac's OpenCode server, copy the project files there, and run the same `bloodshot_run` commands with a full render range. This uses the checked Bloodshot 0.1.2 and Blood 0.0.23 downloads and Metal. Copy the finished file back to the project. If the conversation cannot reach that Mac, say so rather than starting a heavy render here.
 
 ## Rules
 
 - Keep generated files inside the project folder (for example `out/`). Create source folders before writing `.blood` files.
-- Never run `update`, `view`, `preview`, or the desktop viewer; the tool rejects `--preview`. Versions are pinned to Bloodshot 0.1.1 and Blood 0.0.23.
+- Never run `update`, `view`, `preview`, or the desktop viewer; the tool rejects `--preview`. Versions are pinned to Bloodshot 0.1.2 and Blood 0.0.23. The 0.1.2 wrapper resolves its runner and tools from its own paths.
 - Stopping the conversation cancels a running verify or render and stops its child process. Do not start long renders without telling the person.
 - Everything works offline with no paid service, account, voices, footage or models. Do not turn any on.
 - Upstream's repository is Blood-only; do not add Python scripts to a film.

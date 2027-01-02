@@ -120,7 +120,7 @@ test("stopping a command kills its whole process group", async () => {
 test("repairs execute bits on cached binaries before reporting ready", async () => {
   const dir = await tempDir();
   try {
-    const runtime = path.join(dir, "bloodshot", "0.1.1");
+    const runtime = path.join(dir, "bloodshot", "0.1.2");
     const source = path.join(runtime, "source");
     const files = [
       path.join(runtime, ".ready"),
@@ -178,8 +178,8 @@ test("repairs execute bits on cached binaries before reporting ready", async () 
 test("replaces an incomplete cached runtime with the new one", async () => {
   const dir = await tempDir();
   try {
-    const runtime = path.join(dir, "0.1.1");
-    const tmp = path.join(dir, "0.1.1.tmp");
+    const runtime = path.join(dir, "0.1.2");
+    const tmp = path.join(dir, "0.1.2.tmp");
     await mkdir(runtime, { recursive: true });
     await mkdir(tmp, { recursive: true });
     await writeFile(path.join(runtime, "old.txt"), "old");

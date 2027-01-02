@@ -85,6 +85,11 @@ def package_source(root, slug, version):
     manifest = json.loads(source_bytes(source, "package.json"))
     if manifest["version"] != version:
         raise VerificationError(f"{slug} {version} has no staged source; checkout has {manifest['version']}")
+    if slug in {"bloodshot", "bloodmotion", "openfilm"} and "film-policy.mjs" in manifest["files"]:
+        shared = root / "packages" / "opencode-film-common"
+        vendored = {"film-lifecycle.mjs", "film-policy.mjs"}
+        return {name: source_bytes(shared if name in vendored else source, name)
+                for name in ["package.json", *manifest["files"]]}
     if slug == "coordinator":
         return load_packer(source).files()
     if slug == "nanolize":
