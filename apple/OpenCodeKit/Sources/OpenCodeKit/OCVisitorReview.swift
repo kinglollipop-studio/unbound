@@ -7,9 +7,19 @@ import SwiftUI
         case selection(Set<String>)
     }
 
+    struct SelectionRow: Equatable {
+        let id: String
+        let done: Bool
+    }
+
     struct DictationKey: Hashable {
         let profile: String
         let artifact: String
+        let sceneID: UUID?
+
+        init(profile: String, artifact: String, sceneID: UUID? = nil) {
+            (self.profile, self.artifact, self.sceneID) = (profile, artifact, sceneID)
+        }
     }
 
     private(set) var detail: String? {
@@ -150,6 +160,27 @@ import SwiftUI
         guard kept != selected else { return }
         if !kept.isEmpty, !selectionNote.isEmpty { selectionDrafts[kept] = selectionNote }
         selected = kept
+    }
+
+    /// Prunes selected comments whose loaded row left the active filter, and
+    /// removes absent IDs once the complete list proves they were deleted.
+    /// While more pages may load, an absent ID stays selected because its page
+    /// may simply not have arrived yet.
+    func pruneSelection(_ rows: [SelectionRow], loading: Bool, hasMore: Bool,
+                        failed: Bool, available: Bool, ready: Bool) {
+        guard ready else { return }
+        var loaded: [String: Bool] = [:]
+        for row in rows { loaded[row.id] = row.done }
+        let complete = available && !loading && !hasMore && !failed
+        var kept = Set<String>()
+        for id in selected {
+            if let done = loaded[id] {
+                if done == showsDone { kept.insert(id) }
+            } else if !complete {
+                kept.insert(id)
+            }
+        }
+        retainSelection(kept)
     }
 
     func sent(_ keys: [String], isSelection: Bool) {
