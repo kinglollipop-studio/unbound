@@ -81,9 +81,10 @@ struct OCQuestionDictationTests {
         do {
             let first = try #require(open(raw, api: api))
             oldDraft = first
-            operation = try #require(first.startSubmission(.answer, operation: {
+            let pending = first.startSubmission(.answer, operation: {
                 for await _ in gate.stream {}
-            }, onSuccess: {}))
+            }, onSuccess: {})
+            operation = try #require(pending)
         }
         #expect(open(raw, api: api)?.startSubmission(.answer, operation: {}, onSuccess: {}) == nil)
         gate.continuation.finish()
@@ -276,15 +277,17 @@ struct OCQuestionDictationTests {
         do {
             let first = OCFormSend.shared(for: target)
             old = first
-            let attempt = try #require(first.start(.answer, operation: {
+            let pending = first.start(.answer, operation: {
                 throw OCError("The fixture refused this answer.")
-            }, onSuccess: { Issue.record("A refusal must not seal the request") }))
+            }, onSuccess: { Issue.record("A refusal must not seal the request") })
+            let attempt = try #require(pending)
             await attempt.value
         }
         #expect(old == nil)
         let reopened = OCFormSend.shared(for: target)
         #expect(!reopened.completed && reopened.submission.error == "The fixture refused this answer.")
-        let retry = try #require(reopened.start(.answer, operation: {}, onSuccess: {}))
+        let pendingRetry = reopened.start(.answer, operation: {}, onSuccess: {})
+        let retry = try #require(pendingRetry)
         await retry.value
         #expect(OCFormSend.shared(for: target).completed)
     }

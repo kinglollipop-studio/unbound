@@ -82,7 +82,9 @@ struct OCAPI: Sendable {
     @TaskLocal static var readTimeout: TimeInterval?
     @TaskLocal static var readAdmission: OCReadAdmission?
     let scopeID = UUID()
+    #if os(iOS) || os(macOS)
     let formSends = OCFormSend.Store()
+    #endif
     let baseURL: URL
     private let authorization: String
     private let localSettingsProfile: String?
