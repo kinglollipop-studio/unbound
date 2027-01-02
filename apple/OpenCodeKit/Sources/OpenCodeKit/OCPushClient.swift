@@ -274,7 +274,9 @@ struct OCPushClient: Sendable {
         }
         let (bytes, response): (Data, URLResponse)
         do { (bytes, response) = try await relayTransport.data(for: request) }
-        catch {
+        catch is CancellationError {
+            throw CancellationError()
+        } catch {
             try Task.checkCancellation()
             throw RelayFailure.unreachable
         }
@@ -291,18 +293,25 @@ struct OCPushClient: Sendable {
 
     /// Checks this build's paired server for a relay that can deliver to it,
     /// without storing an identity or asking Apple for a token.
-    func relayState() async -> OCPushRelayState {
+    func relayState() async throws -> OCPushRelayState {
+        try Task.checkCancellation()
         guard topic != nil else { return .incompatible }
         do {
             let info: OCPushRelayInfo = try await rawRelay("info")
+            try Task.checkCancellation()
             guard info.version == 1, info.topic == topic, info.environment == Self.environment else {
                 return .incompatible
             }
             return .compatible
+        } catch is CancellationError {
+            throw CancellationError()
         } catch RelayFailure.unreachable {
             return .unreachable
         } catch RelayFailure.unavailable(let status) {
-            return (status ?? 0) >= 500 ? .unreachable : .incompatible
+            if let status, status == 408 || status == 425 || status == 429 || status >= 500 {
+                return .unreachable
+            }
+            return .incompatible
         } catch {
             return .incompatible
         }

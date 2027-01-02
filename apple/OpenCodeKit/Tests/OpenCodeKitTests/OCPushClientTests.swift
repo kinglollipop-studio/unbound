@@ -205,27 +205,49 @@ struct OCPushClientTests {
     @Test func relayStateDistinguishesCompatibleIncompatibleAndTemporaryFailures() async throws {
         let compatibleWire = PushWire()
         let compatible = try compatibleWire.client()
-        #expect(await compatible.relayState() == .compatible)
+        #expect(try await compatible.relayState() == .compatible)
 
-        let wrongTopic = try PushWire(failure: .topic).client()
-        #expect(await wrongTopic.relayState() == .incompatible)
+        for failure in [PushWire.Failure.topic, .environment, .infoForbidden, .redirect] {
+            let client = try PushWire(failure: failure).client()
+            #expect(try await client.relayState() == .incompatible, "\(failure)")
+        }
+        let wrongEnvironment = try PushWire(failure: .environment).client()
+        await #expect(throws: OCError.self) { _ = try await wrongEnvironment.info() }
 
-        let forbidden = try PushWire(failure: .infoForbidden).client()
-        #expect(await forbidden.relayState() == .incompatible)
-
-        let redirect = try PushWire(failure: .redirect).client()
-        #expect(await redirect.relayState() == .incompatible)
-
-        let temporary = try PushWire { _, _ in (502, .null) }.client()
-        #expect(await temporary.relayState() == .unreachable)
-
-        let missing = try PushWire { _, _ in (404, .null) }.client()
-        #expect(await missing.relayState() == .incompatible)
+        for status in [408, 425, 429, 500, 502, 503] {
+            let client = try PushWire { _, _ in (status, .null) }.client()
+            #expect(try await client.relayState() == .unreachable, "\(status)")
+        }
+        for status in [400, 401, 403, 404] {
+            let client = try PushWire { _, _ in (status, .null) }.client()
+            #expect(try await client.relayState() == .incompatible, "\(status)")
+        }
 
         let noTopicWire = PushWire()
         let noTopic = try noTopicWire.client(topic: nil)
-        #expect(await noTopic.relayState() == .incompatible)
+        #expect(try await noTopic.relayState() == .incompatible)
         #expect(noTopicWire.events.isEmpty)
+    }
+
+    @Test func relayStateCancellationIsNotReportedAsIncompatible() async throws {
+        let (arrivals, arrived) = AsyncStream<Void>.makeStream()
+        let response = DispatchSemaphore(value: 0)
+        let wire = PushWire { method, path in
+            if method == "GET", path == "/apple-delivery/info" {
+                arrived.yield(())
+                if response.wait(timeout: .now() + 6) == .timedOut { return (500, .null) }
+            }
+            return (200, ["version": 1, "topic": "net.fixture.Unbound", "environment": "production"])
+        }
+        let client = try wire.client()
+        let pending = Task { try await client.relayState() }
+        var started = false
+        for await _ in arrivals { started = true; break }
+        #expect(started)
+        pending.cancel()
+        response.signal()
+        await #expect(throws: CancellationError.self) { try await pending.value }
+        #expect(wire.events.map(\.path) == ["/apple-delivery/info"])
     }
 
     @Test func opensStockNodeCryptoBoxesAndRejectsTheWrongDeviceOrAlteredBytes() throws {
@@ -509,7 +531,7 @@ private final class PushWire: Sendable {
     }
 
     enum Failure: Sendable {
-        case redirect, topic, route, expired, wrongDevice
+        case redirect, topic, environment, route, expired, wrongDevice
         case enrollmentForbidden, infoForbidden, enrollmentUnavailable, wrongEnrollmentURL
     }
 
@@ -565,7 +587,7 @@ private final class PushWire: Sendable {
                 if failure == .redirect { return (302, .null) }
                 if failure == .infoForbidden { return (403, .null) }
                 return (200, ["version": 1, "topic": .string(failure == .topic ? "wrong.topic" : "net.fixture.Unbound"),
-                              "environment": "production"])
+                              "environment": .string(failure == .environment ? "development" : "production")])
             case ("POST", "/apple-delivery/register"):
                 if failure == .enrollmentForbidden || failure == .wrongEnrollmentURL { return (403, .null) }
                 if failure == .enrollmentUnavailable { return (502, .null) }

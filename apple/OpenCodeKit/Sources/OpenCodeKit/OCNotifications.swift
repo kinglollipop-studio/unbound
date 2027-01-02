@@ -1,25 +1,26 @@
 import Foundation
 
 /// What this signed build declares it can receive. The build generates the
-/// capability flag from its push entitlement contract and verifies the
-/// archived signed entitlements; runtime only reads public Info.plist values.
+/// environment from its signed push entitlement and verifies the archived
+/// signed entitlements; runtime reads only public Info.plist values. The app
+/// supports delivery only through a production APNs environment.
 struct OCAlertBuild: Equatable, Sendable {
     let pushTopic: String?
-    let hasPushCapability: Bool
+    let pushEnvironment: OCPushBuildEnvironment?
 
-    init(pushTopic: String?, hasPushCapability: Bool) {
+    init(pushTopic: String?, pushEnvironment: OCPushBuildEnvironment?) {
         self.pushTopic = pushTopic
-        self.hasPushCapability = hasPushCapability
+        self.pushEnvironment = pushEnvironment
     }
 
-    var canDeliverAlerts: Bool { pushTopic != nil && hasPushCapability }
+    var canDeliverAlerts: Bool { pushTopic != nil && pushEnvironment == .production }
 
     static let current: OCAlertBuild = {
         #if targetEnvironment(simulator)
-        return OCAlertBuild(pushTopic: OCBuildProfile.current.pushTopic, hasPushCapability: false)
+        return OCAlertBuild(pushTopic: OCBuildProfile.current.pushTopic, pushEnvironment: nil)
         #else
         let profile = OCBuildProfile.current
-        return OCAlertBuild(pushTopic: profile.pushTopic, hasPushCapability: profile.pushCapability)
+        return OCAlertBuild(pushTopic: profile.pushTopic, pushEnvironment: profile.pushEnvironment)
         #endif
     }()
 }
@@ -65,14 +66,16 @@ enum OCAlertSetupCopy {
         return nil
     }
 
-    /// Decides from the signed build and the paired server's relay.
-    static func delivery(build: OCAlertBuild, server: OCPushRelayState) -> OCAlertDelivery {
+    /// Decides from the signed build and the paired server's relay. An already
+    /// enrolled device keeps its last-good controls during a transient relay
+    /// check failure; a new device shows only the honest connection sentence.
+    static func delivery(build: OCAlertBuild, server: OCPushRelayState, enrolled: Bool = false) -> OCAlertDelivery {
         guard build.canDeliverAlerts else { return .unavailable(.build) }
         switch server {
         case .unknown: return .checking
         case .compatible: return .available
         case .incompatible: return .unavailable(.server)
-        case .unreachable: return .unavailable(.connection)
+        case .unreachable: return enrolled ? .available : .unavailable(.connection)
         }
     }
 
@@ -378,21 +381,25 @@ private final class OCNotificationState {
         do {
             state.authorization = await center.notificationSettings().authorizationStatus
             try Task.checkCancellation()
+            state.enrolled = try client.hasEnrollment()
             let build = OCAlertBuild.current
             guard build.canDeliverAlerts else {
-                state.enrolled = try client.hasEnrollment()
                 state.checked = true
                 state.device = nil
                 return
             }
             if api.baseURL.scheme == "https" {
-                let relay = await client.relayState()
+                let relay = try await client.relayState()
                 try Task.checkCancellation()
                 state.relay = Self.mergedRelay(previous: state.relay, checked: relay)
             }
-            state.enrolled = try client.hasEnrollment()
             guard state.enrolled else {
                 state.device = nil
+                return
+            }
+            if state.relay == .unreachable {
+                // Keep the last-known enrolled state so the device stays On
+                // and can still be turned off during a transient relay failure.
                 return
             }
             guard state.relay == .compatible else {
@@ -438,7 +445,38 @@ private final class OCNotificationState {
         }
     }
 
+    /// Rechecks permission and relay compatibility without enabling alerts,
+    /// asking Apple for a token, or registering a device.
+    func refreshRelay(_ api: OCAPI) async {
+        guard !Task.isCancelled, isAttached(api) else { return }
+        let previous = status(for: api)
+        guard !previous.busy, var state = start(api) else { return }
+        defer { finish(state, api: api) }
+        let client = OCPushClient(api: api)
+        do {
+            state.authorization = await center.notificationSettings().authorizationStatus
+            try Task.checkCancellation()
+            guard OCAlertBuild.current.canDeliverAlerts, api.baseURL.scheme == "https" else { return }
+            let relay = try await client.relayState()
+            try Task.checkCancellation()
+            state.relay = Self.mergedRelay(previous: state.relay, checked: relay)
+            guard state.enrolled, state.relay == .compatible else { return }
+            guard let registered = try await client.registration() else {
+                state.device = nil
+                state.checked = true
+                return
+            }
+            state.device = registered.expiresAt > Date() ? registered : nil
+            state.checked = true
+        } catch is CancellationError {
+            state = previous
+        } catch {
+            if Task.isCancelled { state = previous } else { state.issue = error.localizedDescription }
+        }
+    }
+
     func perform(_ action: Action, api: OCAPI) async {
+        let previous = status(for: api)
         guard isAttached(api), var state = start(api) else { return }
         defer { finish(state, api: api) }
         let client = OCPushClient(api: api)
@@ -483,12 +521,25 @@ private final class OCNotificationState {
                 state.checked = true
                 if renewed?.scope == api.scopeID { renewed = nil }
             }
+        } catch is CancellationError {
+            state = previous
         } catch {
-            state.issue = error.localizedDescription
-            state.enrolled = (try? client.hasEnrollment()) ?? state.enrolled
-            if case .enable = action, api.baseURL.scheme == "https" {
-                let relay = await client.relayState()
-                if relay == .incompatible || relay == .unreachable { state.relay = relay }
+            if Task.isCancelled {
+                state = previous
+            } else {
+                state.issue = error.localizedDescription
+                state.enrolled = (try? client.hasEnrollment()) ?? state.enrolled
+                if case .enable = action, api.baseURL.scheme == "https" {
+                    do {
+                        let relay = try await client.relayState()
+                        if Task.isCancelled { state = previous; return }
+                        if relay == .incompatible || relay == .unreachable { state.relay = relay }
+                    } catch is CancellationError {
+                        state = previous
+                    } catch {
+                        // Keep the failed enable issue without changing relay state.
+                    }
+                }
             }
         }
     }
@@ -867,12 +918,18 @@ enum OCNotificationSummary {
     /// What the signed build and this paired server can actually do together.
     static func delivery(for api: OCAPI) -> OCAlertDelivery {
         if api.baseURL.scheme != "https" { return .unavailable(.insecure) }
-        return OCAlertSetupCopy.delivery(build: .current, server: OCNotificationState.shared.status(for: api).relay)
+        let status = OCNotificationState.shared.status(for: api)
+        return OCAlertSetupCopy.delivery(build: .current, server: status.relay, enrolled: status.enrolled)
     }
 
     /// Rechecks permission, relay compatibility and enrollment for this server.
     static func refresh(for api: OCAPI) async {
         await OCNotificationState.shared.renew(api)
+    }
+
+    /// Rechecks only the server relay and registration readback.
+    static func refreshRelay(for api: OCAPI) async {
+        await OCNotificationState.shared.refreshRelay(api)
     }
 
     static func checklistStatus(for api: OCAPI) -> OCSetupChecklistStatus.Notifications {
@@ -1026,7 +1083,9 @@ struct OCNotifications: View {
                     } else {
                         preferences
                     }
-                    if let issue = status.issue { problem(issue) } else if status.enrolled, status.checked, status.device == nil, !status.busy, status.authorization != .denied {
+                    if status.relay == .unreachable, status.enrolled {
+                        OCSettingsProblem(text: OCAlertSetupCopy.connectionUnavailable, retry: { refreshRelay() })
+                    } else if let issue = status.issue { problem(issue) } else if status.enrolled, status.checked, status.device == nil, !status.busy, status.authorization != .denied {
                         problem(String(localized: "The server doesn’t know this device yet."))
                     }
                 }
@@ -1071,6 +1130,9 @@ struct OCNotifications: View {
             OCSettingsSwitch(title: String(localized: "On this device"),
                              isOn: Binding { isOn } set: { on in perform(on ? (status.device == nil ? .enable : .resume) : .remove) },
                              id: "notifications.switch")
+                // Turning off stays safe during a transient relay failure;
+                // turning on is offered only after the relay is confirmed.
+                .disabled(!isOn && status.relay != .compatible)
                 .id("notifications.switch")
             if isOn, let device = status.device {
                 Menu {
@@ -1089,6 +1151,10 @@ struct OCNotifications: View {
 
     private func perform(_ action: OCNotificationState.Action) {
         Task { await state.perform(action, api: api) }
+    }
+
+    private func refreshRelay() {
+        Task { await state.refreshRelay(api) }
     }
 
     private func levelTitle(_ level: OCPushLevel) -> String {
