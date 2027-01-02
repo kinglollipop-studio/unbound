@@ -653,9 +653,9 @@ struct OCArtifactDetail: View {
         }
         #endif
         .task(id: revision) { await load() }
-        .onChange(of: actions?.workspace.isOnline) { _, online in
+        .onChange(of: openingConnection) { _, connection in
             // Retry an unverified opening, not an already interactive reader.
-            guard online == true, original == nil, unavailablePublication == nil,
+            guard connection?.online == true, original == nil, unavailablePublication == nil,
                   case .published = item.source else { return }
             revision += 1
         }
@@ -667,7 +667,9 @@ struct OCArtifactDetail: View {
                   original == nil, matchesOpeningPath("index.html") else { return }
             openingPage = file
         }
-        .task(id: FollowRead(change: changes, ready: original != nil)) { await follow() }
+        .task(id: FollowRead(change: changes, ready: original != nil, resume: newerVersionAvailable && !protectsOpenWork)) {
+            await follow()
+        }
         .task(id: ReviewRead(location: reviewLocation, change: reviewChanges)) { await readReviews() }
         .task(id: reviewDeliveryRead) { [read = reviewDeliveryRead] in
             guard read.delivery != nil, read.location != nil, let actions else { return }
@@ -735,9 +737,23 @@ struct OCArtifactDetail: View {
         let attempt: Int
     }
 
+    private struct OpeningConnection: Equatable {
+        let online: Bool
+        let epoch: UInt64
+        let greeting: UInt64
+    }
+
+    private var openingConnection: OpeningConnection? {
+        actions.map {
+            .init(online: $0.workspace.isOnline, epoch: $0.workspace.connectionEpoch,
+                  greeting: $0.workspace.visitorChanges.connectionRevision)
+        }
+    }
+
     private struct FollowRead: Equatable {
         let change: UInt64
         let ready: Bool
+        let resume: Bool
     }
 
     private struct DeckReading: Equatable {
@@ -772,7 +788,8 @@ struct OCArtifactDetail: View {
     }
 
     private var dockReady: Bool {
-        unavailablePublication == nil && !questionVersionMismatch && questionLookupProblem == nil
+        original != nil && problem == nil && unavailablePublication == nil
+            && !questionVersionMismatch && questionLookupProblem == nil
     }
 
     private var approvalDockShowing: Bool {
@@ -1431,7 +1448,11 @@ struct OCArtifactDetail: View {
             let content = try await library.publishedContent(item)
             guard !Task.isCancelled, access == publicationAccessEpoch, startingRevision == revision,
                   original?.file == opened, showsDelivery?() != false else { return }
-            if snapshot.shows(OCPublishedSnapshot(content["data"])) { coveredChanges = changes; return }
+            if snapshot.shows(OCPublishedSnapshot(content["data"])) {
+                coveredChanges = changes
+                newerVersionAvailable = false
+                return
+            }
             guard questionTarget == nil || choseAnotherReviewVersion, !keepOpenWorkspace() else { return }
             nextPublication = content
             quiet = true
@@ -1468,10 +1489,14 @@ struct OCArtifactDetail: View {
         loading = false
     }
 
+    private var protectsOpenWork: Bool {
+        pageState?.isInUse == true || comments?.hasDraft == true || comments?.picking == true
+            || comments?.part != nil || sharePanel != nil || shareInvite != nil || answers?.isVisible == true
+    }
+
     private func keepOpenWorkspace() -> Bool {
         // Replacing an editor without notice could overtake a save still on its way from WebKit.
-        guard pageState?.isInUse == true || comments?.hasDraft == true || comments?.picking == true
-                || comments?.part != nil || sharePanel != nil || shareInvite != nil || answers?.isVisible == true else { return false }
+        guard protectsOpenWork else { return false }
         newerVersionAvailable = true
         return true
     }
@@ -1544,8 +1569,12 @@ struct OCArtifactDetail: View {
                 unavailablePublication = nil
                 publicationItem = resolved
                 resolvedPublication?(resolved)
-                coveredChanges = changes
-                if quiet, let original, original.snapshot?.shows(snapshot) == true { return }
+                if !quiet { coveredChanges = changes }
+                if quiet, let original, original.snapshot?.shows(snapshot) == true {
+                    coveredChanges = changes
+                    newerVersionAvailable = false
+                    return
+                }
                 publishedSnapshot = snapshot
                 paths = Set(snapshot.files.keys).union(snapshot.omitted.keys)
                     .filter { OCArtifactPath.components($0) != nil }.sorted()
@@ -1642,6 +1671,10 @@ struct OCArtifactDetail: View {
                 if original?.file != opened.file { sharePanel = nil }
                 previewFiles = files
                 (original, loading, fileProblem) = ((opened.file, opened.snapshot, id), false, nil)
+                if quiet {
+                    coveredChanges = changes
+                    newerVersionAvailable = false
+                }
                 if item.openingQuestion == nil, item.reviewFromQuestion == nil {
                     OCArtifactOpeningCopy(path: path, file: opened.file, snapshot: opened.snapshot).save(item, api: library.api)
                 }

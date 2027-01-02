@@ -574,6 +574,8 @@ struct OCVisitorCommentsAPI: Sendable {
 /// Follow the paired workspace's existing stream, without reading or notifying about other artifacts.
 @MainActor @Observable final class OCVisitorChanges {
     private(set) var shareRevision: UInt64 = 0
+    /// The event stream recovered, even if the workspace health read never went offline.
+    private(set) var connectionRevision: UInt64 = 0
     @ObservationIgnored private var listeners: [UUID: (scope: OCVisitorScope, updates: AsyncStream<Void>.Continuation)] = [:]
 
     func updates(for scope: OCVisitorScope) -> AsyncStream<Void> {

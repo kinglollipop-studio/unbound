@@ -533,6 +533,7 @@ public final class OpenCodeApplication {
         visitorScope = nil
         artifact = nil
         artifactReading = nil
+        visitorReviewSession?.finish()
         visitorReviewSession = nil
         artifactCoversPhone = false
         artifactOpenedIn = nil
@@ -547,6 +548,7 @@ public final class OpenCodeApplication {
 
     private func setArtifactReading(ifArtifact item: OCOpened, saved: OCArtifactReturn.Reading = .init(),
                                     publication: OCValue? = nil) {
+        visitorReviewSession?.finish()
         guard case .artifact = item else {
             artifactReading = nil
             visitorReviewSession = nil

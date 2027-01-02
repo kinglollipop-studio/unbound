@@ -188,18 +188,39 @@ import SwiftUI
     var inbox = OCVisitorInbox()
     var namedInbox = OCVisitorInbox()
     @ObservationIgnored private var owner: UUID?
+    @ObservationIgnored private var dictationKey: OCVisitorReview.DictationKey?
+    @ObservationIgnored private var leaveTask: Task<Void, Never>?
 
     init(review: OCVisitorReview = OCVisitorReview()) { self.review = review }
 
-    func attach(_ id: UUID) {
+    func attach(_ id: UUID, key: OCVisitorReview.DictationKey? = nil) {
         owner = id
+        if let key { dictationKey = key }
+        leaveTask?.cancel()
+        leaveTask = nil
     }
-
-    func isOwner(_ id: UUID) -> Bool { owner == id }
 
     func detach(_ id: UUID, key: OCVisitorReview.DictationKey) {
         guard owner == id else { return }
         owner = nil
+        dictationKey = key
+        let departingReview = review
+        if departingReview.retainedDrafts { departingReview.retainDictation(key) }
+        leaveTask = Task { @MainActor [weak self] in
+            // A hosting view can disappear briefly without closing the artifact.
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, self?.owner == nil else { return }
+            departingReview.leaveNote()
+            departingReview.releaseDictation(key)
+        }
+    }
+
+    func finish() {
+        leaveTask?.cancel()
+        leaveTask = nil
+        owner = nil
+        guard let key = dictationKey else { return }
+        dictationKey = nil
         if review.retainedDrafts { review.retainDictation(key) }
         review.leaveNote()
         review.releaseDictation(key)

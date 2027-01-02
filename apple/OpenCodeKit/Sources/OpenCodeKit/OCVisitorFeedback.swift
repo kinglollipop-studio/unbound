@@ -68,6 +68,7 @@ struct OCVisitorFeedback: ViewModifier {
         let retry: Int
         let online: Bool
         let connection: UInt64
+        let greeting: UInt64
     }
 
     private struct ReleaseRead: Equatable {
@@ -142,9 +143,10 @@ struct OCVisitorFeedback: ViewModifier {
             }
             .onChange(of: rows.map(\.id)) { _, _ in pruneSelection() }
             .onChange(of: rows.filter(\.done).map(\.id)) { _, _ in pruneSelection() }
-            .onAppear { session.attach(instanceID) }
-            .task(id: Read(visit: visit, retry: retry, online: workspace.isOnline, connection: workspace.connectionEpoch)) {
-                session.attach(instanceID)
+            .onAppear { session.attach(instanceID, key: dictationKey) }
+            .task(id: Read(visit: visit, retry: retry, online: workspace.isOnline, connection: workspace.connectionEpoch,
+                           greeting: workspace.visitorChanges.connectionRevision)) {
+                session.attach(instanceID, key: dictationKey)
                 await follow(visit)
             }
             .task(id: releaseRead) { await readReleases(releaseRead) }
@@ -153,12 +155,10 @@ struct OCVisitorFeedback: ViewModifier {
                 if watching != next { handoff.end(); close() }
             }
             .onDisappear {
-                let wasOwner = session.isOwner(instanceID)
                 session.detach(instanceID, key: dictationKey)
-                if wasOwner {
-                    handoff.end()
-                    attempt?.end()
-                }
+                handoff.end()
+                attempt?.end()
+                selectingAll?.end()
                 watching = nil
             }
     }
