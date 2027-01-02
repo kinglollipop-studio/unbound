@@ -891,7 +891,24 @@ export default {
         const entry = shared.entries[provider] ?? { name: service?.name }
         // A pass on a shared key covers only its own model; another model on the key is paid by use.
         const scoped = model && service?.covers && !service.covers(model) ? { ...entry, windows: [] } : entry
-        return summarize(scoped, model)
+        const summary = summarize(scoped, model)
+        if (summary.state !== "unknown" || service?.read) return summary
+        // API-key providers have no subscription windows. Their balance is still a reading that
+        // Fallback and the app can use, and a positive balance ends an old credit refusal.
+        const balance = (await credits.list(ctx, { fresh: force || input?.fresh }).catch(() => []))
+          .find((row) => row?.provider === provider && row.kind === "credit")
+        const left = balance?.balance?.left
+        if (typeof left !== "number" || !Number.isFinite(left) || balance?.checkedAt == null) return summary
+        const reached = !(left > 0)
+        return {
+          ...summary,
+          name: balance.name ?? summary.name,
+          label: balance.name ?? summary.label,
+          state: reached ? "reached" : balance.state === "near" ? "near" : "ok",
+          reached,
+          checkedAt: balance.checkedAt,
+          credits: { left },
+        }
       },
       listLimits: async (input) => {
         const fresh = input?.fresh === true

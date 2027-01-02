@@ -89,3 +89,43 @@ test("ChatGPT pause checks share one forced read without weakening normal refres
   assert.equal((await api.getLimits({ provider: "meta", force: true })).reached, null)
   assert.equal(calls, 3, "a service without a usage endpoint cannot be probed")
 })
+
+test("getLimits reports an API credit balance so topping up ends a fallback credit hold", async (t) => {
+  delete globalThis[Symbol.for("unbound.limits")]
+  const { default: isolated } = await import("./index.mjs?fixture=credit-balance")
+  let api, left = 0, reads = 0
+  t.mock.method(globalThis, "fetch", async (url) => {
+    assert.match(String(url), /api\.openuncensored\.com\/v1\/credits$/)
+    reads++
+    return { ok: true, json: async () => ({ data: { remaining_usd: String(left), currency: "USD" } }) }
+  })
+  const dispose = await isolated.setup({
+    session: { hook() {} },
+    integration: { connection: { active: async () => null }, list: async () => [] },
+    provider: { list: async () => ({ data: [{ id: "openuncensored", name: "OpenUncensored", activation: "enabled",
+      settings: { baseURL: "https://api.openuncensored.com/v1", apiKey: "fixture-key" } }] }) },
+    storage: { get: async () => null },
+    tool: { transform() {} },
+    event: { async *subscribe() {} },
+    rpc: Object.assign(() => ({}), {
+      register: async (_, handlers) => {
+        api = handlers
+        return { events: { emit: async () => {} } }
+      },
+    }),
+  })
+  t.after(dispose)
+  const read = (flags) => api.getLimits({ provider: "openuncensored", model: "kimi-k3.1-pro-uncensored", ...flags })
+  const empty = await read({ fresh: true })
+  assert.equal(reads, 1)
+  assert.equal(empty.reached, true)
+  assert.equal(empty.credits.left, 0)
+  assert.ok(empty.checkedAt)
+  left = 8.42
+  const topped = await read({ fresh: true })
+  assert.equal(reads, 2)
+  assert.equal(topped.reached, false)
+  assert.equal(topped.credits.left, 8.42)
+  assert.ok(topped.checkedAt > empty.checkedAt)
+  assert.equal(topped.hasCredits, null)
+})

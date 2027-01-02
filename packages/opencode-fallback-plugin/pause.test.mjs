@@ -582,7 +582,7 @@ test("plan-limit refusal holds against an immediate near reading and caps retrie
   })
 
   // First refusal retries once so model.request can pause and ask.
-  const first = retryEvent(1)
+  const first = retryEvent(2)
   assert.equal(await pause.onRetry(first), true)
   assert.deepEqual(first.decision, { retry: true, delay: 0 })
 
@@ -594,25 +594,25 @@ test("plan-limit refusal holds against an immediate near reading and caps retrie
   assert.equal(freshCalls, 1, "the refusal checks current allowance before deciding")
 
   // If a second refusal still occurs on the same failure chain, ask mode stops instead of looping.
-  const second = retryEvent(2)
+  const second = retryEvent(3)
   assert.equal(await pause.onRetry(second), true)
   assert.deepEqual(second.decision, { retry: false })
 
   // Fallback mode hands off instead of retrying forever.
   settings.planLimit = "fallback"
-  const fbFirst = retryEvent(1)
+  const fbFirst = retryEvent(2)
   assert.equal(await pause.onRetry(fbFirst), true)
   assert.deepEqual(fbFirst.decision, { retry: true, delay: 0 })
-  const fbSecond = retryEvent(2)
+  const fbSecond = retryEvent(3)
   assert.equal(await pause.onRetry(fbSecond), false)
 
-  // A transient failure on attempt 1 still lets a plan-limit refusal on attempt 2 retry once, then stop.
+  // A transient first failure still lets a plan-limit refusal on the same chain retry once, then stop.
   settings.planLimit = "ask"
-  assert.equal(await pause.onRetry(retryEvent(1, "provider.internal")), false)
-  const afterTransient = retryEvent(2)
+  assert.equal(await pause.onRetry(retryEvent(2, "provider.internal")), false)
+  const afterTransient = retryEvent(3)
   assert.equal(await pause.onRetry(afterTransient), true)
   assert.deepEqual(afterTransient.decision, { retry: true, delay: 0 })
-  const third = retryEvent(3)
+  const third = retryEvent(4)
   assert.equal(await pause.onRetry(third), true)
   assert.deepEqual(third.decision, { retry: false })
 })
@@ -628,7 +628,7 @@ test("refusal retry pauses and switches even when usage endpoint immediately rep
   const pause = await env.start()
   active.push(pause)
 
-  const first = { sessionID: "s1", attempt: 1, model: { providerID: "openai", id: "m" }, error: { type: "provider.chatgpt-limit" }, decision: { retry: false, delay: 0 } }
+  const first = { sessionID: "s1", attempt: 2, model: { providerID: "openai", id: "m" }, error: { type: "provider.chatgpt-limit" }, decision: { retry: false, delay: 0 } }
   assert.equal(await pause.onRetry(first), true)
   assert.deepEqual(first.decision, { retry: true, delay: 0 })
 
@@ -644,7 +644,7 @@ test("refusal retry pauses and switches even when usage endpoint immediately rep
   await held
   assert.equal(req.baseURL, "http://127.0.0.1:1/v1")
 
-  const switched = { sessionID: "s1", attempt: 2, model: { providerID: "openai", id: "m" }, error: { type: "provider.transport" }, decision: { retry: false, delay: 0 } }
+  const switched = { sessionID: "s1", attempt: 3, model: { providerID: "openai", id: "m" }, error: { type: "provider.transport" }, decision: { retry: false, delay: 0 } }
   assert.equal(await pause.onRetry(switched), true)
   assert.deepEqual(switched.decision, { retry: true, delay: 0 })
   assert.equal(env.moved.length, 1)
@@ -1057,7 +1057,7 @@ const until = async (test, ms = 1500) => {
 }
 const unknown = () => ({ state: "unknown", reached: null, hasCredits: null, checkedAt: null })
 const creditModel = { providerID: "openuncensored", id: "kimi-k3.1-pro-uncensored" }
-const creditRefusal = (sessionID, attempt = 1, model = creditModel) => ({
+const creditRefusal = (sessionID, attempt = 2, model = creditModel) => ({
   sessionID, model, agent: "build", kind: "primary", attempt,
   error: { type: "provider.quota", message: "Insufficient credits" }, decision: { retry: false, delay: 0 },
 })
@@ -1198,7 +1198,7 @@ test("a probe on one credit provider leaves another provider's hold and waiting 
   env.reply("f1", "wait")
   await held
 
-  await pause.onRetry(creditRefusal("other", 1, second))
+  await pause.onRetry(creditRefusal("other", 2, second))
   // Store a waiting chat on the second provider too.
   await env.storage.set(`${PAUSE}other`, { state: "waiting", provider: "deepseek", model: second.id, project: "proj-1", since: 1, resetAt: null, sessions: ["other"] })
   await env.storage.set(`${CHOICE}proj-1:deepseek`, { answer: "wait", model: second.id, target: null, until: Date.now() + 600000, at: 5 })
@@ -1537,4 +1537,30 @@ test("credits accepted for two limits of one provider keep their own expiry", as
   assert.equal((await ask("s2", "five-hour", "credits")).asked, true)
   await new Promise((resolve) => setTimeout(resolve, 600))
   assert.deepEqual(await ask("s2", "weekly", "credits"), { asked: false, sent: true }, "the newer expiry must not erase the older approval")
+})
+
+test("a later refusal in the same chat pauses again at stock attempt 2 and after a finished turn", async () => {
+  const settings = { fallback: "good/m", agents: {}, planLimit: "ask" }
+  const env = harness({ settings, reading: () => ({ state: "near", reached: false, hasCredits: true, checkedAt: Date.now() + 50 }) })
+  env.addSession("s1")
+  const pause = await env.start()
+  active.push(pause)
+  const refusal = (attempt) => ({ sessionID: "s1", attempt, model: { providerID: "openai", id: "m" },
+    error: { type: "provider.chatgpt-limit" }, decision: { retry: false, delay: 0 } })
+  const first = refusal(2)
+  assert.equal(await pause.onRetry(first), true)
+  assert.deepEqual(first.decision, { retry: true, delay: 0 })
+  const req = { sessionID: "s1", kind: "primary", model: { providerID: "openai", id: "m" } }
+  const held = env.hooks.get("model.request")(req)
+  assert.equal(await until(() => env.forms.size === 1), true)
+  env.reply("f1", "wait")
+  await held
+  const second = refusal(2)
+  assert.equal(await pause.onRetry(second), true)
+  assert.deepEqual(second.decision, { retry: true, delay: 0 }, "a new failure chain asks again")
+  env.emit("session.step.started", { assistantMessageID: "ok", sessionID: "s1", model: { providerID: "good", id: "m" } })
+  env.emit("session.step.ended", { assistantMessageID: "ok", sessionID: "s1" })
+  const third = refusal(3)
+  assert.equal(await pause.onRetry(third), true)
+  assert.deepEqual(third.decision, { retry: true, delay: 0 })
 })
