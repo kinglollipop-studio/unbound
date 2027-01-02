@@ -261,7 +261,7 @@ struct OCVoiceSettingsStoreTests {
             }
             let choice = await pending?.value ?? store.snapshot(api: api)
             releaseRead.signal()
-            await launchRefresh.value
+            _ = await launchRefresh.value
 
             let session: OCValue = ["audio": ["output": ["voice": "marin"]]]
             let output = choice.realtimeSession(session)["audio"]["output"]
@@ -296,7 +296,7 @@ struct OCVoiceSettingsStoreTests {
                                  api: api, startIn: "lastVoice")
             #expect(store.snapshot(api: api).voice == "cedar")
             #expect(other.snapshot(api: api).voice == nil)
-            await other.refresh(api: api)?.value
+            _ = await other.refresh(api: api)?.value
             #expect(other.snapshot(api: api).voice == "cedar")
             #expect(other.snapshot(api: api).replyTiming == .quick)
             #expect(!other.snapshot(api: api).callFeedback)
@@ -326,7 +326,7 @@ struct OCVoiceSettingsStoreTests {
         defer { defaults.removePersistentDomain(forName: name) }
         try await fixture.withAPI(directory: "/fixture") { live in
             let first = OCVoiceSettingsStore(defaults: defaults)
-            await first.refresh(api: live.api)?.value
+            _ = await first.refresh(api: live.api)?.value
             let reopened = OCVoiceSettingsStore(defaults: defaults)
             #expect(reopened.snapshot(api: live.api).voice == "ash")
             for response in [(200, Data()), (200, Data("{".utf8)), (200, Data(#"{"voice":"cedar","speed":false}"#.utf8)),
@@ -337,16 +337,86 @@ struct OCVoiceSettingsStoreTests {
                 #expect(pending == nil)
                 let choice = await pending?.value ?? reopened.snapshot(api: live.api)
                 #expect(choice.voice == "ash")
-                await read?.value
+                _ = await read?.value
                 #expect(reopened.snapshot(api: live.api) == choice)
             }
             source.withLock { $0 = (200, Data(#"{"voice":"cedar"}"#.utf8)) }
             let read = reopened.refresh(api: live.api)
             let before = reopened.snapshot(api: live.api)
-            await read?.value
+            _ = await read?.value
             #expect(before.voice == "ash")
             #expect(reopened.snapshot(api: live.api).voice == "cedar")
             #expect(fixture.requests.withLock { $0.allSatisfy { $0.method == "GET" } })
+        }
+    }
+
+    @Test func failedReadIsNotReportedAsLoadedSettings() async throws {
+        let source = Mutex((503, Data()))
+        let fixture = LiveAPIFixture(body: .null, respond: { request in
+            switch request.url.path {
+            case "/api/config":
+                (200, Data(#"[{"type":"directory","path":"/fixture/.config/opencode"}]"#.utf8))
+            case "/api/fs/read/unbound-voice.json": source.withLock { $0 }
+            default: (404, Data())
+            }
+        })
+        let (store, _, defaults) = try stores()
+        defer { defaults() }
+        try await fixture.withAPI(directory: "/fixture") { live in
+            let failed = await store.refresh(api: live.api)?.value
+            #expect(failed == false)
+            #expect(store.snapshot(api: live.api).voice == nil)
+
+            // A damaged file was not loaded either, so defaults cannot unlock an overwrite.
+            source.withLock { $0 = (200, Data(#"{"voice":"cedar","speed":false}"#.utf8)) }
+            let damaged = await store.refresh(api: live.api)?.value
+            #expect(damaged == false)
+
+            source.withLock { $0 = (200, Data(#"{"voice":"cedar","speed":"faster"}"#.utf8)) }
+            let read = await store.refresh(api: live.api)?.value
+            #expect(read == true)
+            #expect(store.snapshot(api: live.api).voice == "cedar")
+            #expect(store.snapshot(api: live.api).speed == .faster)
+        }
+    }
+
+    @Test func refreshWaitsForAnInProgressSaveInsteadOfReportingFailure() async throws {
+        let writeStarted = Mutex(false)
+        let releaseWrite = DispatchSemaphore(value: 0)
+        let server = Mutex(Data(#"{"voice":"ash"}"#.utf8))
+        let fixture = LiveAPIFixture(body: .null, respond: { request in
+            switch request.url.path {
+            case "/api/config":
+                return (200, Data(#"[{"type":"directory","path":"/fixture/.config/opencode"}]"#.utf8))
+            case "/api/fs/read/unbound-voice.json":
+                return (200, server.withLock { $0 })
+            case "/api/experimental/fs/write":
+                writeStarted.withLock { $0 = true }
+                _ = releaseWrite.wait(timeout: .now() + 4)
+                server.withLock { content in content = request.body ?? Data() }
+                return (200, Data("{}".utf8))
+            default: return (404, Data())
+            }
+        })
+        let (store, _, defaults) = try stores()
+        defer { defaults() }
+        try await fixture.withAPI(directory: "/fixture") { live in
+            let api = live.api
+            guard let initial = store.refresh(api: api) else { Issue.record("Expected an initial read"); return }
+            _ = await initial.value
+
+            let save = Task { try await store.save(.init(voice: "cedar"), api: api) }
+            for _ in 0..<300 where !writeStarted.withLock({ $0 }) {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(writeStarted.withLock { $0 })
+            let refresh = store.refresh(api: api)
+            #expect(refresh != nil)
+            releaseWrite.signal()
+            try await save.value
+            let loaded = await refresh?.value
+            #expect(loaded == true)
+            #expect(store.snapshot(api: api).voice == "cedar")
         }
     }
 
@@ -368,20 +438,20 @@ struct OCVoiceSettingsStoreTests {
         try await fixture.withAPI(directory: "/fixture") { live in
             let api = live.api
             #expect(store.resolvedCallFeedback(api: api) == nil)
-            await store.refresh(api: api)?.value
+            _ = await store.refresh(api: api)?.value
             #expect(store.resolvedCallFeedback(api: api) == true)
             remote.withLock { $0 = Data("{".utf8) }
-            await store.refresh(api: api, migratingStartIn: "lastVoice")?.value
+            _ = await store.refresh(api: api, migratingStartIn: "lastVoice")?.value
             #expect(remote.withLock { $0 } == Data("{".utf8))
             remote.withLock { $0 = Data(#"{"voice":"cedar"}"#.utf8) }
             let ordinary = store.refresh(api: api)
             let migration = store.refresh(api: api, migratingStartIn: "lastVoice")
-            await ordinary?.value
-            await migration?.value
+            _ = await ordinary?.value
+            _ = await migration?.value
             #expect(store.startIn(api: api) == "lastVoice")
             #expect(store.snapshot(api: api).voice == "cedar")
             remote.withLock { $0 = Data(#"{"startIn":"everything"}"#.utf8) }
-            await store.refresh(api: api, migratingStartIn: "lastVoice")?.value
+            _ = await store.refresh(api: api, migratingStartIn: "lastVoice")?.value
             #expect(store.startIn(api: api) == "everything")
             #expect(fixture.requests.withLock { $0.filter { $0.method == "POST" }.count } == 1)
         }
@@ -398,7 +468,7 @@ struct OCVoiceSettingsStoreTests {
         let (store, _, defaults) = try stores()
         defer { defaults() }
         try await fixture.withAPI(directory: "/fixture") { live in
-            await store.refresh(api: live.api)?.value
+            _ = await store.refresh(api: live.api)?.value
             await #expect(throws: OCError.self) {
                 try await store.save(.init(voice: "cedar"), api: live.api)
             }

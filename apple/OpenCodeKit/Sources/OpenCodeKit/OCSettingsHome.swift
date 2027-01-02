@@ -366,6 +366,7 @@ struct OCSettingsHome: View {
     @State private var edit = OCOpenEdit()
     @State private var voiceEdits = OCVoiceSettingsEdits()
     @State private var voiceEditScope = OCOpenEdit.Scope()
+    @State private var voiceLoadAttempt = 0
     @State private var leaving: Way?
     @State private var pendingHelpOpen: OCLearnHelpDestination?
     @State private var navigation: OCSettingsNavigation
@@ -444,6 +445,7 @@ struct OCSettingsHome: View {
     /// The list has no Everything while it shows archived chats, so it's read on its own then.
     private var home: OCSession? { listedHome ?? (loadedHome?.server == api.scopeID ? loadedHome?.session : nil) }
     private var voiceExit: OCEditorExit { .init(changed: voiceEdits.hasUnsavedChanges, busy: voiceEdits.saving) }
+    private var voiceLoadKey: String { "\(workspace.isOnline)-\(voiceLoadAttempt)" }
 
     var body: some View {
         layout
@@ -457,13 +459,16 @@ struct OCSettingsHome: View {
             .task(id: [read(.plugins), read(.schedules), read(.connections), briefRead]) {
                 if workspace.isOnline { await facts.readBrief(api, home: home) }
             }
-            .task(id: workspace.isOnline) {
+            .task(id: voiceLoadKey) {
                 voiceEdits.loaded = false
+                voiceEdits.loadFailed = false
                 guard workspace.isOnline else { return }
                 let legacy = OCVoiceOption.showsWidgetDestination
                     ? UserDefaults.standard.string(forKey: OCVoiceShortcutChoice.key) : nil
-                await OCVoiceSettingsStore.shared.refresh(api: api, migratingStartIn: legacy)?.value
-                if !Task.isCancelled { voiceEdits.loaded = true }
+                guard let loaded = await OCVoiceSettingsStore.shared.refresh(api: api, migratingStartIn: legacy)?.value,
+                      !Task.isCancelled else { return }
+                voiceEdits.loaded = loaded
+                voiceEdits.loadFailed = !loaded
             }
             .task(id: [read(.limits), read(.connections), read(.models)]) {
                 guard read(.limits) != nil else { return }
@@ -749,7 +754,7 @@ struct OCSettingsHome: View {
             OCModelSettings(api: api, directory: directory, usageFacts: facts,
                             offline: workspace.isOnline ? nil : reconnectStatus(prefix: "models.settings"),
                             projectRoles: projectRoles)
-        case .voice: OCVoiceSettingsPage(workspace: workspace, edits: voiceEdits)
+        case .voice: OCVoiceSettingsPage(workspace: workspace, edits: voiceEdits, reload: { voiceLoadAttempt += 1 })
         case .dictation: dictationPage
         case .usage: OCUsagePage(api: api, directory: directory, serverName: app.server.name, initialLimits: usage?.limits)
         case .proactive: OCProactiveSettings(api: api, session: home, workspace: workspace)
